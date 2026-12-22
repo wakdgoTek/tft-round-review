@@ -30,6 +30,7 @@ FIELDS = {
 ASSETS = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
+    '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),

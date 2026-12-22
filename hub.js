@@ -9,6 +9,7 @@
   let history;
   let tierData;
   let currentMatch;
+  let portraitRequest;
   let overviewRequest = 0;
   let ownedId = '';
   const settingsKey = 'tft-review.last-riot-id';
@@ -37,6 +38,29 @@
     const tile = element('div', '', 'metric');
     tile.append(element('small', label), element('strong', String(value)));
     return tile;
+  }
+
+  function lineup(units) {
+    const group = element('div', '', 'lineup');
+    portraitRequest ??= request('/api/armory').then((data) => data.portraits).catch(() => ({}));
+    for (const unit of units) {
+      const token = element('span', '', 'lineup-token');
+      token.title = `${unit.name}${unit.itemNames?.length ? ' · ' + unit.itemNames.join(', ') : ''}`;
+      portraitRequest.then((portraits) => {
+        const art = portraits[unit.id];
+        if (!art || !token.isConnected) return;
+        const portrait = element('img');
+        portrait.src = art;
+        portrait.alt = '';
+        portrait.loading = 'lazy';
+        portrait.addEventListener('error', () => { portrait.hidden = true; });
+        token.prepend(portrait);
+      });
+      token.append(element('span', unit.name));
+      if (unit.itemNames?.length) token.classList.add('lineup-equipped');
+      group.append(token);
+    }
+    return group;
   }
 
   function changeHistoryPatch() {
@@ -69,7 +93,9 @@
     list.append(graph);
     for (const game of games) {
       const line = button('', () => openMatch(game), 'round match-row');
-      const rank = element('strong', game.placement ? `${game.placement}위` : '등수 미확인');
+      const rank = element('strong', game.placement ? `${game.placement}위` : '미확인', 'placement-stamp');
+      if (game.placement === 1) rank.classList.add('placement-first');
+      else if (game.placement && game.placement <= 4) rank.classList.add('placement-top');
       const label = element('span', `${game.patch} · ${game.queue === 1100 ? '랭크' : '기타 모드'} · ${dateFor(game)}`);
       line.append(rank, label, element('small', '복기 ›'));
       list.append(line);
@@ -137,11 +163,17 @@
     metaStatus.textContent = example ? `${source.patch} 조합 예시 · 순위 통계 없이 연구실에서 연습할 수 있습니다.`
       : `선택 서버 챌린저의 최근 랭크 경기 ${source.matches}판 · 최종 보드 ${source.boards}개 표본`;
     for (const [index, deck] of source.decks.entries()) {
-      const card = element('article', '', 'tile');
+      const card = element('article', '', 'tile tier-card');
       const header = element('div', '', 'hub-heading');
-      header.append(element('h3', deck.title), element('span', deck.tier, 'badge'));
-      card.append(header, element('p', deck.units.map((unit) => unit.name).join(' · ')));
-      if (!example) card.append(element('p', `표본 ${deck.count} · 평균 ${deck.average}위 · 상위 4위 ${deck.top4}% · 1위 ${deck.first}%`));
+      const tag = element('span', deck.tier, 'badge tier-stamp');
+      tag.dataset.tier = deck.tier;
+      header.append(element('h3', deck.title), tag);
+      card.append(header, lineup(deck.units));
+      if (!example) {
+        const metrics = element('div', '', 'tier-measures');
+        metrics.append(element('span', `평균 ${deck.average}위`), element('span', `상위 4위 ${deck.top4}%`), element('span', `1위 ${deck.first}%`), element('small', `표본 ${deck.count}`));
+        card.append(metrics);
+      }
       const actions = element('div', '', 'hub-buttons');
       const study = button('연구실로 불러오기', () => Lab.loadDeck(deck));
       const pin = button('오버레이에 고정', async () => {

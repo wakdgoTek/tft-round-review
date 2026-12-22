@@ -13,7 +13,7 @@ try {
     & $Python -c "import platform,sys; assert sys.platform == 'win32' and platform.machine().upper() == 'AMD64' and sys.maxsize > 2**32, 'Use Windows x64 Python'"
     if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required.' }
 
-    $bundle = @('index.html', 'style.css', 'ui.js', 'battle.js', 'lab.js', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'TFT-Round-Review.ico', 'VERSION')
+    $bundle = @('index.html', 'style.css', 'review-mascot.webp', 'ui.js', 'battle.js', 'lab.js', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
         '--collect-submodules', 'winrt',
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)

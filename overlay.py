@@ -28,9 +28,10 @@ class DeckOverlay:
         self.dock.withdraw()
         self.dock.overrideredirect(True)
         self.dock.attributes('-topmost', True)
-        self.dock.geometry(f'48x44+{self.position[0]}+{self.position[1]}')
-        mark = tk.Label(self.dock, text='◈', bg='#262622', fg='#f0c57c', font=('Segoe UI', 21, 'bold'),
-                        relief='solid', borderwidth=1, cursor='hand2', takefocus=True)
+        self.dock.geometry(f'46x45+{self.position[0]}+{self.position[1]}')
+        mark = tk.Label(self.dock, text='◈', bg='#66499e', fg='#fff9ff', font=('Segoe UI', 20, 'bold'),
+                        relief='solid', borderwidth=1, highlightthickness=1, highlightbackground='#8c6aba',
+                        cursor='hand2', takefocus=True)
         mark.pack(expand=True, fill='both')
         mark.bind('<ButtonPress-1>', self._drag_start)
         mark.bind('<B1-Motion>', self._drag_move)
@@ -116,33 +117,46 @@ class DeckOverlay:
         window.geometry(f'+{max(0, x - 324)}+{y}')
         window.protocol('WM_DELETE_WINDOW', self._close_guide)
         window.bind('<Escape>', lambda _event: self._close_guide())
-        panel = ttk.Frame(window, padding=12)
+        styles = ttk.Style(window)
+        styles.configure('Guide.TFrame', background='#fffdfa')
+        styles.configure('Guide.TLabel', background='#fffdfa', foreground='#342748')
+        window.configure(background='#fffdfa')
+        panel = ttk.Frame(window, padding=13, style='Guide.TFrame')
         panel.grid()
-        ttk.Label(panel, text='경기 전 덱 가이드', font=('Malgun Gothic', 11, 'bold')).grid(sticky='w')
+        ttk.Label(panel, text='경기 전 덱 가이드', font=('Malgun Gothic', 11, 'bold'), style='Guide.TLabel').grid(sticky='w')
         guides = tuple(self.guides)
         if not guides:
-            ttk.Label(panel, text='저장된 덱을 준비하고 있습니다.').grid(sticky='w', pady=(8, 0))
+            ttk.Label(panel, text='저장된 덱을 준비하고 있습니다.', style='Guide.TLabel').grid(sticky='w', pady=(8, 0))
             return
         dropdown = ttk.Combobox(panel, state='readonly', width=33,
                                 values=[f"{deck['patch']} · {deck['title']}" for deck in guides])
         dropdown.grid(sticky='ew', pady=8)
         dropdown.current(0)
-        lineup = ttk.Label(panel, width=39, wraplength=292, justify='left')
-        lineup.grid(sticky='w')
+        board = tk.Frame(panel, background='#f1e9fa', padx=7, pady=6)
+        board.grid(sticky='ew')
+        gear_list = ttk.Label(panel, wraplength=276, justify='left', style='Guide.TLabel')
+        gear_list.grid(sticky='w', pady=(7, 0))
 
         def render(_event=None):
             deck = guides[dropdown.current()]
-            rows = []
-            for number in range(1, 5):
-                names = ' · '.join(unit['name'] for unit in deck['units'] if unit['row'] == number)
-                if names:
-                    rows.append(f'{number}열  {names}')
-            gear = [f"{unit['name']}  {' · '.join(unit['itemNames'])}" for unit in deck['units'] if unit.get('itemNames')]
-            lineup.configure(text='\n'.join(rows + (['', '아이템', *gear] if gear else [])))
+            for widget in board.winfo_children():
+                widget.destroy()
+            placements = {(unit['row'], unit['column']): unit for unit in deck['units']}
+            for row in range(1, 5):
+                tk.Label(board, text=str(row), bg='#f1e9fa', fg='#695580', width=2, font=('Segoe UI', 8)).grid(row=row, column=0)
+                for column in range(1, 8):
+                    unit = placements.get((row, column))
+                    item = bool(unit and unit.get('itemNames'))
+                    name = unit['name'][:2] if unit else '·'
+                    color = '#f7dfb8' if item else '#d3ecdf' if unit else '#e8dcf6'
+                    tk.Label(board, text=name, width=3, height=1, padx=1, pady=2, bg=color, fg='#392b4f',
+                             font=('Malgun Gothic', 8, 'bold' if unit else 'normal')).grid(row=row, column=column, padx=1, pady=1)
+            equipment = [f"{unit['name']} · {' / '.join(unit['itemNames'])}" for unit in deck['units'] if unit.get('itemNames')]
+            gear_list.configure(text='\n'.join(equipment))
 
         render()
         dropdown.bind('<<ComboboxSelected>>', render)
-        ttk.Label(panel, text='시작 배치는 연구용입니다.').grid(sticky='w', pady=(8, 0))
+        ttk.Label(panel, text='연구용 배치 · 1열이 최전열', style='Guide.TLabel').grid(sticky='w', pady=(6, 0))
         if not self.playing:
             ttk.Button(panel, text='앱 열기', command=self.open_app).grid(sticky='e', pady=(6, 0))
 

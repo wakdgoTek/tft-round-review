@@ -83,9 +83,10 @@ const Lab = (() => {
           const placed = board.get(slotId(row, column));
           const unit = lookup.get(placed?.id);
           const text = unit ? [...unit.name].slice(0, 2).join('') : placed ? '?' : '·';
-          const tile = element('button', text, `hex-cell lab-cell${unit ? ' occupied' : placed ? ' unknown' : ''}`);
+          const tile = element('button', '', `hex-cell lab-cell${unit ? ' occupied' : placed ? ' unknown' : ''}`);
           tile.type = 'button';
           if (unit && portraits[unit.id]) tile.prepend(icon(portraits[unit.id], 'board-portrait'));
+          tile.append(element('span', text, 'cell-label'));
           if (unit && placed.items?.length) {
             const badge = element('span', String(placed.items.length), 'board-item-count');
             tile.append(badge);
