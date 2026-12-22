@@ -189,9 +189,9 @@ function roundLabel(data) {
   return stage && stage !== '미확인' ? `${stage} 라운드` : '라운드 미확인';
 }
 
-function renderReport(data, entry = null) {
+function renderReport(data, entry = null, example = !entry) {
   const verdictTone = {승리: 'win', 패배: 'loss'}[data.verdict] || '';
-  const heading = section(entry ? roundLabel(data) : `예시 · ${roundLabel(data)}`);
+  const heading = section(example ? `예시 · ${roundLabel(data)}` : roundLabel(data));
   const header = element('div', '', 'report-head');
   header.append(heading.firstChild, element('span', `${data.verdict} · 확신 ${data.confidence}`, `badge ${verdictTone}`));
   heading.append(header, element('p', data.summary, 'summary'));

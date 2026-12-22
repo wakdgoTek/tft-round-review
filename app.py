@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import catalog
+import armory
 
 
 ROOT = Path(__file__).resolve().parent
@@ -32,7 +33,9 @@ ASSETS = {
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
     '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
+    '/recording.js': ('recording.js', 'text/javascript; charset=utf-8'),
 }
+MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(first|middle|last)\.jpg)?')
 
 
 def obj(**properties):
@@ -52,7 +55,7 @@ TRADEOFF = obj(benefit=STRING, risk=STRING, when=STRING)
 BOARD = obj(
     coverage=choices('확인 가능', '일부 확인', '미확인'), source=STRING,
     units=items(obj(row={'type': 'integer'}, column={'type': 'integer'}, name=STRING, unitId=STRING,
-                    stars={'type': 'integer'}, detail=STRING)),
+                    stars={'type': 'integer'}, detail=STRING, itemNames=items(STRING))),
 )
 REPORT = obj(
     verdict=choices('승리', '패배', '판단 보류'),
@@ -80,6 +83,7 @@ boards는 전투 시작 시점 또는 전투 직전의 아군과 상대 배치�
 명확한 칸의 기물만 표시한다. 칸은 확실한데 이름이 불명확하면 이름을 '미확인 기물'로 적는다. 기물 이름이나 별과 아이템을 추측하지 않는다.
 기물 목록을 제공받은 경우, 일치하는 실명과 ID만 넣는다. 기물 역할군이나 별명을 이름 대신 사용하지 않는다. 명확하지 않으면 unitId는 빈 문자열로 둔다.
 별 확인이 안 되면 stars는 0으로 둔다. 기물 목록을 받지 못하면 이미지의 실제 이름이 읽히더라도 ID는 빈 문자열을 사용한다.
+itemNames에는 해당 기물에 장착된 것이 확실하고 실제 한국어 이름을 확인할 수 있는 아이템만 최대 3개 넣는다.
 이미 이동한 전투 프레임에서 초기 위치를 역산하지 않는다. 명확한 원본 배치가 없으면 coverage는 미확인, units는 빈 배열이다.
 각 배치의 source에 캡처 번호와 시점을 쓰고, 벤치·소환물·다른 라운드의 기물은 넣지 않는다.
 evidence에는 실제로 보이거나 사용자가 제공한 사실만 최대 5개 적고, 출처(캡처 번호 또는 사용자 입력)와 전투 전후 시점을 명시한다.
@@ -147,6 +151,11 @@ def catalog_for(payload):
 
 def match_report(review, data):
     roster = {unit['id']: unit for unit in data['units']} if data else {}
+    items_by_name = {}
+    if data:
+        for item in armory.load(data['dataVersion'], data['set'])['items']:
+            if item['equipable']:
+                items_by_name.setdefault(item['name'], []).append(item['id'])
     for board in review['boards'].values():
         for unit in board['units']:
             match = roster.get(unit.get('unitId'))
@@ -156,6 +165,8 @@ def match_report(review, data):
                 unit['unitId'] = ''
             if unit.get('stars', 0) not in (1, 2, 3, 4):
                 unit['stars'] = 0
+            unit['items'] = [items_by_name[name][0] for name in unit.get('itemNames', [])[:3]
+                             if len(items_by_name.get(name, [])) == 1]
 
 
 def request_review(api_key, content):
@@ -185,6 +196,18 @@ def request_review(api_key, content):
     return review
 
 
+def analyze_review(payload, api_key):
+    content = build_input(payload)
+    data = catalog_for(payload)
+    if data:
+        names = '\n'.join(f"{unit['id']} | {unit['label']} | {unit['cost']}코스트" for unit in data['units'])
+        content.append({'type': 'input_text', 'text': f"대조 전용 기물 목록, 세트 {data['set']} 패치 {data['patchAtSync']}. 입력에 없는 기물을 지어내지 않는다.\n{names}"})
+    result = request_review(api_key, content)
+    match_report(result, data)
+    result['catalogRevision'] = data['dataRevision'] if data else None
+    return result
+
+
 class ReviewHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -196,7 +219,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://ddragon.leagueoflegends.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -213,9 +236,29 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {'app': APP_ID, 'configured': bool(os.environ.get('OPENAI_API_KEY', '').strip())})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
+        if self.path == '/api/armory':
+            data = catalog.load()
+            return self.send_json(200, armory.load(data['dataVersion'], data['set']))
         if self.path == '/api/app-update':
             updater = getattr(self.server, 'app_updater', None)
             return self.send_json(200, updater.snapshot() if updater else {'phase': 'disabled'})
+        if self.path == '/api/recordings':
+            recorder = getattr(self.server, 'recorder', None)
+            return self.send_json(200, {'available': False} if not recorder else {**recorder.status(), 'matches': recorder.matches()})
+        recording_path = MATCH_ROUTE.fullmatch(self.path)
+        if recording_path:
+            recorder = getattr(self.server, 'recorder', None)
+            if recorder:
+                identifier, group, name = recording_path.groups()
+                if not group:
+                    match = recorder.match(identifier)
+                    if match:
+                        return self.send_json(200, match)
+                else:
+                    image = recorder.image(identifier, int(group), name)
+                    if image:
+                        return self.send_bytes(200, 'image/jpeg', image)
+            return self.send_json(404, {'error': '이 경기의 기록을 찾을 수 없습니다.'})
         asset = ASSETS.get(self.path)
         if not asset:
             return self.send_json(404, {'error': '페이지를 찾을 수 없습니다.'})
@@ -223,7 +266,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_bytes(200, content_type, (ROOT / filename).read_bytes())
 
     def do_POST(self):
-        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update'):
+        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings'):
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
@@ -234,6 +277,16 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/recordings':
+                recorder = getattr(self.server, 'recorder', None)
+                if not recorder:
+                    return self.send_json(409, {'error': '윈도우 EXE에서 자동 기록을 켤 수 있습니다.'})
+                if not isinstance(payload, dict) or type(payload.get('enabled')) is not bool or type(payload.get('autoAnalyze')) is not bool:
+                    raise ValueError('자동 기록 설정을 확인해 주세요.')
+                key = payload.get('apiKey', '')
+                if not isinstance(key, str) or (key and not re.fullmatch(r'[A-Za-z0-9_.-]{1,512}', key)):
+                    raise ValueError('OpenAI API 키 형식이 올바르지 않습니다.')
+                return self.send_json(200, recorder.configure(payload['enabled'], payload['autoAnalyze'], key))
             if self.path == '/api/app-update':
                 updater = getattr(self.server, 'app_updater', None)
                 action = payload.get('action') if isinstance(payload, dict) else None
@@ -250,20 +303,15 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     return self.send_json(200, catalog.refresh(payload.get('force', False)))
                 except (OSError, ValueError, TypeError, KeyError, StopIteration):
                     return self.send_json(502, {'error': '업데이트를 확인하지 못했습니다. 저장된 기물 데이터는 사용할 수 있습니다.'})
-            content = build_input(payload)
+            if not isinstance(payload, dict):
+                raise ValueError('요청 형식이 올바르지 않습니다.')
             key = payload.get('apiKey', '')
             if not isinstance(key, str):
                 raise ValueError('API 키 형식이 올바르지 않습니다.')
             key = key.strip() or os.environ.get('OPENAI_API_KEY', '').strip()
             if not key or len(key) > 512 or not re.fullmatch(r'[A-Za-z0-9_.-]+', key):
                 raise ValueError('유효한 OpenAI API 키를 입력해 주세요.')
-            data = catalog_for(payload)
-            if data:
-                names = '\n'.join(f"{unit['id']} | {unit['label']} | {unit['cost']}코스트" for unit in data['units'])
-                content.append({'type': 'input_text', 'text': f"대조 전용 기물 목록, 세트 {data['set']} 패치 {data['patchAtSync']}. 입력에 없는 기물을 지어내지 않는다.\n{names}"})
-            result = request_review(key, content)
-            match_report(result, data)
-            result['catalogRevision'] = data['dataRevision'] if data else None
+            result = analyze_review(payload, key)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return self.send_json(400, {'error': '요청 내용을 읽을 수 없습니다.'})
         except ValueError as error:

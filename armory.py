@@ -1,0 +1,90 @@
+import json
+import re
+import tempfile
+import threading
+from pathlib import Path
+
+import catalog
+
+
+BUNDLED = Path(__file__).resolve().with_name('armory.json')
+CACHE = catalog.DATA_DIR / 'armory.local.json'
+LOCK = threading.Lock()
+FILE = re.compile(r'[A-Za-z0-9_.-]+\.png')
+KINDS = ('basic', 'normal', 'radiant', 'artifact', 'emblem', 'support', 'spatula', 'consumable', 'misc')
+
+
+def icon_url(version, folder, name):
+    if isinstance(name, str) and FILE.fullmatch(name):
+        return f'{catalog.DDRAGON}/cdn/{version}/img/tft-{folder}/{name}'
+    return ''
+
+
+def normalize(champions, official_items, item_stats):
+    version = champions['version']
+    if version != official_items['version'] or len(official_items['data']) < 20:
+        raise ValueError('아이템 데이터의 패치 버전을 확인할 수 없습니다.')
+    portraits = {identifier: icon_url(version, 'champion', unit.get('image', {}).get('icon'))
+                 for identifier, unit in champions['data'].items()}
+    name_matches = {}
+    for identifier, item in item_stats.items():
+        name_matches.setdefault(item['name'], []).append(identifier)
+    entries = []
+    used_stats = set()
+    for identifier, official in official_items['data'].items():
+        matches = name_matches.get(official['name'], [])
+        stat_id = identifier if identifier in item_stats else matches[0] if len(matches) == 1 else ''
+        raw = item_stats.get(stat_id, {})
+        if stat_id:
+            used_stats.add(stat_id)
+        entries.append(item_entry(identifier, official['name'], raw,
+                                  icon_url(version, 'item', official.get('image', {}).get('full'))))
+    for identifier, raw in item_stats.items():
+        if identifier not in used_stats:
+            entries.append(item_entry(identifier, raw['name'], raw, ''))
+    entries.sort(key=lambda item: (KINDS.index(item['kind']), item['name']))
+    return {'version': version, 'portraits': portraits, 'items': entries}
+
+
+def item_entry(identifier, name, raw, icon):
+    kind = raw.get('kind', 'misc')
+    if kind not in KINDS:
+        kind = 'misc'
+    tags = raw.get('tags', [])
+    equipable = kind not in ('consumable', 'spatula') and (kind != 'misc' or any(
+        tag.startswith('Item.Equippable.Item.Set') for tag in tags))
+    return {'id': identifier, 'name': name, 'kind': kind, 'icon': icon, 'equipable': equipable,
+            'stats': {key: amount for key, amount in raw.get('stats', {}).items()
+                      if type(amount) in (int, float)}}
+
+
+def load(version, set_number):
+    with LOCK:
+        bundled = json.loads(BUNDLED.read_bytes())
+        if bundled['version'] == version:
+            return bundled
+        try:
+            local = json.loads(CACHE.read_bytes())
+            if local['version'] == version:
+                return local
+        except (OSError, ValueError, KeyError):
+            pass
+        try:
+            if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not 1 <= set_number <= 99:
+                raise ValueError('잘못된 버전입니다.')
+            prefix = f'{catalog.DDRAGON}/cdn/{version}/data/ko_KR'
+            roster = json.loads(catalog.get_url(f'{prefix}/tft-champion.json')[0])
+            official = json.loads(catalog.get_url(f'{prefix}/tft-item.json')[0])
+            stats = json.loads(catalog.get_url(f'{catalog.STATS_HOST}/set{set_number}/ko_kr/items')[0])
+            normalized = normalize(roster, official, stats)
+            CACHE.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=CACHE.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(normalized, handle, ensure_ascii=False, separators=(',', ':'))
+            try:
+                temporary.replace(CACHE)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return normalized
+        except (OSError, KeyError, ValueError, TypeError):
+            return bundled

@@ -13,8 +13,9 @@ try {
     & $Python -c "import platform,sys; assert sys.platform == 'win32' and platform.machine().upper() == 'AMD64' and sys.maxsize > 2**32, 'Use Windows x64 Python'"
     if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required.' }
 
-    $bundle = @('index.html', 'style.css', 'ui.js', 'battle.js', 'lab.js', 'app-update.js', 'demo.json', 'catalog.json', 'TFT-Round-Review.ico', 'VERSION')
+    $bundle = @('index.html', 'style.css', 'ui.js', 'battle.js', 'lab.js', 'app-update.js', 'recording.js', 'demo.json', 'catalog.json', 'armory.json', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
+        '--collect-submodules', 'winrt',
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)
     foreach ($file in $bundle) { $arguments += @('--add-data', "$(Join-Path $PSScriptRoot $file):.") }
     & $Python -m PyInstaller @arguments (Join-Path $PSScriptRoot 'desktop.py')
@@ -36,6 +37,8 @@ try {
     $licenseText = foreach ($license in $licenses) {
         if (Test-Path -LiteralPath $license -PathType Leaf) { Get-Content -Raw -LiteralPath $license }
     }
+    $packageLicenses = & $Python -c "from importlib import metadata; names=('windows-capture','numpy','opencv-python','pillow','winrt-runtime','winrt-Windows.Foundation','winrt-Windows.Globalization','winrt-Windows.Graphics.Imaging','winrt-Windows.Media.Ocr','winrt-Windows.Storage.Streams'); [print(d.locate_file(f)) for n in names for d in (metadata.distribution(n),) for f in (d.files or ()) if '.dist-info/licenses/' in str(f) and d.locate_file(f).is_file()]"
+    foreach ($license in $packageLicenses) { $licenseText += Get-Content -Raw -LiteralPath $license }
     [System.IO.File]::WriteAllText((Join-Path $OutDir 'RUNTIME-LICENSES.txt'), ($licenseText -join "`n`n"), [System.Text.Encoding]::UTF8)
     Write-Host "Verified Windows x64 build: $binary"
 } finally {

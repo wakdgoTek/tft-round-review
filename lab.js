@@ -3,8 +3,15 @@
 const Lab = (() => {
   const teamNames = ['내 덱', '상대 덱'];
   const statNames = {hp: '체력', ad: '공격력', as: '공격 속도', range: '사거리', armor: '방어력', mr: '마법 저항력', startMana: '시작 마나', maxMana: '최대 마나'};
+  const itemKinds = {basic: '조합 재료', normal: '완성', radiant: '찬란한', artifact: '유물', emblem: '상징', support: '지원', spatula: '전략가', consumable: '소모품', misc: '특수'};
+  const itemStats = {health: '체력', attackDamage: '공격력%', attackSpeed: '공격 속도%', abilityPower: '주문력', armor: '방어력', magicResist: '마법 저항력', mana: '마나', manaRegen: '마나 재생', critChance: '치명타%', omnivamp: '피해 흡혈%', damageAmp: '피해 증폭%', durability: '내구력%'};
   const format = new Intl.NumberFormat('ko-KR', {maximumFractionDigits: 2});
   const lookup = new Map();
+  const itemLookup = new Map();
+  let portraits = {};
+  let itemVersion;
+  let draftItems = [];
+  let dragSource;
   const boards = [new Map(), new Map()];
   const slotId = (row, column) => `${row}/${column}`;
   const percent = (value) => `${format.format(value * 100)}%`;
@@ -28,6 +35,43 @@ const Lab = (() => {
     return matches.length === 1 ? matches[0] : undefined;
   }
 
+  function icon(url, css) {
+    const image = element('img', '', css);
+    image.alt = '';
+    image.loading = 'lazy';
+    image.draggable = false;
+    image.addEventListener('error', () => { image.hidden = true; });
+    image.src = url;
+    return image;
+  }
+
+  function beginDrag(event, source) {
+    dragSource = source;
+    event.dataTransfer.effectAllowed = source.team === undefined ? 'copy' : 'move';
+    event.dataTransfer.setData('text/plain', 'tft-lab-champion');
+  }
+
+  function placeDrag(destination) {
+    const source = dragSource;
+    dragSource = null;
+    if (!source) return;
+    const to = boards[destination.team];
+    const toKey = slotId(destination.row, destination.column);
+    if (source.team === undefined) {
+      to.set(toKey, {...source, row: destination.row, column: destination.column});
+    } else {
+      const from = boards[source.team];
+      const fromKey = slotId(source.row, source.column);
+      const unit = from.get(fromKey);
+      if (!unit || (from === to && fromKey === toKey)) return;
+      const displaced = to.get(toKey);
+      from.delete(fromKey);
+      if (displaced) from.set(fromKey, {...displaced, row: source.row, column: source.column});
+      to.set(toKey, {...unit, row: destination.row, column: destination.column});
+    }
+    selectSlot(destination);
+  }
+
   function drawBoards() {
     const area = byId('lab-boards');
     area.replaceChildren();
@@ -44,6 +88,27 @@ const Lab = (() => {
           const text = unit ? [...unit.name].slice(0, 2).join('') : placed ? '?' : '·';
           const tile = element('button', text, `hex-cell lab-cell${unit ? ' occupied' : placed ? ' unknown' : ''}`);
           tile.type = 'button';
+          if (unit && portraits[unit.id]) tile.prepend(icon(portraits[unit.id], 'board-portrait'));
+          if (unit && placed.items?.length) {
+            const badge = element('span', String(placed.items.length), 'board-item-count');
+            tile.append(badge);
+          }
+          tile.draggable = Boolean(unit);
+          if (unit) tile.addEventListener('dragstart', (event) => beginDrag(event, {team, row, column}));
+          tile.addEventListener('dragend', () => { dragSource = null; });
+          tile.addEventListener('dragover', (event) => {
+            if (!dragSource) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = dragSource.team === undefined ? 'copy' : 'move';
+            tile.classList.add('drag-target');
+          });
+          tile.addEventListener('dragleave', () => tile.classList.remove('drag-target'));
+          tile.addEventListener('drop', (event) => {
+            if (!dragSource) return;
+            event.preventDefault();
+            tile.classList.remove('drag-target');
+            placeDrag({team, row, column});
+          });
           tile.title = `${row}열 ${column}칸 · ${unit ? `${unit.label} ${placed.stars || '?'}성` : placed?.unresolved || '빈 칸'}`;
           tile.setAttribute('aria-label', `${teamNames[team]} ${tile.title}`);
           tile.setAttribute('aria-pressed', String(team === selected.team && row === selected.row && column === selected.column));
@@ -63,10 +128,12 @@ const Lab = (() => {
   function selectSlot(slot) {
     selected = slot;
     const current = boards[slot.team].get(slotId(slot.row, slot.column));
+    draftItems = [...(current?.items || [])];
     byId('slot-title').textContent = `${teamNames[slot.team]} · ${slot.row}열 ${slot.column}칸`;
     byId('unit-query').value = '';
     byId('lab-stars').value = current?.stars ? String(current.stars) : '1';
     drawOptions(current?.id || '');
+    drawItems();
     drawBoards();
   }
 
@@ -82,6 +149,7 @@ const Lab = (() => {
     const stillAvailable = value && [...select.options].some((option) => option.value === value);
     select.value = stillAvailable ? value : term ? select.options[1]?.value || '' : '';
     drawUnit();
+    showItem();
   }
 
   function drawUnit() {
@@ -94,6 +162,15 @@ const Lab = (() => {
       details.append(element('p', hint, 'fine'));
       return;
     }
+    const identity = element('div', '', 'unit-identity');
+    if (portraits[unit.id]) identity.append(icon(portraits[unit.id], 'editor-portrait'));
+    identity.append(element('strong', unit.label));
+    identity.draggable = true;
+    identity.title = '보드의 칸으로 끌어 배치';
+    identity.addEventListener('dragstart', (event) => beginDrag(event, {id: unit.id,
+      stars: Number(byId('lab-stars').value), items: [...draftItems]}));
+    identity.addEventListener('dragend', () => { dragSource = null; });
+    details.append(identity);
     const stats = element('dl', '', 'unit-stats');
     for (const [key, label] of Object.entries(statNames)) {
       const stat = element('div');
@@ -120,6 +197,73 @@ const Lab = (() => {
     details.append(element('p', preview, 'reason'));
   }
 
+  function drawItems() {
+    const select = byId('lab-item');
+    const selectedId = select.value;
+    const query = byId('item-query').value.trim().toLowerCase();
+    const kind = byId('item-kind').value;
+    select.replaceChildren(new Option('아이템 선택', ''));
+    for (const item of itemLookup.values()) {
+      if ((!kind || kind === item.kind) && (!query || `${item.name} ${item.id}`.toLowerCase().includes(query))) {
+        select.add(new Option(`${item.name} · ${itemKinds[item.kind]}`, item.id));
+      }
+    }
+    select.value = [...select.options].some((option) => option.value === selectedId && selectedId) ? selectedId : query ? select.options[1]?.value || '' : '';
+    const equipped = byId('equipped-items');
+    equipped.replaceChildren();
+    draftItems.forEach((id, index) => {
+      const item = itemLookup.get(id);
+      const badge = element('button', '', 'equipped-item secondary');
+      badge.type = 'button';
+      if (item?.icon) badge.append(icon(item.icon, 'small-item-icon'));
+      badge.append(element('span', `${item?.name || id} ×`));
+      badge.setAttribute('aria-label', `${item?.name || id} 장착 해제`);
+      badge.addEventListener('click', () => { draftItems.splice(index, 1); applyItems(); });
+      equipped.append(badge);
+    });
+    showItem();
+  }
+
+  function showItem() {
+    const item = itemLookup.get(byId('lab-item').value);
+    const preview = byId('item-preview');
+    preview.replaceChildren();
+    byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3;
+    if (!item) return;
+    if (item.icon) preview.append(icon(item.icon, 'item-icon'));
+    const stats = Object.entries(item.stats).map(([key, amount]) => `${itemStats[key] || key} ${format.format(amount)}`);
+    preview.append(element('p', [item.name, ...stats, ...(item.equipable ? [] : ['도감 조회'])].join(' · '), 'fine'));
+  }
+
+  function applyItems() {
+    const slot = boards[selected.team].get(slotId(selected.row, selected.column));
+    if (slot?.id === byId('lab-unit').value) {
+      slot.items = [...draftItems];
+      drawBoards();
+    }
+    drawItems();
+  }
+
+  async function refreshArmory(version) {
+    if (itemVersion === version) return;
+    try {
+      const response = await fetch('/api/armory');
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (catalogData?.dataVersion !== version) return;
+      itemVersion = data.version;
+      portraits = data.portraits;
+      itemLookup.clear();
+      for (const item of data.items) itemLookup.set(item.id, item);
+      byId('armory-title').textContent = `아이템 도감 · ${itemLookup.size}개`;
+      drawItems();
+      drawUnit();
+      drawBoards();
+    } catch {
+      byId('armory-title').textContent = '아이템 도감을 읽지 못했습니다';
+    }
+  }
+
   function externalLink(label, url) {
     const link = element('a', label);
     link.href = url;
@@ -137,6 +281,7 @@ const Lab = (() => {
       byId('battle-results').hidden = true;
     }
     catalogData = data;
+    refreshArmory(data.dataVersion);
     byId('data-version').textContent = `세트 ${data.set} · ${data.complete}/${data.units.length}기물 · Data Dragon ${data.dataVersion}`;
     byId('data-status').textContent = data.updateStatus || '';
     const container = byId('patch-details');
@@ -200,7 +345,8 @@ const Lab = (() => {
         const unit = sameRevision ? findUnit(unitId, name) : undefined;
         const validStars = [1, 2, 3, 4].includes(stars) ? stars : 0;
         if (!unit || !validStars) unknown += 1;
-        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, unresolved: unit ? '' : name});
+        const items = sameRevision ? (position.items || []).slice(0, 3) : [];
+        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, items, unresolved: unit ? '' : name});
       }
     }
     const reminders = [];
@@ -255,13 +401,22 @@ const Lab = (() => {
   byId('lab-tab').addEventListener('click', () => updateView(true));
   byId('patch-refresh').addEventListener('click', () => refresh(true));
   byId('unit-query').addEventListener('input', () => drawOptions(byId('lab-unit').value));
-  byId('lab-unit').addEventListener('change', drawUnit);
+  byId('lab-unit').addEventListener('change', () => { drawUnit(); showItem(); });
   byId('lab-stars').addEventListener('change', drawUnit);
+  for (const [value, label] of Object.entries(itemKinds)) byId('item-kind').add(new Option(label, value));
+  byId('item-query').addEventListener('input', drawItems);
+  byId('item-kind').addEventListener('change', drawItems);
+  byId('lab-item').addEventListener('change', showItem);
+  byId('item-add').addEventListener('click', () => {
+    if (byId('item-add').disabled) return;
+    draftItems.push(byId('lab-item').value);
+    applyItems();
+  });
   byId('slot-apply').addEventListener('click', () => {
     const id = byId('lab-unit').value;
     if (!id) return;
     const {team, row, column} = selected;
-    boards[team].set(slotId(row, column), {id, row, column, stars: Number(byId('lab-stars').value)});
+    boards[team].set(slotId(row, column), {id, row, column, stars: Number(byId('lab-stars').value), items: [...draftItems]});
     drawBoards();
     byId('lab-import').textContent = `${teamNames[team]} ${row}열 ${column}칸에 ${lookup.get(id).label} 배치`;
   });
@@ -289,7 +444,8 @@ const Lab = (() => {
     byId('lab-import').textContent = '저장된 패치 데이터의 기물로 예시 배치를 채웠습니다.';
   });
   byId('battle-run').addEventListener('click', () => {
-    const teams = boards.map((board) => [...board.values()].map((slot) => ({...slot, unit: lookup.get(slot.id)})));
+    const teams = boards.map((board) => [...board.values()].map((slot) => ({...slot, unit: lookup.get(slot.id),
+      equipment: (slot.items || []).map((id) => itemLookup.get(id)).filter(Boolean)})));
     const incomplete = teams.flat().some((slot) => !slot.stars || !slot.unit || !slot.unit.stats.hp || slot.unit.stats.ad === null || !slot.unit.stats.as);
     try {
       if (incomplete) throw new Error('미확인 기물이나 별 등급을 먼저 확인해 주세요.');

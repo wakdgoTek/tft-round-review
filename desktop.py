@@ -10,15 +10,17 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 import app
+from recordings import Recorder
 from updater import CHECK_INTERVAL_MS, UpdateError, Updater, apply_update, cleanup_stage, load_manifest
 
 
 APP_VERSION = (app.ROOT / 'VERSION').read_text(encoding='ascii').strip()
 
 
-def start_server(port, app_updater=None):
+def start_server(port, app_updater=None, recorder=None):
     server = app.ThreadingHTTPServer(('127.0.0.1', port), app.ReviewHandler)
     server.app_updater = app_updater
+    server.recorder = recorder
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://127.0.0.1:{server.server_port}/'
 
@@ -29,6 +31,8 @@ def read_route(url, route):
 
 
 def smoke_test():
+    paths = app.catalog.LOCAL, app.catalog.LEGACY
+    app.catalog.LOCAL = app.catalog.LEGACY = app.catalog.BUNDLED
     server, url = start_server(0)
     try:
         for route, (filename, _content_type) in app.ASSETS.items():
@@ -37,10 +41,18 @@ def smoke_test():
         assert json.loads(read_route(url, 'api/app-update'))['phase'] == 'disabled'
         data = json.loads(read_route(url, 'api/catalog'))
         assert data['complete'] and len(data['units']) >= data['complete']
+        armory = json.loads(read_route(url, 'api/armory'))
+        assert armory['items'] and armory['portraits']
+        assert json.loads(read_route(url, 'api/recordings')) == {'available': False}
+        if getattr(sys, 'frozen', False):
+            from capture_windows import StageReader
+            engine = StageReader()
+            engine.close()
         assert json.loads(read_route(url, 'demo.json'))['boards']['own']['units']
     finally:
         server.shutdown()
         server.server_close()
+        app.catalog.LOCAL, app.catalog.LEGACY = paths
 
 
 def open_browser(url):
@@ -51,8 +63,9 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
     window = tk.Tk()
     window.withdraw()
     updater = Updater(target, APP_VERSION, port, previous_error)
+    recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], app.analyze_review) if target else None
     try:
-        server, url = start_server(port, updater)
+        server, url = start_server(port, updater, recorder)
     except OSError:
         url = f'http://127.0.0.1:{port}/'
         try:
@@ -67,6 +80,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
         return 0 if running else 1
 
     updater.port = server.server_port
+    if recorder:
+        recorder.start()
     try:
         window.title('TFT 라운드 복기')
         window.resizable(False, False)
@@ -117,6 +132,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
             window.after(250, lambda: open_browser(url))
         window.mainloop()
     finally:
+        if recorder:
+            recorder.stop()
         server.shutdown()
         server.server_close()
     return 0

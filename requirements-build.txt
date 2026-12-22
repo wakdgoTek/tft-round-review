@@ -5,3 +5,14 @@ pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
 pywin32-ctypes==0.2.3
 setuptools==84.2.1
+numpy==2.5.5
+opencv-python==5.1.0.95
+pillow==12.2.0
+typing-extensions==4.16.0
+windows-capture==2.0.1
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Globalization==3.2.1
+winrt-Windows.Graphics.Imaging==3.2.1
+winrt-Windows.Media.Ocr==3.2.1
+winrt-Windows.Storage.Streams==3.2.1

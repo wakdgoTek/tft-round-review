@@ -45,12 +45,20 @@ const Battle = (() => {
   function startUnit(slot, team, rng, spells) {
     const {unit, stars, row, column} = slot;
     const stats = unit.stats;
-    const hp = stats.hp * HP_STAR[stars - 1];
+    const gear = {};
+    for (const item of slot.equipment || []) {
+      for (const [key, value] of Object.entries(item.stats)) gear[key] = (gear[key] || 0) + value;
+    }
+    const hp = Math.max(1, stats.hp * HP_STAR[stars - 1] + (gear.health || 0));
     return {
       team, name: unit.label, y: team === 0 ? 3 + row : 4 - row, x: column - 1,
-      hp, maxHp: hp, ad: stats.ad * AD_STAR[stars - 1], as: stats.as,
-      armor: stats.armor, mr: stats.mr, range: stats.range,
-      mana: stats.startMana || 0, maxMana: stats.maxMana || 0,
+      hp, maxHp: hp, ad: stats.ad * AD_STAR[stars - 1] * Math.max(0, 1 + (gear.attackDamage || 0) / 100),
+      as: stats.as * Math.max(0.1, 1 + (gear.attackSpeed || 0) / 100),
+      armor: stats.armor + (gear.armor || 0), mr: stats.mr + (gear.magicResist || 0), range: stats.range,
+      mana: Math.min(stats.maxMana || 0, (stats.startMana || 0) + (gear.mana || 0)), maxMana: stats.maxMana || 0,
+      manaRegen: Math.max(0, gear.manaRegen || 0),
+      damageAmp: Math.max(0, 1 + (gear.damageAmp || 0) / 100),
+      damageTaken: Math.max(0.1, 1 - (gear.durability || 0) / 100),
       skill: spells ? abilityFor(unit, stars) : null, shield: 0, shieldEnds: 0,
       nextAction: rng() * STEP, moveAfter: 0, dealt: 0, casts: 0,
     };
@@ -85,6 +93,7 @@ const Battle = (() => {
       const attacks = [];
       for (const actor of actors) {
         if (actor.shieldEnds <= time) actor.shield = 0;
+        actor.mana = Math.min(actor.maxMana, actor.mana + actor.manaRegen * STEP);
         if (actor.nextAction > time) continue;
         const [target, gap] = nearest(actor, alive[1 - actor.team], rng);
         if (gap > actor.range) {
@@ -115,7 +124,7 @@ const Battle = (() => {
         }
       }
       for (const {actor, target, amount, kind} of attacks) {
-        const remaining = amount * (kind === 'pure' ? 1 : reduction(target[kind]));
+        const remaining = amount * actor.damageAmp * target.damageTaken * (kind === 'pure' ? 1 : reduction(target[kind]));
         const absorbed = Math.min(target.shield, remaining);
         target.shield -= absorbed;
         const effective = Math.min(target.hp, remaining - absorbed);
