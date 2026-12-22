@@ -3,6 +3,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import updater
@@ -46,3 +47,34 @@ class UpdateReleaseTests(unittest.TestCase):
             with patch.object(updater, 'open_github', return_value=io.BytesIO(self.payload)):
                 updater.download_release(release, output / 'valid', lambda _progress: None)
             self.assertEqual((output / 'valid').read_bytes(), self.payload)
+
+    def test_startup_check_installs_and_periodic_check_waits_for_user(self):
+        release = updater.release_candidate(self.metadata, '0.9.0')
+        with patch.object(updater, 'latest_release', return_value=release), patch.object(updater, 'stage_update') as stage, \
+                patch.object(updater.threading, 'Thread', side_effect=self.immediate_worker):
+            manual = updater.Updater(Path(updater.EXE_NAME), '0.9.0', 8746)
+            self.assertTrue(manual.check())
+            self.assertEqual(manual.snapshot()['phase'], 'available')
+            stage.assert_not_called()
+
+            automatic = updater.Updater(Path(updater.EXE_NAME), '0.9.0', 8746)
+            self.assertTrue(automatic.check(install_automatically=True))
+            self.assertEqual(automatic.snapshot()['phase'], 'restarting')
+            stage.assert_called_once()
+            self.assertEqual(stage.call_args.args[:4], (automatic.target, release, 8746, True))
+
+    def test_failed_startup_update_keeps_the_app_available(self):
+        release = updater.release_candidate(self.metadata, '0.9.0')
+        with patch.object(updater, 'latest_release', return_value=release), \
+                patch.object(updater, 'stage_update', side_effect=updater.UpdateError('checksum failed')), \
+                patch.object(updater.threading, 'Thread', side_effect=self.immediate_worker):
+            automatic = updater.Updater(Path(updater.EXE_NAME), '0.9.0', 8746)
+            self.assertTrue(automatic.check(install_automatically=True))
+            state = automatic.snapshot()
+            self.assertEqual(state['phase'], 'available')
+            self.assertEqual(state['message'], 'checksum failed')
+            self.assertFalse(state['automatic'])
+
+    @staticmethod
+    def immediate_worker(target, daemon, args=()):
+        return SimpleNamespace(start=lambda: target(*args))

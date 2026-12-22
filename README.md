@@ -4,19 +4,21 @@
 
 ## 실행
 
-1. Windows x64에서는 최신 EXE를 받아 실행합니다. Python 설치가 필요하지 않습니다. 작은 실행 창을 열어 두면 브라우저에서 앱을 사용할 수 있습니다. 소스에서 실행할 때는 Python 3.10 이상이 설치된 PC에서 `Start.cmd`를 사용하세요. [최신 Windows EXE 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review.exe)
-2. 브라우저가 열리면 **예시 분석 보기**를 눌러 두 진영의 배치와 결과 화면을 확인할 수 있습니다.
+1. Windows x64에서는 설치 EXE를 한 번 실행합니다. 설치가 끝나면 바탕화면이나 시작 메뉴에서 **TFT 라운드 복기**를 엽니다. [최신 Windows 설치 파일 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review-Setup.exe)
+2. 앱 창에서 **예시 분석 보기**를 눌러 두 진영의 배치와 결과 화면을 확인할 수 있습니다.
 3. 실제 캡처를 분석하려면 **OpenAI API 설정**에서 API 키를 입력합니다. `OPENAI_API_KEY` 환경 변수를 사용할 수도 있습니다. API 호출에는 별도 API 사용 요금이 적용됩니다.
 4. 같은 라운드의 PNG, JPG, WebP 캡처를 최대 세 장 추가하고 각 캡처 시점을 선택한 뒤 **라운드 분석**을 누릅니다. 가능한 경우 양쪽 기물이 보이는 전투 시작 화면과 결과 화면을 함께 올리세요.
 5. 다른 라운드도 같은 방식으로 추가한 뒤 **저장된 라운드**에서 이전 배치와 분석을 다시 엽니다. 경기 이름, 패치, 덱 후보는 다음 라운드 입력에도 유지됩니다.
 
-실행 창에서 **종료**를 누르거나 소스 실행의 명령 창을 닫으면 서버가 종료됩니다. 기본 주소는 `http://127.0.0.1:8746/`입니다. 현재 EXE는 별도 코드 서명 없이 배포합니다.
+앱 창을 닫으면 서버와 미니 오버레이도 종료됩니다. 앱 창은 Windows의 WebView2를 사용합니다. WebView2를 초기화하지 못하면 기본 브라우저로 열립니다. 예전에 브라우저에 저장한 수동 복기는 앱 메뉴의 **브라우저에서 열기**에서 같은 브라우저를 사용해 확인할 수 있습니다. 자동 경기 기록과 기물 데이터 파일은 기존 위치에 둡니다.
+
+설치 없이 실행하려면 [최신 휴대용 EXE](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review.exe)를 사용하세요. 소스에서 Windows용 로컬 서버를 실행할 때는 Python 3.10 이상과 `Start.cmd`를 사용할 수 있습니다. 기본 주소는 `http://127.0.0.1:8746/`입니다. 현재 EXE는 별도 코드 서명 없이 배포합니다.
 
 ### 앱 자동 업데이트
 
-v0.3.0 이상의 Windows EXE는 시작할 때와 실행 중 30분마다 [GitHub의 최신 정식 릴리스](https://github.com/wakdgoTek/tft-round-review/releases/latest)를 확인합니다. 새 버전이 나타나면 앱 화면이나 실행 창의 **업데이트** 버튼을 한 번 누르세요. 공식 릴리스의 EXE를 내려받고 파일 크기와 GitHub의 SHA-256 값, 새 EXE의 버전과 실행 여부를 확인한 뒤 기존 실행 파일을 교체합니다. 확인에는 API 키가 필요하지 않습니다.
+설치한 앱은 열 때 [GitHub의 최신 정식 릴리스](https://github.com/wakdgoTek/tft-round-review/releases/latest)를 확인합니다. 새 버전이 있으면 진행률을 보여주고, 크기와 SHA-256 및 새 EXE의 실행 여부를 확인한 뒤 설치 폴더의 실행 파일을 교체하고 앱을 다시 엽니다. 바탕화면 아이콘과 저장 데이터는 계속 사용할 수 있습니다. 실행 중 발견한 업데이트는 앱에서 버튼을 눌러 적용하거나 다음 실행 때 자동으로 적용할 수 있습니다.
 
-업데이트를 설치할 때 EXE가 들어 있는 폴더에 쓰기 권한이 필요합니다. 같은 브라우저의 복기 기록과 PC에 저장된 기물 데이터는 다음 실행에서 다시 사용할 수 있습니다. v0.2.0에는 업데이트 버튼이 없으므로 v0.3.0을 처음 사용할 때는 EXE를 직접 받아 실행해야 합니다.
+휴대용 EXE는 앱의 업데이트 버튼으로 교체할 수 있으며, EXE가 들어 있는 폴더에 쓰기 권한이 필요합니다. 업데이트 확인에는 API 키가 필요하지 않습니다.
 
 ## 덱 연구실과 패치 갱신
 
@@ -64,15 +66,17 @@ Windows x64에서 Python 3.12.10으로 다음 명령을 실행합니다.
 ```powershell
 python -m pip install -r requirements-build.txt
 .\Build.ps1
+# Inno Setup 6이 설치된 경우
+.\Build.ps1 -Installer
 ```
 
 `dist/`에 EXE, `SHA256SUMS.txt`, 런타임 라이선스가 생성됩니다. `Build.ps1`은 EXE를 실행해 임베드된 화면 파일, 로컬 서버, 예시 데이터와 기물 도감을 확인한 뒤 체크섬을 기록합니다.
 
-GitHub의 **Actions → Windows build and release → Run workflow**에서 Windows 빌드를 실행할 수 있습니다. 정식 배포는 `VERSION`을 올린 커밋과 같은 버전의 태그를 푸시하면 시작됩니다. 테스트, EXE 실행 확인, 체크섬 검증이 끝나면 빌드 파일을 첨부해 GitHub Releases에 공개합니다. 예를 들어 `VERSION`이 `0.5.2`이면 다음 명령을 사용합니다.
+GitHub의 **Actions → Windows build and release → Run workflow**에서 Windows 빌드를 실행할 수 있습니다. 정식 배포는 `VERSION`을 올린 커밋과 같은 버전의 태그를 푸시하면 시작됩니다. 테스트, 설치와 바로가기 확인, EXE 실행 확인, 체크섬 검증이 끝나면 설치 EXE와 휴대용 EXE를 GitHub Releases에 공개합니다. 예를 들어 `VERSION`이 `0.6.1`이면 다음 명령을 사용합니다.
 
 ```powershell
-git tag v0.5.2
-git push --atomic origin main v0.5.2
+git tag v0.6.1
+git push --atomic origin main v0.6.1
 ```
 
 GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다.

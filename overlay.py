@@ -7,7 +7,7 @@ from recordings import read_json, write_json
 
 
 class DeckOverlay:
-    def __init__(self, root, service, open_app, data_dir, find_game=None):
+    def __init__(self, root, service, open_app, data_dir, find_game=None, is_minimized=None):
         self.root = root
         self.service = service
         self.open_app = open_app
@@ -22,6 +22,7 @@ class DeckOverlay:
         self.guide_window = None
         self.closed = threading.Event()
         self.find_game = find_game
+        self.is_minimized = is_minimized or (lambda: self.root.state() == 'iconic')
         self.drag = None
 
         self.dock = tk.Toplevel(root)
@@ -37,11 +38,16 @@ class DeckOverlay:
         mark.bind('<B1-Motion>', self._drag_move)
         mark.bind('<ButtonRelease-1>', self._drag_end)
         mark.bind('<Return>', lambda _event: self.open_guide())
-        threading.Thread(target=self._watch, daemon=True).start()
+        self.watcher = threading.Thread(target=self._watch, daemon=True)
+        self.watcher.start()
         self.root.after(350, self._sync)
 
     def settings_button(self, parent):
         return ttk.Checkbutton(parent, text='미니 덱 오버레이', variable=self.enabled, command=self._save)
+
+    def toggle(self):
+        self.enabled.set(not self.enabled.get())
+        self._save()
 
     def _save(self):
         try:
@@ -72,7 +78,7 @@ class DeckOverlay:
     def _sync(self):
         if self.closed.is_set():
             return
-        visible = self.enabled.get() and (self.playing or self.root.state() == 'iconic')
+        visible = self.enabled.get() and (self.playing or self.is_minimized())
         if visible and self.dock.state() == 'withdrawn':
             self.dock.deiconify()
         if not visible and self.dock.state() != 'withdrawn':
@@ -162,3 +168,4 @@ class DeckOverlay:
 
     def stop(self):
         self.closed.set()
+        self.watcher.join(timeout=1)

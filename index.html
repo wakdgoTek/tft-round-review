@@ -25,6 +25,12 @@
     <div><strong id="app-update-version"></strong><p id="app-update-status" class="fine" role="status" aria-live="polite"></p></div>
     <button id="app-update-action" class="secondary" type="button">업데이트 확인</button>
   </section>
+  <dialog id="startup-update" class="panel startup-update" aria-labelledby="startup-update-title">
+    <span class="mark" aria-hidden="true">◈</span>
+    <h2 id="startup-update-title">TFT 라운드 복기</h2>
+    <p id="startup-update-status" role="status" class="fine">최신 버전을 확인하고 있습니다.</p>
+    <progress id="startup-update-progress" max="100" aria-label="업데이트 다운로드" hidden></progress>
+  </dialog>
   <main id="review-view">
     <section class="intro review-intro">
       <div class="intro-copy">

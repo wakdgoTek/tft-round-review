@@ -7,9 +7,10 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, ttk
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import app
+from native_window import is_installed, set_app_identity, show_native_window
 from recordings import Recorder
 from tft_stats import TftStats
 from overlay import DeckOverlay
@@ -63,10 +64,8 @@ def open_browser(url):
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
-def run_desktop(port, target, previous_error, open_on_launch=True):
-    window = tk.Tk()
-    window.withdraw()
-    updater = Updater(target, APP_VERSION, port, previous_error)
+def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False):
+    updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode)
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], app.analyze_review) if target else None
     try:
         server, url = start_server(port, updater, recorder)
@@ -77,13 +76,44 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
         except (OSError, URLError, ValueError):
             running = False
         if running:
-            webbrowser.open(url)
+            try:
+                origin = url.rstrip('/')
+                request = Request(url + 'api/window', data=b'{}', headers={'Origin': origin, 'Content-Type': 'application/json'})
+                with urlopen(request, timeout=3):
+                    pass
+            except (OSError, URLError):
+                if open_on_launch:
+                    webbrowser.open(url)
         else:
+            window = tk.Tk()
+            window.withdraw()
             messagebox.showerror('TFT 라운드 복기', f'로컬 주소의 {port}번 포트를 다른 프로그램에서 사용 중입니다.', parent=window)
-        window.destroy()
+            window.destroy()
         return 0 if running else 1
 
     updater.port = server.server_port
+    try:
+        if target and not previous_error:
+            updater.check(install_automatically=is_installed(target))
+        if target and not browser_mode:
+            try:
+                if show_native_window(server, url, updater, recorder, app.catalog.DATA_DIR, app.ROOT / 'TFT-Round-Review.ico'):
+                    return 0
+            except (ImportError, OSError):
+                pass
+        updater.browser_mode = True
+        return run_browser_window(server, url, updater, recorder, open_on_launch)
+    finally:
+        if recorder:
+            recorder.stop()
+        server.shutdown()
+        server.server_close()
+
+
+def run_browser_window(server, url, updater, recorder, open_on_launch):
+    window = tk.Tk()
+    window.withdraw()
+    server.show_window = lambda: open_browser(url)
     if recorder:
         recorder.start()
     overlay = None
@@ -101,11 +131,11 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
         ttk.Button(panel, text='앱 열기', command=lambda: open_browser(url)).grid(row=3, column=0, sticky='w')
         stop_button = ttk.Button(panel, text='종료', command=window.destroy)
         stop_button.grid(row=3, column=1, sticky='e')
-        if target:
+        if recorder:
             overlay = DeckOverlay(window, server.tft_stats, lambda: open_browser(url), app.catalog.DATA_DIR)
-        update_text = tk.StringVar(value=previous_error)
+        update_text = tk.StringVar(value=updater.snapshot()['message'])
         update_button = ttk.Button(panel, text='업데이트 확인', command=updater.check)
-        if target:
+        if recorder:
             ttk.Label(panel, textvariable=update_text, wraplength=320).grid(row=4, columnspan=2, sticky='w', pady=(12, 5))
             update_button.grid(row=5, columnspan=2, sticky='w')
             overlay.settings_button(panel).grid(row=6, columnspan=2, sticky='w', pady=(8, 0))
@@ -133,8 +163,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
 
         window.deiconify()
         window.protocol('WM_DELETE_WINDOW', lambda: window.destroy() if updater.snapshot()['phase'] != 'downloading' else None)
-        if target:
-            window.after(16000 if previous_error else 0, periodic_check)
+        if recorder:
+            window.after(CHECK_INTERVAL_MS, periodic_check)
             window.after(0, poll_update)
         if open_on_launch:
             window.after(250, lambda: open_browser(url))
@@ -142,10 +172,6 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
     finally:
         if overlay:
             overlay.stop()
-        if recorder:
-            recorder.stop()
-        server.shutdown()
-        server.server_close()
     return 0
 
 
@@ -154,6 +180,7 @@ def main():
     parser.add_argument('--port', type=int, default=app.DEFAULT_PORT)
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--browser', action='store_true', help='기본 브라우저에서 열기')
     parser.add_argument('--expected-version', help=argparse.SUPPRESS)
     parser.add_argument('--apply-update', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--cleanup-update', help=argparse.SUPPRESS)
@@ -180,7 +207,9 @@ def main():
                 threading.Thread(target=cleanup_stage, args=(target, stage.name), daemon=True).start()
         except (OSError, ValueError, KeyError, TypeError, UpdateError):
             pass
-    return run_desktop(args.port, target, args.update_error, not args.no_browser)
+    if target:
+        set_app_identity()
+    return run_desktop(args.port, target, args.update_error, not args.no_browser, args.browser)
 
 
 if __name__ == '__main__':

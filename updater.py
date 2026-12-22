@@ -115,7 +115,7 @@ def child_options():
             'creationflags': subprocess.CREATE_NO_WINDOW}
 
 
-def stage_update(target, release, port, reopen_browser, progress):
+def stage_update(target, release, port, reopen_browser, progress, browser_mode=False):
     stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=target.parent))
     try:
         payload = stage / 'download.exe'
@@ -126,7 +126,7 @@ def stage_update(target, release, port, reopen_browser, progress):
             raise UpdateError('새 EXE의 버전 또는 실행 검사에 실패했습니다.')
         helper = stage / 'apply.exe'
         shutil.copyfile(target, helper)
-        manifest = {'target': target.name, 'port': port, 'version': release.version, 'reopen': reopen_browser,
+        manifest = {'target': target.name, 'port': port, 'version': release.version, 'reopen': reopen_browser, 'browser': browser_mode,
                     'current': checksum(helper), 'download': release.digest}
         (stage / 'update.json').write_text(json.dumps(manifest), encoding='utf-8')
         subprocess.Popen([str(helper), '--apply-update'], **child_options())
@@ -142,7 +142,7 @@ def load_manifest(stage):
     name = manifest['target']
     if (not isinstance(name, str) or not name.lower().endswith('.exe') or Path(name).name != name
             or ':' in name or type(manifest['port']) is not int or not 1 <= manifest['port'] <= 65535
-            or type(manifest['reopen']) is not bool
+            or type(manifest['reopen']) is not bool or type(manifest.get('browser', False)) is not bool
             or not DIGEST.fullmatch(manifest['current']) or not DIGEST.fullmatch(manifest['download'])):
         raise UpdateError('업데이트 설치 정보를 확인할 수 없습니다.')
     return manifest
@@ -171,6 +171,8 @@ def apply_update(helper, current_version):
     payload = stage / 'download.exe'
     backup = stage / 'previous.exe'
     restart = ['--port', str(manifest['port']), '--cleanup-update', stage.name]
+    if manifest.get('browser'):
+        restart.append('--browser')
     if not manifest['reopen']:
         restart.append('--no-browser')
     applied = False
@@ -210,24 +212,26 @@ def cleanup_stage(target, name, attempts=90):
 
 
 class Updater:
-    def __init__(self, target, version, port, message=''):
+    def __init__(self, target, version, port, message='', browser_mode=False):
         self.target = target
         self.version = version
         self.port = port
+        self.browser_mode = browser_mode
         self.lock = threading.Lock()
         self.release = None
         self.state = {'version': version, 'phase': ('error' if message else 'idle') if target else 'disabled',
-                      'message': message, 'latest': None, 'progress': 0}
+                      'message': message, 'latest': None, 'progress': 0, 'automatic': False}
 
     def snapshot(self):
         with self.lock:
             return self.state.copy()
 
-    def check(self):
+    def check(self, install_automatically=False):
         with self.lock:
             if self.state['phase'] in ('disabled', 'checking', 'downloading', 'restarting'):
                 return False
-            self.state.update(phase='checking', message='GitHub에서 최신 버전을 확인하고 있습니다.')
+            self.state.update(phase='checking', automatic=install_automatically,
+                              message='GitHub에서 최신 버전을 확인하고 있습니다.')
         threading.Thread(target=self._check, daemon=True).start()
         return True
 
@@ -237,21 +241,31 @@ class Updater:
         except (OSError, ValueError, AttributeError, TypeError, UpdateError) as error:
             message = str(error) if isinstance(error, UpdateError) else 'GitHub에 연결하지 못했습니다. 나중에 다시 확인해 주세요.'
             with self.lock:
-                self.state.update(phase='available' if self.release else 'error', message=message)
+                self.state.update(phase='available' if self.release else 'error', message=message, automatic=False)
             return
+        auto = False
         with self.lock:
             self.release = release
             if release:
-                self.state.update(phase='available', latest=release.version, message=f'새 버전 v{release.version}을 설치할 수 있습니다.')
+                auto = self.state['automatic']
+                self.state.update(phase='available', latest=release.version,
+                                  message=f'새 버전 v{release.version}을 설치할 수 있습니다.')
+                if auto:
+                    self._begin_install()
             else:
-                self.state.update(phase='current', latest=None, message='최신 정식 버전을 사용 중입니다.')
+                self.state.update(phase='current', latest=None, automatic=False, message='최신 정식 버전을 사용 중입니다.')
+        if auto:
+            self._install(release, True)
+
+    def _begin_install(self):
+        self.state.update(phase='downloading', progress=0, message='업데이트 파일을 내려받고 있습니다.')
 
     def install(self, reopen_browser=True):
         with self.lock:
             if self.state['phase'] != 'available' or not self.release:
                 return False
             release = self.release
-            self.state.update(phase='downloading', progress=0, message='업데이트 파일을 내려받고 있습니다.')
+            self._begin_install()
         threading.Thread(target=self._install, args=(release, reopen_browser), daemon=True).start()
         return True
 
@@ -261,11 +275,11 @@ class Updater:
                 self.state['progress'] = percent
 
         try:
-            stage_update(self.target, release, self.port, reopen_browser, progress)
+            stage_update(self.target, release, self.port, reopen_browser, progress, self.browser_mode)
         except (OSError, UpdateError, subprocess.TimeoutExpired) as error:
             message = str(error) if isinstance(error, UpdateError) else '업데이트를 설치할 수 없습니다. EXE 폴더의 쓰기 권한과 인터넷 연결을 확인해 주세요.'
             with self.lock:
-                self.state.update(phase='available', message=message, progress=0)
+                self.state.update(phase='available', message=message, progress=0, automatic=False)
             return
         with self.lock:
             self.state.update(phase='restarting', message='검증을 마쳤습니다. 앱을 다시 열고 있습니다.')

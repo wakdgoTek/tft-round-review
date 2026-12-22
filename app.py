@@ -305,7 +305,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_bytes(200, content_type, (ROOT / filename).read_bytes())
 
     def do_POST(self):
-        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings',
+        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
                              '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin'):
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
@@ -317,6 +317,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/window':
+                focus = getattr(self.server, 'show_window', None)
+                if not focus:
+                    return self.send_json(409, {'error': '앱 창을 열 수 없습니다.'})
+                focus()
+                return self.send_json(202, {'app': APP_ID})
             if self.path.startswith('/api/tft/'):
                 if not isinstance(payload, dict):
                     raise ValueError('전적 요청 형식이 올바르지 않습니다.')

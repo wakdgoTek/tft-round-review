@@ -1,0 +1,141 @@
+import ctypes
+from ctypes import wintypes
+from pathlib import Path
+import threading
+import time
+import tkinter as tk
+from urllib.parse import urlsplit
+import webbrowser
+
+from overlay import DeckOverlay
+from updater import CHECK_INTERVAL_MS
+
+
+WINDOW_TITLE = 'TFT 라운드 복기'
+APP_USER_MODEL_ID = 'TftRoundReview.Desktop'
+
+
+def set_app_identity():
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+
+
+def is_installed(target):
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\TFT-Round-Review') as key:
+            directory, _ = winreg.QueryValueEx(key, 'InstallPath')
+        return target.parent == Path(directory).resolve()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def show_native_window(server, url, updater, recorder, data_dir, icon):
+    import webview
+    from webview.menu import Menu, MenuAction
+
+    focused = threading.Event()
+    stopped = threading.Event()
+    toggle_overlay = threading.Event()
+    unsuccessful = threading.Event()
+    hwnd = None
+    overlay_thread = None
+    user32 = ctypes.WinDLL('user32')
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    origin = urlsplit(url).netloc
+
+    def is_minimized():
+        return bool(hwnd and user32.IsIconic(hwnd))
+
+    def monitor_overlay():
+        root = tk.Tk()
+        root.withdraw()
+        overlay = DeckOverlay(root, server.tft_stats, focused.set, data_dir, is_minimized=is_minimized)
+
+        def poll():
+            if stopped.is_set():
+                overlay.stop()
+                root.quit()
+                return
+            if toggle_overlay.is_set():
+                toggle_overlay.clear()
+                overlay.toggle()
+            root.after(250, poll)
+
+        root.after(250, poll)
+        try:
+            root.mainloop()
+        finally:
+            overlay.stop()
+            root.destroy()
+            del overlay, root
+
+    def monitor_app():
+        nonlocal overlay_thread
+        next_check = time.monotonic() + CHECK_INTERVAL_MS / 1000
+        while not stopped.wait(0.25):
+            state = updater.snapshot()
+            if hwnd and (unsuccessful.is_set() or state['phase'] == 'restarting'):
+                window.destroy()
+                return
+            if hwnd and recorder and overlay_thread is None and not state['automatic']:
+                recorder.start()
+                overlay_thread = threading.Thread(target=monitor_overlay, daemon=True)
+                overlay_thread.start()
+            if hwnd and focused.is_set():
+                focused.clear()
+                if is_minimized():
+                    user32.ShowWindowAsync(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+            if time.monotonic() >= next_check:
+                updater.check()
+                next_check = time.monotonic() + CHECK_INTERVAL_MS / 1000
+
+    def navigation_start(_sender, args):
+        destination = urlsplit(str(args.Uri))
+        if destination.scheme == 'http' and destination.netloc == origin:
+            return
+        args.Cancel = True
+        if destination.scheme == 'https':
+            threading.Thread(target=webbrowser.open, args=(str(args.Uri),), daemon=True).start()
+
+    def initialize_control(_sender, args):
+        if not args.IsSuccess:
+            unsuccessful.set()
+
+    def configure_window():
+        nonlocal hwnd
+        form = window.native
+        form.webview.NavigationStarting += navigation_start
+        form.webview.CoreWebView2InitializationCompleted += initialize_control
+        hwnd = form.Handle.ToInt64()
+
+    def supported_renderer(renderer):
+        if renderer == 'edgechromium':
+            return True
+        unsuccessful.set()
+        return False
+
+    menu = [MenuAction('브라우저에서 열기', lambda: webbrowser.open(url))]
+    if recorder:
+        menu.append(MenuAction('미니 덱 오버레이 켜기/끄기', toggle_overlay.set))
+    webview.settings['ALLOW_FILE_URLS'] = False
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
+    window = webview.create_window(WINDOW_TITLE, url, width=1240, height=840,
+                                   min_size=(640, 480), background_color='#f7f4ee',
+                                   text_select=True, menu=[Menu('앱', menu)])
+    window.events.initialized += supported_renderer
+    window.events.before_show += configure_window
+    window.events.closing += lambda: unsuccessful.is_set() or updater.snapshot()['phase'] != 'downloading'
+    server.show_window = focused.set
+
+    try:
+        webview.start(monitor_app, gui='edgechromium', private_mode=False, storage_path=str(data_dir / 'webview'), icon=str(icon))
+    finally:
+        stopped.set()
+        server.show_window = None
+        if overlay_thread:
+            overlay_thread.join(timeout=3)
+    return not unsuccessful.is_set()

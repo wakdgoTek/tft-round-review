@@ -4,6 +4,10 @@
   const panel = document.getElementById('app-update');
   const button = document.getElementById('app-update-action');
   const status = document.getElementById('app-update-status');
+  const startup = document.getElementById('startup-update');
+  const startupStatus = document.getElementById('startup-update-status');
+  const progress = document.getElementById('startup-update-progress');
+  startup.addEventListener('cancel', (event) => event.preventDefault());
   let state;
   let timer;
   let installFrom;
@@ -21,6 +25,14 @@
     if (result.phase !== 'downloading' && result.phase !== 'restarting') installFrom = null;
     document.getElementById('app-update-version').textContent = `앱 v${result.version}`;
     status.textContent = result.phase === 'downloading' ? `${result.message} ${result.progress}%` : result.message;
+    if (result.automatic && busy) {
+      startupStatus.textContent = status.textContent;
+      progress.hidden = result.phase !== 'downloading';
+      progress.value = result.progress;
+      if (!startup.open) startup.showModal();
+    } else if (startup.open) {
+      startup.close();
+    }
     button.disabled = busy;
     button.className = available ? 'primary' : 'secondary';
     button.textContent = available ? `v${result.latest} 업데이트` : '업데이트 확인';
@@ -28,7 +40,7 @@
 
   function schedule() {
     clearTimeout(timer);
-    const busy = installFrom || state?.phase === 'checking';
+    const busy = installFrom || state?.automatic || state?.phase === 'checking';
     if (state?.phase !== 'disabled') timer = setTimeout(poll, busy ? 800 : 15_000);
   }
 

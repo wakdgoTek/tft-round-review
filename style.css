@@ -167,6 +167,9 @@ textarea { resize: vertical; }
 }
 .app-update { width: min(1300px, calc(100% - 48px)); margin: 12px auto 0; padding: 9px 13px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; }
 .app-update p { line-height: 1.5; }
+.startup-update[open] { display: grid; gap: 11px; width: min(345px, calc(100% - 32px)); padding: 22px; color: var(--text); }
+.startup-update::backdrop { background: #2d233754; }
+.startup-update progress { width: 100%; accent-color: var(--accent); }
 @media (max-width: 900px) { .app-update { width: calc(100% - 32px); } }
 .view-nav button[aria-pressed="true"] { color: var(--accent-dark); border-color: #e1d5ee; background: #fffefa; box-shadow: 0 2px 3px #4a2d640d; }
 .data-banner { margin-bottom: 16px; }

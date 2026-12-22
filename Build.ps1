@@ -1,7 +1,8 @@
 param(
     [string]$Python = 'python',
     [string]$OutDir = (Join-Path $PSScriptRoot 'dist'),
-    [string]$WorkDir = (Join-Path $PSScriptRoot 'build')
+    [string]$WorkDir = (Join-Path $PSScriptRoot 'build'),
+    [switch]$Installer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,9 +27,6 @@ try {
     $verification = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -PassThru -Wait -WindowStyle Hidden
     if ($verification.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($verification.ExitCode)." }
 
-    $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
-    [System.IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), "$hash  TFT-Round-Review.exe`n", [System.Text.Encoding]::ASCII)
-
     $pythonHome = (& $Python -c 'import sys; print(sys.base_prefix)').Trim()
     $licenses = @(
         (Join-Path $pythonHome 'LICENSE.txt'),
@@ -37,9 +35,26 @@ try {
     $licenseText = foreach ($license in $licenses) {
         if (Test-Path -LiteralPath $license -PathType Leaf) { Get-Content -Raw -LiteralPath $license }
     }
-    $packageLicenses = & $Python -c "from importlib import metadata; names=('windows-capture','numpy','opencv-python','pillow','winrt-runtime','winrt-Windows.Foundation','winrt-Windows.Globalization','winrt-Windows.Graphics.Imaging','winrt-Windows.Media.Ocr','winrt-Windows.Storage.Streams'); [print(d.locate_file(f)) for n in names for d in (metadata.distribution(n),) for f in (d.files or ()) if '.dist-info/licenses/' in str(f) and d.locate_file(f).is_file()]"
+    $packageLicenses = & $Python -c "from importlib import metadata; names=('windows-capture','numpy','opencv-python','pillow','winrt-runtime','winrt-Windows.Foundation','winrt-Windows.Globalization','winrt-Windows.Graphics.Imaging','winrt-Windows.Media.Ocr','winrt-Windows.Storage.Streams','pywebview','pythonnet','clr_loader','cffi','pycparser','bottle','proxy_tools'); [print(d.locate_file(f)) for n in names for d in (metadata.distribution(n),) for f in (d.files or ()) if '.dist-info/licenses/' in str(f) or ('.dist-info/' in str(f) and f.name.lower().startswith(('license','copying','notice')))]"
     foreach ($license in $packageLicenses) { $licenseText += Get-Content -Raw -LiteralPath $license }
     [System.IO.File]::WriteAllText((Join-Path $OutDir 'RUNTIME-LICENSES.txt'), ($licenseText -join "`n`n"), [System.Text.Encoding]::UTF8)
+    $artifacts = @($binary)
+    if ($Installer) {
+        $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+        if (-not $compiler) {
+            $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+        }
+        if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup 6 is required to build the installer.' }
+        & $compiler "/DAppVersion=$version" "/DBuildDir=$OutDir" "/O$OutDir" (Join-Path $PSScriptRoot 'Setup.iss')
+        if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed to build the installer.' }
+        $artifacts += Join-Path $OutDir 'TFT-Round-Review-Setup.exe'
+    }
+
+    $checksums = foreach ($artifact in $artifacts) {
+        $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $artifact -Leaf)"
+    }
+    [System.IO.File]::WriteAllText((Join-Path $OutDir 'SHA256SUMS.txt'), (($checksums -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
     Write-Host "Verified Windows x64 build: $binary"
 } finally {
     Pop-Location

@@ -121,12 +121,14 @@ class Recorder:
         self.worker = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
-        self.worker.start()
+        if self.worker.ident is None:
+            self.worker.start()
 
     def stop(self):
         self.shutdown.set()
         self.wake.set()
-        self.worker.join(timeout=4)
+        if self.worker.ident is not None:
+            self.worker.join(timeout=4)
 
     def get_key(self):
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
