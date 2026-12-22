@@ -118,6 +118,19 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
         unsuccessful.set()
         return False
 
+    def close_control():
+        if stopped.is_set():
+            return True
+        if not unsuccessful.is_set() and updater.snapshot()['phase'] == 'downloading':
+            return False
+        stopped.set()
+        if hwnd:
+            control = window.native.webview
+            control.NavigationStarting -= navigation_start
+            control.CoreWebView2InitializationCompleted -= initialize_control
+            control.Dispose()
+        return True
+
     menu = [MenuAction('브라우저에서 열기', lambda: webbrowser.open(url))]
     if recorder:
         menu.append(MenuAction('미니 덱 오버레이 켜기/끄기', toggle_overlay.set))
@@ -128,7 +141,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
                                    text_select=True, menu=[Menu('앱', menu)])
     window.events.initialized += supported_renderer
     window.events.before_show += configure_window
-    window.events.closing += lambda: unsuccessful.is_set() or updater.snapshot()['phase'] != 'downloading'
+    window.events.closing += close_control
     server.show_window = focused.set
 
     try:
