@@ -13,7 +13,7 @@ try {
     & $Python -c "import platform,sys; assert sys.platform == 'win32' and platform.machine().upper() == 'AMD64' and sys.maxsize > 2**32, 'Use Windows x64 Python'"
     if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required.' }
 
-    $bundle = @('index.html', 'style.css', 'ui.js', 'battle.js', 'lab.js', 'demo.json', 'catalog.json', 'TFT-Round-Review.ico')
+    $bundle = @('index.html', 'style.css', 'ui.js', 'battle.js', 'lab.js', 'app-update.js', 'demo.json', 'catalog.json', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)
     foreach ($file in $bundle) { $arguments += @('--add-data', "$(Join-Path $PSScriptRoot $file):.") }
@@ -21,7 +21,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build the application.' }
 
     $binary = Join-Path $OutDir 'TFT-Round-Review.exe'
-    $verification = Start-Process -FilePath $binary -ArgumentList '--smoke-test' -PassThru -Wait -WindowStyle Hidden
+    $version = (Get-Content -Raw VERSION).Trim()
+    $verification = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -PassThru -Wait -WindowStyle Hidden
     if ($verification.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($verification.ExitCode)." }
 
     $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -8,6 +8,7 @@
   <script src="/battle.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/lab.js" defer></script>
+  <script src="/app-update.js" defer></script>
 </head>
 <body>
   <header class="bar">
@@ -17,6 +18,10 @@
       <button id="lab-tab" class="secondary" type="button" aria-pressed="false">덱 연구실</button>
     </nav>
   </header>
+  <section id="app-update" class="app-update panel" aria-label="앱 업데이트" hidden>
+    <div><strong id="app-update-version"></strong><p id="app-update-status" class="fine" role="status" aria-live="polite"></p></div>
+    <button id="app-update-action" class="secondary" type="button">업데이트 확인</button>
+  </section>
   <main id="review-view">
     <section class="intro">
       <div><h1>어디서 승부가 갈렸을까?</h1><p>라운드 캡처를 올리고 양쪽 배치, 덱 전환, 골드 운용을 복기하세요.</p></div>

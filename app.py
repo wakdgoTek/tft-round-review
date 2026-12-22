@@ -31,6 +31,7 @@ ASSETS = {
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
+    '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
 }
 
 
@@ -212,6 +213,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {'app': APP_ID, 'configured': bool(os.environ.get('OPENAI_API_KEY', '').strip())})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
+        if self.path == '/api/app-update':
+            updater = getattr(self.server, 'app_updater', None)
+            return self.send_json(200, updater.snapshot() if updater else {'phase': 'disabled'})
         asset = ASSETS.get(self.path)
         if not asset:
             return self.send_json(404, {'error': '페이지를 찾을 수 없습니다.'})
@@ -219,10 +223,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_bytes(200, content_type, (ROOT / filename).read_bytes())
 
     def do_POST(self):
-        if self.path not in ('/api/review', '/api/catalog/refresh'):
+        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update'):
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
-            return self.send_json(403, {'error': '앱 화면에서 분석을 실행해 주세요.'})
+            return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
         if self.headers.get_content_type() != 'application/json':
             return self.send_json(415, {'error': '지원하지 않는 요청 형식입니다.'})
         try:
@@ -230,6 +234,15 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/app-update':
+                updater = getattr(self.server, 'app_updater', None)
+                action = payload.get('action') if isinstance(payload, dict) else None
+                if action not in ('check', 'install'):
+                    return self.send_json(400, {'error': '지원하지 않는 업데이트 요청입니다.'})
+                started = updater and (updater.check() if action == 'check' else updater.install(reopen_browser=False))
+                if not started:
+                    return self.send_json(409, {'error': '현재 이 업데이트 요청을 시작할 수 없습니다.'})
+                return self.send_json(202, updater.snapshot())
             if self.path == '/api/catalog/refresh':
                 if not isinstance(payload, dict) or not isinstance(payload.get('force', False), bool):
                     raise ValueError('업데이트 요청 형식을 확인해 주세요.')

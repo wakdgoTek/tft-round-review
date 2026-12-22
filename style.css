@@ -103,6 +103,9 @@ button:hover:not(:disabled) { filter: brightness(1.13); }
 .detail-list { padding-left: 20px; margin: 9px 0 0; }
 .report-note { padding-top: 13px; }
 .view-nav { display: flex; gap: 6px; }
+.app-update { width: min(1300px, calc(100% - 48px)); margin: 12px auto 0; padding: 9px 13px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; }
+.app-update p { line-height: 1.5; }
+@media (max-width: 900px) { .app-update { width: calc(100% - 32px); } }
 .view-nav button[aria-pressed="true"] { color: var(--gold); border-color: #9d8255; }
 .data-banner { margin-bottom: 16px; }
 .data-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 10px; }
