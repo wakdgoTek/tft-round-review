@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>라운드 복기 | TFT</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/battle.js" defer></script>
+  <script src="/ui.js" defer></script>
+  <script src="/lab.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true">◈</span> 라운드 복기</a>
+    <nav class="view-nav" aria-label="보기 선택">
+      <button id="review-tab" class="secondary" type="button" aria-pressed="true">라운드 복기</button>
+      <button id="lab-tab" class="secondary" type="button" aria-pressed="false">덱 연구실</button>
+    </nav>
+  </header>
+  <main id="review-view">
+    <section class="intro">
+      <div><h1>어디서 승부가 갈렸을까?</h1><p>라운드 캡처를 올리고 양쪽 배치, 덱 전환, 골드 운용을 복기하세요.</p></div>
+      <button id="demo" class="secondary" type="button">예시 분석 보기</button>
+    </section>
+    <div class="layout">
+      <aside>
+        <form id="review-form" class="panel input-panel">
+          <h2>라운드 추가</h2>
+          <label class="drop" id="drop">
+            <input id="files" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-describedby="file-help">
+            <span class="upload-icon" aria-hidden="true">↑</span>
+            <strong>캡처 선택 또는 끌어 놓기</strong>
+            <small id="file-help">PNG, JPG, WebP · 최대 3장 · 장당 5MB</small>
+          </label>
+          <div id="previews" class="previews"></div>
+          <div class="fields two">
+            <label>라운드<input name="stage" placeholder="예: 4-1" maxlength="24"></label>
+            <label>결과<select name="result"><option value="">캡처에서 확인</option><option>승리</option><option>패배</option></select></label>
+          </div>
+          <details class="context">
+            <summary>당시 상황과 덱 후보 추가</summary>
+            <div class="fields two"><label>경기 이름<input id="match" placeholder="예: 오늘 첫 경기" maxlength="64"></label><label>패치<input name="patch" placeholder="예: 19.2" maxlength="48"></label></div>
+            <div class="fields three"><label>체력<input name="health" inputmode="numeric" maxlength="12"></label><label>골드<input name="gold" inputmode="numeric" maxlength="12"></label><label>레벨<input name="level" inputmode="numeric" maxlength="12"></label></div>
+            <label>전투 전 메모<textarea name="notes" rows="2" maxlength="2500" placeholder="경험치, 벤치, 완성 아이템, 증강 등"></textarea></label>
+            <label>비교할 덱 후보<textarea name="candidates" rows="2" maxlength="3000" placeholder="참고한 덱의 핵심 기물이나 아이템을 적어 주세요."></textarea></label>
+            <a href="https://lolchess.gg/" target="_blank" rel="noreferrer">롤체지지에서 덱 찾아보기 ↗</a>
+          </details>
+          <details id="api-settings" class="context">
+            <summary>OpenAI API 설정</summary>
+            <label>API 키<input id="api-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
+            <p id="api-help" class="fine">키는 저장하지 않습니다. 캡처는 분석할 때 OpenAI로 전송됩니다.</p>
+          </details>
+          <button id="submit" class="primary" type="submit">라운드 분석</button>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+        </form>
+        <section class="panel history" aria-labelledby="history-title">
+          <h2 id="history-title">저장된 라운드</h2>
+          <div id="history"></div>
+        </section>
+      </aside>
+      <section id="report" class="report" aria-label="라운드 분석 결과" tabindex="-1"></section>
+    </div>
+  </main>
+  <main id="lab-view" hidden>
+    <section class="intro">
+      <div><h1>덱 연구실</h1><p>양쪽 기물과 배치를 정하고 같은 조건에서 여러 번 비교하세요.</p></div>
+      <button id="patch-refresh" class="secondary" type="button">패치 확인 및 갱신</button>
+    </section>
+    <section class="panel data-banner" aria-label="패치와 기물 데이터">
+      <div class="data-meta"><strong id="data-version">기물 데이터 읽는 중…</strong><span id="data-status" class="fine" role="status"></span></div>
+      <details class="context"><summary>패치 노트와 데이터 변경 보기</summary><div id="patch-details"></div></details>
+    </section>
+    <div class="lab-layout">
+      <section class="panel lab-board-panel">
+        <h2>시작 배치</h2>
+        <p class="fine">칸을 선택해 기물이나 별 등급을 바꿀 수 있어요. 양쪽 모두 1열이 최전열이에요.</p>
+        <div id="lab-boards" class="board-pair"></div>
+        <p id="lab-import" class="fine" role="status"></p>
+        <div class="battle-actions">
+          <label class="check"><input id="battle-spells" type="checkbox" checked> 단순화한 스킬 포함</label>
+          <button id="battle-example" class="secondary" type="button">예시 배치</button>
+          <button id="battle-run" class="primary" type="button">모의전투 20회</button>
+        </div>
+        <p class="fine">기본 공격, 거리·이동, 방어 수치, 마나와 단일 피해·보호막을 근사합니다. 아이템·특성·증강·고유 타기팅은 미반영입니다.</p>
+      </section>
+      <section class="panel unit-editor">
+        <h2 id="slot-title">내 덱 · 1열 1칸</h2>
+        <label>기물 검색<input id="unit-query" placeholder="챔피언 이름 검색" autocomplete="off"></label>
+        <div class="fields two"><label>기물<select id="lab-unit"><option value="">빈 칸</option></select></label><label>별 등급<select id="lab-stars"><option value="1">1성</option><option value="2">2성</option><option value="3">3성</option><option value="4">4성</option></select></label></div>
+        <div id="unit-details"></div>
+        <div class="battle-actions"><button id="slot-clear" class="secondary" type="button">칸 비우기</button><button id="slot-apply" class="primary" type="button">이 칸에 배치</button></div>
+      </section>
+    </div>
+    <section id="battle-results" class="panel battle-results" tabindex="-1" aria-label="모의전투 결과" hidden></section>
+  </main>
+</body>
+</html>

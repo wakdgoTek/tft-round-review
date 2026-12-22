@@ -1,0 +1,313 @@
+'use strict';
+
+const Lab = (() => {
+  const teamNames = ['내 덱', '상대 덱'];
+  const statNames = {hp: '체력', ad: '공격력', as: '공격 속도', range: '사거리', armor: '방어력', mr: '마법 저항력', startMana: '시작 마나', maxMana: '최대 마나'};
+  const format = new Intl.NumberFormat('ko-KR', {maximumFractionDigits: 2});
+  const lookup = new Map();
+  const boards = [new Map(), new Map()];
+  const slotId = (row, column) => `${row}/${column}`;
+  const percent = (value) => `${format.format(value * 100)}%`;
+  let selected = {team: 0, row: 1, column: 1};
+  let catalogData;
+  let baseline;
+  let lastResult;
+  let refreshing = false;
+  let ready = Promise.resolve();
+
+  function updateView(openLab) {
+    byId('review-view').hidden = openLab;
+    byId('lab-view').hidden = !openLab;
+    byId('review-tab').setAttribute('aria-pressed', String(!openLab));
+    byId('lab-tab').setAttribute('aria-pressed', String(openLab));
+  }
+
+  function findUnit(id, name) {
+    if (id) return lookup.get(id);
+    const matches = [...lookup.values()].filter((unit) => unit.label === name || unit.name === name);
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
+  function drawBoards() {
+    const area = byId('lab-boards');
+    area.replaceChildren();
+    boards.forEach((board, team) => {
+      const side = element('section', '', team ? 'board opponent' : 'board');
+      side.append(element('h3', teamNames[team]));
+      const hex = element('div', '', 'hex-board');
+      for (let row = 1; row <= 4; row++) {
+        const strip = element('div', '', 'hex-row');
+        strip.append(element('small', `${row}열`));
+        for (let column = 1; column <= 7; column++) {
+          const placed = board.get(slotId(row, column));
+          const unit = lookup.get(placed?.id);
+          const text = unit ? [...unit.name].slice(0, 2).join('') : placed ? '?' : '·';
+          const tile = element('button', text, `hex-cell lab-cell${unit ? ' occupied' : placed ? ' unknown' : ''}`);
+          tile.type = 'button';
+          tile.title = `${row}열 ${column}칸 · ${unit ? `${unit.label} ${placed.stars || '?'}성` : placed?.unresolved || '빈 칸'}`;
+          tile.setAttribute('aria-label', `${teamNames[team]} ${tile.title}`);
+          tile.setAttribute('aria-pressed', String(team === selected.team && row === selected.row && column === selected.column));
+          tile.addEventListener('click', () => {
+            selectSlot({team, row, column});
+            byId('lab-boards').querySelector('[aria-pressed="true"]').focus({preventScroll: true});
+          });
+          strip.append(tile);
+        }
+        hex.append(strip);
+      }
+      side.append(hex);
+      area.append(side);
+    });
+  }
+
+  function selectSlot(slot) {
+    selected = slot;
+    const current = boards[slot.team].get(slotId(slot.row, slot.column));
+    byId('slot-title').textContent = `${teamNames[slot.team]} · ${slot.row}열 ${slot.column}칸`;
+    byId('unit-query').value = '';
+    byId('lab-stars').value = current?.stars ? String(current.stars) : '1';
+    drawOptions(current?.id || '');
+    drawBoards();
+  }
+
+  function drawOptions(value) {
+    const term = byId('unit-query').value.trim().toLowerCase();
+    const select = byId('lab-unit');
+    select.replaceChildren(new Option('기물 선택', ''));
+    for (const unit of lookup.values()) {
+      if (!term || unit.label.toLowerCase().includes(term) || unit.id.toLowerCase().includes(term)) {
+        select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
+      }
+    }
+    const stillAvailable = value && [...select.options].some((option) => option.value === value);
+    select.value = stillAvailable ? value : term ? select.options[1]?.value || '' : '';
+    drawUnit();
+  }
+
+  function drawUnit() {
+    const unit = lookup.get(byId('lab-unit').value);
+    const details = byId('unit-details');
+    details.replaceChildren();
+    if (!unit) {
+      const current = boards[selected.team].get(slotId(selected.row, selected.column));
+      const hint = current?.unresolved ? `캡처 표기: ${current.unresolved}. 기물 이름과 별 등급을 선택해 주세요.` : '기물을 선택하면 저장된 기본 능력치와 스킬 수치가 표시됩니다.';
+      details.append(element('p', hint, 'fine'));
+      return;
+    }
+    const stats = element('dl', '', 'unit-stats');
+    for (const [key, label] of Object.entries(statNames)) {
+      const stat = element('div');
+      stat.append(element('dt', label), element('dd', unit.stats[key] === null ? '미확인' : format.format(unit.stats[key])));
+      stats.append(stat);
+    }
+    const heading = element('h3', unit.ability.name || '스킬 미확인');
+    details.append(stats, heading, element('p', '기본 1성 능력치 · 스킬 수치는 제공된 별 등급 순서', 'fine'));
+    const values = element('ul', '', 'detail-list');
+    for (const effect of unit.ability.effects) {
+      values.append(element('li', `${effect.label} · ${effect.values.map((value) => format.format(value) + (effect.percent ? '%' : '')).join(' / ')}`));
+    }
+    if (!values.children.length) values.append(element('li', '자동으로 읽은 스킬 수치가 없습니다.'));
+    details.append(values);
+    const selectedStars = Number(byId('lab-stars').value);
+    const modeled = Battle.abilityFor(unit, selectedStars);
+    const modelInfo = [];
+    if (modeled.damage) {
+      const labels = {armor: '물리 피해', mr: '마법 피해', pure: '고정 피해'};
+      modelInfo.push(`${labels[modeled.kind]} ${format.format(modeled.damage)}`);
+    }
+    if (modeled.shield) modelInfo.push(`보호막 ${format.format(modeled.shield)}`);
+    const preview = modelInfo.length ? `모의전투 ${selectedStars}성 스킬 · ${modelInfo.join(' · ')}` : '모의전투에서 별도로 계산하는 스킬 효과가 없습니다.';
+    details.append(element('p', preview, 'reason'));
+  }
+
+  function externalLink(label, url) {
+    const link = element('a', label);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    return link;
+  }
+
+  function renderData(data) {
+    if (catalogData?.dataRevision !== data.dataRevision) {
+      lookup.clear();
+      for (const unit of data.units) lookup.set(unit.id, unit);
+      baseline = null;
+      lastResult = null;
+      byId('battle-results').hidden = true;
+    }
+    catalogData = data;
+    byId('data-version').textContent = `세트 ${data.set} · ${data.complete}/${data.units.length}기물 · Data Dragon ${data.dataVersion}`;
+    byId('data-status').textContent = data.updateStatus || '';
+    const container = byId('patch-details');
+    const latest = element('p');
+    latest.append(externalLink(`공식 ${data.notes.patch} 패치 노트 ↗`, data.notes.url));
+    if (data.notes.revisions.length) latest.append(document.createTextNode(` · 중간 패치 ${data.notes.revisions.join(', ')}`));
+    const stamp = data.statsPublished && !Number.isNaN(Date.parse(data.statsPublished)) ? new Date(data.statsPublished).toLocaleString('ko-KR') : '미확인';
+    const sources = element('p', '', 'fine');
+    sources.append(document.createTextNode(`저장된 데이터 패치 ${data.patchAtSync} · 수치 제공처 수정 ${stamp} · `), externalLink('Riot 기물 목록', data.sources.roster), document.createTextNode(' · '), externalLink('스탯 원본', data.sources.stats));
+    const changes = element('ul', '', 'detail-list patch-changes');
+    for (const change of data.changes) {
+      const amounts = 'before' in change ? ` (${change.before ?? '미확인'} → ${change.after ?? '미확인'})` : '';
+      changes.append(element('li', `${change.unit} · ${change.field}${amounts}`));
+    }
+    if (!changes.children.length) changes.append(element('li', '저장된 기물 수치 변경 이력이 없습니다.'));
+    container.replaceChildren(latest, sources, changes);
+    if (data.notes.recent.length > 1) {
+      const links = element('p', '', 'fine');
+      for (const item of data.notes.recent.slice(1, 4)) {
+        if (links.childNodes.length) links.append(document.createTextNode(' · '));
+        links.append(externalLink(`${item.patch} 패치 노트`, item.url));
+      }
+      container.append(links);
+    }
+    drawOptions(byId('lab-unit').value);
+    drawBoards();
+  }
+
+  async function refresh(force) {
+    if (refreshing) return;
+    refreshing = true;
+    const button = byId('patch-refresh');
+    button.disabled = true;
+    if (force) byId('data-status').textContent = 'Riot 패치 노트와 기물 데이터를 확인하고 있습니다…';
+    try {
+      const response = await fetch('/api/catalog/refresh', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({force})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      renderData(data);
+    } catch (error) {
+      byId('data-status').textContent = error.message || '업데이트 확인에 실패했습니다.';
+    } finally {
+      refreshing = false;
+      button.disabled = false;
+    }
+  }
+
+  async function importReview(review) {
+    updateView(true);
+    await ready;
+    let unknown = 0;
+    let missingBoards = 0;
+    const sameRevision = review.catalogRevision && review.catalogRevision === catalogData?.dataRevision;
+    for (const [team, key] of ['own', 'opponent'].entries()) {
+      boards[team].clear();
+      const board = review.boards[key];
+      if (board.coverage !== '확인 가능') missingBoards += 1;
+      for (const position of board.units) {
+        const {row, column, name, unitId, stars} = position;
+        if (!Number.isInteger(row) || row < 1 || row > 4 || !Number.isInteger(column) || column < 1 || column > 7) continue;
+        const unit = sameRevision ? findUnit(unitId, name) : undefined;
+        const validStars = [1, 2, 3, 4].includes(stars) ? stars : 0;
+        if (!unit || !validStars) unknown += 1;
+        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, unresolved: unit ? '' : name});
+      }
+    }
+    const reminders = [];
+    if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
+    if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');
+    if (unknown) reminders.push(`기물 또는 별 등급 ${unknown}칸을 확인해 주세요.`);
+    byId('lab-import').textContent = reminders.join(' ') || '라운드의 시작 배치를 불러왔습니다.';
+    selectSlot({team: 0, row: 1, column: 1});
+  }
+
+  function renderBattle() {
+    const panel = byId('battle-results');
+    panel.hidden = false;
+    const result = lastResult;
+    const heading = element('h2', '모의전투 결과');
+    const tiles = element('div', '', 'economy-grid');
+    const [wins, losses, timeouts] = result.totals;
+    for (const [label, value] of [['내 덱 승리', `${wins}/${result.trials}회`], ['상대 덱 승리', `${losses}/${result.trials}회`], ['동시 전멸·시간 종료', `${timeouts}/${result.trials}회`]]) {
+      const tile = element('article', '', 'tile');
+      tile.append(element('h3', label), element('p', value));
+      tiles.append(tile);
+    }
+    const info = element('p', `평균 종료 ${format.format(result.time)}초 · 시작 체력 대비 생존 체력 ${percent(result.hp[0])} / ${percent(result.hp[1])}`, 'reason');
+    const cases = element('div', '', 'economy-grid');
+    result.example.forEach((team, index) => {
+      const tile = element('article', '', 'tile');
+      tile.append(element('h3', `${teamNames[index]} · 첫 전투`));
+      for (const actor of [...team].sort((a, b) => b.dealt - a.dealt).slice(0, 3)) {
+        tile.append(element('p', `${actor.name} · 피해 ${format.format(Math.round(actor.dealt))} · 스킬 ${actor.casts}회`));
+      }
+      cases.append(tile);
+    });
+    const compareLine = element('p', baseline ? `기준 배치 ${baseline.totals[0]}승 → 현재 ${wins}승 · 각 ${result.trials}회` : '현재 결과를 기준으로 저장하고 배치를 바꿔 비교할 수 있어요.', 'reason');
+    const pin = element('button', '현재 결과를 기준으로 저장', 'secondary');
+    pin.type = 'button';
+    pin.addEventListener('click', () => { baseline = result; renderBattle(); });
+    const actions = element('div', '', 'battle-actions');
+    actions.append(pin);
+    panel.replaceChildren(heading, tiles, info, cases, compareLine, actions);
+  }
+
+  async function openUnit(name, id) {
+    updateView(true);
+    await ready;
+    const match = findUnit(id, name);
+    byId('unit-query').value = match?.name || name;
+    drawOptions(match?.id || '');
+    byId('unit-query').focus();
+  }
+
+  byId('review-tab').addEventListener('click', () => updateView(false));
+  byId('lab-tab').addEventListener('click', () => updateView(true));
+  byId('patch-refresh').addEventListener('click', () => refresh(true));
+  byId('unit-query').addEventListener('input', () => drawOptions(byId('lab-unit').value));
+  byId('lab-unit').addEventListener('change', drawUnit);
+  byId('lab-stars').addEventListener('change', drawUnit);
+  byId('slot-apply').addEventListener('click', () => {
+    const id = byId('lab-unit').value;
+    if (!id) return;
+    const {team, row, column} = selected;
+    boards[team].set(slotId(row, column), {id, row, column, stars: Number(byId('lab-stars').value)});
+    drawBoards();
+    byId('lab-import').textContent = `${teamNames[team]} ${row}열 ${column}칸에 ${lookup.get(id).label} 배치`;
+  });
+  byId('slot-clear').addEventListener('click', () => {
+    boards[selected.team].delete(slotId(selected.row, selected.column));
+    selectSlot(selected);
+  });
+  byId('battle-example').addEventListener('click', async () => {
+    await ready;
+    if (!catalogData) return;
+    const candidates = [...lookup.values()].filter((unit) => unit.stats.hp && unit.stats.ad > 0);
+    const fronts = candidates.filter((unit) => unit.stats.range === 1);
+    const backs = candidates.filter((unit) => unit.stats.range >= 3);
+    if (fronts.length < 4 || backs.length < 4) return;
+    const example = [[fronts[0], fronts[2], backs[0], backs[2]], [fronts[1], fronts[3], backs[1], backs[3]]];
+    example.forEach((team, index) => {
+      boards[index].clear();
+      team.forEach((unit, i) => {
+        const row = i < 2 ? 1 : 4;
+        const column = i % 2 ? 5 : 3;
+        boards[index].set(slotId(row, column), {id: unit.id, row, column, stars: 2});
+      });
+    });
+    selectSlot({team: 0, row: 1, column: 3});
+    byId('lab-import').textContent = '저장된 패치 데이터의 기물로 예시 배치를 채웠습니다.';
+  });
+  byId('battle-run').addEventListener('click', () => {
+    const teams = boards.map((board) => [...board.values()].map((slot) => ({...slot, unit: lookup.get(slot.id)})));
+    const incomplete = teams.flat().some((slot) => !slot.stars || !slot.unit || !slot.unit.stats.hp || slot.unit.stats.ad === null || !slot.unit.stats.as);
+    try {
+      if (incomplete) throw new Error('미확인 기물이나 별 등급을 먼저 확인해 주세요.');
+      lastResult = Battle.compare(...teams, byId('battle-spells').checked);
+      renderBattle();
+      byId('battle-results').focus();
+    } catch (error) {
+      byId('lab-import').textContent = error.message;
+    }
+  });
+
+  selectSlot(selected);
+  ready = fetch('/api/catalog').then((response) => {
+    if (!response.ok) throw new Error();
+    return response.json();
+  }).then(renderData).catch(() => { byId('data-status').textContent = '저장된 기물 데이터를 읽지 못했습니다.'; });
+  ready.then(() => refresh(false));
+  setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
+
+  return {importReview, openUnit};
+})();

@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+catalog.local.json
+dist/
+build/
+*.exe
+*.spec
+*.zip
+SHA256SUMS.txt
+RUNTIME-LICENSES.txt

@@ -1,0 +1,193 @@
+{
+  "verdict": "패배",
+  "confidence": "보통",
+  "summary": "가상 복기 예시입니다. 상대의 브라움·레오나·알리스타가 전열을 지켰고, 내 바루스와 조이는 오른쪽 후열에 몰려 있었습니다. 앞라인 강화와 딜러 분산을 따로 비교해 볼 만한 판이었습니다.",
+  "state": {
+    "stage": "4-1",
+    "health": "24 · 전투 전",
+    "gold": "36 · 전투 전",
+    "level": "7"
+  },
+  "boards": {
+    "own": {
+      "coverage": "확인 가능",
+      "source": "예시 캡처 1 · 전투 전",
+      "units": [
+        {
+          "row": 1,
+          "column": 3,
+          "name": "애니",
+          "detail": "방어 아이템 1개",
+          "stars": 1,
+          "unitId": "DA_Annie19"
+        },
+        {
+          "row": 1,
+          "column": 4,
+          "name": "세트",
+          "detail": "",
+          "stars": 1,
+          "unitId": "DA_Sett19"
+        },
+        {
+          "row": 2,
+          "column": 2,
+          "name": "케인",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Kayn19"
+        },
+        {
+          "row": 3,
+          "column": 2,
+          "name": "룰루",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Lulu19"
+        },
+        {
+          "row": 3,
+          "column": 6,
+          "name": "럭스",
+          "detail": "",
+          "stars": 1,
+          "unitId": "DA_Lux19"
+        },
+        {
+          "row": 4,
+          "column": 6,
+          "name": "바루스",
+          "detail": "공격 아이템 2개",
+          "stars": 2,
+          "unitId": "DA_Varus19"
+        },
+        {
+          "row": 4,
+          "column": 7,
+          "name": "조이",
+          "detail": "",
+          "stars": 1,
+          "unitId": "DA_Zoe19"
+        }
+      ]
+    },
+    "opponent": {
+      "coverage": "일부 확인",
+      "source": "예시 캡처 1 · 왼쪽 일부 가림",
+      "units": [
+        {
+          "row": 1,
+          "column": 3,
+          "name": "브라움",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Braum19"
+        },
+        {
+          "row": 1,
+          "column": 4,
+          "name": "레오나",
+          "detail": "방어 아이템 2개",
+          "stars": 2,
+          "unitId": "DA_Leona19"
+        },
+        {
+          "row": 1,
+          "column": 5,
+          "name": "알리스타",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Alistar19"
+        },
+        {
+          "row": 2,
+          "column": 6,
+          "name": "카밀",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Camille19"
+        },
+        {
+          "row": 4,
+          "column": 4,
+          "name": "징크스",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_Jinx19"
+        },
+        {
+          "row": 4,
+          "column": 6,
+          "name": "아리",
+          "detail": "",
+          "stars": 2,
+          "unitId": "DA_19_Ahri"
+        }
+      ]
+    }
+  },
+  "evidence": [
+    {
+      "fact": "내 최전열 두 칸에는 모두 1성 기물이 있었습니다.",
+      "source": "예시 캡처 1 · 전투 전"
+    },
+    {
+      "fact": "상대 최전열에서 2성 기물 세 개를 확인했습니다.",
+      "source": "예시 캡처 1 · 전투 전"
+    },
+    {
+      "fact": "벤치에 현재 전열 기물의 복사본이 각각 한 장 있었습니다.",
+      "source": "예시 캡처 2 · 전투 전"
+    }
+  ],
+  "factors": [
+    {
+      "title": "전열의 강화 차이",
+      "explanation": "상대 2성 전열에 비해 내 전열 두 기물이 모두 1성이어서 딜러가 공격할 시간이 짧았을 가능성이 있습니다.",
+      "confidence": "보통"
+    },
+    {
+      "title": "오른쪽 후열 밀집",
+      "explanation": "주력 딜러와 보조 딜러가 같은 쪽에 있어 광역기에 함께 노출될 수 있는 배치였습니다. 실제 피격 여부는 알 수 없습니다.",
+      "confidence": "낮음"
+    }
+  ],
+  "decks": [
+    {
+      "name": "기존 사수 유지",
+      "fit": "이미 2성 딜러와 공격 아이템 두 개를 보유했습니다.",
+      "pivot_cost": "낮음 · 주력 딜러와 슬롯 유지",
+      "requirements": "전열 2성 한 자리 이상 확보"
+    },
+    {
+      "name": "마법 딜러로 전환",
+      "fit": "후열에 마법 딜러가 있어 대체 방향을 시험할 여지가 있습니다.",
+      "pivot_cost": "높음 · 딜러 강화와 아이템 재구성이 필요",
+      "requirements": "마법 아이템과 2성 복사본을 확보할 때"
+    }
+  ],
+  "economy": {
+    "best": "리롤",
+    "reason": "체력 24에서 손실을 줄여야 했고 전열 두 자리 모두 강화에 가까웠습니다. 보유 골드 일부로 전열을 보강하는 선택의 근거가 가장 많았습니다.",
+    "save": {
+      "benefit": "다음 라운드의 이자와 지출 여력을 지킵니다.",
+      "risk": "1성 전열이 그대로라 약점이 한 라운드 더 이어집니다.",
+      "when": "예상 체력 손실을 감당할 수 있을 때."
+    },
+    "reroll": {
+      "benefit": "필요한 한 장을 찾으면 전열을 바로 강화할 수 있습니다.",
+      "risk": "기물이 나오지 않으면 골드를 쓰고 전력은 그대로입니다.",
+      "when": "전열 강화에 가까운 기물이 여러 개 있을 때."
+    },
+    "level": {
+      "benefit": "추가 슬롯으로 전열 한 자리나 특성을 더할 수 있습니다.",
+      "risk": "경험치에 골드를 쓰고도 전열 강화가 남을 수 있습니다.",
+      "when": "적은 경험치로 레벨업하고 바로 넣을 강한 기물이 있을 때."
+    }
+  },
+  "unknowns": [
+    "레벨업까지 남은 경험치가 있으면 리롤과 레벨업을 더 정확히 비교할 수 있습니다.",
+    "두 딜러가 실제로 동시에 피격됐는지는 전투 중 캡처가 필요합니다."
+  ],
+  "catalogRevision": "4d2133ad3abc5e9c"
+}
