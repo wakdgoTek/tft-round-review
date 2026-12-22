@@ -36,22 +36,6 @@ jobs:
       - name: Build and verify the Windows executable and installer
         shell: pwsh
         run: ./Build.ps1 -Installer
-      - name: Verify a per-user install and its shortcuts
-        shell: pwsh
-        run: |
-          $install = Join-Path $env:RUNNER_TEMP 'TFT Round Review'
-          $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $install + '"')) -Wait -PassThru -WindowStyle Hidden
-          if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
-          if ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/TFT-Round-Review' -Name InstallPath) -ne $install) { throw 'Install path was not registered.' }
-          $binary = Join-Path $install 'TFT-Round-Review.exe'
-          $shell = New-Object -ComObject WScript.Shell
-          foreach ($folder in @('DesktopDirectory', 'Programs')) {
-            $link = Join-Path ([Environment]::GetFolderPath($folder)) 'TFT 라운드 복기.lnk'
-            if (-not (Test-Path -LiteralPath $link) -or $shell.CreateShortcut($link).TargetPath -ne $binary) { throw "Invalid shortcut in $folder." }
-          }
-          $version = (Get-Content -Raw VERSION).Trim()
-          $verified = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -Wait -PassThru -WindowStyle Hidden
-          if ($verified.ExitCode -ne 0) { throw 'Installed executable failed its smoke test.' }
       - uses: actions/upload-artifact@v4
         with:
           name: TFT-Round-Review-Windows-x64
@@ -61,6 +45,29 @@ jobs:
             dist/SHA256SUMS.txt
             dist/RUNTIME-LICENSES.txt
           if-no-files-found: error
+      - name: Verify a per-user install and its shortcuts
+        shell: pwsh
+        run: |
+          $install = Join-Path $env:RUNNER_TEMP 'TFT Round Review'
+          $log = Join-Path $env:RUNNER_TEMP 'tft-setup.log'
+          $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $install + '"'), ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
+          if ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/TFT-Round-Review' -Name InstallPath) -ne $install) { throw 'Install path was not registered.' }
+          $binary = Join-Path $install 'TFT-Round-Review.exe'
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in @('Desktop', 'Programs')) {
+            $location = $shell.SpecialFolders.Item($folder)
+            $link = Join-Path $location 'TFT 라운드 복기.lnk'
+            if (-not (Test-Path -LiteralPath $link)) {
+              Get-Content -LiteralPath $log | Select-String -Pattern 'Creating the icon|\.lnk'
+              throw "Shortcut missing at $link"
+            }
+            $shortcut = $shell.CreateShortcut($link)
+            if ($shortcut.TargetPath -ne $binary) { throw "Shortcut target '$($shortcut.TargetPath)' differs from '$binary'." }
+          }
+          $version = (Get-Content -Raw VERSION).Trim()
+          $verified = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -Wait -PassThru -WindowStyle Hidden
+          if ($verified.ExitCode -ne 0) { throw 'Installed executable failed its smoke test.' }
 
   release:
     needs: build
