@@ -4,7 +4,7 @@
 
 ## 실행
 
-1. Windows x64에서는 `TFT-Round-Review.exe`를 실행합니다. Python 설치가 필요하지 않습니다. 작은 실행 창을 열어 두면 브라우저에서 앱을 사용할 수 있습니다. 소스에서 실행할 때는 Python 3.10 이상이 설치된 PC에서 `Start.cmd`를 사용하세요.
+1. Windows x64에서는 최신 EXE를 받아 실행합니다. Python 설치가 필요하지 않습니다. 작은 실행 창을 열어 두면 브라우저에서 앱을 사용할 수 있습니다. 소스에서 실행할 때는 Python 3.10 이상이 설치된 PC에서 `Start.cmd`를 사용하세요. [최신 Windows EXE 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review.exe)
 2. 브라우저가 열리면 **예시 분석 보기**를 눌러 두 진영의 배치와 결과 화면을 확인할 수 있습니다.
 3. 실제 캡처를 분석하려면 **OpenAI API 설정**에서 API 키를 입력합니다. `OPENAI_API_KEY` 환경 변수를 사용할 수도 있습니다. API 호출에는 별도 API 사용 요금이 적용됩니다.
 4. 같은 라운드의 PNG, JPG, WebP 캡처를 최대 세 장 추가하고 각 캡처 시점을 선택한 뒤 **라운드 분석**을 누릅니다. 가능한 경우 양쪽 기물이 보이는 전투 시작 화면과 결과 화면을 함께 올리세요.
@@ -68,11 +68,11 @@ python -m pip install -r requirements-build.txt
 
 `dist/`에 EXE, `SHA256SUMS.txt`, 런타임 라이선스가 생성됩니다. `Build.ps1`은 EXE를 실행해 임베드된 화면 파일, 로컬 서버, 예시 데이터와 기물 도감을 확인한 뒤 체크섬을 기록합니다.
 
-GitHub의 **Actions → Windows build and draft release → Run workflow**는 설치 파일을 빌드 결과물로 올립니다. 배포할 때 `VERSION`의 값과 같은 태그를 푸시하면 빌드가 끝난 뒤 EXE와 체크섬을 첨부한 릴리스 초안이 만들어집니다. 예를 들어 `VERSION`이 `0.2.0`이면 다음 명령을 사용합니다.
+GitHub의 **Actions → Windows build and release → Run workflow**에서 Windows 빌드를 실행할 수 있습니다. 정식 배포는 `VERSION`을 올린 커밋과 같은 버전의 태그를 푸시하면 시작됩니다. 테스트, EXE 실행 확인, 체크섬 검증이 끝나면 빌드 파일을 첨부해 GitHub Releases에 공개합니다. 예를 들어 `VERSION`이 `0.5.2`이면 다음 명령을 사용합니다.
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.5.2
+git push --atomic origin main v0.5.2
 ```
 
-GitHub **Releases**에서 초안의 설명과 첨부 파일을 확인하고 게시할 수 있습니다. GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다.
+GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다.
