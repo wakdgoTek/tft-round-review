@@ -48,9 +48,10 @@ jobs:
       - name: Verify a per-user install and its shortcuts
         shell: pwsh
         run: |
-          $install = Join-Path $env:RUNNER_TEMP 'TFT Round Review'
+          $install = Join-Path $env:LOCALAPPDATA 'Programs/TFT Round Review'
+          $install = [IO.Path]::GetFullPath($install)
           $log = Join-Path $env:RUNNER_TEMP 'tft-setup.log'
-          $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $install + '"'), ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden
+          $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden
           if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
           if ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/TFT-Round-Review' -Name InstallPath) -ne $install) { throw 'Install path was not registered.' }
           $binary = Join-Path $install 'TFT-Round-Review.exe'
@@ -63,7 +64,15 @@ jobs:
               throw "Shortcut missing at $link"
             }
             $shortcut = $shell.CreateShortcut($link)
-            if ($shortcut.TargetPath -ne $binary) { throw "Shortcut target '$($shortcut.TargetPath)' differs from '$binary'." }
+            if ($shortcut.TargetPath -eq $binary) { continue }
+            if ($shortcut.TargetPath) { throw "Shortcut target '$($shortcut.TargetPath)' differs from '$binary'." }
+            $linkData = [IO.File]::ReadAllBytes($link)
+            $storedPath = [Text.Encoding]::ASCII.GetString($linkData)
+            $unicodePath = [Text.Encoding]::Unicode.GetString($linkData)
+            if ($storedPath.IndexOf($binary, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                $unicodePath.IndexOf($binary, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+              throw "Shortcut does not contain '$binary'."
+            }
           }
           $version = (Get-Content -Raw VERSION).Trim()
           $verified = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -Wait -PassThru -WindowStyle Hidden

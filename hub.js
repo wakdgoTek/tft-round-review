@@ -4,12 +4,15 @@
   const platform = byId('hub-platform');
   const matchPatch = byId('hub-history-patch');
   const metaPatch = byId('hub-meta-patch');
+  const deckQuery = byId('hub-deck-query');
+  const deckSort = byId('hub-deck-sort');
   const metaStatus = byId('hub-meta-status');
   const historyStatus = byId('hub-history-status');
   let history;
   let tierData;
   let currentMatch;
-  let portraitRequest;
+  let artRequest;
+  let pinnedDeck;
   let overviewRequest = 0;
   let ownedId = '';
   const settingsKey = 'tft-review.last-riot-id';
@@ -42,25 +45,38 @@
 
   function lineup(units) {
     const group = element('div', '', 'lineup');
-    portraitRequest ??= request('/api/armory').then((data) => data.portraits).catch(() => ({}));
+    artRequest ??= request('/api/armory').then(({portraits, items}) => ({
+      portraits, items: new Map(items.map((item) => [item.id, item])),
+    })).catch(() => null);
     for (const unit of units) {
       const token = element('span', '', 'lineup-token');
       token.title = `${unit.name}${unit.itemNames?.length ? ' · ' + unit.itemNames.join(', ') : ''}`;
-      portraitRequest.then((portraits) => {
-        const art = portraits[unit.id];
-        if (!art || !token.isConnected) return;
-        const portrait = element('img');
-        portrait.src = art;
-        portrait.alt = '';
-        portrait.loading = 'lazy';
-        portrait.addEventListener('error', () => { portrait.hidden = true; });
-        token.prepend(portrait);
-      });
-      token.append(element('span', unit.name));
+      const frame = element('span', [...unit.name].slice(0, 2).join(''), 'lineup-frame');
+      if (unit.stars >= 2) frame.append(element('span', '★'.repeat(unit.stars), 'lineup-stars'));
+      const gear = element('span', '', 'lineup-gear');
+      token.append(frame, element('span', unit.name, 'lineup-name'), gear);
       if (unit.itemNames?.length) token.classList.add('lineup-equipped');
+      artRequest.then((assets) => {
+        if (!assets || !token.isConnected) return;
+        const portrait = assets.portraits[unit.id];
+        if (portrait) frame.prepend(deckIcon(portrait, ''));
+        for (const id of unit.items || []) {
+          const item = assets.items.get(id);
+          if (item?.icon) gear.append(deckIcon(item.icon, item.name));
+        }
+      });
       group.append(token);
     }
     return group;
+  }
+
+  function deckIcon(url, name) {
+    const image = element('img');
+    image.src = url;
+    image.alt = name;
+    image.loading = 'lazy';
+    image.addEventListener('error', () => { image.hidden = true; });
+    return image;
   }
 
   function changeHistoryPatch() {
@@ -159,35 +175,61 @@
     const example = metaPatch.value === 'example';
     const source = example ? tierData.examples : tierData.patches[metaPatch.value];
     const list = byId('hub-decks');
+    const query = deckQuery.value.trim().toLocaleLowerCase('ko-KR');
+    const sort = deckSort.value;
+    deckSort.disabled = example;
+    const decks = source.decks.map((deck, index) => ({deck, index})).filter(({deck}) =>
+      [deck.title, ...deck.units.map((unit) => unit.name)].some((label) => label.toLocaleLowerCase('ko-KR').includes(query)));
+    if (!example && sort === 'average') decks.sort((a, b) => a.deck.average - b.deck.average);
+    if (!example && (sort === 'top4' || sort === 'first')) decks.sort((a, b) => b.deck[sort] - a.deck[sort]);
     list.replaceChildren();
     metaStatus.textContent = example ? `${source.patch} 조합 예시 · 순위 통계 없이 연구실에서 연습할 수 있습니다.`
       : `선택 서버 챌린저의 최근 랭크 경기 ${source.matches}판 · 최종 보드 ${source.boards}개 표본`;
-    for (const [index, deck] of source.decks.entries()) {
-      const card = element('article', '', 'tile tier-card');
-      const header = element('div', '', 'hub-heading');
+    if (!decks.length) list.append(element('p', '조건에 맞는 덱이 없습니다.', 'fine tier-empty'));
+    for (const {deck, index} of decks) {
+      const card = element('article', '', 'tier-card');
+      const header = element('div', '', 'tier-head');
       const tag = element('span', deck.tier, 'badge tier-stamp');
       tag.dataset.tier = deck.tier;
-      header.append(element('h3', deck.title), tag);
+      const title = element('div', '', 'tier-title');
+      title.append(tag, element('h3', deck.title));
+      header.append(title);
+      if (!example) header.append(element('small', `표본 ${deck.count}`));
       card.append(header, lineup(deck.units));
       if (!example) {
         const metrics = element('div', '', 'tier-measures');
-        metrics.append(element('span', `평균 ${deck.average}위`), element('span', `상위 4위 ${deck.top4}%`), element('span', `1위 ${deck.first}%`), element('small', `표본 ${deck.count}`));
+        metrics.append(metric('평균 순위', `${deck.average.toFixed(2)}위`), metric('상위 4위', `${deck.top4}%`), metric('1위', `${deck.first}%`));
         card.append(metrics);
       }
+      const key = `${tierData.platform}/${example ? 'example' : metaPatch.value}/${index}`;
       const actions = element('div', '', 'hub-buttons');
       const study = button('연구실로 불러오기', () => Lab.loadDeck(deck));
-      const pin = button('오버레이에 고정', async () => {
+      const pin = button(pinnedDeck === key ? '고정됨' : '오버레이에 고정', async () => {
         pin.disabled = true;
         try {
           await request('/api/tft/pin', {platform: tierData.platform, patch: example ? source.patch : metaPatch.value, index, example});
-          pin.textContent = '고정됨';
+          pinnedDeck = key;
+          for (const action of list.querySelectorAll('.tier-pin')) {
+            action.disabled = action.dataset.key === key;
+            action.textContent = action.disabled ? '고정됨' : '오버레이에 고정';
+          }
         } catch (error) {
           metaStatus.textContent = error.message;
           pin.disabled = false;
         }
       });
+      pin.classList.add('tier-pin');
+      pin.dataset.key = key;
+      pin.disabled = pinnedDeck === key;
       actions.append(study, pin);
-      card.append(actions);
+      const placement = element('details', '', 'tier-placement');
+      placement.append(element('summary', '배치 미리보기'));
+      placement.addEventListener('toggle', () => {
+        if (placement.open && placement.children.length === 1) {
+          placement.append(renderBoard('연구용 배치', {coverage: '확인 가능', source: '1열이 최전열입니다.', units: deck.units}));
+        }
+      });
+      card.append(actions, placement);
       list.append(card);
     }
   }
@@ -225,6 +267,8 @@
   platform.addEventListener('change', overview);
   matchPatch.addEventListener('change', changeHistoryPatch);
   metaPatch.addEventListener('change', refreshMetaView);
+  deckQuery.addEventListener('input', refreshMetaView);
+  deckSort.addEventListener('change', refreshMetaView);
   byId('hub-riot-id').addEventListener('input', () => {
     if (byId('hub-riot-id').value.trim() !== ownedId) byId('hub-own-account').checked = false;
   });
