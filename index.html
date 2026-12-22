@@ -10,11 +10,13 @@
   <script src="/lab.js" defer></script>
   <script src="/app-update.js" defer></script>
   <script src="/recording.js" defer></script>
+  <script src="/hub.js" defer></script>
 </head>
 <body>
   <header class="bar">
     <a class="brand" href="/"><span class="mark" aria-hidden="true">◈</span> 라운드 복기</a>
     <nav class="view-nav" aria-label="보기 선택">
+      <button id="hub-tab" class="secondary" type="button" aria-pressed="false">전적·메타</button>
       <button id="review-tab" class="secondary" type="button" aria-pressed="true">라운드 복기</button>
       <button id="lab-tab" class="secondary" type="button" aria-pressed="false">덱 연구실</button>
     </nav>
@@ -77,6 +79,42 @@
         </section>
       </aside>
       <section id="report" class="report" aria-label="라운드 분석 결과" tabindex="-1"></section>
+    </div>
+  </main>
+  <main id="hub-view" hidden>
+    <section class="intro"><div><h1>전적과 패치별 덱</h1><p>내 경기에서 개선할 점을 찾고, 랭크 표본의 덱을 연구실로 가져오세요.</p></div></section>
+    <div class="hub-layout">
+      <section class="panel hub-panel" aria-labelledby="match-heading">
+        <h2 id="match-heading">전적 검색</h2>
+        <form id="hub-search" class="hub-form">
+          <div class="fields hub-fields">
+            <label>Riot ID<input id="hub-riot-id" required maxlength="68" placeholder="이름#태그" autocomplete="off"></label>
+            <label>서버<select id="hub-platform"><option value="KR">한국</option><option value="NA1">북미</option><option value="EUW1">서유럽</option><option value="EUN1">북유럽·동유럽</option><option value="JP1">일본</option><option value="OC1">오세아니아</option><option value="TW2">대만</option><option value="SG2">싱가포르</option><option value="BR1">브라질</option><option value="VN2">베트남</option></select></label>
+          </div>
+          <label class="check"><input id="hub-own-account" type="checkbox"> 내 계정으로 검색하고 로컬 경기 기록 연결</label>
+          <details class="context" id="hub-keys">
+            <summary>API 키 설정</summary>
+            <label>Riot API 키<input id="hub-riot-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <p id="hub-riot-help" class="fine">조회 키는 이 창에만 입력하거나 RIOT_API_KEY 환경 변수로 설정할 수 있습니다.</p>
+            <label>OpenAI API 키<input id="hub-ai-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <p class="fine">경기를 열면 AI 복기에 필요한 일부 전적 정보가 OpenAI로 전송되고 API 요금이 적용됩니다.</p>
+          </details>
+          <button class="primary" id="hub-search-button" type="submit">최근 20경기 검색</button>
+        </form>
+        <p id="hub-history-status" class="fine" role="status"></p>
+        <section id="hub-history" hidden>
+          <div class="hub-heading"><h3 id="hub-player"></h3><label>전적 패치<select id="hub-history-patch"><option value="">전체 패치</option></select></label></div>
+          <div id="hub-stats" class="hub-metrics"></div>
+          <div id="hub-matches" class="hub-list"></div>
+        </section>
+      </section>
+      <section class="panel hub-panel" aria-labelledby="tier-heading">
+        <div class="hub-heading"><h2 id="tier-heading">패치별 티어덱</h2><button id="hub-refresh-tiers" class="secondary" type="button">랭크 표본 갱신</button></div>
+        <label>티어덱 패치<select id="hub-meta-patch"></select></label>
+        <p id="hub-meta-status" class="fine" role="status"></p>
+        <div id="hub-decks" class="hub-list"></div>
+      </section>
+      <section id="hub-review" class="panel hub-panel" aria-label="경기 복기" tabindex="-1" hidden></section>
     </div>
   </main>
   <main id="lab-view" hidden>

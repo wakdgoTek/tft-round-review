@@ -23,10 +23,7 @@ const Lab = (() => {
   let ready = Promise.resolve();
 
   function updateView(openLab) {
-    byId('review-view').hidden = openLab;
-    byId('lab-view').hidden = !openLab;
-    byId('review-tab').setAttribute('aria-pressed', String(!openLab));
-    byId('lab-tab').setAttribute('aria-pressed', String(openLab));
+    selectAppView(openLab ? 'lab' : 'review');
   }
 
   function findUnit(id, name) {
@@ -465,5 +462,22 @@ const Lab = (() => {
   ready.then(() => refresh(false));
   setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
 
-  return {importReview, openUnit};
+  async function loadDeck(deck) {
+    updateView(true);
+    await ready;
+    boards[0].clear();
+    let missing = 0;
+    for (const entry of deck.units || []) {
+      const {row, column, id, name, stars} = entry;
+      if (!Number.isInteger(row) || row < 1 || row > 4 || !Number.isInteger(column) || column < 1 || column > 7) continue;
+      const known = lookup.has(id);
+      if (!known) missing++;
+      boards[0].set(slotId(row, column), {row, column, id: known ? id : undefined,
+        stars: [1, 2, 3, 4].includes(stars) ? stars : 1, items: (entry.items || []).slice(0, 3), unresolved: known ? '' : name});
+    }
+    selectSlot({team: 0, row: 1, column: 4});
+    byId('lab-import').textContent = `${deck.title}을(를) 내 덱으로 가져왔습니다. 배치는 연구용으로 배정했습니다.${missing ? ` 현재 세트에서 찾을 수 없는 기물 ${missing}개가 있습니다.` : ''}`;
+  }
+
+  return {importReview, openUnit, loadDeck};
 })();

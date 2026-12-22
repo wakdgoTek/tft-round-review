@@ -1,6 +1,12 @@
 'use strict';
 
 const byId = (id) => document.getElementById(id);
+function selectAppView(name) {
+  for (const section of ['review', 'lab', 'hub']) {
+    byId(`${section}-view`).hidden = section !== name;
+    byId(`${section}-tab`).setAttribute('aria-pressed', String(section === name));
+  }
+}
 const form = byId('review-form');
 const report = byId('report');
 const historyKey = 'tft-review.rounds.v1';

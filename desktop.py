@@ -11,6 +11,8 @@ from urllib.request import urlopen
 
 import app
 from recordings import Recorder
+from tft_stats import TftStats
+from overlay import DeckOverlay
 from updater import CHECK_INTERVAL_MS, UpdateError, Updater, apply_update, cleanup_stage, load_manifest
 
 
@@ -21,6 +23,7 @@ def start_server(port, app_updater=None, recorder=None):
     server = app.ThreadingHTTPServer(('127.0.0.1', port), app.ReviewHandler)
     server.app_updater = app_updater
     server.recorder = recorder
+    server.tft_stats = TftStats(app.catalog.DATA_DIR, recorder)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://127.0.0.1:{server.server_port}/'
 
@@ -44,6 +47,7 @@ def smoke_test():
         armory = json.loads(read_route(url, 'api/armory'))
         assert armory['items'] and armory['portraits']
         assert json.loads(read_route(url, 'api/recordings')) == {'available': False}
+        assert json.loads(read_route(url, 'api/tft/overview?platform=KR'))['examples']['decks']
         if getattr(sys, 'frozen', False):
             from capture_windows import StageReader
             engine = StageReader()
@@ -82,6 +86,7 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
     updater.port = server.server_port
     if recorder:
         recorder.start()
+    overlay = None
     try:
         window.title('TFT 라운드 복기')
         window.resizable(False, False)
@@ -96,11 +101,14 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
         ttk.Button(panel, text='앱 열기', command=lambda: open_browser(url)).grid(row=3, column=0, sticky='w')
         stop_button = ttk.Button(panel, text='종료', command=window.destroy)
         stop_button.grid(row=3, column=1, sticky='e')
+        if target:
+            overlay = DeckOverlay(window, server.tft_stats, lambda: open_browser(url), app.catalog.DATA_DIR)
         update_text = tk.StringVar(value=previous_error)
         update_button = ttk.Button(panel, text='업데이트 확인', command=updater.check)
         if target:
             ttk.Label(panel, textvariable=update_text, wraplength=320).grid(row=4, columnspan=2, sticky='w', pady=(12, 5))
             update_button.grid(row=5, columnspan=2, sticky='w')
+            overlay.settings_button(panel).grid(row=6, columnspan=2, sticky='w', pady=(8, 0))
 
         def periodic_check():
             updater.check()
@@ -132,6 +140,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True):
             window.after(250, lambda: open_browser(url))
         window.mainloop()
     finally:
+        if overlay:
+            overlay.stop()
         if recorder:
             recorder.stop()
         server.shutdown()

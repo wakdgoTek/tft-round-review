@@ -1,6 +1,6 @@
 'use strict';
 
-(() => {
+const RecordingView = (() => {
   const panel = byId('recorder-panel');
   const matchSelect = byId('recording-match');
   const status = byId('recorder-status');
@@ -122,4 +122,13 @@
   matchSelect.addEventListener('change', showMatch);
   refresh();
   setInterval(refresh, 7000);
+
+  return {open: async (id) => {
+    selectAppView('review');
+    await refresh();
+    if (![...matchSelect.options].some((option) => option.value === id)) return;
+    matchSelect.value = id;
+    await showMatch();
+    panel.scrollIntoView({block: 'start'});
+  }};
 })();
