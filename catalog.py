@@ -1,6 +1,7 @@
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import tempfile
@@ -8,6 +9,7 @@ import threading
 from calendar import month_name
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -42,13 +44,80 @@ NUMBER = re.compile(r'(?<![\w.])-?\d+(?:\.\d+)?(?:\s*/\s*-?\d+(?:\.\d+)?){0,5}%?
 LOCK = threading.Lock()
 
 
+def signature(value):
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def valid_unit(unit):
+    stats, ability = unit['stats'], unit['ability']
+    return (all(isinstance(unit[k], str) and unit[k].strip() for k in ('id', 'label', 'name'))
+            and number(unit['cost']) and unit['cost'] >= 0
+            and all(number(stats[k]) and stats[k] >= 0 for k in
+                    ('hp', 'ad', 'as', 'range', 'armor', 'mr', 'startMana', 'maxMana'))
+            and stats['hp'] > 0 and stats['as'] > 0 and stats['range'] > 0
+            and isinstance(ability['name'], str) and bool(ability['name'].strip())
+            and isinstance(unit['traits'], list) and all(isinstance(t, str) for t in unit['traits'])
+            and isinstance(ability['effects'], list)
+            and all(isinstance(e['label'], str) and type(e['percent']) is bool
+                    and isinstance(e['values'], list) and e['values'] and all(map(number, e['values']))
+                    for e in ability['effects']))
+
+
+def validate(data):
+    units = data['units']
+    if (not isinstance(units, list) or not units or data['complete'] != len(units)
+            or len({u['id'] for u in units}) != len(units) or not all(map(valid_unit, units))
+            or data['dataRevision'] != signature(units)):
+        raise ValueError('기물 수치 또는 버전 식별값이 일치하지 않습니다.')
+    if (not re.fullmatch(r'\d+\.\d+\.\d+', data['dataVersion'])
+            or not re.fullmatch(r'\d+\.\d+', data['patchAtSync'])
+            or int(data['patchAtSync'].split('.')[0]) != data['set']
+            or datetime.fromisoformat(data['checked']).tzinfo is None
+            or datetime.fromisoformat(data['synced']).tzinfo is None
+            or not isinstance(data['changes'], list)
+            or not isinstance(data.get('appliedRevisions', []), list)
+            or not all(isinstance(value, str) and value.strip() for value in data.get('appliedRevisions', []))
+            or not all(isinstance(data['notes'][key], list) for key in ('recent', 'revisions'))
+            or not all(isinstance(data['notes'][key], str) for key in ('patch', 'revision', 'url'))
+            or not all(isinstance(data['sources'][key], str) for key in ('stats', 'roster'))):
+        raise ValueError('저장한 패치 정보가 올바르지 않습니다.')
+
+
+@lru_cache(maxsize=6)
+def verified(raw):
+    # Cache the validation result, never a mutable catalog shared by requests.
+    validate(json.loads(raw))
+    return True
+
+
+def read_snapshot(path):
+    raw = path.read_bytes()
+    verified(raw)
+    return json.loads(raw)
+
+
+BAD_DATA = (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, IndexError)
+
+
 def load():
+    rejected = False
     for path in (LOCAL, LEGACY, BUNDLED):
         try:
-            return json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, UnicodeError, json.JSONDecodeError):
+            data = read_snapshot(path)
+        except FileNotFoundError:
             continue
-    raise RuntimeError('기물 목록 파일을 읽을 수 없습니다.')
+        except BAD_DATA:
+            rejected = True
+            continue
+        if rejected:
+            data['updateStatus'] = '저장된 기물 목록을 검증하지 못해 정상 사본을 열었습니다. 패치 갱신으로 재시도하세요.'
+        return data
+    raise RuntimeError('정상적인 기물 목록 파일을 읽을 수 없습니다.')
 
 
 def get_url(url):
@@ -129,12 +198,11 @@ def normalize(roster, stats, notes, modified, checked):
     units.sort(key=lambda unit: (unit['cost'] or 99, unit['label']))
     complete = sum(bool(unit['ability']['name'] and all(isinstance(unit['stats'][key], (int, float)) for key in ('hp', 'ad', 'as', 'range', 'armor', 'mr'))) for unit in units)
     version = roster['version']
-    signature = hashlib.sha256(json.dumps(units, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-    return {'set': set_number, 'patchAtSync': notes['patch'], 'dataVersion': version, 'dataRevision': signature,
+    return {'set': set_number, 'patchAtSync': notes['patch'], 'dataVersion': version, 'dataRevision': signature(units),
             'statsPublished': modified, 'synced': checked, 'units': units, 'complete': complete,
             'sources': {'roster': f'{DDRAGON}/cdn/{version}/data/ko_KR/tft-champion.json',
                         'stats': f'{STATS_HOST}/set{set_number}/ko_kr/units'},
-            'notes': notes, 'checked': checked, 'changes': []}
+            'notes': notes, 'appliedRevisions': notes['revisions'], 'checked': checked, 'changes': []}
 
 
 def differences(old, new):
@@ -184,7 +252,10 @@ def notes_timestamp(notes):
     dates = [published]
     months = {name.upper(): i for i, name in enumerate(month_name) if i}
     for revision in notes['revisions']:
-        name, day = revision.upper().split()[:2]
+        parts = revision.upper().split()
+        if len(parts) < 2:
+            continue
+        name, day = parts[:2]
         change_month = months.get(name)
         change_day = re.match(r'\d+', day)
         if change_month and change_day:
@@ -198,6 +269,29 @@ def notes_timestamp(notes):
 
 def archive_path(set_number):
     return LOCAL.with_name(f'catalog-set-{set_number}.json')
+
+
+def patch_path(label):
+    if not re.fullmatch(r'\d{1,2}\.\d{1,2}', label):
+        raise ValueError('잘못된 패치 번호입니다.')
+    return LOCAL.with_name(f'catalog-patch-{label}.json')
+
+
+def applied_notes(data):
+    if 'appliedNotesRevision' in data:
+        return data['appliedNotesRevision'], data.get('appliedRevisions', [])
+    if data['notes']['patch'] == data['patchAtSync'] and data['checked'] == data['synced']:
+        return data['notes']['revision'], data['notes']['revisions']
+    # Older clients replaced the notes on a failed refresh. Recover the last
+    # applied notes only when the complete bundled roster is an exact match.
+    try:
+        shipped = read_snapshot(BUNDLED)
+    except BAD_DATA:
+        return None, []
+    if (all(data[key] == shipped[key] for key in ('patchAtSync', 'dataVersion', 'dataRevision'))
+            and shipped['notes']['patch'] == shipped['patchAtSync'] and shipped['checked'] == shipped['synced']):
+        return shipped['notes']['revision'], shipped['notes']['revisions']
+    return None, []
 
 
 def save(updated, path=None):
@@ -225,7 +319,13 @@ def refresh(force=False):
         article, _ = get_url(RIOT + path.replace('/ko-kr/', '/en-us/', 1).rstrip('/') + '/')
         notes = notes_from(index, article)
         checked = now.isoformat()
-        pending = dict(previous, notes=notes, checked=checked, updateStatus='새 패치 노트를 확인했습니다. 기물 수치 데이터는 기존 버전을 유지합니다.')
+        if not re.fullmatch(r'\d{1,2}\.\d{1,2}', notes['patch']):
+            raise ValueError('패치 번호를 확인하지 못했습니다.')
+        if tuple(map(int, notes['patch'].split('.'))) < tuple(map(int, previous['patchAtSync'].split('.'))):
+            return dict(previous, updateStatus='이전 패치 공지가 반환되어 저장된 최신 수치를 유지했습니다.')
+        applied, revisions = applied_notes(previous)
+        pending = dict(previous, notes=notes, checked=checked, appliedRevisions=revisions,
+                       appliedNotesRevision=applied, updateStatus='기물 수치 확인이 끝나지 않아 기존 버전을 유지합니다.')
         try:
             realm = json.loads(get_url(f'{DDRAGON}/realms/kr.json')[0])
             version = realm['v']
@@ -235,27 +335,34 @@ def refresh(force=False):
             set_number = int(notes['patch'].split('.')[0])
             raw, modified = get_url(f'{STATS_HOST}/set{set_number}/ko_kr/units')
             updated = normalize(roster, json.loads(raw), notes, modified, checked)
+            validate(updated)
+            if (updated['dataVersion'] != version
+                    or updated['patchAtSync'] != notes['patch']
+                    or tuple(map(int, version.split('.'))) < tuple(map(int, previous['dataVersion'].split('.')))):
+                raise ValueError('제공처의 패치 또는 버전이 이전보다 오래됐습니다.')
             source_behind = is_older(modified, notes_timestamp(notes))
             unchanged = updated['dataRevision'] == previous['dataRevision']
-            patch_changed = notes['revision'] != previous['notes']['revision']
-            if source_behind or updated['complete'] < len(updated['units']):
+            # Compare with the last *applied* notes, not the most recent failed check.
+            waiting = previous['patchAtSync'] != notes['patch'] or applied != notes['revision']
+            if source_behind or (unchanged and waiting):
+                pending['updateStatus'] = '패치 노트가 수치보다 앞서 있어 기존 버전을 유지합니다.'
                 save(pending)
                 return pending
-            if unchanged and (patch_changed or previous['patchAtSync'] != notes['patch'] or '기존 버전을 유지' in previous.get('updateStatus', '')):
+            updated['appliedNotesRevision'] = notes['revision']
+            updated['appliedRevisions'] = notes['revisions']
+            import armory
+            if not armory.matches(armory.load(version, set_number), updated):
+                pending['updateStatus'] = '기물·초상화·아이템 버전이 일치할 때까지 기존 버전을 유지합니다.'
                 save(pending)
                 return pending
+            if previous['patchAtSync'] != updated['patchAtSync']:
+                save(previous, patch_path(previous['patchAtSync']))
             if set_number != previous['set']:
-                import armory
-                equipment = armory.load(version, set_number)
-                if (set_number < previous['set'] or equipment['version'] != version or not equipment['items']
-                        or not all(equipment['portraits'].get(unit['id']) for unit in updated['units'])):
-                    pending['updateStatus'] = '다음 세트의 기물·아이템 데이터가 준비되면 함께 전환합니다.'
-                    save(pending)
-                    return pending
                 save(previous, archive_path(previous['set']))
             updated['changes'] = previous.get('changes', []) if unchanged else differences(previous, updated)
             updated['updateStatus'] = '기물 데이터가 이미 최신 조회본과 같습니다.' if unchanged else '기물 데이터를 갱신했습니다.'
-        except (OSError, ValueError, TypeError, KeyError):
+        except BAD_DATA:
+            pending['updateStatus'] = '기물 데이터의 버전 또는 수치 확인에 실패해 기존 버전을 유지합니다.'
             save(pending)
             return pending
         save(updated)

@@ -4,6 +4,7 @@
 // up by effect type and occurrence (m2 = second flat magic-damage value).
 const Set19 = (() => {
   const revision = '4d2133ad3abc5e9c';
+  const combatRevision = '72eec2a001754aea';
   const notesRevision = 'dda8ebcd93a118e2';
   // A unit fingerprint alone cannot detect an item-only patch or a season switch.
   function supports(data) {
@@ -13,6 +14,16 @@ const Set19 = (() => {
       data.dataVersion === '16.24.1' &&
       data.dataRevision === revision
     );
+  }
+  function assess(data, equipment) {
+    const basic = (reason) => ({ enabled: false, state: 'basic', text: '기본 전투 · ' + reason });
+    if (!data || equipment === null) return { enabled: false, state: 'loading', text: '패치 확인 중' };
+    if (!supports(data)) return basic('기물 데이터와 계산 규칙 불일치');
+    if (!equipment) return basic('아이템 도감 확인 실패');
+    if (equipment !== combatRevision) return basic('장비·역할 데이터와 계산 규칙 불일치');
+    if (data.notes?.patch !== data.patchAtSync || data.notes?.revision !== notesRevision)
+      return { enabled: true, state: 'saved', text: data.patchAtSync + ' 저장본 · 새 공지 검토 전' };
+    return { enabled: true, state: 'ready', text: data.patchAtSync + ' · 스킬·특성 계산 가능' };
   }
   const plans = {
     Gnar: { every: 3, replace: 'p1', stackAS: 0.09 },
@@ -968,6 +979,8 @@ const Set19 = (() => {
   }
   return {
     supports,
+    combatRevision,
+    assess,
     haste,
     kobukoHealth,
     historyLimits,

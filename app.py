@@ -185,21 +185,28 @@ def build_input(payload, recorded=False):
 
 def catalog_for(payload):
     data = catalog.load()
-    patch = payload.get('details', {}).get('patch', '').strip()
-    valid = {'', data['patchAtSync'], data['dataVersion']}
-    if data['notes']['patch'] == data['patchAtSync'] and data['notes'].get('revisions'):
-        valid.add(data['patchAtSync'] + 'b')
-    if patch.lower() in valid:
+    patch = payload.get('details', {}).get('patch', '').strip().lower()
+    if not patch or patch == data['dataVersion']:
         return data
-    old = re.fullmatch(r'(\d{1,2})\.\d{1,2}b?', patch.lower())
-    if old and int(old[1]) != data['set']:
-        try:
-            archived = json.loads(catalog.archive_path(int(old[1])).read_bytes())
-            if patch.lower() == archived['patchAtSync']:
-                return archived
-        except (OSError, ValueError, KeyError):
-            pass
-    return None
+    match = re.fullmatch(r'(\d{1,2})\.\d{1,2}b?', patch)
+    if not match:
+        return None
+    base = patch.removesuffix('b')
+    if base != data['patchAtSync']:
+        # Exact patch snapshots take precedence over legacy end-of-set archives.
+        for path in (catalog.patch_path(base), catalog.archive_path(int(match[1]))):
+            try:
+                archived = catalog.read_snapshot(path)
+            except catalog.BAD_DATA:
+                continue
+            if archived['patchAtSync'] == base:
+                data = archived
+                break
+        else:
+            return None
+    if patch.endswith('b') and not catalog.applied_notes(data)[1]:
+        return None
+    return data
 
 
 def match_report(review, data):
@@ -498,7 +505,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == '/api/armory':
             data = catalog.load()
             equipment = armory.load(data['dataVersion'], data['set'])
+            if not armory.matches(equipment, data):
+                return self.send_json(503, {'error': '현재 기물 목록과 일치하는 아이템 도감을 준비 중입니다.'})
             return self.send_json(200, {**equipment, 'set': data['set'],
+                                        'combatRevision': armory.combat_revision(equipment),
                                         'costs': {unit['id']: unit['cost'] for unit in data['units']}})
         if self.path == '/api/app-update':
             updater = getattr(self.server, 'app_updater', None)

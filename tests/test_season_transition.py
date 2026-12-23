@@ -18,13 +18,14 @@ class SeasonTransitionTests(unittest.TestCase):
         next_set = old['set'] + 1
         patch_label = f'{next_set}.1'
         notes = dict(old['notes'], patch=patch_label)
+        units = [dict(unit, cost=unit['cost'] + 1) for unit in old['units']]
         updated = dict(old, set=next_set, dataVersion='17.1.1', patchAtSync=patch_label,
-                       notes=notes, dataRevision='new-revision')
+                       notes=notes, units=units, dataRevision=catalog.signature(units))
         listing = {'blades': [{'items': [{'action': {'payload': {'url':
             f'/ko-kr/news/game-updates/teamfight-tactics-patch-{next_set}-1/'}}}]}]}
         portraits = {unit['id']: 'example.png' for unit in updated['units']}
         responses = [{'version': '', 'items': [], 'portraits': {}},
-                     {'version': '17.1.1', 'items': ['item'], 'portraits': portraits}]
+                     dict(json.loads(armory.BUNDLED.read_bytes()), version='17.1.1', set=next_set, portraits=portraits)]
 
         with tempfile.TemporaryDirectory() as folder:
             with (

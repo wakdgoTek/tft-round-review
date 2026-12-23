@@ -837,3 +837,18 @@ test('Lulu haste scales from AP and her second cast grants expiring health and f
   assert.equal(sett.maxHp, (1e6 * 1.8 + 75) * 1.3);
   assert.equal(sett.blocked, 0);
 });
+
+test('equipment verification gates combat rules independently of published patch notes', () => {
+  const assess = (equipment, data = catalog) => rules.assess(data, equipment);
+  assert.equal(assess(null).state, 'loading');
+  for (const version of ['', 'different']) {
+    assert.equal(assess(version).state, 'basic');
+    assert.equal(assess(version).enabled, false);
+  }
+  const version = rules.combatRevision;
+  assert.equal(assess(version).state, 'ready');
+  assert.equal(assess(version, { ...catalog, dataVersion: '16.25.1' }).enabled, false);
+  const pending = assess(version, { ...catalog, notes: { ...catalog.notes, revision: 'new' } });
+  assert.equal(pending.enabled, true);
+  assert.equal(pending.state, 'saved');
+});

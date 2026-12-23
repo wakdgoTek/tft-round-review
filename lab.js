@@ -40,6 +40,7 @@ const Lab = (() => {
     byId('cost-filter').replaceChildren(...buttons);
   }
   let itemVersion;
+  let combatRevision = null, armoryRequest = 0;
   let draftItems = [];
   let dragSource;
   const boards = [new Map(), new Map()];
@@ -556,7 +557,7 @@ const Lab = (() => {
         hex.append(strip);
       }
       side.append(hex);
-      if (Set19.supports(catalogData) && slots.length) {
+      if (ruleRevision() && slots.length) {
         const placed=combatSlots(board).filter(s=>s.unit && s.stars);
         const profile=Set19.lineup(placed,modifiers[team],board.keys());
         if(itemVersion) modifiers[team]=profile.choices;
@@ -792,28 +793,58 @@ const Lab = (() => {
     drawItems();
   }
 
-  async function refreshArmory(version) {
+  function showCompatibility() {
+    const state = Set19.assess(catalogData, combatRevision);
+    const badge = byId('battle-compatibility');
+    badge.dataset.state = state.state;
+    badge.textContent = state.text;
+    for (const id of ['battle-spells', 'battle-traits']) byId(id).disabled = !state.enabled;
+    byId('battle-run').disabled = state.state === 'loading';
+  }
+
+  function resetComparison() {
+    history.length = redo.length = 0;
+    updateHistory();
+    modifiers = [{}, {}];
+    baseline = lastResult = null;
+    updateBaseline();
+    byId('battle-results').hidden = true;
+  }
+
+  async function refreshArmory(version, force) {
     const set = catalogData.set;
     const key = set + '/' + version;
-    if (itemVersion === key) return;
+    if (itemVersion === key && !force) return;
+    const request = ++armoryRequest;
+    const stale = () => request !== armoryRequest || catalogData?.dataVersion !== version || catalogData.set !== set;
     try {
       const response = await fetch('/api/armory');
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (catalogData?.dataVersion !== version || catalogData.set !== set) return;
+      if (stale()) return;
       if (data.version !== version || data.set !== set) throw new Error();
+      const next = data.combatRevision || '';
+      if (combatRevision !== null && combatRevision !== next) resetComparison();
+      combatRevision = next;
       itemVersion = key;
       portraits = data.portraits;
       profiles = data.profiles || {};
       itemLookup.clear();
       for (const item of data.items) itemLookup.set(item.id, item);
       byId('armory-title').textContent = `아이템 도감 · ${itemLookup.size}개`;
-      drawItems();
-      drawOptions(byId('lab-unit').value);
-      drawBoards();
     } catch {
-      if (catalogData?.dataVersion === version && catalogData.set === set) byId('armory-title').textContent = '현재 패치 아이템을 읽지 못했습니다 · 패치 갱신으로 재시도';
+      if (stale()) return;
+      if (itemVersion === key) {
+        byId('armory-title').textContent = '아이템 도감 재확인 실패 · 저장본 유지';
+        return;
+      }
+      combatRevision = '';
+      byId('armory-title').textContent = '현재 패치 아이템을 읽지 못했습니다 · 패치 갱신으로 재시도';
     }
+    showCompatibility();
+    drawItems();
+    drawOptions(byId('lab-unit').value);
+    drawBoards();
   }
 
   function externalLink(label, url) {
@@ -825,17 +856,17 @@ const Lab = (() => {
   }
 
   function simulationContext(data) {
-    return JSON.stringify([data?.set,data?.patchAtSync,data?.dataVersion,data?.dataRevision]);
+    return JSON.stringify([data?.set,data?.patchAtSync,data?.dataVersion,data?.dataRevision,combatRevision]);
   }
   function ruleRevision() {
-    return Set19.supports(catalogData)?catalogData.dataRevision:'';
+    return Set19.assess(catalogData,combatRevision).enabled?catalogData.dataRevision:'';
   }
-  function renderData(data) {
+  function renderData(data, force = false) {
+    const changed = simulationContext(catalogData) !== simulationContext(data);
     const seasonChanged = catalogData && catalogData.set !== data.set;
     const assetsChanged = catalogData && (seasonChanged || catalogData.dataVersion !== data.dataVersion);
     if (assetsChanged) {
-      history.length = redo.length = 0;
-      updateHistory();
+      combatRevision = null;
       itemVersion = null;
       portraits = {};
       profiles = {};
@@ -857,19 +888,16 @@ const Lab = (() => {
       byId('lab-stars').value = '1';
       byId('lab-import').textContent = '새 시즌으로 전환했습니다. 이전 배치가 남은 칸은 새 기물로 교체해 주세요.';
     }
-    if (simulationContext(catalogData)!==simulationContext(data)) {
+    if (changed) {
       lookup.clear();
       for (const unit of data.units) lookup.set(unit.id, unit);
-      modifiers=[{},{}];
-      baseline = null;
-      updateBaseline();
-      lastResult = null;
-      byId('battle-results').hidden = true;
+      resetComparison();
     }
     catalogData = data;
+    showCompatibility();
     drawCosts();
     if (assetsChanged) drawItems();
-    refreshArmory(data.dataVersion);
+    refreshArmory(data.dataVersion, force || changed);
     byId('data-version').textContent = `세트 ${data.set} · ${data.complete}/${data.units.length}기물 · Data Dragon ${data.dataVersion}`;
     byId('data-status').textContent = data.updateStatus || '';
     const container = byId('patch-details');
@@ -908,7 +936,7 @@ const Lab = (() => {
       const response = await fetch('/api/catalog/refresh', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({force})});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      renderData(data);
+      renderData(data, force);
     } catch (error) {
       byId('data-status').textContent = error.message || '업데이트 확인에 실패했습니다.';
     } finally {
@@ -1204,6 +1232,7 @@ const Lab = (() => {
   });
 
   selectSlot(selected);
+  showCompatibility();
   ready = fetch('/api/catalog').then((response) => {
     if (!response.ok) throw new Error();
     return response.json();

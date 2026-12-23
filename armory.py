@@ -76,20 +76,48 @@ def item_entry(identifier, name, raw, icon):
                       if type(amount) in (int, float)}}
 
 
+def valid(data, version, set_number):
+    try:
+        items, portraits, roles = data['items'], data['portraits'], data['profiles']
+        return (data['version'] == version and data['set'] == set_number
+                and isinstance(portraits, dict) and bool(portraits) and isinstance(roles, dict)
+                and portraits.keys() == roles.keys()
+                and all(isinstance(url, str) and url for url in portraits.values())
+                and all(isinstance(entry.get('role'), str) and isinstance(entry.get('scaling'), list)
+                        for entry in roles.values())
+                and isinstance(items, list) and len(items) >= 20
+                and len({i['id'] for i in items}) == len(items)
+                and any(i['equipable'] and i['stats'] for i in items)
+                and all(isinstance(i['id'], str) and i['id'] and isinstance(i['name'], str)
+                        and i['kind'] in KINDS and type(i['equipable']) is bool
+                        and isinstance(i['stats'], dict) and all(map(catalog.number, i['stats'].values()))
+                        for i in items))
+    except catalog.BAD_DATA:
+        return False
+
+
+def matches(data, roster):
+    return (valid(data, roster['dataVersion'], roster['set'])
+            and data['portraits'].keys() == {u['id'] for u in roster['units']})
+
+
+def combat_revision(data):
+    # Presentation order, localized descriptions and image URLs are not combat inputs.
+    items = {i['id']: [i['kind'], i['equipable'], i['stats']] for i in data['items']}
+    return catalog.signature([data['set'], data['version'], items, data['profiles']])
+
+
 def load(version, set_number):
     with LOCK:
-        bundled = json.loads(BUNDLED.read_bytes())
         if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not 1 <= set_number <= 99:
             raise ValueError('잘못된 세트 또는 버전입니다.')
-        if bundled['version'] == version and bundled['set'] == set_number:
-            return bundled
         cache = CACHE.with_name(f'armory-{set_number}-{version}.json')
-        for path in (cache, CACHE):
+        for path in (BUNDLED, cache, CACHE):
             try:
                 local = json.loads(path.read_bytes())
-                if local['version'] == version and local.get('set', 19) == set_number and local.get('profiles'):
+                if valid(local, version, set_number):
                     return local
-            except (OSError, ValueError, KeyError):
+            except catalog.BAD_DATA:
                 continue
         try:
             prefix = f'{catalog.DDRAGON}/cdn/{version}/data/ko_KR'
@@ -102,6 +130,8 @@ def load(version, set_number):
             normalized['set'] = set_number
             units = json.loads(catalog.get_url(f'{catalog.STATS_HOST}/set{set_number}/ko_kr/units')[0])
             normalized['profiles'] = profiles(set_number, units, normalized['portraits'])
+            if not valid(normalized, version, set_number):
+                raise ValueError('기물·아이템 도감 버전이 다르거나 일부 데이터가 누락됐습니다.')
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=CACHE.parent, delete=False) as handle:
                 temporary = Path(handle.name)
@@ -111,5 +141,5 @@ def load(version, set_number):
             finally:
                 temporary.unlink(missing_ok=True)
             return normalized
-        except (OSError, KeyError, ValueError, TypeError):
+        except catalog.BAD_DATA:
             return {'version': '', 'set': set_number, 'portraits': {}, 'items': []}
