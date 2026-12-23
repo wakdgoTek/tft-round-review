@@ -4,6 +4,7 @@
   const panel = document.getElementById('app-update');
   const button = document.getElementById('app-update-action');
   const status = document.getElementById('app-update-status');
+  const metadata = document.getElementById('app-update-meta');
   const startup = document.getElementById('startup-update');
   const startupStatus = document.getElementById('startup-update-status');
   const progress = document.getElementById('startup-update-progress');
@@ -25,6 +26,9 @@
     if (result.phase !== 'downloading' && result.phase !== 'restarting') installFrom = null;
     document.getElementById('app-update-version').textContent = `앱 v${result.version}`;
     status.textContent = result.phase === 'downloading' ? `${result.message} ${result.progress}%` : result.message;
+    const mode = result.autoInstallOnStart ? '시작 시 자동 설치' : '새 버전 직접 설치';
+    const checked = result.lastChecked ? new Date(result.lastChecked * 1000).toLocaleString('ko-KR') : '확인 대기';
+    metadata.textContent = `${mode} · 실행 중 30분마다 확인 · 최근 확인 ${checked}`;
     if (result.automatic && busy) {
       startupStatus.textContent = status.textContent;
       progress.hidden = result.phase !== 'downloading';

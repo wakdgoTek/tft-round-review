@@ -212,7 +212,7 @@ def cleanup_stage(target, name, attempts=90):
 
 
 class Updater:
-    def __init__(self, target, version, port, message='', browser_mode=False):
+    def __init__(self, target, version, port, message='', browser_mode=False, auto_install_on_start=False):
         self.target = target
         self.version = version
         self.port = port
@@ -220,7 +220,8 @@ class Updater:
         self.lock = threading.Lock()
         self.release = None
         self.state = {'version': version, 'phase': ('error' if message else 'idle') if target else 'disabled',
-                      'message': message, 'latest': None, 'progress': 0, 'automatic': False}
+                      'message': message, 'latest': None, 'progress': 0, 'automatic': False,
+                      'autoInstallOnStart': auto_install_on_start, 'lastChecked': None}
 
     def snapshot(self):
         with self.lock:
@@ -241,11 +242,13 @@ class Updater:
         except (OSError, ValueError, AttributeError, TypeError, UpdateError) as error:
             message = str(error) if isinstance(error, UpdateError) else 'GitHub에 연결하지 못했습니다. 나중에 다시 확인해 주세요.'
             with self.lock:
-                self.state.update(phase='available' if self.release else 'error', message=message, automatic=False)
+                self.state.update(phase='available' if self.release else 'error', message=message, automatic=False,
+                                  lastChecked=time.time())
             return
         auto = False
         with self.lock:
             self.release = release
+            self.state['lastChecked'] = time.time()
             if release:
                 auto = self.state['automatic']
                 self.state.update(phase='available', latest=release.version,

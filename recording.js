@@ -4,6 +4,7 @@ const RecordingView = (() => {
   const panel = byId('recorder-panel');
   const matchSelect = byId('recording-match');
   const status = byId('recorder-status');
+  const matchStates = {recording: '기록 중', interrupted: '중단됨', complete: '완료'};
   let selectedVersion;
   let saving = false;
   let settingsDirty = false;
@@ -18,20 +19,26 @@ const RecordingView = (() => {
       panel.hidden = false;
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
-      const captureState = data.active ? 'TFT 게임 창을 기록 중입니다.' : data.enabled ? 'TFT 경기를 기다리는 중입니다.' : '기록을 켜면 완료된 경기가 여기에 나타납니다.';
+      const streaming = data.matches.find(match => match.status === 'recording');
+      const captureState = streaming ? `기록 중 · ${streaming.rounds}구간 · 캡처 ${streaming.captures}장 저장`
+        : data.active ? 'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.'
+          : data.enabled ? '다음 TFT 경기를 기다리는 중입니다.' : '자동 기록이 꺼져 있습니다.';
       status.textContent = [captureState, data.message, data.autoAnalyze && !data.keyReady ? '자동 분석에는 API 키가 필요합니다.' : ''].filter(Boolean).join(' ');
       const current = matchSelect.value;
       const rows = JSON.stringify(data.matches);
       if (matchSelect.dataset.rows !== rows) {
         matchSelect.dataset.rows = rows;
-        matchSelect.replaceChildren(new Option('완료된 경기 선택', ''));
+        matchSelect.replaceChildren(new Option('저장된 경기 선택', ''));
         for (const match of data.matches) {
           const date = new Date(match.started).toLocaleString('ko-KR');
-          matchSelect.add(new Option(`${date} · ${match.rounds}구간 · 분석 ${match.analyzed}개`, match.id));
+          const captureCount = Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
+          matchSelect.add(new Option(`${date} · ${matchStates[match.status]} · ${match.rounds}구간${captureCount}`, match.id));
         }
         matchSelect.value = current && data.matches.some((match) => match.id === current) ? current : data.matches[0]?.id || '';
         const currentMatch = data.matches.find((match) => match.id === matchSelect.value);
-        if (currentMatch && (matchSelect.value !== current || selectedVersion !== currentMatch.analyzed)) showMatch();
+        if (currentMatch && (matchSelect.value !== current || selectedVersion !== JSON.stringify(currentMatch))) {
+          showMatch(currentMatch);
+        }
       }
     } catch {
       if (!panel.hidden) status.textContent = '로컬 자동 기록에 연결하지 못했습니다.';
@@ -83,17 +90,20 @@ const RecordingView = (() => {
     }
   }
 
-  async function showMatch() {
+  async function showMatch(summary) {
     const list = byId('recording-rounds');
-    list.replaceChildren();
     const matchId = matchSelect.value;
-    if (!matchId) return;
+    if (!matchId) {
+      list.replaceChildren();
+      return;
+    }
     try {
       const response = await fetch(`/api/recordings/${matchId}`);
       if (!response.ok) throw new Error();
       const match = await response.json();
       if (matchId !== matchSelect.value) return;
-      selectedVersion = match.groups.filter((group) => group.review).length;
+      selectedVersion = JSON.stringify(summary || null);
+      list.replaceChildren();
       for (const round of match.groups) {
         const row = element('div', '', 'recording-round');
         row.append(element('span', round.stage ? `${round.stage} 라운드` : `시간 구간 ${round.index}`, 'fine'));
@@ -112,14 +122,14 @@ const RecordingView = (() => {
         list.append(row);
       }
     } catch {
-      if (matchId === matchSelect.value) list.append(element('p', '기록을 읽지 못했습니다.', 'fine'));
+      if (matchId === matchSelect.value) list.replaceChildren(element('p', '기록을 읽지 못했습니다.', 'fine'));
     }
   }
 
   byId('recorder-enabled').addEventListener('change', saveSettings);
   byId('recorder-auto').addEventListener('change', () => { settingsDirty = true; });
   byId('recorder-save').addEventListener('click', saveSettings);
-  matchSelect.addEventListener('change', showMatch);
+  matchSelect.addEventListener('change', () => showMatch());
   refresh();
   setInterval(refresh, 7000);
 

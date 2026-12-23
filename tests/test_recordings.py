@@ -23,17 +23,22 @@ class RecordingTests(unittest.TestCase):
     def image():
         return Image.new('RGB', (640, 360), '#634e3e')
 
-    def test_confirmed_round_and_completed_match_only(self):
+    def test_confirmed_rounds_are_readable_during_recording_and_after_interruption(self):
         match = MatchCapture(self.recorder.root, '19.2')
         match.frame('2-1', 100, self.image())
         match.frame('2-1', 103, self.image())
         match.frame('2-2', 106, self.image())
         match.frame('2-1', 109, self.image())
         self.assertEqual([group['stage'] for group in match.groups], ['2-1'])
-        self.assertIsNone(self.recorder.match(match.id))
-        self.assertIsNone(self.recorder.image(match.id, 1, 'first'))
+        self.recorder.current_match_id = match.id
+        self.assertEqual(self.recorder.matches()[0]['status'], 'recording')
+        self.assertTrue(self.recorder.image(match.id, 1, 'first').startswith(b'\xff\xd8'))
+        restarted = Recorder(self.root, lambda: '19.2', self.analyze)
+        self.assertEqual(restarted.matches()[0]['status'], 'interrupted')
+        self.assertEqual(restarted.matches()[0]['captures'], 2)
         match.finish(True)
         self.assertEqual(self.recorder.matches()[0]['rounds'], 1)
+        self.assertEqual(self.recorder.matches()[0]['status'], 'complete')
         self.assertTrue(self.recorder.image(match.id, 1, 'first').startswith(b'\xff\xd8'))
         self.assertIsNone(self.recorder.image(match.id, 1, '../first'))
 

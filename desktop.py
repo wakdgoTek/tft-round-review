@@ -65,7 +65,9 @@ def open_browser(url):
 
 
 def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False):
-    updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode)
+    auto_install = bool(target and is_installed(target))
+    updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
+                      auto_install_on_start=auto_install)
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], app.analyze_review) if target else None
     try:
         server, url = start_server(port, updater, recorder)
@@ -94,7 +96,7 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     updater.port = server.server_port
     try:
         if target and not previous_error:
-            updater.check(install_automatically=is_installed(target))
+            updater.check(install_automatically=auto_install)
         if target and not browser_mode:
             try:
                 if show_native_window(server, url, updater, recorder, app.catalog.DATA_DIR, app.ROOT / 'TFT-Round-Review.ico'):

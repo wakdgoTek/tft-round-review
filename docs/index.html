@@ -10,10 +10,10 @@
   <meta property="og:locale" content="ko_KR">
   <meta property="og:title" content="헥스노트 · HexNote">
   <meta property="og:description" content="배치와 골드 운용을 복기하고 덱을 연구하는 무료 Windows 앱.">
-  <meta property="og:url" content="https://hexnote.songbyeonggeun166.workers.dev/">
-  <meta property="og:image" content="https://hexnote.songbyeonggeun166.workers.dev/review-sample.png">
+  <meta property="og:url" content="https://app.hexnote.workers.dev/">
+  <meta property="og:image" content="https://app.hexnote.workers.dev/review-sample.png">
   <meta property="og:image:alt" content="내 덱과 상대 덱을 비교하는 라운드 복기 예시">
-  <link rel="canonical" href="https://hexnote.songbyeonggeun166.workers.dev/">
+  <link rel="canonical" href="https://app.hexnote.workers.dev/">
   <link rel="icon" href="./app.ico" sizes="any">
   <link rel="stylesheet" href="./site.css">
   <script src="./site.js" defer></script>
@@ -25,6 +25,7 @@
       <a class="brand" href="./"><img src="./app.ico" width="34" height="34" alt=""> 헥스노트 <span class="wordmark" lang="en">HexNote</span></a>
       <nav class="nav-links" aria-label="사이트 메뉴">
         <a href="#features">앱 살펴보기</a>
+        <a href="#start">시작 가이드</a>
         <a href="#faq">자주 묻는 질문</a>
         <a class="nav-download" href="#download">다운로드 <span aria-hidden="true">↓</span></a>
       </nav>
@@ -38,7 +39,7 @@
           <h1>지난 한 판을<br>제대로 복기하세요.</h1>
           <p class="hero-description">내 덱과 상대 덱의 배치를 나란히 보고, 저축·리롤·레벨업 중 어떤 선택이 나았을지 되짚어보세요. 바꿔보고 싶은 덱은 연구실에서 직접 실험할 수 있어요.</p>
           <div class="actions">
-            <a class="button primary" href="https://hexnote.songbyeonggeun166.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 앱 다운로드</a>
+            <a class="button primary" href="https://app.hexnote.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 앱 다운로드</a>
             <a class="button secondary" href="#features">앱 화면 보기 <span aria-hidden="true">↘</span></a>
           </div>
           <p class="download-note">무료 다운로드 · Windows 64비트</p>
@@ -52,7 +53,7 @@
     <section class="features container" id="features" aria-labelledby="features-title">
       <div class="section-intro">
         <h2 id="features-title">앱 화면 살펴보기</h2>
-        <p>복기, 덱 연구, 전적·메타 화면을 둘러보세요.</p>
+        <p>다운로드할 수 있는 앱의 예시 화면입니다. 새 버전을 배포하면 이 화면도 함께 갱신됩니다.</p>
       </div>
       <div class="product" data-previews>
         <div class="preview-picker" role="tablist" aria-label="앱 화면 선택" hidden>
@@ -67,7 +68,7 @@
           </div>
           <figure class="screenshot">
             <a href="./review-sample.png" aria-label="라운드 복기 예시 화면 크게 보기">
-              <img src="./review-sample.png" width="1370" height="980" loading="lazy" decoding="async" alt="4-1 라운드 예시에서 체력, 골드, 레벨과 양쪽 시작 배치를 비교하는 화면">
+              <img src="./review-sample.png" data-release-preview="hexnote-review.png" width="1370" height="980" loading="lazy" decoding="async" alt="4-1 라운드 예시에서 체력, 골드, 레벨과 양쪽 시작 배치를 비교하는 화면">
             </a>
           </figure>
         </section>
@@ -78,7 +79,7 @@
           </div>
           <figure class="screenshot">
             <a href="./lab-sample.png" aria-label="덱 연구실 예시 화면 크게 보기">
-              <img src="./lab-sample.png" width="1370" height="980" loading="lazy" decoding="async" alt="육각형 보드에 챔피언을 배치하고 세트의 능력치와 스킬을 확인하는 덱 연구실">
+              <img src="./lab-sample.png" data-release-preview="hexnote-lab.png" width="1370" height="980" loading="lazy" decoding="async" alt="육각형 보드에 챔피언을 배치하고 능력치와 스킬을 확인하는 덱 연구실">
             </a>
           </figure>
         </section>
@@ -89,11 +90,36 @@
           </div>
           <figure class="screenshot">
             <a href="./preview.png" aria-label="전적·메타 예시 화면 크게 보기">
-              <img src="./preview.png" width="1370" height="980" loading="lazy" decoding="async" alt="테스트 계정의 예시 전적과 바루스 덱의 배치 미리보기">
+              <img src="./preview.png" data-release-preview="hexnote-stats.png" width="1370" height="980" loading="lazy" decoding="async" alt="패치별 덱 연구 예시와 Riot ID 전적 검색 화면">
             </a>
           </figure>
         </section>
       </div>
+    </section>
+
+    <section class="start-guide container" id="start" aria-labelledby="start-title">
+      <div class="section-intro">
+        <h2 id="start-title">첫 복기는 이렇게 시작하세요</h2>
+      </div>
+      <ol class="guide-steps">
+        <li><h3>캡처를 준비해요</h3><p>한 라운드의 전투 시작과 결과 화면이 있으면 양쪽 배치와 승패를 함께 볼 수 있습니다.</p></li>
+        <li><h3>배치와 골드를 되짚어요</h3><p>라운드 복기에서 캡처를 불러오고, 확인된 정보와 분석이 추정한 내용을 함께 읽어보세요.</p></li>
+        <li><h3>연구실에서 바꿔봐요</h3><p>딜러 위치나 방어 아이템처럼 한 가지씩 바꾸고, 모의전투에서 결과를 비교해요.</p></li>
+      </ol>
+    </section>
+
+    <section class="round-example container" id="example" aria-labelledby="example-title">
+      <div class="example-overview">
+        <p class="example-label">가상 라운드 복기</p>
+        <h2 id="example-title">4-1에 36골드가 있었다면?</h2>
+        <p>체력 24, 7레벨. 상대는 2성 전열이 셋이었고 내 전열 둘은 모두 1성이었습니다.</p>
+        <p>이 예시에서는 벤치에 복사본이 있어, 골드를 일부 써서 전열을 강화하는 리롤을 우선 비교해볼 만했습니다.</p>
+      </div>
+      <dl class="example-choices">
+        <div><dt>저축</dt><dd>다음 라운드 이자를 챙길 수 있지만 약한 전열은 그대로예요.</dd></div>
+        <div class="example-best"><dt>리롤</dt><dd>한 장만 더 찾으면 전열을 바로 강화할 수 있어요.</dd></div>
+        <div><dt>레벨업</dt><dd>적은 경험치로 레벨업하고 추가할 기물도 준비됐을 때 비교할 만해요.</dd></div>
+      </dl>
     </section>
 
     <section class="download container" id="download" aria-labelledby="download-title">
@@ -102,8 +128,8 @@
         <p>설치하면 바탕화면에 바로가기가 생깁니다. 앱을 열고 <strong>라운드 복기 → 예시 분석 보기</strong>를 누르면 캡처 없이 시작할 수 있어요.</p>
       </div>
       <div class="download-options">
-        <a class="button primary" href="https://hexnote.songbyeonggeun166.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 설치 파일</a>
-        <a href="https://hexnote.songbyeonggeun166.workers.dev/download/portable">설치 없이 실행하는 EXE</a>
+        <a class="button primary" href="https://app.hexnote.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 설치 파일</a>
+        <a href="https://app.hexnote.workers.dev/download/portable">설치 없이 실행하는 EXE</a>
         <a href="https://github.com/wakdgoTek/tft-round-review/releases/latest">버전 및 변경 내역</a>
       </div>
     </section>

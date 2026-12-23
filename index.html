@@ -23,7 +23,11 @@
     </nav>
   </header>
   <section id="app-update" class="app-update panel" aria-label="앱 업데이트" hidden>
-    <div><strong id="app-update-version"></strong><p id="app-update-status" class="fine" role="status" aria-live="polite"></p></div>
+    <div>
+      <strong id="app-update-version"></strong>
+      <p id="app-update-status" class="fine" role="status" aria-live="polite"></p>
+      <p id="app-update-meta" class="fine"></p>
+    </div>
     <button id="app-update-action" class="secondary" type="button">업데이트 확인</button>
   </section>
   <dialog id="startup-update" class="panel startup-update" aria-labelledby="startup-update-title">
@@ -52,7 +56,7 @@
             <p class="fine">인식된 라운드마다 OpenAI API를 호출합니다. 아래 API 키 또는 환경 변수의 키를 사용하며 API 요금이 적용됩니다.</p>
             <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
           </details>
-          <label>기록한 경기<select id="recording-match"><option value="">완료된 경기 선택</option></select></label>
+          <label>기록한 경기<select id="recording-match"><option value="">저장된 경기 선택</option></select></label>
           <div id="recording-rounds" class="recording-rounds"></div>
         </section>
         <form id="review-form" class="panel input-panel">
@@ -161,6 +165,8 @@
       <section class="panel unit-editor">
         <h2 id="slot-title">내 덱 · 1열 1칸</h2>
         <label>기물 검색<input id="unit-query" placeholder="챔피언 이름 검색" autocomplete="off"></label>
+        <p class="fine" id="champion-picker-help">초상화를 보드 칸으로 끌어 놓거나 클릭해 선택한 칸에 배치하세요.</p>
+        <div id="champion-picker" class="champion-picker" aria-label="챔피언 검색 결과" aria-describedby="champion-picker-help"></div>
         <div class="fields two"><label>기물<select id="lab-unit"><option value="">빈 칸</option></select></label><label>별 등급<select id="lab-stars"><option value="1">1성</option><option value="2">2성</option><option value="3">3성</option><option value="4">4성</option></select></label></div>
         <div id="unit-details"></div>
         <details class="context" id="armory-panel" open>

@@ -212,6 +212,17 @@ textarea { resize: vertical; }
 .patch-changes { max-height: 12rem; overflow: auto; }
 .lab-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .43fr); align-items: start; gap: 16px; }
 .lab-board-panel, .unit-editor { display: grid; gap: 13px; }
+.champion-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 6px; align-content: start; max-height: 214px; overflow-y: auto; padding: 4px; }
+.champion-picker > p { grid-column: 1 / -1; margin: 5px; }
+.champion-tile { --cost-color: #aaa0b4; position: relative; display: grid; place-items: center; align-content: start; gap: 3px; min-width: 0; padding: 5px 3px; border: 1px solid var(--cost-color); border-radius: 9px; color: var(--text); background: #faf6fd; font: inherit; font-size: .69rem; font-weight: 700; cursor: grab; }
+.champion-tile:hover { background: #efe3fa; }
+.champion-tile:active { cursor: grabbing; }
+.champion-tile[data-cost="2"] { --cost-color: #65a788; }
+.champion-tile[data-cost="3"] { --cost-color: #6e94c7; }
+.champion-tile[data-cost="4"] { --cost-color: #a680c7; }
+.champion-tile[data-cost="5"] { --cost-color: #c59348; }
+.picker-portrait { display: block; width: 39px; height: 39px; border-radius: 6px; object-fit: cover; }
+.picker-cost { position: absolute; top: 2px; right: 3px; width: 15px; border-radius: 6px; color: #291d3d; background: #fff4de; text-align: center; }
 .lab-board-panel .board { display: grid; gap: 12px; }
 .lab-board-panel .hex-board { width: 100%; }
 .lab-board-panel .hex-row { grid-template-columns: 22px repeat(7, minmax(0, 1fr)); }

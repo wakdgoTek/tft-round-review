@@ -1,0 +1,63 @@
+import argparse
+import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import sync_playwright
+
+import app
+from tft_stats import TftStats
+
+
+VIEWPORT = {'width': 1370, 'height': 980}
+
+
+def save_preview(page, path):
+    page.evaluate("""async () => {
+        window.scrollTo(0, 0);
+        await document.fonts.ready;
+        const visible = [...document.images].filter(image => image.getClientRects().length);
+        await Promise.race([
+            Promise.allSettled(visible.map(image => image.decode())),
+            new Promise(resolve => setTimeout(resolve, 2500)),
+        ]);
+    }""")
+    page.screenshot(path=path, animations='disabled', timeout=15_000)
+
+
+def capture(output):
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory() as directory, app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
+        data_dir = Path(directory)
+        app.catalog.LOCAL = app.catalog.LEGACY = data_dir / 'catalog.local.json'
+        catalog = app.catalog.load()
+        server.tft_stats = TftStats(data_dir)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as playwright, playwright.chromium.launch(channel='msedge') as browser:
+                page = browser.new_page(viewport=VIEWPORT, locale='ko-KR', reduced_motion='reduce')
+                page.set_default_timeout(12_000)
+                page.route('**/api/catalog/refresh', lambda route: route.fulfill(json=catalog))
+                page.goto(f'http://127.0.0.1:{server.server_port}/', wait_until='domcontentloaded')
+                page.locator('#demo').click()
+                page.locator('#report .hex-cell').first.wait_for()
+                save_preview(page, output / 'hexnote-review.png')
+
+                page.locator('#lab-tab').click()
+                page.locator('#battle-example').click()
+                page.locator('#lab-boards .occupied').first.click()
+                save_preview(page, output / 'hexnote-lab.png')
+
+                page.locator('#hub-tab').click()
+                page.locator('#hub-decks .tier-title').first.wait_for()
+                save_preview(page, output / 'hexnote-stats.png')
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Capture the public examples for the current HexNote build.')
+    parser.add_argument('output', type=Path)
+    capture(parser.parse_args().output)

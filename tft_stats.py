@@ -300,7 +300,7 @@ class TftStats:
         matches = []
         for local in self.recorder.matches():
             record = self.recorder.match(local['id'])
-            if not record or record['patch'] != game['patch']:
+            if not record or not record.get('ended') or record['patch'] != game['patch']:
                 continue
             start = datetime.fromisoformat(record['started']).timestamp()
             end = datetime.fromisoformat(record['ended']).timestamp()

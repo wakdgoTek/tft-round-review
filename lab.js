@@ -48,14 +48,13 @@ const Lab = (() => {
     event.dataTransfer.setData('text/plain', 'tft-lab-champion');
   }
 
-  function placeDrag(destination) {
-    const source = dragSource;
-    dragSource = null;
-    if (!source) return;
+  function placeUnit(source, destination) {
     const to = boards[destination.team];
     const toKey = slotId(destination.row, destination.column);
     if (source.team === undefined) {
-      to.set(toKey, {...source, row: destination.row, column: destination.column});
+      const {id, stars, items} = source;
+      if (source.picker && to.get(toKey)?.id === id) return;
+      to.set(toKey, {id, stars, items, row: destination.row, column: destination.column});
     } else {
       const from = boards[source.team];
       const fromKey = slotId(source.row, source.column);
@@ -66,7 +65,10 @@ const Lab = (() => {
       if (displaced) from.set(fromKey, {...displaced, row: source.row, column: source.column});
       to.set(toKey, {...unit, row: destination.row, column: destination.column});
     }
-    selectSlot(destination);
+    selectSlot(destination, source.picker === true);
+    if (source.picker) {
+      byId('lab-import').textContent = `${teamNames[destination.team]} ${destination.row}열 ${destination.column}칸에 ${lookup.get(source.id).label} 배치`;
+    }
   }
 
   function drawBoards() {
@@ -105,7 +107,9 @@ const Lab = (() => {
             if (!dragSource) return;
             event.preventDefault();
             tile.classList.remove('drag-target');
-            placeDrag({team, row, column});
+            const source = dragSource;
+            dragSource = null;
+            placeUnit(source, {team, row, column});
           });
           tile.title = `${row}열 ${column}칸 · ${unit ? `${unit.label} ${placed.stars || '?'}성` : placed?.unresolved || '빈 칸'}`;
           tile.setAttribute('aria-label', `${teamNames[team]} ${tile.title}`);
@@ -123,12 +127,12 @@ const Lab = (() => {
     });
   }
 
-  function selectSlot(slot) {
+  function selectSlot(slot, keepSearch = false) {
     selected = slot;
     const current = boards[slot.team].get(slotId(slot.row, slot.column));
     draftItems = [...(current?.items || [])];
     byId('slot-title').textContent = `${teamNames[slot.team]} · ${slot.row}열 ${slot.column}칸`;
-    byId('unit-query').value = '';
+    if (!keepSearch) byId('unit-query').value = '';
     byId('lab-stars').value = current?.stars ? String(current.stars) : '1';
     drawOptions(current?.id || '');
     drawItems();
@@ -139,15 +143,41 @@ const Lab = (() => {
     const term = byId('unit-query').value.trim().toLowerCase();
     const select = byId('lab-unit');
     select.replaceChildren(new Option('기물 선택', ''));
-    for (const unit of lookup.values()) {
-      if (!term || unit.label.toLowerCase().includes(term) || unit.id.toLowerCase().includes(term)) {
-        select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
-      }
-    }
+    const matches = [...lookup.values()].filter(unit =>
+      !term || unit.label.toLowerCase().includes(term) || unit.id.toLowerCase().includes(term));
+    for (const unit of matches) select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
     const stillAvailable = value && [...select.options].some((option) => option.value === value);
     select.value = stillAvailable ? value : term ? select.options[1]?.value || '' : '';
+    drawPortraits(matches);
     drawUnit();
     showItem();
+  }
+
+  function drawPortraits(units) {
+    const picker = byId('champion-picker');
+    const scrollTop = picker.scrollTop;
+    const results = document.createDocumentFragment();
+    if (!units.length) results.append(element('p', '검색 결과가 없습니다.', 'fine'));
+    for (const unit of units) {
+      const button = element('button', '', 'champion-tile');
+      button.type = 'button';
+      button.draggable = true;
+      button.dataset.cost = unit.cost;
+      button.title = `${unit.label} · ${unit.cost}코스트`;
+      button.setAttribute('aria-label', `${unit.label} ${unit.cost}코스트 배치`);
+      if (portraits[unit.id]) button.append(icon(portraits[unit.id], 'picker-portrait'));
+      button.append(element('span', unit.label), element('small', String(unit.cost), 'picker-cost'));
+      const piece = {id: unit.id, stars: 1, items: [], picker: true};
+      button.addEventListener('dragstart', event => beginDrag(event, piece));
+      button.addEventListener('dragend', () => { dragSource = null; });
+      button.addEventListener('click', () => {
+        placeUnit(piece, selected);
+        byId('lab-boards').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+      });
+      results.append(button);
+    }
+    picker.replaceChildren(results);
+    picker.scrollTop = scrollTop;
   }
 
   function drawUnit() {
@@ -255,7 +285,7 @@ const Lab = (() => {
       for (const item of data.items) itemLookup.set(item.id, item);
       byId('armory-title').textContent = `아이템 도감 · ${itemLookup.size}개`;
       drawItems();
-      drawUnit();
+      drawOptions(byId('lab-unit').value);
       drawBoards();
     } catch {
       byId('armory-title').textContent = '아이템 도감을 읽지 못했습니다';

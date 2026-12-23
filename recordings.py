@@ -32,6 +32,13 @@ def now_label():
     return datetime.now().astimezone().isoformat(timespec='seconds')
 
 
+def summarize_match(match):
+    groups = match['groups']
+    return {'id': match['id'], 'started': match['started'], 'patch': match['patch'], 'rounds': len(groups),
+            'captures': sum(len(group['frames']) for group in groups),
+            'analyzed': sum(bool(group['review']) for group in groups)}
+
+
 class MatchCapture:
     def __init__(self, root, patch):
         self.id = uuid.uuid4().hex
@@ -61,6 +68,7 @@ class MatchCapture:
         temporary.replace(path)
         if name not in group['frames']:
             group['frames'].append(name)
+            self.write()
 
     def frame(self, stage, stamp, image):
         image.thumbnail((1600, 1000))
@@ -98,9 +106,7 @@ class MatchCapture:
     def write(self):
         write_json(self.directory / 'match.json', self.manifest)
         if self.manifest['ended']:
-            write_json(self.directory / 'summary.json', {'id': self.id, 'started': self.manifest['started'],
-                       'patch': self.manifest['patch'], 'rounds': len(self.groups),
-                       'analyzed': sum(bool(group['review']) for group in self.groups)})
+            write_json(self.directory / 'summary.json', summarize_match(self.manifest))
 
 
 class Recorder:
@@ -118,6 +124,7 @@ class Recorder:
         self.key = ''
         self.message = ''
         self.active = False
+        self.current_match_id = None
         self.worker = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
@@ -154,15 +161,28 @@ class Recorder:
         if not MATCH_ID.fullmatch(identifier):
             return None
         match = read_json(self.root / identifier / 'match.json', {})
-        return match if match.get('ended') else None
+        if not match.get('groups'):
+            return None
+        if match.get('ended'):
+            status = 'complete'
+        else:
+            with self.lock:
+                status = 'recording' if self.current_match_id == identifier else 'interrupted'
+        return {**match, 'status': status}
 
     def matches(self):
         summaries = []
         if self.root.exists():
             for directory in self.root.iterdir():
-                match = read_json(directory / 'summary.json', {}) if MATCH_ID.fullmatch(directory.name) else {}
-                if match.get('rounds'):
-                    summaries.append(match)
+                if not MATCH_ID.fullmatch(directory.name):
+                    continue
+                summary = read_json(directory / 'summary.json', {})
+                if summary.get('rounds'):
+                    summaries.append({**summary, 'status': 'complete'})
+                    continue
+                match = self.match(directory.name)
+                if match:
+                    summaries.append({**summarize_match(match), 'status': match['status']})
         return sorted(summaries, key=lambda row: row['started'], reverse=True)[:20]
 
     def image(self, identifier, group_index, name):
@@ -226,6 +246,8 @@ class Recorder:
                     if band.getbbox() and stamp - start < 75 * 60:
                         if match is None:
                             match = MatchCapture(self.root, self.get_patch())
+                            with self.lock:
+                                self.current_match_id = match.id
                         match.frame(stage_reader.read(frame), stamp, frame)
                 if source.closed():
                     replacement = self._reopen(backend)
@@ -234,15 +256,18 @@ class Recorder:
                         break
                     source = replacement
         finally:
-            source.close()
-            if stage_reader:
-                stage_reader.close()
-            with self.lock:
-                self.active = False
-        if match and match.groups:
-            match.finish(complete)
-            if complete and self.auto_analyze and self.get_key():
-                threading.Thread(target=self._analyze, args=(match, self.get_key()), daemon=True).start()
+            try:
+                source.close()
+                if stage_reader:
+                    stage_reader.close()
+                if match and match.groups:
+                    match.finish(complete)
+            finally:
+                with self.lock:
+                    self.active = False
+                    self.current_match_id = None
+        if complete and match and match.groups and self.auto_analyze and self.get_key():
+            threading.Thread(target=self._analyze, args=(match, self.get_key()), daemon=True).start()
 
     def _reopen(self, backend):
         deadline = time.monotonic() + RECONNECT_GRACE

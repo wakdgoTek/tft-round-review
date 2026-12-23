@@ -96,6 +96,22 @@ a { color: var(--brand); text-underline-offset: .24em; }
 .screenshot a:focus-visible { outline-offset: -4px; }
 .screenshot img { width: 100%; height: auto; }
 
+.start-guide { padding-bottom: 64px; }
+.guide-steps { list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; }
+.guide-steps li { counter-increment: step; padding: 20px; border: 1px solid var(--line); border-radius: 17px; background: #fff; }
+.guide-steps li::before { content: counter(step); display: grid; place-items: center; width: 31px; height: 31px; margin-bottom: 12px; border-radius: 9px; color: #fff; background: var(--brand); font-weight: 750; }
+.guide-steps h3 { font-size: 1.13rem; }
+.guide-steps p { margin-top: 8px; color: var(--muted); font-size: .94rem; }
+.round-example { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); align-items: center; gap: 28px; margin-bottom: 44px; padding: clamp(22px, 4.7vw, 44px); border-radius: 22px; color: #f9f5ff; background: #35264e; }
+.example-label { margin-bottom: 8px; color: #cbb6e7; font-size: .85rem; font-weight: 750; }
+.example-overview h2 { font-size: clamp(1.55rem, 3vw, 2.25rem); }
+.example-overview p + p, .example-overview h2 + p { margin-top: 12px; }
+.example-choices { display: grid; gap: 8px; margin: 0; }
+.example-choices div { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 10px; padding: 11px 13px; border-radius: 10px; background: #483562; font-size: .9rem; }
+.example-choices .example-best { color: #211736; background: #dbeee3; }
+.example-choices dt { font-weight: 750; }
+.example-choices dd { margin: 0; word-break: keep-all; }
+
 .download { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 30px; padding: clamp(24px, 4.7vw, 50px); border: 1px solid #d8c7ef; border-radius: 25px; background: linear-gradient(110deg, #f4eafb, #e8e3fc); }
 .download p { max-width: 520px; margin-top: 12px; color: var(--muted); }
 .download-options { display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: .9rem; font-weight: 650; }
@@ -131,7 +147,7 @@ a { color: var(--brand); text-underline-offset: .24em; }
 @media (max-width: 560px) {
   .nav { min-height: 64px; gap: 8px; }
   .nav-links { gap: 9px; font-size: .82rem; }
-  .nav-links a[href="#faq"], .nav-links a[href="#features"] { display: none; }
+  .nav-links a[href="#faq"], .nav-links a[href="#features"], .nav-links a[href="#start"] { display: none; }
   .nav-links .nav-download { padding: 6px 10px; }
   .nav .wordmark { display: none; }
   .hero-layout { grid-template-columns: 1fr; padding-block: 35px 24px; }
@@ -139,11 +155,12 @@ a { color: var(--brand); text-underline-offset: .24em; }
   .hero-description { margin-top: 15px; }
   .actions { margin-top: 18px; }
   .features, .faq { padding-block: 38px; }
+  .start-guide { padding-bottom: 38px; }
   .section-intro { margin-bottom: 16px; }
   .preview-picker { gap: 5px; }
   .preview-picker button { min-height: 39px; padding: 5px 7px; font-size: .81rem; }
   .tab-mark { width: 23px; height: 23px; }
-  .download, .faq { grid-template-columns: 1fr; gap: 15px; }
+  .download, .faq, .guide-steps, .round-example { grid-template-columns: 1fr; gap: 15px; }
   .download-options { align-items: flex-start; }
   .download-options .button { width: auto; }
   .faq .section-intro { margin-bottom: 0; }

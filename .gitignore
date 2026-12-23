@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.wrangler/
 .env
 .env.*
 catalog.local.json
