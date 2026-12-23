@@ -741,11 +741,11 @@ const Battle = (() => {
     // Do not credit the first life of a reviving unit. Redirected lethal damage
     // can defeat the partner independently of the original target.
     if (t.hp <= 0) {
-      rules.onKill(a, teams[a.team], grow);
+      rules.onKill(a, teams[a.team], grow, t);
       spread(t, teams[t.team], time, queue);
     }
     if (redirected > 0 && t.soulmate.hp <= 0) {
-      rules.onKill(a, teams[a.team], grow);
+      rules.onKill(a, teams[a.team], grow, t.soulmate);
       spread(t.soulmate, teams[t.team], time, queue);
     }
     if (t.hp <= 0 && a.skill?.killMana) a.mana = Math.min(a.maxMana, a.mana + a.skill.killMana);
@@ -925,6 +925,7 @@ const Battle = (() => {
         seconds: result.time,
         hype: result.progress?.[0]?.hype?.avg.gain || 0,
         score: result.progress?.[0]?.score?.avg.gain || 0,
+        mix: result.progress?.[0]?.mix?.avg.gain || 0,
         bling: result.progress?.[0]?.bling?.avg.gain || 0,
         playerHp: result.progress?.[0]?.bling?.avg.playerHp || 0,
         xp: result.progress?.[0]?.bling?.avg.xp || 0,

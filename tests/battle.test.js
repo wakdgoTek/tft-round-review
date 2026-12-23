@@ -208,7 +208,7 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
   assert.equal(summary.filter((t) => t.postcombat).length, 3);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 2);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 1);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -969,4 +969,139 @@ test('actual Akali damage credits one assist, with record inputs isolated by tea
   );
   for (const options of [{ traits: false }, { revision: 'future' }])
     assert.deepEqual(simulate('B', options).progress, [{}, {}]);
+});
+
+const illbeats = ['일라오이', '드레이븐', '브라움', '유미'].map((name, i) => slot(name, i + 1));
+test('Illbeats uses diminishing marginal values, the 19.2 budget and a single four-member multiplier', () => {
+  const mix = rules.mixer;
+  assert.equal(rules.lineup([illbeats[0], illbeats[0]]).mix, null);
+  for (const tier of [1, 2, 3]) {
+    const budget = [0, 10, 16, 18][tier];
+    const profile = rules.lineup(illbeats.slice(0, tier + 1));
+    assert.equal(profile.mix.budget, budget);
+    assert.equal(profile.mix.left, 0);
+    assert.equal(profile.mix.fields.mixMode, 'balanced');
+    for (const mixMode of mix.presets) {
+      const active = mix.resolve(tier, { mixMode });
+      assert.equal(active.left, 0);
+      for (const key of mix.channels) {
+        for (const n of [0, 1, 5, 9, 10]) {
+          const next = mix.adjust(active, key, n);
+          assert.equal(next.fields[key], n);
+          assert.equal(mix.channels.reduce((sum, k) => sum + next.fields[k], 0) + next.left, budget);
+          assert.ok(mix.channels.every((k) => next.fields[k] >= 0 && next.fields[k] <= 10));
+          assert.equal(next.shared[key], next.full[key] / 2);
+        }
+      }
+    }
+  }
+  const first = mix.resolve(1, { mixHp: 3, mixAd: 3, mixAp: 3, mixGold: 1 });
+  assert.deepEqual(first.full, { mixHp: 5.2, mixAd: 10.2, mixAp: 9.4, mixGold: 3 });
+  assert.deepEqual(mix.resolve(3, { mixAd: 10, mixAp: 8 }).full, {
+    mixHp: 0,
+    mixAd: 42,
+    mixAp: 33,
+    mixGold: 0,
+  });
+  assert.deepEqual(mix.resolve(3, { mixMode: 'economy' }).full, {
+    mixHp: 19.8,
+    mixAd: 0,
+    mixAp: 0,
+    mixGold: 36.3,
+  });
+  assert.equal(mix.resolve(1, { mixGold: 10 }).full.mixGold, 24.2);
+});
+test('Illbeats rejects invalid allocations, protects the budget on tier loss and never mutates the saved mix', () => {
+  const { resolve, adjust } = rules.mixer;
+  const invalid = resolve(1, { mixHp: Infinity, mixAd: -2, mixAp: 1.5, mixGold: '3', mixStage: 7 });
+  assert.equal(invalid.left, 10);
+  assert.equal(invalid.fields.mixStage, 2);
+  const high = resolve(3, { mixHp: 8, mixAd: 25, mixGold: 10 });
+  const copy = structuredClone(high);
+  assert.equal(high.fields.mixAd, 10);
+  assert.equal(high.fields.mixGold, 0);
+  const low = resolve(1, high.fields);
+  assert.deepEqual(low.fields, { mixMode: 'manual', mixStage: 2, mixHp: 8, mixAd: 2, mixAp: 0, mixGold: 0 });
+  assert.deepEqual(adjust(high, 'mixAp', 10).fields, {
+    mixMode: 'manual',
+    mixStage: 2,
+    mixHp: 4,
+    mixAd: 4,
+    mixAp: 10,
+    mixGold: 0,
+  });
+  assert.deepEqual(high, copy);
+  for (const bad of [NaN, -1, 11, 2.5]) assert.equal(adjust(high, 'mixAp', bad), high);
+  assert.equal(adjust(high, 'other', 5), high);
+});
+test('Illbeats emblem enables full bonuses once and other allies receive half the mix', () => {
+  const carrier = slot('바루스', 3, 2, ['DA_IllBeats19_Emblem']);
+  const others = slot('직스', 4);
+  const lineup = rules.lineup([illbeats[1], carrier, others], { mixHp: 2, mixAd: 4, mixAp: 4 });
+  assert.equal(lineup.mix.tier, 1);
+  const [member, holder, shared] = lineup.bonuses;
+  for (const b of [member, holder]) {
+    assert.equal(b.percentHp, 3.6);
+    assert.equal(b.attackDamage, 13.4);
+    assert.equal(b.abilityPower, 12.4);
+  }
+  assert.equal(shared.percentHp, 1.8);
+  assert.equal(shared.attackDamage, 6.7);
+  assert.equal(shared.abilityPower, 6.2);
+  const duplicate = slot('브라움', 1, 2, ['DA_IllBeats19_Emblem']);
+  assert.equal(rules.lineup([duplicate, illbeats[2]]).mix, null);
+});
+test('mixed stats reach health and hybrid spell scaling without leaking to opponents or disabled runs', () => {
+  const ability = { startMana: 10000, maxMana: 10000 };
+  const team = [stationary('드레이븐', 1), stationary('브라움', 2), stationary('바루스', 3, ability)];
+  const enemy = [stationary('그라가스', 3)];
+  const inputs = { mixHp: 2, mixAd: 4, mixAp: 4 };
+  const run = (opts) => Battle.compare(team, enemy, true, { choices: [inputs], ...opts });
+  const a = run({});
+  const empty = run({ choices: [{ mixMode: 'manual' }] });
+  assert.equal(a.example[0][0].maxHp, 1800000 * 1.036);
+  assert.equal(a.example[0][2].maxHp, 1800000 * 1.018);
+  assert.ok(Math.abs(a.example[0][2].spellDamage - (370 * 1.067 + 45 * 1.062)) < 1e-6);
+  assert.equal(a.example[1][0].maxHp, 1800000);
+  assert.equal(empty.example[0][2].spellDamage, 415);
+  for (const options of [{ traits: false }, { revision: 'future' }]) {
+    const off = run(options);
+    assert.equal(off.example[0][0].maxHp, 1800000);
+    assert.deepEqual(off.progress, [{}, {}]);
+  }
+});
+test('Illbeats gold expectation uses credited kills, excludes clones and does not draw random numbers', () => {
+  const settings = { mixMode: 'economy', mixStage: 5 };
+  const p = rules.lineup([illbeats[1], illbeats[2], slot('바루스')], settings);
+  const team = p.bonuses.map((bonus) => ({ bonus }));
+  const clone = { bonus: { clone: {} } };
+  for (const actor of team) rules.onKill(actor, team, null, { bonus: {} });
+  rules.onKill(team[0], team, null, clone);
+  rules.onKill({ ...clone, bonus: { ...clone.bonus, mixGold: 24.2 } }, team, null, { bonus: {} });
+  const result = rules.trialProgress(p, team, []).mix;
+  assert.equal(result.members, 2);
+  assert.equal(result.others, 1);
+  assert.equal(result.gain, 1.21);
+  assert.ok(Math.abs(result.atLeastOne - (1 - 0.758 ** 2 * 0.879)) < 1e-12);
+  const none = rules.trialProgress(
+    p,
+    p.bonuses.map((bonus) => ({ bonus })),
+    [],
+  ).mix;
+  assert.equal(none.atLeastOne, 0);
+  const combined = rules.summarizeProgress(p, [{ mix: result }, { mix: none }]).mix;
+  assert.equal(combined.avg.atLeastOne, result.atLeastOne / 2);
+  const cast = { startMana: 10000, maxMana: 10000 };
+  const own = [stationary('드레이븐', 3, cast), stationary('브라움', 6)];
+  const foe = [stationary('올라프', 3, { hp: 80 })];
+  const run = (mixStage) => Battle.compare(own, foe, true, { choices: [{ ...settings, mixStage }] });
+  const early = run(2),
+    late = run(5);
+  assert.equal(early.progress[0].mix.avg.members, 1);
+  assert.ok(Math.abs(early.progress[0].mix.avg.gain - 0.242) < 1e-6);
+  assert.ok(Math.abs(Battle.difference(early, late).delta.mix - 0.242) < 1e-6);
+  assert.deepEqual(early.outcomes, late.outcomes);
+  assert.deepEqual(early.average, late.average);
+  const mirror = (mixStage) => Battle.compare(foe, own, true, { choices: [{}, { ...settings, mixStage }] });
+  assert.deepEqual(Battle.difference(mirror(2), mirror(5)).issues, ['상대 특성 설정']);
 });

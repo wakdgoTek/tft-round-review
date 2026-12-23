@@ -224,6 +224,23 @@ const Lab = (() => {
       const isHype=key==='hype';
       const box=element('details','','sim-progress '+key);
       const heading=element('summary');
+      if(key==='mix'){
+        const {fields,boost,full,shared,budget,left}=p;
+        const gold=n=>format.format(Math.round(n*100)/100);
+        heading.append(element('span','일류 비트 · '+mixNames[fields.mixMode]),element('strong',(budget-left)+'/'+budget+' dB'+(boost>1?' ×1.5':'')),
+          element('span',fields.mixGold?'기대 골드 +'+gold(p.avg.gain)+'G':'다른 아군 50%'));
+        box.append(heading);
+        for(const [name,v] of [['멤버',full],['다른 아군',shared]]) {
+          const applied=Set19.mixer.channels.filter(k=>fields[k]).map(k=>mixLabels[k]+' +'+mixAmount(v[k])+'%');
+          box.append(element('p',name+' · '+(applied.join(' · ')||'배분 없음')));
+        }
+        if(fields.mixGold)box.append(
+          element('p','평균 처치 · 멤버 '+number(p.avg.members)+'명 · 다른 아군 '+number(p.avg.others)+'명 · 성공 시 '+p.avg.payout+'G'),
+          element('p','한 번 이상 획득할 확률 약 '+number(p.avg.atLeastOne*100)+'% · 처치마다 독립적으로 추첨한다고 가정합니다.'),
+          element('p','분신과 도움은 제외하고 마지막 타격만 셉니다. 예상 골드는 전투에 쓰거나 다음 판에 누적하지 않습니다.'));
+        card.append(box);
+        continue;
+      }
       if(key==='bling'){
         const a=p.avg;
         const sign=a.gain>0?'+':'';
@@ -321,9 +338,13 @@ const Lab = (() => {
   }
 
   const choiceLists={band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
-  const choiceNames={bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
+  const choiceNames={mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
+    if(key==='mixMode')return mixNames[value];
+    if(key==='mixStage')return value===5?'5 이후':'2~4';
+    if(key.startsWith('mix'))return value+' dB';
     if(key==='losses')return value+'연패';
     if(key==='freestyle')return value+'/4';
     if(key==='hype'||key==='score'||key==='bling')return format.format(value);
@@ -401,9 +422,86 @@ const Lab = (() => {
     box.append(history,artists);
     controls.append(box);
   }
-  function traitControls(side,team,board,{choices,copies,artists}) {
+  const mixNames = {balanced:'균형',attack:'공격력',magic:'주문력',economy:'경제',manual:'직접 조절'};
+  const mixAmount = n=>format.format(Math.round(n*1000)/1000);
+  function mixerControls(controls,team,initial) {
+    const mixer=Set19.mixer;
+    const box=element('div','','beat-mixer');
+    box.setAttribute('role','group');
+    box.setAttribute('aria-label',teamNames[team]+' 일류 비트 믹서');
+    const top=element('div','','beat-top');
+    const budget=element('strong');
+    budget.setAttribute('aria-live','polite');
+    const stage=element('select');
+    stage.dataset.choice='mixStage';
+    stage.setAttribute('aria-label',teamNames[team]+' 골드 스테이지');
+    stage.add(new Option('2~4 스테이지','2'));
+    stage.add(new Option('5 스테이지 이후','5'));
+    const modes=element('div','','beat-modes');
+    const grid=element('div','','beat-faders');
+    const inputs={},outputs={},buttons={};
+    let current=initial,origin=null;
+    function display(next) {
+      current=next;
+      const {fields,boost,budget:total,left,full,shared}=next;
+      budget.textContent=(total-left)+'/'+total+' dB'+(boost>1?' ×1.5':'')+(left?' · 남음 '+left:'');
+      budget.classList.toggle('partial',left>0);
+      stage.value=String(fields.mixStage);
+      stage.disabled=!fields.mixGold;
+      for(const [k,button] of Object.entries(buttons))button.setAttribute('aria-pressed',String(k===fields.mixMode));
+      for(const k of mixer.channels){
+        inputs[k].value=String(fields[k]);
+        inputs[k].setAttribute('aria-valuetext',fields[k]+' dB · 멤버 '+mixAmount(full[k])+'% · 다른 아군 '+mixAmount(shared[k])+'%');
+        outputs[k].textContent=fields[k]+' dB · '+mixAmount(full[k])+'%';
+        outputs[k].title='다른 아군 '+mixAmount(shared[k])+'%';
+      }
+    }
+    function commit(next) {
+      if(Object.keys(next.fields).every(k=>current.fields[k]===next.fields[k]))return;
+      checkpoint();
+      Object.assign(modifiers[team],next.fields);
+      display(next);
+    }
+    stage.onchange=()=>commit(mixer.resolve(current.tier,{...current.fields,mixStage:Number(stage.value)}));
+    for(const mode of [...mixer.presets,'clear']) {
+      const button=element('button',mode==='clear'?'비우기':mixNames[mode]);
+      button.type='button';
+      button.dataset.mix=mode;
+      button.onclick=()=>commit(mixer.resolve(current.tier,{mixMode:mode==='clear'?'manual':mode,mixStage:current.fields.mixStage}));
+      buttons[mode]=button;
+      modes.append(button);
+    }
+    for(const key of mixer.channels) {
+      const label=element('label','','beat-track '+key);
+      const input=element('input');
+      input.type='range';
+      input.min='0';
+      input.max=String(mixer.limit);
+      input.step='1';
+      input.dataset.choice=key;
+      input.setAttribute('aria-label',teamNames[team]+' '+mixLabels[key]+' 데시벨');
+      input.oninput=()=>{
+        if(!origin){origin=current;checkpoint();}
+        const next=mixer.adjust(origin,key,input.valueAsNumber);
+        Object.assign(modifiers[team],next.fields);
+        display(next);
+      };
+      input.onchange=input.onblur=input.onpointercancel=()=>{origin=null;};
+      inputs[key]=input;
+      outputs[key]=element('span');
+      label.append(element('b',mixLabels[key]),outputs[key],input);
+      grid.append(label);
+    }
+    top.append(element('b','일류 비트'),budget,stage);
+    box.append(top,modes,grid,element('small','다른 아군은 50% 적용 · dB 부족 시 가장 높은 항목에서 차감'));
+    display(initial);
+    controls.append(box);
+  }
+  function traitControls(side,team,board,{choices,copies,artists,mix}) {
     const controls=element('div','','sim-controls');
+    if(mix)mixerControls(controls,team,mix);
     for(const [key,value] of Object.entries(choices)) {
+      if(key.startsWith('mix'))continue;
       if(key==='bling'||key==='losses'||key==='freestyle'){
         const hint=n=>key==='losses'?'패배 시 +'+Set19.trueDamage.onLoss(n):key==='freestyle'?'체력 +1까지 '+(Set19.trueDamage.assistsPerHeal-n)+'회':
           choices.side==='B'?'승리 시 −'+format.format(-Set19.trueDamage.onWin(n)):'보유량';
@@ -1069,8 +1167,6 @@ const Lab = (() => {
       top.append(element('strong','기준과 같은 배치입니다. 내 기물의 위치나 성급, 장비를 바꿔 보세요.'));
       return panel;
     }
-    const number=n=>format.format(Math.round(n*10)/10||0);
-    const signed=n=>(n>=.05?'+':'')+number(n);
     top.append(element('strong','기준 대비  ·  '+d.before.wins+'승 → '+d.after.wins+'승'),
       element('span','새로 이긴 전투 '+d.gained+'회  ·  승리를 놓친 전투 '+d.lost+'회','sim-paired'),pin);
     const metrics=element('div','','sim-metrics');
@@ -1078,16 +1174,19 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
-      ['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
+      ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key==='mix'&&!baseline.result.progress[0].mix?.fields.mixGold&&!result.progress[0].mix?.fields.mixGold)continue;
       if(key==='bling'&&!baseline.result.progress[0].bling&&!result.progress[0].bling)continue;
       if((key==='playerHp'||key==='xp')&&!d.before[key]&&!d.after[key])continue;
       if((key==='hype'||key==='score') && !baseline.result.progress[0][key] && !result.progress[0][key])continue;
       const tile=element('div');
       const change=d.delta[key];
-      const sign=(direction||0)*Math.round(change*10);
-      const value=element('strong',signed(change)+(unit==='%'?'%p':unit),sign>0?'gain':sign<0?'loss':'');
-      tile.append(element('span',label),value,element('small',number(d.before[key])+unit+' → '+number(d.after[key])+unit));
+      const precision=key==='mix'?100:10;
+      const display=n=>format.format(Math.round(n*precision)/precision||0);
+      const sign=(direction||0)*Math.round(change*precision);
+      const value=element('strong',(Math.round(change*precision)>0?'+':'')+display(change)+(unit==='%'?'%p':unit),sign>0?'gain':sign<0?'loss':'');
+      tile.append(element('span',label),value,element('small',display(d.before[key])+unit+' → '+display(d.after[key])+unit));
       metrics.append(tile);
     }
     const explain=element('details','','sim-explain sim-changes');

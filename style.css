@@ -616,3 +616,24 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .sim-progress.bling strong {color:#d2bcff}
 .sim-progress.bling.negative strong {color:#ffb3ad}
 .sim-history input:is([data-choice=losses],[data-choice=freestyle]) {width:52px}
+
+.beat-mixer {flex:1 1 100%;min-width:0;border:1px solid #454663;border-radius:10px;background:#1b1c30;padding:8px;display:grid;gap:7px}
+.beat-top,.beat-modes {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.beat-top {color:#ddd9ff;font-size:12px;gap:7px}
+.beat-top strong {color:#8de3cb;font-variant-numeric:tabular-nums}
+.beat-top strong.partial {color:#ffd292}
+.beat-top select {margin-left:auto;min-width:0;width:auto;max-width:100%;height:25px}
+.beat-modes button {flex:1 0 auto;border:1px solid #424966;border-radius:6px;padding:4px 6px;background:#292d44;color:#c1c7e1;font-size:11px;min-height:25px}
+.beat-modes button:hover {border-color:#9b9fc1}
+.beat-modes button[aria-pressed=true] {color:#f0eaff;background:#483975;border-color:#aa93f9}
+.beat-faders {display:grid;gap:4px 13px;grid-template-columns:repeat(auto-fit,minmax(min(134px,100%),1fr))}
+.beat-track.mixHp {--hue:#75e3bd}
+.beat-track.mixAd {--hue:#ff9e88}
+.beat-track.mixAp {--hue:#bba1ff}
+.beat-track.mixGold {--hue:#f6ce7f}
+.beat-mixer .beat-track {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1px 4px;color:var(--hue);font-size:11px}
+.beat-track span {text-align:right;color:#dae2f4;font-variant-numeric:tabular-nums;white-space:nowrap}
+.beat-track input[type=range] {grid-column:1/-1;width:100%;min-width:0;min-height:20px;height:20px;accent-color:var(--hue);cursor:pointer;padding:0;margin:0;border:none;background:none}
+.beat-mixer small {font-size:10.5px;color:#b0b6d0;line-height:1.4}
+.sim-progress.mix {background:#1b3039}
+.sim-progress.mix strong {color:#86e6cf}

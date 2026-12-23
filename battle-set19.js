@@ -353,6 +353,69 @@ const Set19 = (() => {
     Pentakill: '펜타킬',
     TrueDamage: 'True Damage',
   };
+  // 19.2 cumulative channel values in tenths of one percentage point.
+  // See README for the patch notes and cumulative vs. marginal value checks.
+  const mixer = (() => {
+    const curves = {
+      mixHp: [0, 18, 36, 52, 68, 84, 100, 116, 132, 146, 160],
+      mixAd: [0, 35, 70, 102, 134, 162, 190, 215, 240, 260, 280],
+      mixAp: [0, 32, 64, 94, 124, 149, 174, 197, 220, 240, 260],
+      mixGold: [0, 30, 60, 86, 112, 136, 158, 180, 202, 222, 242],
+    };
+    const channels = Object.keys(curves);
+    const limit = 10;
+    const budgets = [0, 10, 16, 18];
+    const presets = ['balanced', 'attack', 'magic', 'economy'];
+    function resolve(tier, requested = {}) {
+      const budget = budgets[tier] || 0;
+      const supplied = channels.some((k) => Object.hasOwn(requested, k));
+      const mode = presets.includes(requested.mixMode)
+        ? requested.mixMode
+        : supplied || requested.mixMode === 'manual'
+          ? 'manual'
+          : 'balanced';
+      const stage = requested.mixStage === 5 ? 5 : 2;
+      const fields = { mixMode: mode, mixStage: stage };
+      const full = {},
+        shared = {};
+      const boost = tier === 3 ? 1.5 : 1;
+      let left = budget;
+      const focus = { attack: 'mixAd', magic: 'mixAp', economy: 'mixGold' }[mode];
+      const core = Math.floor(budget / 3);
+      for (const [i, k] of channels.entries()) {
+        let n = requested[k];
+        if (mode === 'balanced') n = i === 3 ? 0 : core + Number(i < budget % 3);
+        if (focus)
+          n = k === focus ? Math.min(limit, budget) : k === 'mixHp' ? Math.max(0, budget - limit) : 0;
+        fields[k] = Number.isInteger(n) && n >= 0 ? Math.min(n, limit, left) : 0;
+        left -= fields[k];
+        full[k] = (curves[k][fields[k]] * boost) / 10;
+        shared[k] = full[k] / 2;
+      }
+      return { tier, budget, left, boost, fields, full, shared };
+    }
+    function adjust(current, key, value) {
+      if (
+        !channels.includes(key) ||
+        !Number.isInteger(value) ||
+        value < 0 ||
+        value > limit ||
+        value === current.fields[key]
+      )
+        return current;
+      const fields = { ...current.fields, mixMode: 'manual' };
+      const rest = channels.filter((k) => k !== key);
+      // Drag events use the same pre-drag mix so pointer speed cannot affect the result.
+      for (let spill = value - fields[key] - current.left; spill > 0; spill--) {
+        const largest = rest.reduce((best, k) => (fields[k] > fields[best] ? k : best));
+        if (!fields[largest]) break;
+        fields[largest]--;
+      }
+      fields[key] = value;
+      return resolve(current.tier, fields);
+    }
+    return { channels, limit, presets, resolve, adjust };
+  })();
   const trueDamage = {
     percent: [18, 30],
     perKill: [2, 4],
@@ -413,6 +476,7 @@ const Set19 = (() => {
     Frontman: '체력·첫 시전 강화',
     GlitterBomb: '체력·공속 · 별 등급과 처치 관여로 전투 후 열광 추정',
     Hitmaker: '장비 수에 따른 공격력',
+    Illbeats: '데시벨을 체력·공격력·주문력·골드에 배분 · 다른 아군은 50%',
     IonicSpark: '체력',
     Jazz: '활성 특성당 체력·피해 증폭',
     Juggernaut: '잃은 체력에 따른 내구력',
@@ -601,6 +665,8 @@ const Set19 = (() => {
     );
     const source = slots[sourceIndex];
     const choices = resolveChoices(slots, counts, requested, source, reserved);
+    const mix = counts.Illbeats ? mixer.resolve(counts.Illbeats, requested) : null;
+    if (mix) Object.assign(choices, mix.fields);
     if (counts.Sona_UniqueTrait) choices.band = band;
     // An emblem can belong to a weaker duplicate. Choose the strongest eligible
     // copy for each distinct champion, without changing the underlying board.
@@ -642,6 +708,8 @@ const Set19 = (() => {
     const bonuses = members.map((mine, i) => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
+      const mixMember = mine.has('Illbeats');
+      const mixStats = mix && (mixMember ? mix.full : mix.shared);
       const composer = (choices.instruments || 0) * (mine.has('Malzahar_UniqueTrait') ? 6 : 3);
       const hypeHp = first && key(slots[i].unit.id) === 'Kobuko' ? kobukoHealth(choices.hype) : 0;
       const mogul = first && mine.has('DrMundo_UniqueTrait');
@@ -680,12 +748,15 @@ const Set19 = (() => {
         guard: mine.has('Bodyguard'),
         body,
         frontGrowth: value('Frontman', [10, 18, 25]),
-        attackDamage: penta + heaven + hit + gift('Kayn', 7),
+        mixMember: !!mix && mixMember,
+        mixGold: mixStats?.mixGold || 0,
+        attackDamage: (mixStats?.mixAd || 0) + penta + heaven + hit + gift('Kayn', 7),
         composer,
         spotlight: choices.spotlight === slots[i].row + '/' + slots[i].column ? counts.Manager : 0,
         beachCells: beachCells.length ? beachCells : null,
         beachTier: mine.has('OceanSong') ? counts.OceanSong : 0,
         abilityPower:
+          (mixStats?.mixAp || 0) +
           composer +
           penta +
           heaven +
@@ -706,7 +777,11 @@ const Set19 = (() => {
           (counts.Frontman ? 100 : 0) +
           value('GlitterBomb', [100, 150, 200, 350]) +
           value('IonicSpark', [100, 225, 400, 400]),
-        percentHp: jazz + value('Frontman', [15, 22, 35]) + (counts.Heavenscale >= 2 ? heaven : 0),
+        percentHp:
+          (mixStats?.mixHp || 0) +
+          jazz +
+          value('Frontman', [15, 22, 35]) +
+          (counts.Heavenscale >= 2 ? heaven : 0),
         damageAmp:
           (contracted ? record.amp : 0) +
           jazz +
@@ -751,6 +826,7 @@ const Set19 = (() => {
     });
     return {
       choices,
+      mix,
       progress: {
         recordTier: counts.TrueDamage || 0,
         hypeTier: counts.GlitterBomb || 0,
@@ -871,7 +947,8 @@ const Set19 = (() => {
     }
   }
 
-  function onKill(a, friends, grow) {
+  function onKill(a, friends, grow, victim) {
+    if (a.bonus.mixGold && !a.bonus.clone && !victim?.bonus?.clone) a.mixKills = (a.mixKills || 0) + 1;
     if (!a.bonus.contracted) return;
     a.recordKills = (a.recordKills || 0) + 1;
     const mogul = friends.find((f) => f.bonus.mogul);
@@ -917,8 +994,23 @@ const Set19 = (() => {
   // milestone crossings per seed before averaging. Never persist simulated loot.
   function trialProgress(profile, team, enemies) {
     const p = profile.progress;
-    if (!p || !(p.hypeTier || p.extra || p.score || p.recordTier)) return null;
+    if (!p || !(p.hypeTier || p.extra || p.score || p.recordTier || profile.mix)) return null;
     const result = {};
+    if (profile.mix) {
+      // Expected gold only, with no reward rolls consuming the combat RNG.
+      const { fields, full, shared } = profile.mix;
+      let members = 0,
+        others = 0;
+      for (const a of team) {
+        if (a.bonus.mixMember) members += a.mixKills || 0;
+        else others += a.mixKills || 0;
+      }
+      const payout = fields.mixStage === 5 ? 2 : 1;
+      const gain = (payout * (members * full.mixGold + others * shared.mixGold)) / 100;
+      // Estimate independent drops per fight before averaging across seeds.
+      const noDrop = (1 - full.mixGold / 100) ** members * (1 - shared.mixGold / 100) ** others;
+      result.mix = { gain, members, others, payout, atLeastOne: 1 - noDrop };
+    }
     if (p.recordTier) result.bling = recordProgress(profile, team, enemies);
     if (p.hypeTier || p.extra) {
       let stars = 0,
@@ -946,7 +1038,7 @@ const Set19 = (() => {
     if (!runs[0]) return {};
     const result = {};
     for (const name of Object.keys(runs[0])) {
-      const start = profile.choices[name];
+      const start = name === 'mix' ? 0 : profile.choices[name];
       const goal = name === 'score' ? nextScore(start) : null;
       const rows = runs.map((run) => run[name]);
       const values = rows.map((row) => row.gain);
@@ -955,6 +1047,7 @@ const Set19 = (() => {
         avg[key] = rows.reduce((n, row) => n + row[key], 0) / rows.length;
       result[name] = {
         start,
+        ...(name === 'mix' ? profile.mix : {}),
         ...(name === 'bling'
           ? {
               side: profile.choices.side,
@@ -1078,6 +1171,7 @@ const Set19 = (() => {
     bands,
     recordSides,
     trueDamage,
+    mixer,
     battleSkill,
     indieForms,
     record,
