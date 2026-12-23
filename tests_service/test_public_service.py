@@ -104,7 +104,9 @@ class PublicServiceTests(unittest.TestCase):
         worker.start()
         client = PublicTftStats(self.root / 'desktop', f'http://127.0.0.1:{server.server_port}')
         try:
-            game = client.history('Sample#KR1', 'KR', 'local-key-not-sent', 20)['matches'][0]
+            with patch.object(client.opener, 'open', wraps=client.opener.open) as send:
+                game = client.history('Sample#KR1', 'KR', 'local-key-not-sent', 20)['matches'][0]
+            self.assertTrue(send.call_args.args[0].get_header('User-agent').startswith('TFT-Round-Review'))
             self.assertEqual(game['id'], 'KR_7')
             self.assertIs(client.views[game['reviewRef']], game)
             stats.history.assert_called_once_with('Sample#KR1', 'KR', self.key, 20, public_only=True)

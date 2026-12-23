@@ -37,7 +37,8 @@ class PublicTftStats(TftStats):
     def public_request(self, path, payload=None):
         body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode('utf-8')
         request = Request(self.base_url + '/api/v1/' + path, data=body,
-                          headers={'Accept': 'application/json', 'Content-Type': 'application/json'})
+                          headers={'Accept': 'application/json', 'Content-Type': 'application/json',
+                                   'User-Agent': 'TFT-Round-Review (+https://wakdgotek.github.io/tft-round-review/)'})
         try:
             with self.opener.open(request, timeout=15) as response:
                 content = response.read(MAX_RESPONSE + 1)
