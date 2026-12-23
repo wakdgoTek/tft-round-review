@@ -1,0 +1,131 @@
+"""Fictional, anonymous racks and portraits. No match files are needed."""
+import unittest
+
+import numpy as np
+from PIL import Image
+
+import gear_evidence as gear
+import unit_evidence as units
+
+
+def rack(*items, team=1, x=.51, y=.20):
+    return dict(team=team, x=x, y=y, back=False, items=[dict(id=k, similarity=.92) for k in items])
+
+
+def fight(names, racks):
+    return dict(gear=dict(holders=racks), teams=[[], [dict(id=k) for k in names]], bars=[5, 6])
+
+
+def piece(uid, *items):
+    return dict(id=uid, items=list(items))
+
+
+class OpponentEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.board = [piece('A', 'a', 'b', 'c'), piece('B', 'd', 'e', 'f'), piece('C', 'g'),
+                      piece('D', 'DA_ThiefsGloves', 'h', 'i')]
+        self.sample = np.random.default_rng(19).integers(0, 256, (24, 26, 3), dtype=np.uint8)
+
+    def test_edge_needs_red_band_and_dark_mana_not_just_color(self):
+        img = np.full((90, 200, 3), 235, dtype=np.uint8)
+        img[12:16, 45:94] = (160, 21, 22)
+        self.assertEqual(gear._extra_markers(img), [])
+        img[16:20, 45:94] = (14, 24, 49)
+        x, y = gear._extra_markers(img)[0]
+        self.assertLess(abs(x-70), 3)
+        self.assertLess(abs(y-13), 3)
+        self.assertIsNone(units.augment_patch(Image.new('RGB', (1280, 720), 'white')))
+
+    def test_distinct_racks_work_without_spell_and_do_not_invent_missing_items(self):
+        row = fight([], [rack('a','b'), rack('d','e','f'), rack('g')])
+        self.assertEqual(units.match_board(row, 1, [self.board]), 0)
+        units.bind_rival(row, self.board)
+        self.assertEqual([h.get('unitId') for h in row['gear']['holders']], ['A','B',None])
+        self.assertEqual(len(row['gear']['holders'][0]['items']), 2)
+        self.assertEqual({x['id'] for x in row['teams'][1]}, {'A','B'})
+
+    def test_single_item_requires_spell_and_no_ambiguity(self):
+        for extra, expected in [([], 'C'), ([piece('E', 'g')], None)]:
+            row = fight(['C'], [rack('a','b'), rack('d','e','f'), rack('g')])
+            units.bind_rival(row, self.board+extra)
+            self.assertEqual(row['gear']['holders'][2].get('unitId'), expected)
+        row = fight(['C'], [rack('a','b'), rack('d','e','f'), rack('g'), rack('g')])
+        units.bind_rival(row, self.board)
+        self.assertNotIn('unitId', row['gear']['holders'][2])
+
+    def test_glove_rolls_never_identify_another_unit(self):
+        row = fight(['A','B'], [rack('a','b','c'), rack('d','e'), rack('a','b','DA_ThiefsGloves')])
+        self.assertEqual(units.overlap(row, 1, self.board), (2, 6, 2))
+        units.bind_rival(row, self.board)
+        self.assertEqual(row['gear']['holders'][2]['unitId'], 'D')
+        self.assertEqual(units.evidence(row['gear']['holders'][2]), ['DA_ThiefsGloves'])
+        ambiguous = fight(['A'], [rack('DA_ThiefsGloves','a','b')])
+        self.assertIsNone(units.match_board(ambiguous, 1, [self.board]))
+
+    def test_nonadjacent_repeat_rejects_scout_and_swapped_gear(self):
+        for wrong_actor, extra, expected in [(False, [], 'A'), (True, [], None), (False, ['d'], None)]:
+            first = fight(['A'], [dict(rack('a', *extra), _patch=self.sample)])
+            middle = fight([], [rack('g')])
+            last = fight(['A','B'], [dict(rack('a','b','c'), _patch=self.sample), rack('e','f')])
+            first['_casts'] = {('112','A')}
+            last['_casts'] = {('113' if wrong_actor else '112','A')}
+            rows = [first, middle, last]
+            boards = [[], self.board]
+            targets = units.rival_boards(rows, boards, 0)
+            units.bind_rival(last, self.board)
+            units.revisit_opponents(rows, targets, boards)
+            self.assertEqual(first['gear']['holders'][0].get('unitId'), expected)
+            self.assertIsNone(targets[1])
+
+    def test_one_augment_or_identical_racks_do_not_make_two_pieces(self):
+        first = fight(['A'], [rack('a')])
+        second = fight(['A'], [rack('a','b','c'), rack('a','b','c')])
+        first['_augment'] = second['_augment'] = self.sample[:, :, 0].copy()
+        self.assertFalse(units.rematch(first, second))
+        self.assertEqual(units.overlap(second, 1, self.board)[2], 0)
+        self.assertIsNone(units.match_board(second, 1, [self.board]))
+
+    def test_actor_matches_are_time_bounded_and_never_cached(self):
+        events = [(2,'Purchase','1','A'), (11,'Spell','1','A'), (12,'Spell','2','C'),
+                  (13,'Spell','2','B'), (15,'Spell','3','C')]
+        self.assertEqual(units.opponent_casts(events, 10, 12), {('2','C')})
+        row = fight(['C'], [dict(rack('g'), _patch=self.sample)])
+        row.update(_casts={('2','C')}, _augment=self.sample)
+        units.reconcile({'1': row}, [], {})
+        self.assertNotIn('_casts', row)
+        self.assertNotIn('_augment', row)
+        self.assertNotIn('_patch', row['gear']['holders'][0])
+
+    def test_witness_is_only_a_pointer_to_a_recorded_fight(self):
+        first = fight(['A'], [dict(rack('a'), _patch=self.sample)])
+        last = fight(['A','B'], [dict(rack('a','b'), _patch=self.sample), rack('d','e','f')])
+        last.update(index=13, stage='3-1')
+        last['gear'].update(capture=2, aspect=1.8)
+        first['_casts'] = last['_casts'] = {('113','A')}
+        units.bind_rival(last, self.board)
+        units.revisit_opponents([first,last], [1,1], [[],self.board])
+        holder = first['gear']['holders'][0]
+        self.assertEqual(holder['witness'], dict(index=13, stage='3-1', capture=2, aspect=1.8, x=.51, y=.20))
+        self.assertEqual([x['id'] for x in holder['items']], ['a'])
+
+    def test_loading_slots_and_scout_rejection(self):
+        frame = np.full((804, 1200, 3), 150, dtype='uint8')
+        frame[109:127, 270:295] = 0
+        self.assertTrue(units.loading_racks(Image.fromarray(frame), [(300, 100)]))
+        self.assertFalse(units.loading_racks(Image.fromarray(frame), [(500, 100)]))
+        before = fight([], [rack('a','b'),rack('z',team=0)])
+        after = fight([], [rack('b','a'),rack('d','e'),rack('z',team=0)])
+        before['_strip'] = after['_strip'] = self.sample[:,:,1].copy()
+        self.assertTrue(units.same_fight(before, after))
+        after['gear']['holders'][-1] = rack('x', team=0)
+        self.assertFalse(units.same_fight(before, after))
+        after['gear']['holders'][-1] = rack('z', team=0)
+        after['gear']['holders'][0] = rack('a', 'q')
+        self.assertFalse(units.same_fight(before, after))
+
+    def test_overlapping_tank_pairs_require_cast_before_tie_break(self):
+        board = [piece('A','a','b','c'), piece('B','d','e'),piece('C','d','e','f')]
+        row = fight(['A','B'],[rack('a','b','c'),rack('d','e'),rack('e','f')])
+        units.bind_rival(row,board)
+        self.assertEqual(row['gear']['holders'][1]['unitId'],'B')
+        self.assertNotIn('unitId',row['gear']['holders'][2])

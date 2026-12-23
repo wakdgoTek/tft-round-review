@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image
 
 import armory
 import board_cues
@@ -27,7 +28,7 @@ def _index():
     return data['set'], data['version'], keys, _features(np.array(patches)).T.copy(), {i['id']: i for i in items}
 
 
-def _icons(img, x, y, keys, matrix):
+def _icons(img, x, y, keys, matrix, *, bridge=False):
     if y + 30 > img.shape[0] or x < 45 or x + 40 > img.shape[1]:
         return []
     block = img[y+4:y+30, x-45:x+40]
@@ -72,6 +73,22 @@ def _icons(img, x, y, keys, matrix):
                 match = cv2.gemm(centers,core.T,1,None,0).max(axis=0)
                 if match[first] >= .81 and (match.max()-match[first]) < .015:
                     matches.append((int(dx+c-39),int(dy+r-1),keys[first],round(value,2)))
+        if (bridge and 37 <= right[0]-left[0] <= 41 and abs(left[1]-right[1]) <= 1
+                and min(left[3], right[3]) >= .82 and -27 <= left[0] <= -19):
+            # Two sharp outer icons fix the scale, baseline and center of the
+            # occluded slot. Require both the full icon and inner texture to win.
+            col = round((left[0]+right[0])/2)+37
+            row = left[1]
+            region = (slice(row-1, row+2), slice(col-2, col+3))
+            full = scores.reshape(-1, width, len(keys))[region].max(axis=(0, 1))
+            a, b = np.argsort(-full)[:2]
+            if full[a] >= .64 and full[a]-full[b] >= .10:
+                block = patches.reshape(-1, width, 8, 8, 3)[region]
+                core = _features(block.reshape(-1, 8, 8, 3)[:, 1:-1, 1:-1], minimum=1)
+                refs = _features(matrix.T.reshape(-1, 8, 8, 3)[:, 1:-1, 1:-1], minimum=1e-6)
+                inner = cv2.gemm(core, refs.T, 1, None, 0).max(axis=0)
+                if inner[a] >= .74 and inner[a]-np.partition(inner, -2)[-2] >= .08:
+                    matches.append((col-37, row, keys[a], round(float(full[a]), 2)))
     # Slots move with the bar, but their spacing and baseline are fixed.
     return [dict(id=key, similarity=score) for dx, dy, key, score in sorted(matches)
             if abs(dy-matches[0][1]) <= 2 and min(abs(abs(dx-matches[0][0])-n) for n in (0, 19, 39)) <= 3]
@@ -113,3 +130,46 @@ def inspect(image, data, number, *, bars=None):
                                      (not back and item['id'] in ('DA_RabadonsDeathcap', 'DA_ArchangelsStaff', 'DA_LastWhisper')))
     return dict(capture=number, version=version, patch=data['patchAtSync'], holders=holders,
                 counts=counts, aspect=round(image.width/image.height, 4))
+
+
+def _extra_markers(rgb):
+    """A second pass on red HP / dark mana edges when the top border is obscured."""
+    red, green, blue = rgb.transpose(2, 0, 1).astype(np.int16)
+    red_bar = (red > 86) & (red-green > 56) & (red-blue > 42) & (green < 74) & (blue < 74)
+    dark = (green < 45) & (blue < 66) & (red < 93)
+    ok = red_bar[:-4] & red_bar[1:-3] & (dark[3:-1] | dark[4:]) & (red[:-4]-red[4:] > 52)
+    sums = cv2.boxFilter(ok.astype('uint8'), cv2.CV_16U, (45, 1), normalize=False)
+    regions = cv2.connectedComponentsWithStats((sums >= 35).astype('uint8'))[2]
+    return [(int(x+w//2), int(y+h//2)) for x, y, w, h, _ in regions[1:] if 3 <= w <= 31 and h <= 5]
+
+
+def recover_opponents(image, gear, markers):
+    """Append only. Old saved edits address a holder and slot by index."""
+    season, version, keys, matrix, _ = _index()
+    if version != gear['version'] or image.width < image.height:
+        return
+    scale = image.height/804
+    width = round(image.width/scale)
+    left = width//2-364
+    pixels = np.asarray(image.resize((width, 804), Image.Resampling.BILINEAR))
+    bars = _extra_markers(pixels[35:331, left:left+728])
+    occupied = [(round(h['x']*width), round(h['y']*804)) for h in gear['holders']]
+    bgr = cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)
+    for dx, dy in bars[:15]:
+        x, y = dx+left, dy+35
+        if any(abs(x-a) < 33 and abs(y-b) < 16 for a, b in occupied):
+            continue
+        matches = _icons(bgr, x, y, keys, matrix)
+        if not matches or max(m['similarity'] for m in matches) < .82:
+            continue
+        occupied.append((x, y))
+        gear['holders'].append(dict(team=1, x=round(x/width, 4), y=round(y/804, 4),
+                                    back=y >= .39*804, items=matches))
+        if not any(abs(x*scale-a) < 30*scale and abs(y*scale-b) < 10*scale for a, b in markers):
+            markers.append((round(x*scale), round(y*scale)))
+    for h in gear['holders']:
+        if h['team'] and len(h['items']) == 2:
+            # Never move an existing item to a different correction slot.
+            expanded = _icons(bgr, round(h['x']*width), round(h['y']*804), keys, matrix, bridge=True)
+            if len(expanded) == 3 and [expanded[i]['id'] for i in (0, 2)] == [m['id'] for m in h['items']]:
+                h['items'] = h['items'] + [expanded[1]]

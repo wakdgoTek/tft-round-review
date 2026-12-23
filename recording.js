@@ -308,7 +308,11 @@ const RecordingView = (() => {
           if (!res.ok) throw new Error();
           return res.json();
         },
-        image: n => frameUrl(selectedMatch, round, round.reviewFrames?.[n-1])
+        image: (n,index) => {
+          const group=index==null ? round : selectedMatch.groups.find(g=>g.index===index);
+          const frame=group?.reviewFrames?.[n-1];
+          return frame ? frameUrl(selectedMatch,group,frame) : null;
+        }
       });
       if (['local', 'cloud'].includes(round.review.analysisProvider)) (report.querySelector('.gear-review') || report.firstElementChild).after(evidence);
       else report.append(evidence);

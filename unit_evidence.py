@@ -232,11 +232,76 @@ def captured(directory, group, name):
         return directory / f"{int(group['index'])}-{name}.jpg"
 
 
-def inspect_group(directory, group, roster, events, previous, data, bounds):
+def loading_racks(image, markers):
+    """The transition can draw the rectangle before the icon textures load."""
+    scale = image.height/804
+    for x, y in markers:
+        slot = image.crop((x-28*scale, y+11*scale, x-15*scale, y+24*scale))
+        if np.mean(np.asarray(slot).max(axis=2) < 16) > .90:
+            return True
+    return False
+
+
+def combat_strip(image):
+    scale = image.height/804
+    center = image.width/2
+    box = (center+280*scale, 199*scale, center+349*scale, 228*scale)
+    return np.asarray(image.crop(box).convert('L').resize((69, 29)))
+
+
+def same_fight(current, candidate):
+    """Do not pool racks from different moments, or follow the camera to a scout."""
+    if any(b < max(2, a-1) for a, b in zip(current['bars'], candidate['bars'])):
+        return False
+    def items(row, team):
+        return [i for h in row['gear']['holders'] if h['team'] == team for i in evidence(h)]
+    before, after = items(current, 1), items(candidate, 1)
+    allies = items(current, 0)
+    if len(after) <= len(before) or shared(before, after) != len(before):
+        return False
+    if shared(allies, items(candidate, 0)) < max(1, len(allies)-1):
+        return False
+    a, b = current.get('_strip'), candidate.get('_strip')
+    if a is not None and b is not None and min(a.std(), b.std()) > 26:
+        # Fixed region of the augment strip, no icon segmentation during the fade.
+        score = cv2.matchTemplate(a, b[2:-2, 3:-3], cv2.TM_CCOEFF_NORMED).max()
+        if score >= .93 and len(set(before)) >= 2:
+            return True
+    a, b = current.get('_augment'), candidate.get('_augment')
+    if a is not None and b is not None:
+        score = cv2.matchTemplate(a, b[3:-3, 3:-3], cv2.TM_CCOEFF_NORMED).max()
+        if score < .86:
+            return False
+        return bool(before) or len(allies) >= 3
+    return len(set(before)) >= 2 and len(allies) >= 2
+
+
+def retry_opening(directory, group, roster, events, previous, data, bounds, row, start):
+    # Only a nearby already-reviewed frame. Preserve the original review and skip
+    # any interval containing even one compact-shop (possible scouting) view.
+    if group.get('compactShopFrames'):
+        return row
+    for number, name in enumerate(group.get('reviewFrames', []), 1):
+        if name not in ('both-bars', 'opening-alt', 'opening-late'):
+            continue
+        path = captured(directory, group, name)
+        try:
+            if not path or not .25 <= path.stat().st_mtime-start <= 4.6:
+                continue
+            alternate = inspect_group(directory, group, roster, events, previous, data, bounds, retry=number)
+            if alternate and same_fight(row, alternate):
+                alternate['recoveredFrom'] = row['gear']['capture']
+                return alternate
+        except (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error):
+            continue
+    return row
+
+
+def inspect_group(directory, group, roster, events, previous, data, bounds, *, retry=None):
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
         return
-    number = report['factors'][0].get('captureNumber')
+    number = retry or report['factors'][0].get('captureNumber')
     names = group.get('reviewFrames') or []
     stage = group.get('stage') or ''
     if not number or not 1 <= number <= len(names) or not re.fullmatch('[2-9]-[12356]', stage):
@@ -253,11 +318,14 @@ def inspect_group(directory, group, roster, events, previous, data, bounds):
         bars = board_cues.markers(image, equipment=True)
         if min(map(len, bars)) < 2:
             return
-        gear = report.get('gear') or gear_evidence.inspect(image, data, number, bars=bars)
+        gear = report.get('gear')
+        if not gear or gear.get('capture') != number:
+            gear = gear_evidence.inspect(image, data, number, bars=bars)
         if gear:
             gear = {**gear, 'holders': [dict(h) for h in gear['holders']]}
         if not gear or gear['version'] != data['dataVersion']:
             return
+        gear_evidence.recover_opponents(image, gear, bars[1])
         panel = trait_panel(image)
         start = path.stat().st_mtime
         last = captured(directory, group, 'last')
@@ -273,11 +341,17 @@ def inspect_group(directory, group, roster, events, previous, data, bounds):
         badges = {(x,y): star_badge(image,x,y) for x,y in bars[0]}
         for h in gear['holders']:
             h['_patch'] = appearance(image, h)
-            if not h['team']:
+            if h['team']:
+                h['badge'] = star_badge(image, round(h['x']*image.width), round(h['y']*image.height))
+            else:
                 h['badge'] = badges.get((round(h['x']*image.width),round(h['y']*image.height)))
         ranks = Counter(int(y >= image.height*.39) for _,y in bars[0])
-        return dict(gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
+        row = dict(_strip=combat_strip(image), _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
+                    gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
+        if retry is None and loading_racks(image, bars[1]):
+            return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
+        return row
 
 
 def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
@@ -299,6 +373,7 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
             continue
         if row:
             previous = {u['id'] for u in row['teams'][0]}
+            row.update(index=g['index'], stage=g['stage'])
             groups[str(g['index'])] = row
     eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
     final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
@@ -368,14 +443,212 @@ def shared(a, b):
     return sum((Counter(a) & Counter(b)).values())
 
 
+def augment_patch(image):
+    """First visible opponent augment. A shared augment alone never links two fights."""
+    scale = image.height/804
+    cx = image.width/2
+    part = image.crop((cx+202*scale, 191*scale, cx+400*scale, 237*scale))
+    gray = np.asarray(part.resize((198, 46)).convert('L'))
+    candidate, best = None, 24
+    for y in range(6, 13):
+        for x in range(54, 108):
+            patch = gray[y:y+28, x:x+28]
+            if patch.mean() > 89 or patch.std() < 28:
+                continue
+            edge = np.concatenate((patch[:, :2].ravel(), patch[:2].ravel(),
+                                   patch[-2:].ravel(), patch[:, -2:].ravel()))
+            outer = (gray[y:y+28, x-3:x].mean()+gray[y-3:y, x:x+28].mean()+
+                     gray[y+28:y+31, x:x+28].mean())/3
+            if outer-edge.mean() > best:
+                best, candidate = outer-edge.mean(), patch
+    return candidate
+
+
+def opponent_casts(events, start, end):
+    owned = {(actor, uid) for t, kind, actor, uid in events
+             if t <= start+2 and kind in ('Purchase', '2Star', '3Star', 'UnitCombatVictory')}
+    return {(actor, uid) for t, kind, actor, uid in events
+            if start-1 <= t <= end and kind == 'Spell' and (actor, uid) not in owned}
+
+
+GLOVES = {'DA_ThiefsGloves', 'DA_ThiefsGlovesRadiant'}
+
+
+def stable_items(items):
+    # The two rolled slots change at each combat. Keep them on screen but
+    # never use them to identify either a player or the holder.
+    return [k for k in items if k in GLOVES] or items
+
+
+def evidence(h):
+    return stable_items([m['id'] for m in h['items'] if m['similarity'] >= .76])
+
+
+def rematch(left, right):
+    a, b = left.get('_augment'), right.get('_augment')
+    crest = (a is not None and b is not None and
+             cv2.matchTemplate(a, b[3:-3, 3:-3], cv2.TM_CCOEFF_NORMED).max() >= .86)
+    actors = left.get('_casts', set()) & right.get('_casts', set())
+    items = [[k for h in row['gear']['holders'] if h['team'] for k in evidence(h)]
+             for row in (left, right)]
+    common = len(set(items[0]) & set(items[1]))
+    return bool(len(actors) >= 2 or (actors and (common or crest)) or (crest and common >= 2))
+
+
+def rival_boards(rows, boards, own):
+    """Associate only with independently resolved fights. Never propagate guesses."""
+    direct = [match_board(r, 1, boards, own) if own is not None else None for r in rows]
+    resolved = direct.copy()
+    for j, row in enumerate(rows):
+        if direct[j] is not None:
+            continue
+        candidates = set()
+        for other, target in zip(rows, direct):
+            if target is None or not rematch(row, other):
+                continue
+            hits, items, pairs = overlap(row, 1, boards[target])
+            if (hits and items) or pairs or items >= 3:
+                candidates.add(target)
+        if len(candidates) == 1:
+            resolved[j] = candidates.pop()
+    return resolved
+
+
+def bind_rival(row, board):
+    """Names require a cast or multiple independent item clusters in this fight."""
+    team = row['teams'][1]
+    names = {e['id'] for e in team}
+    hits, n, pairs = overlap(row, 1, board)
+    strong = (pairs >= 2 and n >= 5) or (pairs and hits >= 2 and n >= 3)
+    allies = {e['id'] for e in row['teams'][0]}
+    # A champion may fit our trait panel but belong to the opponent instead.
+    for uid in sorted({k for _, k in row.get('_casts', ())} - names - allies):
+        if strong and any(p['id'] == uid for p in board) and len(team) < row['bars'][1]:
+            team.append(dict(id=uid, source='교전 스킬·상대 덱 대조'))
+            names.add(uid)
+    holders = [h for h in row['gear']['holders'] if h['team']]
+    choices = {}
+    for j, h in enumerate(holders):
+        keys = evidence(h)
+        if not keys:
+            continue
+        # Even a lower-scoring slot can contradict the proposed match.
+        all_keys = stable_items([m['id'] for m in h['items']])
+        matches = [piece for piece in board if shared(keys, stable_items(piece['items']))
+                   and equipment_fits(all_keys, stable_items(piece['items']))]
+        if len(matches) > 1:
+            # A second tank may share the same pair. Only let an independently
+            # observed cast break the tie when the entire loadout also matches.
+            exact = [p for p in matches if Counter(all_keys) == Counter(p['items']) and p['id'] in names]
+            if len(exact) == 1 and len(keys) >= 2 and strong:
+                matches = exact
+        if len(matches) != 1:
+            continue
+        piece = matches[0]
+        uid = piece['id']
+        common = shared(keys, piece['items'])
+        if uid not in names and common == 2 and any(
+                other is not h and shared(evidence(other), piece['items']) >= 2 for other in holders):
+            continue
+        if common >= 2 and (uid in names or strong or hits >= 2):
+            choices[j] = uid, '교전 장비·결과 대조'
+        elif keys[0] in GLOVES and strong and len(h['items']) == 3:
+            choices[j] = uid, '도적의 장갑·상대 덱 추정'
+        elif common == 1 and uid in names and strong:
+            key = next(k for k in keys if k in piece['items'])
+            if (not key.startswith('DA_Component_')
+                    and any(m['id'] == key and m['similarity'] >= .82 for m in h['items'])
+                    and sum(key in evidence(other) for other in holders) == 1):
+                choices[j] = uid, '교전 스킬·장비 추정'
+    for j, (uid, source) in choices.items():
+        if sum(k == uid for k, _ in choices.values()) != 1:
+            continue
+        if uid not in names:
+            if len(team) >= row['bars'][1]:
+                continue
+            team.append(dict(id=uid, source=source))
+            names.add(uid)
+        holders[j].update(unitId=uid, unitSource=source)
+
+
+def revisit_opponents(rows, targets, boards):
+    links = []
+    for row, target in zip(rows, targets):
+        if target is None:
+            continue
+        known = {u['id'] for u in row['teams'][1]}
+        occupied = {h.get('unitId') for h in row['gear']['holders'] if h['team']}
+        choices, witnesses = {}, {}
+        for j, h in enumerate(row['gear']['holders']):
+            if not h['team'] or h.get('unitId') or '_patch' not in h:
+                continue
+            items = evidence(h)
+            if not items or not any(not k.startswith('DA_Component_') for k in items):
+                continue
+            # A spare component can move. To allow a different last slot require
+            # two intact equipment matches plus an independent visual match.
+            visible = stable_items([m['id'] for m in h['items']])
+            complete = [k for k in visible if not k.startswith('DA_Component_')]
+            final = [p for p in boards[target] if equipment_fits(complete, stable_items(p['items']))]
+            if len(final) != 1 or final[0]['id'] in occupied:
+                continue
+            uid = final[0]['id']
+            changed = not equipment_fits(visible, stable_items(final[0]['items']))
+            if sum(bool(set(evidence(o)) & set(complete)) for o in row['gear']['holders'] if o['team']) != 1:
+                continue
+            for other, rival in zip(rows, targets):
+                if other is row or rival != target or not rematch(row, other):
+                    continue
+                for anchor in other['gear']['holders']:
+                    if (not anchor['team'] or anchor.get('unitId') != uid or '_patch' not in anchor
+                            or not shared(complete, evidence(anchor))):
+                        continue
+                    patch = anchor['_patch'][3:-3, 3:-3]
+                    similarity = (cv2.matchTemplate(h['_patch'], patch, cv2.TM_CCOEFF_NORMED).max()
+                                  if patch.std() >= 22 else 0)
+                    same_rank = h.get('badge') and h['badge'] == anchor.get('badge')
+                    aligned = abs(h['y']-anchor['y']) <= .052
+                    same_column = abs(h['x']-anchor['x'])*row['gear'].get('aspect', 2) < .043
+                    repeat_cast = any(k == uid for _, k in row.get('_casts', set()) & other.get('_casts', set()))
+                    if changed:
+                        if (shared(complete, evidence(anchor)) >= 2 and same_rank and aligned
+                                and similarity >= .70):
+                            choices[j] = uid
+                            witnesses[j] = other, anchor
+                    elif ((aligned and (similarity > .75 or (same_column and (uid in known or same_rank))))
+                          or (repeat_cast and same_column and similarity >= .68)):
+                        choices[j] = uid
+                        witnesses[j] = other, anchor
+        for j, uid in choices.items():
+            if list(choices.values()).count(uid) == 1:
+                links.append((row, j, uid, *witnesses[j]))
+    for row, j, uid, other, anchor in links:
+        team = row['teams'][1]
+        source = '재대결 장비·배치 추정'
+        if not any(e['id'] == uid for e in team):
+            if len(team) >= row['bars'][1]:
+                continue
+            team.append(dict(id=uid, source=source))
+        holder = row['gear']['holders'][j]
+        holder.update(unitId=uid, unitSource=source)
+        if 'index' in other:
+            holder['witness'] = dict(index=other['index'], stage=other['stage'],
+                                     capture=other['gear']['capture'], aspect=other['gear']['aspect'],
+                                     x=anchor['x'], y=anchor['y'])
+
+
 def overlap(row, side, board):
     ids = {u['id'] for u in board}
     spells = {u['id'] for u in row['teams'][side]}
     hits = len(ids & spells)
-    pieces = [u['items'] for u in board if u['items']]
-    clusters = [[i['id'] for i in h['items']] for h in row['gear']['holders'] if h['team'] == side]
+    pieces = [stable_items(u['items']) for u in board if u['items']]
+    clusters = [evidence(h) for h in row['gear']['holders'] if h['team'] == side]
     n = shared([it for group in clusters for it in group], [it for group in pieces for it in group])
-    pairs = sum(max([shared(group, target) for target in pieces] or [0]) >= 2 for group in clusters)
+    # Two similar racks on screen cannot both count for one end-board piece.
+    match_sets = [[i for i, target in enumerate(pieces) if shared(group, target) >= 2]
+                  for group in clusters]
+    counts = Counter(i for matches in match_sets for i in matches)
+    pairs = sum(len(matches) == 1 and counts[matches[0]] == 1 for matches in match_sets)
     return hits, n, pairs
 
 
@@ -411,6 +684,10 @@ def star_badge(image, x, y):
 
 def bind_equipment(row, side, roster, board=None, previous=()):
     """Only bind a name to a specific bar with discriminating evidence."""
+    if side:
+        if board:
+            bind_rival(row, board)
+        return
     entries = row['teams'][side]
     names = {u['id'] for u in entries}
     holders = [h for h in row['gear']['holders'] if h['team'] == side]
@@ -419,12 +696,8 @@ def bind_equipment(row, side, roster, board=None, previous=()):
         items = [m['id'] for m in h['items'] if m['similarity'] >= .76]
         matches = [u for u in board or [] if shared(items, u['items']) >= 2 and
                    equipment_fits(items, u['items'])]
-        if len(matches) == 1 and (matches[0]['id'] in names or
-                                  (len(items) >= 2 and shared(items, matches[0]['items']) == len(items)
-                                   and board and side and len(names) >= 2)):
+        if len(matches) == 1 and matches[0]['id'] in names:
             choices[j] = matches[0]['id'], '결과 장비 대조'
-            continue
-        if side:
             continue
         # Require the item pair, location and a compatible lineup on both sides of the transition.
         links = [p for p in previous if p.get('unitId') in names and p['team'] == side
@@ -462,8 +735,9 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
         if support < 2:
             own = None
     previous = []
-    for row in rows.values():
-        opponent = match_board(row, 1, boards, own) if own is not None else None
+    ordered = list(rows.values())
+    targets = rival_boards(ordered, boards, own)
+    for row, opponent in zip(ordered, targets):
         for side, target in enumerate((own, opponent)):
             if eligible_last and row is recent[-1] and target is not None:
                 # Only substitute the final lineup if the last recorded fight
@@ -480,6 +754,11 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
         previous = row['gear']['holders']
         row.pop('badgeCounts', None)
         row.pop('ranks', None)
+    revisit_opponents(ordered, targets, boards)
+    for row in ordered:
+        row.pop('_strip', None)
+        row.pop('_augment', None)
+        row.pop('_casts', None)
     carry_links(rows)
     final = {}
     if own is not None:
@@ -511,7 +790,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
         existing = read_json(cache, {})
-        if (existing.get('revision') == 1 and existing.get('version') == data['dataVersion']
+        if (existing.get('revision') == 2 and existing.get('version') == data['dataVersion']
                 and existing.get('indices') == fingerprint):
             return existing
         if paused():
@@ -525,7 +804,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         result = analyze(directory, record, data, logs, boards, paused)
         if result and not paused():
-            result.update(revision=1, indices=fingerprint)
+            result.update(revision=2, indices=fingerprint)
             write_json(cache, result)
             return result
         return {}
@@ -543,33 +822,33 @@ def carry_links(rows):
     later = []
     for row in reversed(list(rows.values())):
         holders = row['gear']['holders']
-        for side in range(2):
-            taken = {h.get('unitId') for h in holders if h['team']==side}
-            available = {u['id'] for u in row['teams'][side]} - taken
-            possible = {}
-            for j, h in enumerate(holders):
-                if h['team'] != side or h.get('unitId') or '_patch' not in h:
+        # Opponents may change between consecutive fights.
+        taken = {h.get('unitId') for h in holders if h['team']==0}
+        available = {u['id'] for u in row['teams'][0]} - taken
+        possible = {}
+        for j, h in enumerate(holders):
+            if h['team'] != 0 or h.get('unitId') or '_patch' not in h:
+                continue
+            items = [i['id'] for i in h['items']]
+            matches = set()
+            for other in later:
+                if (other['team'] != 0 or other.get('unitId') not in available or
+                        '_patch' not in other or abs(h['y']-other['y']) > .045):
                     continue
-                items = [i['id'] for i in h['items']]
-                matches = set()
-                for other in later:
-                    if (other['team'] != side or other.get('unitId') not in available or
-                            '_patch' not in other or abs(h['y']-other['y']) > .045):
-                        continue
-                    common = shared(items, [m['id'] for m in other['items']])
-                    if not common:
-                        continue
-                    sample = other['_patch'][3:-3,3:-3]
-                    if sample.std() < 22:
-                        continue
-                    similarity = cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max()
-                    if similarity > (.60 if common >= 2 else .78):
-                        matches.add(other['unitId'])
-                if len(matches) == 1:
-                    possible[j] = matches.pop()
-            for j, uid in possible.items():
-                if list(possible.values()).count(uid) == 1:
-                    holders[j].update(unitId=uid, unitSource='인접 교전 외형·장비')
+                common = shared(items, [m['id'] for m in other['items']])
+                if not common:
+                    continue
+                sample = other['_patch'][3:-3,3:-3]
+                if sample.std() < 22:
+                    continue
+                similarity = cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max()
+                if similarity > (.60 if common >= 2 else .78):
+                    matches.add(other['unitId'])
+            if len(matches) == 1:
+                possible[j] = matches.pop()
+        for j, uid in possible.items():
+            if list(possible.values()).count(uid) == 1:
+                holders[j].update(unitId=uid, unitSource='인접 교전 외형·장비')
         later = holders
     for row in rows.values():
         for h in row['gear']['holders']:

@@ -37,3 +37,12 @@ test('potential overlap, missing shred, weak evidence for damage type',()=>{
   carry.items.push(items.get('DA_VoidStaff'));
   assert.ok(!coach.buildPlan([carry,tank],items).some(p=>p.title.includes('파쇄 공급원')));
 });
+
+test('coverage counts duplicate slots and keeps unknown opponent items separate',()=>{
+  const missing={team:1,items:['c']};
+  const holders=[{team:0,items:['a']},{team:1,unit:{id:'b'},items:['a','a']},missing,{team:1,items:[]}];
+  const result=coach.allocation(holders,1);
+  assert.equal(result.total,3);
+  assert.equal(result.linked,2);
+  assert.deepEqual(result.unknown,[missing]);
+});

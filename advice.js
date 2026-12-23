@@ -336,7 +336,11 @@ const GearAdvice = (() => {
       for (const u of side) {
         const unit=units.get(u.id);
         if (!unit) continue;
-        const tile=element('div','','recognized-tile');
+        const tile=element(u.entry!=null?'button':'div','','recognized-tile');
+        if (u.entry!=null) {
+          tile.type='button';
+          tile.dataset.entry=String(u.entry);
+        }
         const portrait=gear.portraits?.[u.id];
         if (portrait) tile.append(face(gear,unit));
         if (u.stars>1) tile.append(element('small','★'.repeat(Math.min(4,u.stars)),'recognized-stars'));
@@ -361,27 +365,84 @@ const GearAdvice = (() => {
     return view;
   }
 
+  function evidenceCrop(source,point,caption) {
+    const url=source.image(point.capture,point.index);
+    if (!url || !point.aspect) return null;
+    const box=element('div','','gear-zoom');
+    const crop=element('div');
+    crop.style.backgroundImage='url("'+url+'")';
+    crop.style.backgroundPosition=(68-point.x*point.aspect*1206)+'px '+(20-point.y*1206)+'px';
+    crop.setAttribute('role','img');
+    crop.setAttribute('aria-label',caption+' 체력 막대 아래 장비와 기물');
+    box.append(crop,element('span',caption));
+    return box;
+  }
+
+  function allocation(holders,side) {
+    const racks=holders.filter(h=>h.team===side && h.items.length);
+    const total=racks.reduce((n,h)=>n+h.items.length,0);
+    const unknown=racks.filter(h=>!h.unit);
+    const linked=total-unknown.reduce((n,h)=>n+h.items.length,0);
+    return {racks,total,linked,unknown};
+  }
+
   function rosterEvidence(root,result,holders,gear,units,items) {
     const row=result.row;
     const head=element('div','','advice-title');
     const checked=row.confirmed?.length===2;
     head.append(element('h2','교전 기물'),element('small',checked?'마지막 교전 · 결과 대조':'자동 추정 · 일부 누락 가능'));
     root.append(head);
+    const sides=row.teams.map((_,i)=>allocation(holders,i));
     const teams=row.teams.map((entries,side)=>{
       const visible=new Map(entries.map(u=>[u.id,{...u}]));
-      for (const h of holders.filter(h=>h.team===side && h.unit)) {
+      const extra=[];
+      for (const h of sides[side].racks) {
+        if (!h.unit) continue;
         const uid=h.unit.id;
-        const u=visible.get(uid)||{id:uid,source:'직접 선택'};
-        u.items=h.items.map(i=>i.id);
-        visible.set(uid,u);
+        const prev=visible.get(uid);
+        const u={...prev,id:uid,source:h.reason,items:h.items.map(i=>i.id),entry:h.index};
+        if (prev?.entry!=null) extra.push(u);
+        else visible.set(uid,u);
       }
-      return [...visible.values()];
+      return [...visible.values(),...extra];
     });
-    root.append(lineup(teams,gear,units,items,false,row.confirmed));
+    const view=lineup(teams,gear,units,items,false,row.confirmed);
+    const jump=index=>{
+      const entry=root.querySelectorAll('.advice-entry')[index];
+      if (!entry) return;
+      entry.open=true;
+      entry.querySelector('summary').focus({preventScroll:true});
+      entry.scrollIntoView({block:'nearest'});
+    };
+    sides.forEach(({total,linked,unknown},i)=>{
+      const team=view.children[i];
+      const stats=team.querySelector('.advice-title small');
+      stats.textContent+=total?' · 착용자 연결 '+linked+'/'+total+'개':' · 장비 미감지';
+      stats.title='캡처에서 읽은 장비 중 착용자를 연결한 개수입니다. 정답률과 다릅니다.';
+      team.querySelectorAll('.recognized-tile').forEach(tile=>{
+        if (tile.dataset.entry!=null) tile.onclick=()=>jump(Number(tile.dataset.entry));
+      });
+      if (!unknown.length) return;
+      const pending=element('div','','unbound-items');
+      pending.append(element('small','착용자 미확인'));
+      for (const h of unknown) {
+        const button=element('button','','unbound-rack');
+        button.type='button';
+        button.title=h.location+' · '+h.items.map(i=>i.name).join(', ')+' · 캡처 확인';
+        button.setAttribute('aria-label',button.title);
+        for (const item of h.items) button.append(item.icon?art(item.icon,item.name):element('small',item.name));
+        button.onclick=()=>jump(h.index);
+        pending.append(button);
+      }
+      team.append(pending);
+    });
+    root.append(view);
     const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
-      '녹화에서 감지한 체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개입니다. '+
-      '화면 특성과 해당 교전의 스킬 기록 등을 대조한 후보입니다. 막대가 겹치거나 스킬 기록이 없는 기물은 누락될 수 있습니다.';
+      '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했습니다. '+
+      '스킬과 장비, 재대결 화면을 대조한 후보라서 가림이나 장비 이동으로 틀릴 수 있습니다. 장비가 있는 기물이나 미확인 아이콘을 누르면 근거를 볼 수 있어요.';
     root.append(element('p',text,'fine'));
+    if (row.recoveredFrom) root.append(element('p',
+      '캡처 '+row.recoveredFrom+'에서 장비가 다 보이지 않아 같은 교전의 캡처 '+row.gear.capture+'로 다시 읽었습니다.','fine'));
     if (result.final?.own?.length) {
       const more=element('details','','advice-drawer final-lineup');
       more.append(element('summary','경기 종료 시점의 덱과 장비 보기'),
@@ -416,7 +477,8 @@ const GearAdvice = (() => {
           const unit=units.get(changes[i] ?? (excluded ? '' : h.unitId));
           const location=(h.team?'상대':h.back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
           const stars=result?.row?.teams[h.team]?.find(u=>u.id===unit?.id)?.stars;
-          return {...h,unit,stars,profile:gear.profiles?.[unit?.id],location,
+          const reason=changes[i]?'직접 선택':h.unitSource;
+          return {...h,unit,stars,index:i,reason,profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
         if (result?.row) rosterEvidence(root,result,holders,gear,units,items);
@@ -441,7 +503,7 @@ const GearAdvice = (() => {
           }
           if (h.unit && gear.portraits?.[h.unit.id]) head.append(face(gear,h.unit));
           head.append(element('strong',h.unit?(h.team?'상대 · ':'아군 · ')+h.unit.label:h.location));
-          if (h.unit) head.append(element('span', (changes[i]?'직접 선택':h.unitSource)+' · '+h.location,'recognized-basis'));
+          if (h.unit) head.append(element('span', h.reason+' · '+h.location,'recognized-basis'));
           const badges=element('span','','advice-icons');
           for (const item of h.items) badges.append(chip(item));
           head.append(badges,element('small','확인 ›'));
@@ -462,6 +524,22 @@ const GearAdvice = (() => {
             label.append(check,document.createTextNode((items.get(match.id)?.name||'알 수 없음')+' · 유사도 '+match.similarity.toFixed(2)));
             edit.append(label);
           });
+          if (source?.image && observed.aspect) {
+            const inspect=element('div','','gear-compare');
+            const show=()=>{
+              if (!box.open || inspect.childElementCount) return;
+              const here=evidenceCrop(source,{...observed,x:h.x,y:h.y},'현재 교전');
+              if (here) inspect.append(here);
+              if (h.witness && !changes[i]) {
+                const there=evidenceCrop(source,h.witness,h.witness.stage+' 재대결 후보');
+                if (there) inspect.append(there);
+              }
+              if (h.unit && !changes[i]) inspect.append(element('span',h.unit.label+' · '+h.reason));
+            };
+            box.addEventListener('toggle',show);
+            show();
+            box.append(inspect);
+          }
           box.append(edit,unitDetail(h,items));
           entries.append(box);
         });
@@ -478,6 +556,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {drawTeam,review,historyPanel,assess,buildPlan,picks};
+  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

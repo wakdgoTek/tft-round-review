@@ -509,3 +509,20 @@ textarea { resize: vertical; }
 @container (min-width:1130px) { .recognized-teams {grid-template-columns:repeat(2,minmax(0,1fr));} }
 
 .local-face { display:inline-block; background-image:url('/overlay-portraits.png'); background-repeat:no-repeat; }
+
+.recognized-team .advice-title { flex-wrap:wrap; gap:5px; }
+button.recognized-tile, .unbound-rack {
+  background:transparent; color:inherit; border:1px solid transparent; box-shadow:none; height:auto;
+  min-width:0; white-space:normal; font-family:inherit; font-weight:500; border-radius:8px;
+}
+button.recognized-tile:hover, .unbound-rack:hover {
+  background:#292d42; border-color:#9284cf; transform:none;
+}
+.unbound-items { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding-top:7px;
+  margin-top:6px; border-top:1px solid var(--line); }
+.unbound-items > small { color:#e9c88c; font-size:11px; }
+.unbound-rack { display:flex; gap:2px; padding:3px; background:#10141e; }
+.unbound-rack .advice-art { width:21px; height:21px; border-radius:4px; }
+.gear-compare {display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:8px 12px; font-size:12px; color:var(--muted);}
+.gear-zoom {display:grid; gap:4px; text-align:center;}
+.gear-zoom > div {width:136px; height:135px; background-size:auto 1206px; background-repeat:no-repeat; border-radius:10px;}
