@@ -141,7 +141,8 @@ const Battle = (() => {
     };
   }
 
-  function shield(who, amount, until) {
+  function shield(who, amount, until, source = who) {
+    amount *= 1 + (source.bonus.supportPower || 0);
     if (!(amount > 0)) return;
     who.layers.push({ amount, until });
     who.layers.sort((a, b) => a.until - b.until);
@@ -150,7 +151,7 @@ const Battle = (() => {
 
   function heal(source, who, amount) {
     if (who.hp <= 0 || !(amount > 0)) return;
-    const available = amount * (who.wound > 0 ? 0.67 : 1);
+    const available = amount * (1 + (source.bonus.supportPower || 0)) * (who.wound > 0 ? 0.67 : 1);
     const n = Math.min(Math.max(0, who.maxHp - who.hp), available);
     source.overheal += available - n;
     who.hp += n;
@@ -192,6 +193,21 @@ const Battle = (() => {
       });
   }
 
+  function bonusSpeed(a, time) {
+    const s = a.skill,
+      b = a.bonus;
+    const stacks = (b.swift || 0) * Math.min(5, Math.floor(time / 2));
+    const kda = b.kda >= 3 ? 0.45 * Math.max(0, 1 - (time - a.kdaStart) / 8) * (b.kda >= 4 ? 1.25 : 1) : 0;
+    return (
+      a.speed +
+      kda +
+      (a.shots ? s.shotAS || 0 : 0) +
+      (a.linkUntil > time ? a.linkSpeed : 0) +
+      (a.enraged > time ? 2 : 0) +
+      (a.buffEnd > time ? s?.buffAS || 0 : 0) +
+      (stacks + (b.mosh || 0) * (1 + a.missing)) / 100
+    );
+  }
   function pulse(a, friends, enemies, time, q) {
     const s = a.skill,
       b = a.bonus;
@@ -232,6 +248,12 @@ const Battle = (() => {
       a.adScale += b.collab / 100;
       a.ap += b.collab / 100;
     }
+    // Read the current modifiers without mutating the source stats every tick.
+    if (s?.song && b.producer) {
+      a.converted = Math.max(0, a.adScale - 1) + Math.max(0, bonusSpeed(a, time));
+      a.maxConverted = Math.max(a.maxConverted || 0, a.converted);
+    }
+    if (s?.shadow && a.hp <= 0.7 * a.maxHp) a.shadow = true;
     if (s?.finish && a.buffEnd && a.buffEnd <= time) {
       const t = ordered(a, enemies)[0];
       for (const other of enemies.filter((e) => distance(e, t) <= 2)) hit(q, a, other, s.finish);
@@ -281,10 +303,11 @@ const Battle = (() => {
     a.dots = a.dots.filter((d) => d.left > 0);
     a.mr -= a.disks;
     if (!s) return;
+    if (s.heartRegen && time % 4 === 0) heal(a, a, a.maxHp * s.heartRegen * (1 + a.missing));
     if (s.song && time % 3 === 0) {
       a.mana = Math.min(a.maxMana, a.mana + s.effects[s.songMana]);
       for (const t of ordered(a, enemies).slice(0, 3)) hit(q, a, t, s.song);
-      for (const f of ordered(a, friends).slice(0, 2)) shield(f, amount(a, s.songShield), time + 3);
+      for (const f of ordered(a, friends).slice(0, 2)) shield(f, amount(a, s.songShield), time + 3, a);
     }
     if (s.aura || (s.persistent && a.casts)) {
       for (const t of enemies.filter((e) => distance(a, e) <= 1)) {
@@ -318,9 +341,10 @@ const Battle = (() => {
     if (s.aim === 'far') target = ordered(a, enemies).at(-1);
     if (s.aim === 'damage') target = [...enemies].sort((l, r) => r.dealt - l.dealt)[0];
     const near = ordered(target, enemies);
-    const surrounding = near.filter((t) => distance(target, t) <= (s.radius || 1));
+    const radius = s.explosion && a.casts % 3 === 0 ? 2 : s.radius || 1;
+    const surrounding = near.filter((t) => distance(target, t) <= radius);
     const nearby = surrounding.slice(0, s.limit || surrounding.length);
-    const multiplier = 1 + (s.projectile ? b.encore || 0 : 0);
+    const multiplier = (1 + (s.projectile ? b.encore || 0 : 0)) * (s.explosion || 1);
     const aux = {
       pierce: s.pierce || 0,
       stripArmor: s.stripArmor,
@@ -371,8 +395,9 @@ const Battle = (() => {
             friends.filter((f) => f !== a),
           ).slice(0, s.friends);
       const each = amount(a, s.friendShield) / (s.shareShield ? Math.max(1, allies.length) : 1);
-      if (s.shareShield) a.sharedShield = { count: allies.length, amount: each };
-      for (const f of allies) shield(f, each, time + (s.shieldTime || 4));
+      if (s.shareShield)
+        a.sharedShield = { count: allies.length, amount: each * (1 + (b.supportPower || 0)) };
+      for (const f of allies) shield(f, each, time + (s.shieldTime || 4), a);
     }
     if (s.dot)
       for (const [i, t] of near.slice(0, s.spread + 1).entries()) {
@@ -430,6 +455,7 @@ const Battle = (() => {
           execute: s.execute?.[Math.min(2, a.stars - 1)],
         });
     }
+    if (s.extraVolley) for (let i = 0; i < 5; i++) hit(q, a, target, s.extraVolley);
     if (a.mounted) hit(q, a, target, s.mounted);
     if (s.feathers) {
       // Resolve eight discrete hits. The main body's knock-up extends beyond the feather radius.
@@ -476,6 +502,14 @@ const Battle = (() => {
     const s = a.skill || {};
     const options = { spell: false };
     a.attacks++;
+    if (s.weapons) {
+      a.weaponCount = Math.min(15, (s.startWeapons || 0) + Math.floor(a.attacks / 4));
+      if (a.weaponCount === 15 && !a.armed) {
+        a.armed = true;
+        a.range = 12;
+        a.adScale += 0.3;
+      }
+    }
     if (a.buffEnd > time) a.buffAttacks++;
     const special = s.every && a.attacks % s.every === 0;
     const boost = a.shots > 0;
@@ -507,7 +541,8 @@ const Battle = (() => {
     if (special && s.stackAS) a.speed += s.stackAS;
     if (s.violin) hit(q, a, t, s.violin, 1 + ((a.attacks - 1) % 4));
     if (a.large) hit(q, a, t, s.largeHit);
-    if (s.weapons) hit(q, a, t, s.weapons, Math.min(15, Math.floor(a.attacks / 4)));
+    if (s.weapons) hit(q, a, t, s.weapons, a.weaponCount);
+    if (s.defenseHit) hit(q, a, t, s.defenseHit);
     if (a.buffEnd > time) hit(q, a, t, s.buffShot);
     if (a.linkUntil > time) q.push({ actor: a, target: t, amount: a.linkDamage, kind: 'mr', spell: true });
     if (s.poison) t.dots.push({ actor: a, damage: amount(a, s.poison) / 15, left: 15 });
@@ -562,6 +597,10 @@ const Battle = (() => {
         ? outgoing
         : outgoing * crit * multiplier * Math.max(0.1, 1 - defense) * reduction(resistance);
     let incoming = Math.max(0, mitigated - (t.skill?.flatReduction ? t.skill.effects.b1 : 0));
+    if (a.shadow && kind === 'armor') {
+      const mr = (t.mr + body) * (t.shred > time ? 0.7 : 1);
+      incoming += outgoing * crit * multiplier * Math.max(0.1, 1 - defense) * a.skill.shadow * reduction(mr);
+    }
     if (kind !== 'pure') incoming += mitigated * (a.bonus.trueDamage || 0);
     t.armor -= event.stripArmor || 0;
     t.mr -= event.stripMR || 0;
@@ -604,18 +643,23 @@ const Battle = (() => {
     }
   }
 
-  function runTrial(slots, profiles, spells, revision, seed) {
+  // These inputs stay constant across all seeds. Ascension is a combat effect,
+  // so never overwrite the star rank saved in the original comparison board.
+  function prepare(slots, profiles, spells, revision) {
+    return slots.map((team, i) =>
+      team.map((original, j) => {
+        const bonus = profiles[i].bonuses[j] || {};
+        const slot = bonus.ascend ? { ...original, stars: 4 } : original;
+        const skill = spells ? rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus) : null;
+        return { slot, bonus, skill };
+      }),
+    );
+  }
+
+  function runTrial(prepared, seed) {
     const rng = random(seed);
-    const teams = slots.map((team, i) =>
-      team.map((slot, j) =>
-        startUnit(
-          slot,
-          i,
-          rng,
-          spells ? abilityFor(slot.unit, slot.stars, revision) : null,
-          profiles[i].bonuses[j] || {},
-        ),
-      ),
+    const teams = prepared.map((team, i) =>
+      team.map(({ slot, skill, bonus }) => startUnit(slot, i, rng, skill, bonus)),
     );
     teams.forEach((team, i) => rules.setup(team, teams[1 - i], distance));
     for (const team of teams)
@@ -663,18 +707,7 @@ const Battle = (() => {
           a.moveAfter = time + 0.5;
           continue;
         }
-        const stacks = (b.swift || 0) * Math.min(5, Math.floor(time / 2));
-        const kda =
-          b.kda >= 3 ? 0.45 * Math.max(0, 1 - (time - a.kdaStart) / 8) * (b.kda >= 4 ? 1.25 : 1) : 0;
-        const speed =
-          1 +
-          a.speed +
-          kda +
-          (a.shots ? s.shotAS || 0 : 0) +
-          (a.linkUntil > time ? a.linkSpeed : 0) +
-          (a.enraged > time ? 2 : 0) +
-          (a.buffEnd > time ? s?.buffAS || 0 : 0) +
-          (stacks + (b.mosh || 0) * (1 + a.missing)) / 100;
+        const speed = 1 + bonusSpeed(a, time);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
         if (
           s &&
@@ -782,6 +815,7 @@ const Battle = (() => {
         : { bonuses: [], summary: [] },
     );
     const slots = boards.map((team, i) => team.concat(profiles[i].copies || []));
+    const prepared = prepare(slots, profiles, spells, revision);
     const totals = [0, 0, 0],
       hp = [0, 0];
     const average = slots.map((team) =>
@@ -803,7 +837,7 @@ const Battle = (() => {
     let time = 0,
       example;
     for (let trial = 0; trial < TRIALS; trial++) {
-      const outcome = runTrial(slots, profiles, spells, revision, 12345 + trial * 7919);
+      const outcome = runTrial(prepared, 12345 + trial * 7919);
       totals[outcome.result]++;
       outcomes.push(outcome.result);
       time += outcome.time;
@@ -819,6 +853,7 @@ const Battle = (() => {
         example = outcome.teams.map((team) =>
           team.map((a) => ({
             name: a.name,
+            stars: a.stars,
             hp: a.hp,
             maxHp: a.maxHp,
             dealt: a.dealt,

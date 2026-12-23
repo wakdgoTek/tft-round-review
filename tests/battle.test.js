@@ -97,13 +97,24 @@ test('hybrid coefficients match the pinned tooltip at every star and every linke
       if (!skill.scaling) continue;
       if (stars === 1) champions++;
       for (const ref of Object.keys(skill.scaling)) {
-        const value = rules.amount({ skill, stars, adScale: 1, ap: 1, maxHp: unit.stats.hp }, ref);
+        const value = rules.amount(
+          {
+            skill,
+            stars,
+            adScale: 1,
+            ap: 1,
+            maxHp: unit.stats.hp,
+            armor: unit.stats.armor,
+            mr: unit.stats.mr,
+          },
+          ref,
+        );
         assert.ok(Math.abs(value - skill.effects[ref]) < 0.05, unit.label + ' ' + stars + ' ' + ref);
         count++;
       }
     }
-  assert.equal(champions, 35);
-  assert.equal(count, 47 * 3);
+  assert.equal(champions, 36);
+  assert.equal(count, 48 * 3);
 });
 test('attack, spell power and max health contribute only to their respective terms', () => {
   const actor = (name) => ({
@@ -195,7 +206,7 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 6);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 5);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -561,4 +572,140 @@ test('the reviewed 19.2 percentage effects still agree with the bundled ability 
     assert.equal(percentages.length, 1, name);
     assert.equal(ability[prop], percentages[0].values[0] / 100, name);
   }
+});
+
+test('Sona contributes once to a selected band and never changes imported traits', () => {
+  const singer = slot('소나', 1, 3);
+  const original = structuredClone(singer);
+  for (const [band, label] of Object.entries(rules.bands)) {
+    const p = rules.lineup([singer, slot('소나', 2, 1)], { band });
+    assert.equal(p.choices.band, band);
+    if (band !== 'none') assert.equal(p.summary.find((t) => t.name === label)?.count, band === 'KDA' ? 3 : 1);
+  }
+  for (const band of [null, '__proto__', 'Manager', 7])
+    assert.equal(rules.lineup([singer], { band }).choices.band, 'none');
+  const ionic = rules.lineup([singer, slot('엘리스', 2), slot('럭스', 3)], { band: 'IonicSpark' });
+  assert.equal(ionic.bonuses[0].health, 100);
+  const penta = rules.lineup([singer, slot('요릭', 2), slot('모데카이저', 3)], { band: 'Pentakill' });
+  assert.equal(penta.bonuses[0].attackDamage, 15);
+  assert.equal(penta.bonuses[0].abilityPower, 15);
+  assert.deepEqual(singer, original);
+  assert.deepEqual(rules.lineup([slot('세트')], { band: 'KDA', favorite1: 'DA_Sett19' }).choices, {});
+});
+
+test('Sona converts AD and speed once per pulse, including temporary K/DA, and supports side A and B', () => {
+  const singer = stationary('소나', 1),
+    enemy = stationary('세트');
+  singer.equipment = [{ stats: { attackDamage: 20, attackSpeed: 30, abilityPower: 10 } }];
+  const simulate = (allies = [], choices = {}, traits = true) =>
+    Battle.compare([singer, ...allies], [enemy], true, { choices: [choices], traits });
+  const base = simulate();
+  const pulse = 13 * 180;
+  assert.ok(Math.abs(base.example[0][0].spellDamage - pulse * 1.6) < 1e-6);
+  assert.ok(Math.abs(simulate([], {}, false).example[0][0].spellDamage - pulse * 1.1) < 1e-6);
+  const kda = simulate([slot('그라가스', 2, 3), slot('아리', 3, 2)], { band: 'KDA' });
+  assert.match(kda.example[0][0].interactions.join(' '), /전환 주문력 \+95%/);
+  const allies = [stationary('세나', 2), stationary('케넨', 3)];
+  const a = simulate(allies, { band: 'TrueDamage' }),
+    b = simulate(allies, { band: 'TrueDamage', side: 'B' });
+  assert.equal(a.choices[0].side, 'A');
+  assert.ok(Math.abs(a.example[0][0].spellDamage - b.example[0][0].spellDamage * 1.18) < 1e-6);
+  assert.equal(Battle.difference(a, b).settings[0].key, 'side');
+  const mirrored = (side) =>
+    Battle.compare([enemy], [singer, ...allies], true, { choices: [{}, { band: 'TrueDamage', side }] });
+  assert.deepEqual(Battle.difference(mirrored('A'), mirrored('B')).issues, ['상대 특성 설정']);
+});
+
+test('favorite thresholds, strongest eligible duplicate and emblem bonuses are resolved once per lineup', () => {
+  const team = ['세트', '크산테', '케인', '알룬', '요네', '아펠리오스', '이즈리얼'].map((name, i) =>
+    slot(name, i + 1),
+  );
+  const choice = { favorite1: team[1].unit.id, favorite2: team[0].unit.id };
+  for (const n of [2, 3, 4, 5, 6, 7]) {
+    const p = rules.lineup(team.slice(0, n), choice);
+    assert.equal(p.bonuses.filter((b) => b.favorite).length, n < 3 ? 0 : n < 5 ? 1 : 2);
+    assert.equal(p.bonuses[0].health, n < 7 ? 75 : 180);
+  }
+  const repeated = rules.lineup(team, { ...choice, favorite2: choice.favorite1 });
+  assert.equal(repeated.choices.favorite2, '');
+  const badge = slot('직스', 4, 1, ['DA_Heartsteel19_Emblem']);
+  const em = rules.lineup([team[0], team[1], slot('직스', 3, 3), badge], { favorite1: badge.unit.id });
+  assert.equal(em.bonuses[2].favorite, null);
+  assert.equal(em.bonuses[3].favorite, 'Emblem');
+  assert.equal(em.bonuses[3].health, 75 * 1.25);
+  assert.equal(em.bonuses[3].durability, 3 * 1.25);
+  assert.equal(em.bonuses[2].durability, 3);
+  assert.equal(rules.lineup(team, { favorite1: 'invalid' }).choices.favorite1, '');
+});
+
+function heartTrial(member, active = true, enemy = stationary('세트')) {
+  const support = ['세트', '크산테', '케인']
+    .filter((n) => n !== member.unit.label)
+    .slice(0, 2)
+    .map((n, i) => stationary(n, i + 1));
+  return Battle.compare([member, ...support], [enemy], true, {
+    choices: [{ band: 'Heartsteel', favorite1: active ? member.unit.id : '' }],
+  }).example[0][0];
+}
+test('favorite upgrades respect resistance scaling, armor penetration, extra projectiles and adaptive power', () => {
+  const caster = (name) => stationary(name, 3, { startMana: 100, maxMana: 100 });
+  const alune = caster('알룬');
+  assert.ok(
+    Math.abs(heartTrial(alune).spellDamage - heartTrial(alune, false).spellDamage - 5 * 52 * 1.07) < 1e-6,
+  );
+  const ez = caster('이즈리얼');
+  assert.ok(Math.abs(heartTrial(ez).spellDamage - heartTrial(ez, false).spellDamage * 1.25) < 1e-6);
+  const tank = stationary('크산테', 3, { as: 0.05 });
+  assert.equal(heartTrial(tank).spellDamage, 4 * (25 + 8) * 2 * 0.75);
+  const yone = caster('요네');
+  yone.equipment = [{ stats: { abilityPower: 50 } }];
+  const armored = stationary('세트', 3, { armor: 100 });
+  assert.ok(Math.abs(heartTrial(yone, true, armored).spellDamage - ((12 * 63 + 350) * 1.5) / 1.7) < 1e-6);
+  assert.equal(heartTrial(yone, false, armored).spellDamage, ((10 * 63 + 350) * 1.5) / 2);
+});
+
+test('favorite bonuses change weapons, mana, missing-health recovery and the shadow transformation', () => {
+  const marksman = stationary('아펠리오스', 3, { as: 0.05 });
+  assert.equal(heartTrial(marksman).spellDamage - heartTrial(marksman, false).spellDamage, 4 * 5 * 14);
+  const singer = stationary('소나', 3, { maxMana: 220 });
+  assert.equal(heartTrial(singer).casts, 2);
+  assert.equal(heartTrial(singer, false).casts, 1);
+  const enemy = stationary('세라핀', 3, { startMana: 50, maxMana: 50 });
+  const sett = stationary('세트', 3, { hp: 1000 });
+  assert.ok(heartTrial(sett, true, enemy).healed > 0);
+  assert.equal(heartTrial(sett, false, enemy).healed, 0);
+  const kayn = stationary('케인', 3, { hp: 1000, ad: 50 });
+  const shadow = heartTrial(kayn, true, enemy);
+  assert.match(shadow.interactions.join(' '), /그림자 암살자 발동/);
+  assert.ok(shadow.dealt > heartTrial(kayn, false, enemy).dealt);
+});
+
+test('K/DA at 21 stars upgrades combat actors without changing saved ranks or future trials', () => {
+  const team = ['니코', '릴리아', '그라가스', '카이사', '레오나', '아리', '소나'].map((name, i) =>
+    slot(name, i + 1, 3),
+  );
+  const before = structuredClone(team),
+    enemy = [slot('브라움')];
+  const promoted = Battle.compare(team, enemy, true, { choices: [{ band: 'KDA' }] });
+  assert.ok(
+    promoted.example[0].every((a) => a.stars === 4 && a.interactions.some((t) => t.includes('4성 승천'))),
+  );
+  assert.ok(promoted.lineups[0].every((a) => a.stars === 3));
+  assert.deepEqual(team, before);
+  const base = Battle.compare(team, enemy, true);
+  assert.ok(base.example[0].every((a) => a.stars === 3));
+  assert.equal(Battle.difference(base, promoted).changes.length, 0);
+  assert.deepEqual(Battle.compare(team, enemy, true, { choices: [{ band: 'KDA' }] }), promoted);
+});
+test('shared Sona shields and outgoing heals receive her band bonus once', () => {
+  const singer = stationary('소나', 3, { startMana: 240, maxMana: 240 });
+  const target = stationary('세트');
+  const options = { choices: [{ band: 'Heartsteel' }] };
+  const solo = Battle.compare([singer], [target], true, options).example[0][0];
+  assert.match(solo.interactions.join(' '), /각 683 보호막/);
+  const healer = stationary('그라가스', 2, { hp: 950, startMana: 80, maxMana: 80 });
+  const squad = Battle.compare([singer, healer], [target], true, options);
+  const g = squad.example[0][1];
+  assert.ok(Math.abs(g.overheal - 5 * (60 + 1710 * 0.02) * 1.05) < 1e-6);
+  assert.equal(g.healed, 0);
 });

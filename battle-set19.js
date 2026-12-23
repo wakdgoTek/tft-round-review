@@ -84,7 +84,7 @@ const Set19 = (() => {
     Yasuo: { area: 'p1', third: 'p2', thirdArea: 'p3' },
     Wukong: { heal: 'h1', volley: 'p1', hits: 6, stripMR: 5, stripArmor: 5 },
     Aurora: { area: 'm1', weak: 'm2', radius: 4 },
-    Yone: { baseAttack: 'p1', volley: 'p2', hits: 10, hit: 'p3' },
+    Yone: { adaptive: true, baseAttack: 'p1', volley: 'p2', hits: 10, hit: 'p3' },
     Yorick: { heal: 'h1', area: 'm2', radius: 2, slow: 4 },
     Yuumi: { hit: 'm1', disk: true, projectile: true },
     Xayah: { hit: 'p1', hits: 30, stripArmor: 1, projectile: true },
@@ -130,7 +130,16 @@ const Set19 = (() => {
     Vladimir: { vamp: 0.3, area: 'm1', limit: 3, radius: 8, charm: 3, fifth: 'm2' },
     AkaliKDA: { area: 'p1', radius: 2, thirdArea: 'p2' },
     Akali_TrueDamage: { hit: 'm1', split: 'm2', radius: 2 },
-    Aphelios: { weapons: 'p1', area: 'p2', limit: 3, radius: 9, projectile: true },
+    Aphelios: {
+      seconds: 4,
+      buffAS: 0.75,
+      weapons: 'p1',
+      uncertain: '탄환 분열 경로 생략',
+      area: 'p2',
+      limit: 3,
+      radius: 9,
+      projectile: true,
+    },
     Janna: { area: 'm1', radius: 9, limit: 3, storm: 'm2', projectile: true },
     Zeri: { hit: 'p1', hits: 6, pierce: 0.35 },
     Taliyah: { hit: 'm1', hits: 3, third: 'm2', projectile: true },
@@ -222,6 +231,7 @@ const Set19 = (() => {
     Sett: { h1: { hp: 0.04, ap: [200, 210, 220] }, p1: { hp: 0.07 } },
     Olaf: { h1: { hp: 0.01, ap: [12, 16, 25] } },
     Yunara: { p1: hybrid([14, 21, 33], [3, 5, 7]) },
+    KSante: { p2: { resists: [0.5, 0.75, 1.2] } },
     Kayn: { p1: hybrid([105, 160, 240], [15, 25, 45]) },
     Kobuko: { h1: { hp: 0.01, ap: [35, 45, 60] } },
     Gragas: { h1: { hp: 0.02, ap: [55, 60, 65] }, m1: { hp: 0.06, ap: [60, 80, 100] } },
@@ -260,9 +270,17 @@ const Set19 = (() => {
   function amount(a, ref) {
     if (!ref) return 0;
     const formula = a.skill.scaling?.[ref];
-    if (!formula) return (a.skill.effects[ref] || 0) * (ref.startsWith('p') ? a.adScale : a.ap);
+    if (!formula) {
+      const power = a.skill.adaptive
+        ? Math.max(a.adScale, a.ap)
+        : ref.startsWith('p')
+          ? a.adScale
+          : a.ap + (a.converted || 0);
+      return (a.skill.effects[ref] || 0) * power;
+    }
     if (formula.from) return amount(a, formula.from) * formula.ratio;
     const i = Math.min(3, a.stars) - 1;
+    if (formula.resists) return (a.armor + a.mr) * formula.resists[i];
     const health = Array.isArray(formula.hp) ? formula.hp[i] : formula.hp || 0;
     const value =
       (formula.ad?.[i] || 0) * a.adScale +
@@ -293,7 +311,36 @@ const Set19 = (() => {
   const copyRules = { hp: 0.5, damage: 0.3, kinds: new Set(['normal', 'radiant', 'emblem']) };
   const indieForms = { base: '인디 · 0명', rising: '떠오르는 별 · 1~3명', superstar: '슈퍼스타 · 4명 이상' };
   const record = { hp: 25, amp: 5, maxKills: 999 };
+  // Only the five variants present in the reviewed roster are eligible.
+  const bands = {
+    none: '미지정',
+    Heartsteel: 'HEARTSTEEL',
+    KDA: 'K/DA',
+    IonicSpark: 'Ionic Spark',
+    Pentakill: '펜타킬',
+    TrueDamage: 'True Damage',
+  };
+  const recordSides = { A: 'A면 · 추가 고정 피해', B: 'B면 · 전투 후 보상 제외' };
+  const favorites = {
+    Sett: { text: '4초마다 최대 체력 4~8% 회복', skill: { heartRegen: 0.04 } },
+    KSante: { text: '방어력·마법 저항력 +25 · 기본 공격 추가 피해', skill: { defenseHit: 'p2' } },
+    Ezreal: { text: '폭발 피해 +25% · 3회마다 반경 2칸', skill: { explosion: 1.25 } },
+    Yone: { text: '연속 타격 2회 추가 · 스킬 방어력 30% 무시', skill: { hits: 12, pierce: 0.3 } },
+    Kayn: {
+      text: '체력 70% 이하부터 추가 마법 피해 35%',
+      skill: { shadow: 0.35, uncertain: '그림자 암살자 대상 지정 불가 시간 생략' },
+    },
+    Alune: { text: '주 대상에게 추가 투사체 5발', skill: { extraVolley: 'm3' } },
+    Aphelios: { text: '투척 무기 5개로 시작', skill: { startWeapons: 5 } },
+    Sona: { text: '마나 재생 +2', skill: { manaRegen: 2 } },
+    Emblem: { text: 'HEARTSTEEL 추가 효과 125% 적용' },
+  };
+  function battleSkill(skill, bonus) {
+    const upgrade = favorites[bonus.favorite]?.skill;
+    return skill && upgrade ? { ...skill, ...upgrade } : skill;
+  }
   const modeled = {
+    Sona_UniqueTrait: '밴드 선택 · 추가 공격력·공격 속도를 주문력으로 1 대 1 전환 가정',
     DrMundo_UniqueTrait:
       '계약 기물 피해 증폭 +5% · 처치당 가장 강한 문도 박사 체력 +25 · 이전 누적 처치 직접 입력',
     Seraphine_IndieTrait:
@@ -321,7 +368,7 @@ const Set19 = (() => {
     Trickshot: '도탄',
     Virtuosos: '피해 증폭',
     Encore: '추가 투사체',
-    Heartsteel: '멤버별 기본 보너스',
+    Heartsteel: '멤버별 아군 보너스 · 3명부터 최애 1명 · 5명부터 2명',
     Amumu_UniqueTrait: '단독 배치 방어력·마저',
     Garen_UniqueTrait: '위기 보호막',
     Nunu_UniqueTrait: '매초 체력 0.8% 회복 · 5회 시전 후 공속 +125%',
@@ -335,7 +382,7 @@ const Set19 = (() => {
     EDM: '잭스·바이 강화',
     Collab: '8회 피해 후 공격력·주문력',
     Heavenscale: '배치 인원 기준 레벨 추정',
-    TrueDamage: 'A면 가정 · 추가 고정 피해',
+    TrueDamage: '레코드 면 선택 · 프리즘과 전투 후 보상 제외',
     Nidalee_UniqueTrait: '체력에 따른 형태',
     Rell_UniqueTrait: '기마 전환',
   };
@@ -399,12 +446,16 @@ const Set19 = (() => {
     return choices;
   }
   function lineup(slots, requested = {}, reserved = []) {
+    const band =
+      typeof requested.band === 'string' && Object.hasOwn(bands, requested.band) ? requested.band : 'none';
+    const side = requested.side === 'B' ? 'B' : 'A';
     const ids = new Set(),
       counts = {},
       members = [],
       heart = new Set();
     for (const { unit, stars, equipment = [] } of slots) {
       const traits = new Set(unit.traits.map(key));
+      if (traits.has('Sona_UniqueTrait') && band !== 'none') traits.add(band);
       for (const item of equipment) {
         if (!item.id?.endsWith('_Emblem')) continue;
         const t = emblems.get(key(item.id).replace('_Emblem', '').toLowerCase());
@@ -412,7 +463,8 @@ const Set19 = (() => {
         if (t === 'Heartsteel') heart.add('Emblem');
       }
       members.push(traits);
-      if (traits.has('Heartsteel')) heart.add(key(unit.id));
+      if (traits.has('Heartsteel') && (key(unit.id) !== 'Sona' || band === 'Heartsteel'))
+        heart.add(key(unit.id));
     }
     const summary = [];
     for (const [k, [name, steps]] of Object.entries(thresholds)) {
@@ -427,6 +479,12 @@ const Set19 = (() => {
       if (tier) ids.add(k);
       counts[k] = tier;
       let effect = modeled[k] || '단계만 계산';
+      if (k === 'Sona_UniqueTrait') effect = bands[band] + ' · ' + effect;
+      if (k === 'Heartsteel' && tier === 4) effect += ' · 멤버 보너스 140% 추가 가정';
+      if (k === 'TrueDamage' && tier)
+        effect =
+          recordSides[side] + (side === 'A' ? ' +' + [18, 30][tier - 1] + '%' : ' · 추가 고정 피해 없음');
+      if (k === 'KDA' && tier === 7) effect += ' · 멤버 4성 승천';
       if (k === 'RnB' && tier === 2)
         effect = '스킬 피해 -6% · 멜 피해 70% 전가 · 멜이 가한 피해의 25%만큼 렐 회복';
       if (k === 'Prodigy' && tier === 4) effect = '마나 재생 · 스킬 피해의 10%로 아군 회복';
@@ -444,7 +502,7 @@ const Set19 = (() => {
     // Resolve duplicates once. Star rank, equipment count and then board
     // placement form the model's deterministic strongest-copy tie break.
     const strongest = new Map();
-    slots
+    const ranked = slots
       .map((s, i) => ({ s, i }))
       .sort(
         ({ s: a }, { s: b }) =>
@@ -452,18 +510,42 @@ const Set19 = (() => {
           (b.equipment?.length || 0) - (a.equipment?.length || 0) ||
           a.row - b.row ||
           a.column - b.column,
-      )
-      .forEach(({ s, i }) => {
-        if (!strongest.has(s.unit.id)) strongest.set(s.unit.id, i);
-      });
+      );
+    ranked.forEach(({ s, i }) => {
+      if (!strongest.has(s.unit.id)) strongest.set(s.unit.id, i);
+    });
     // Summons inherit membership but do not increase trait thresholds or board counts.
     const boardSize = slots.length;
-    const kdaStars = slots.filter((slot, i) => members[i].has('KDA') && slot.stars >= 3).length;
+    const kdaStars = slots.filter(
+      (slot, i) => members[i].has('KDA') && (slot.stars >= 3 || counts.KDA === 7),
+    ).length;
     const sourceIndex = slots.findIndex(
       (s, i) => members[i].has('Rakan_UniqueTrait') && strongest.get(s.unit.id) === i,
     );
     const source = slots[sourceIndex];
     const choices = resolveChoices(slots, counts, requested, source, reserved);
+    if (counts.Sona_UniqueTrait) choices.band = band;
+    if (counts.TrueDamage) choices.side = side;
+    // An emblem can belong to a weaker duplicate. Choose the strongest eligible
+    // copy for each distinct champion, without changing the underlying board.
+    const artists = new Map();
+    if (counts.Heartsteel >= 2) {
+      for (const { i, s } of ranked) {
+        const id = s.unit.id;
+        if (artists.has(id) || !members[i].has('Heartsteel')) continue;
+        const type =
+          Object.hasOwn(favorites, key(id)) &&
+          (s.unit.traits.map(key).includes('Heartsteel') || (key(id) === 'Sona' && band === 'Heartsteel'))
+            ? key(id)
+            : 'Emblem';
+        artists.set(id, { id, index: i, type, label: s.unit.label, text: favorites[type].text });
+      }
+      for (let n = 1; n <= Math.min(counts.Heartsteel - 1, 2); n++) {
+        const k = 'favorite' + n,
+          id = requested[k];
+        choices[k] = artists.has(id) && id !== choices.favorite1 ? id : '';
+      }
+    }
     const beachCells = [choices.beach1, choices.beach2].filter(Boolean);
     const copies = [];
     for (const cloneNumber of [1, 2]) {
@@ -491,13 +573,23 @@ const Set19 = (() => {
       const jazz = counts.Jazz
         ? (counts.Jazz === 1 ? 1 : 1.5) * active * (counts.Jazz === 3 && mine.has('Jazz') ? 1.5 : 1)
         : 0;
-      const heartDef = heart.has('KSante') ? 8 : 0;
+      const id = slots[i].unit.id;
+      const artist = artists.get(id);
+      const favorite =
+        artist?.index === i && (choices.favorite1 === id || choices.favorite2 === id) ? artist.type : null;
+      const heartScale =
+        (counts.Heartsteel === 4 && mine.has('Heartsteel') ? 2.4 : 1) * (favorite === 'Emblem' ? 1.25 : 1);
+      const gift = (name, n) => (heart.has(name) ? n * heartScale : 0);
+      const heartDef = gift('KSante', 8) + (favorite === 'KSante' ? 25 : 0);
       const heaven = value('Heavenscale', [2, 2, 2]) * Math.min(11, boardSize);
       const penta = value('Pentakill', [15, 35, 40]);
       const double = mine.has('Choreographer') ? 2 : 1;
       const body = value('Bodyguard', [22, 55, 105], 15);
       const hit = stars.includes(i) ? value('Hitmaker', [20, 45]) : value('Hitmaker', [12, 12]);
       return {
+        producer: mine.has('Sona_UniqueTrait') ? band : null,
+        favorite,
+        supportPower: gift('Sona', 0.05),
         mogul,
         contracted,
         kdaStars,
@@ -507,7 +599,7 @@ const Set19 = (() => {
         guard: mine.has('Bodyguard'),
         body,
         frontGrowth: value('Frontman', [10, 18, 25]),
-        attackDamage: penta + heaven + hit + (heart.has('Kayn') ? 7 : 0),
+        attackDamage: penta + heaven + hit + gift('Kayn', 7),
         composer,
         spotlight: choices.spotlight === slots[i].row + '/' + slots[i].column ? counts.Manager : 0,
         beachCells: beachCells.length ? beachCells : null,
@@ -517,20 +609,18 @@ const Set19 = (() => {
           penta +
           heaven +
           value('Arcanist', [25, 50, 80], counts.Arcanist === 1 ? 12 : counts.Arcanist === 2 ? 18 : 35) +
-          (heart.has('Alune') ? 7 : 0),
+          gift('Alune', 7),
         armor: heartDef + heaven,
         magicResist: heartDef + heaven,
         attackSpeed:
-          value('GlitterBomb', [10, 15, 20, 33]) +
-          (heart.has('Aphelios') ? 6 : 0) +
-          (counts.Swiftstriker ? 10 : 0),
+          value('GlitterBomb', [10, 15, 20, 33]) + gift('Aphelios', 6) + (counts.Swiftstriker ? 10 : 0),
         swift: value('Swiftstriker', [5, 8, 15, 22]),
         mosh: value('Mosher', [20, 35, 55]),
         vamp: value('Mosher', [8, 10, 12]),
-        omnivamp: heart.has('Yone') ? 5 : 0,
+        omnivamp: gift('Yone', 5),
         health:
           (mogul ? choices.recordKills * record.hp : 0) +
-          (heart.has('Sett') ? 75 : 0) +
+          gift('Sett', 75) +
           (counts.Frontman ? 100 : 0) +
           value('GlitterBomb', [100, 150, 200, 350]) +
           value('IonicSpark', [100, 225, 400, 400]),
@@ -542,9 +632,9 @@ const Set19 = (() => {
           (!front && counts.Choreographer ? [6, 9, 13, 18][counts.Choreographer - 1] * double : 0),
         shield: front && counts.Choreographer ? [150, 225, 375, 550][counts.Choreographer - 1] * double : 0,
         manaRegen: value('Prodigy', [2, 3, 5, 6], 1),
-        critChance: value('Renegade', [15, 20, 25, 35]) + (heart.has('Ezreal') ? 10 : 0),
+        critChance: value('Renegade', [15, 20, 25, 35]) + gift('Ezreal', 10),
         critPower: value('Renegade', [12, 16, 20, 22]),
-        durability: value('Renegade', [0, 0, 0, 10]) + (heart.has('Emblem') ? 3 : 0),
+        durability: value('Renegade', [0, 0, 0, 10]) + gift('Emblem', 3),
         durabilityCurve: value('Juggernaut', [
           [18, 25],
           [28, 35],
@@ -552,11 +642,12 @@ const Set19 = (() => {
         ]),
         classic: counts.Virtuosos && mine.has('Virtuosos'),
         kda: mine.has('KDA') ? counts.KDA : 0,
+        ascend: mine.has('KDA') && counts.KDA === 7 && slots[i].stars < 4,
         trick: value('Trickshot', [0.22, 0.3, 0.3]),
         bounces: value('Trickshot', [1, 1, 2]),
         encore: value('Encore', [0.25, 0.5]),
         edm: !!counts.EDM,
-        trueDamage: value('TrueDamage', [0.18, 0.3]),
+        trueDamage: side === 'A' ? value('TrueDamage', [0.18, 0.3]) : 0,
         collab: value('Collab', [12, 25]),
         spellGuard: counts.RnB ? 0.06 : 0,
         regen: counts.Nunu_UniqueTrait ? 0.008 : 0,
@@ -576,7 +667,13 @@ const Set19 = (() => {
         cougar: mine.has('Nidalee_UniqueTrait'),
       };
     });
-    return { choices, copies, bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
+    return {
+      choices,
+      artists: [...artists.values()],
+      copies,
+      bonuses,
+      summary: summary.sort((a, b) => b.tier - a.tier),
+    };
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
@@ -697,6 +794,19 @@ const Set19 = (() => {
 
   function effects(a) {
     const result = [];
+    if (a.bonus.producer && a.skill)
+      result.push(
+        '프로듀서 · ' +
+          bands[a.bonus.producer] +
+          ' · 최대 전환 주문력 +' +
+          Math.round((a.maxConverted || 0) * 100) +
+          '%',
+      );
+    if (a.bonus.producer === 'Heartsteel') result.push('HEARTSTEEL · 아군 회복·보호막 기본 +5%');
+    if (a.bonus.favorite && (a.skill || a.bonus.favorite === 'Emblem'))
+      result.push('최애 · ' + favorites[a.bonus.favorite].text);
+    if (a.shadow) result.push('그림자 암살자 발동');
+    if (a.weaponCount) result.push('투척 무기 ' + a.weaponCount + '개');
     if (a.bonus.mogul)
       result.push('음반계 거물 · 이전 체력 +' + a.bonus.recordHp + ' · 이번 전투 +' + (a.recordGain || 0));
     if (a.bonus.contracted) result.push('계약 아티스트 · 피해 증폭 +5% · ' + (a.recordKills || 0) + '처치');
@@ -713,6 +823,7 @@ const Set19 = (() => {
           '%',
       );
     if (a.skill?.landing && a.casts) result.push('2초 충전 · 내구력 +15% · 충돌 ' + (a.landings || 0) + '회');
+    if (a.bonus.ascend) result.push('K/DA 별 21개 · 4성 승천 · 스킬 계수는 3성 기준');
     if (a.bonus.clone) result.push('분신 · 체력 50% · 피해 30% · 장비 ' + a.gearCount + '개 복제');
     if (a.bonus.indie && a.skill)
       result.push(
@@ -751,6 +862,9 @@ const Set19 = (() => {
   }
   return {
     supports,
+    bands,
+    recordSides,
+    battleSkill,
     indieForms,
     record,
     onKill,

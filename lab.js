@@ -279,11 +279,13 @@ const Lab = (() => {
     return grid;
   }
 
-  const choiceNames={recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceLists={band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
+  const choiceNames={band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
     if(key==='recordKills') return value+'회 · 체력 +'+format.format(value*Set19.record.hp);
-    if(key==='indie') return Set19.indieForms[value];
+    if(choiceLists[key]) return choiceLists[key][value];
+    if(key.startsWith('favorite'))return value ? lookup.get(value)?.label||value : '미지정';
     if(key.startsWith('clone')&&!value) return '배치 안 함';
     if(key==='instruments') return value+'개';
     return value ? value.replace('/','열 ')+'칸' : '미지정';
@@ -351,7 +353,7 @@ const Lab = (() => {
     box.append(history,artists);
     controls.append(box);
   }
-  function traitControls(side,team,board,{choices,copies}) {
+  function traitControls(side,team,board,{choices,copies,artists}) {
     const controls=element('div','','sim-controls');
     for(const [key,value] of Object.entries(choices)) {
       if(key==='recordKills') {
@@ -362,8 +364,17 @@ const Lab = (() => {
       const select=element('select');
       select.dataset.choice=key;
       select.setAttribute('aria-label',teamNames[team]+' '+choiceNames[key]);
-      if(key==='indie') {
-        for(const [id,name] of Object.entries(Set19.indieForms))select.add(new Option(name,id));
+      if(choiceLists[key]) {
+        for(const [id,name] of Object.entries(choiceLists[key]))select.add(new Option(name,id));
+      } else if(key.startsWith('favorite')) {
+        const other=choices[key==='favorite1'?'favorite2':'favorite1'];
+        select.add(new Option('미지정',''));
+        for(const artist of artists) {
+          if(artist.id===other)continue;
+          const option=new Option(artist.label,artist.id);
+          option.title=artist.text;
+          select.add(option);
+        }
       } else if(key==='instruments') {
         for(let n=0;n<=5;n++) select.add(new Option(n+'개',String(n)));
       } else {
@@ -402,6 +413,13 @@ const Lab = (() => {
         byId('lab-boards').children[team].querySelector('[data-choice="'+key+'"]')?.focus({preventScroll:true});
       };
       label.append(select);
+      if(key.startsWith('favorite')&&value) {
+        const hint=element('small','','favorite-effect');
+        if(portraits[value])hint.append(icon(portraits[value],'sim-face'));
+        hint.append(document.createTextNode(artists.find(a=>a.id===value).text));
+        label.append(hint);
+        label.classList.add('has-favorite');
+      }
       controls.append(label);
     }
     if(controls.childElementCount)side.append(controls);
@@ -616,6 +634,8 @@ const Lab = (() => {
     if(modeled) {
       if(modeled.hit||modeled.volley||modeled.fox) mode.push('단일·연속 타격');
       if(modeled.area||modeled.splash||modeled.split||modeled.pulse||modeled.zone) mode.push('범위 효과');
+      if(modeled.song) mode.push('프로듀서 · 참여 밴드 직접 선택 · 추가 공격력·공속을 주문력으로 1 대 1 전환 가정');
+      if(modeled.adaptive) mode.push('공격력과 주문력 중 높은 배율 적용');
       if(modeled.feathers) mode.push('깃털 8발 분배 · 본체만 2칸 띄우기');
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
@@ -642,6 +662,7 @@ const Lab = (() => {
         if(f.ap) parts.push('주문력 '+f.ap[index]+'%');
         if(f.hp) parts.push('최대 체력 '+format.format((Array.isArray(f.hp)?f.hp[index]:f.hp)*100)+'%');
         if(f.flat) parts.push('고정 수치 '+format.format(f.flat[index]));
+        if(f.resists) parts.push('최애 · 방어력과 마법 저항력 합계의 '+format.format(f.resists[index]*100)+'%');
         info.append(element('p',label(ref)+' · '+parts.join(' + ')));
       }
       info.append(element('p','공격력과 주문력은 각각 기본 100% 기준입니다. 피해 감소 적용 전 수치입니다.','fine'));
