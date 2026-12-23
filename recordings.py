@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from game_lifecycle import MatchLifecycle
 
 
 MATCH_ID = re.compile(r'[0-9a-f]{32}')
@@ -314,6 +315,7 @@ class Recorder:
                 self.message = 'Windows에 저장한 OpenAI API 키를 읽지 못했습니다.'
         self.active = False
         self.current_match_id = None
+        self.lifecycle = None
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.analysis_wake = threading.Event()
         self.analysis_worker = threading.Thread(target=self._review_queue, daemon=True)
@@ -419,6 +421,7 @@ class Recorder:
             try:
                 if backend is None:
                     import capture_windows as backend
+                    self.lifecycle = MatchLifecycle(self.root.parent.parent / 'TFT' / 'Saved' / 'Logs' / 'TFT.log')
                 hwnd = backend.find_tft_window()
                 if hwnd is None:
                     self._wait(3)
@@ -438,6 +441,9 @@ class Recorder:
         complete = False
         try:
             session = backend.window_session(hwnd)
+            phase, game_start = self.lifecycle.poll(session) if self.lifecycle else (None, None)
+            if phase == 'lobby':
+                return
             source = backend.WindowFrames(hwnd)
             stage_reader = backend.StageReader()
             start = time.monotonic()
@@ -446,6 +452,12 @@ class Recorder:
                 self.active = True
                 self.message = '' if stage_reader.engine else '윈도우 OCR을 사용하지 못해 시간 구간으로 기록합니다.'
             while self.enabled and not self.shutdown.is_set():
+                if self.lifecycle:
+                    phase, observed_start = self.lifecycle.poll(session)
+                    if phase == 'lobby' or (game_start and observed_start and game_start != observed_start):
+                        complete = True
+                        break
+                    game_start = observed_start or game_start
                 sample = source.read(timeout=1)
                 if sample:
                     stamp, frame = sample
@@ -453,12 +465,13 @@ class Recorder:
                     if band.getbbox():
                         last_frame = stamp
                         if match is None:
-                            previous = self._unfinished_session(session)
+                            record_session = f'{session}/{game_start}' if session and game_start else session
+                            previous = self._unfinished_session(record_session)
                             with self.lock:
                                 if previous and (previous['id'] in self.pending or
                                                  (self.processing and self.processing[0] == previous['id'])):
                                     previous = None
-                                match = MatchCapture(self.root, self.get_patch(), session, previous)
+                                match = MatchCapture(self.root, self.get_patch(), record_session, previous)
                                 self.current_match_id = match.id
                         stage, remaining = stage_reader.read(frame)
                         match.frame(stage, stamp, frame, remaining)
