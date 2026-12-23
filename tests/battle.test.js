@@ -185,5 +185,119 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 12);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 9);
+});
+
+test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
+  assert.ok(rules.supports(catalog));
+  assert.equal(catalog.notes.revision, rules.notesRevision);
+  for (const key of ['set', 'patchAtSync', 'dataRevision', 'dataVersion'])
+    assert.equal(rules.supports({ ...catalog, [key]: 'new' }), false, key);
+  const song = Battle.abilityFor(slot('소나').unit, 3);
+  assert.equal(song.effects[song.songMana], 101);
+});
+test('paired trial outcomes distinguish new wins from lost wins, including draws', () => {
+  const other = [slot('브라움')],
+    before = [slot('세트'), slot('직스', 1)];
+  const a = Battle.compare(before, other, true);
+  const b = Battle.compare([slot('세트', 3, 3), slot('직스', 1)], other, true);
+  const diff = Battle.difference(a, b);
+  assert.deepEqual(diff.issues, []);
+  assert.equal(diff.changes.length, 1);
+  assert.equal(diff.changes[0].to.stars, 3);
+  assert.equal(diff.gained - diff.lost, b.totals[0] - a.totals[0]);
+  assert.ok(Math.abs(diff.delta.hp - 100 * (b.hp[0] - a.hp[0])) < 1e-6);
+  const original = structuredClone(a);
+  before[0].stars = 4;
+  assert.deepEqual(a, original);
+  const custom = Battle.difference({ ...a, outcomes: [0, 1, 2, 0] }, { ...b, outcomes: [2, 0, 0, 0] });
+  assert.equal(custom.gained, 2);
+  assert.equal(custom.lost, 1);
+});
+test('reordering units or equipment does not change board identity or seeded simulation', () => {
+  const tank = slot('세트', 3, 2, ['DA_WarmogsArmor', 'DA_InfinityEdge']);
+  const mage = slot('직스', 4);
+  const run = (team) => Battle.compare(team.sort(Battle.boardOrder), [slot('브라움')], true);
+  const a = run([tank, mage]),
+    b = run([mage, tank]);
+  assert.deepEqual(a, b);
+  tank.equipment.reverse();
+  assert.deepEqual(Battle.difference(a, run([tank, mage])).changes, []);
+  tank.equipment.pop();
+  assert.equal(Battle.difference(a, run([tank, mage])).changes.length, 1);
+});
+test('comparison refuses changes to enemy, toggles, or patch and handles duplicates by tile', () => {
+  const own = [slot('세트', 3), slot('세트', 4)],
+    enemy = [slot('말자하')];
+  const base = Battle.compare(own, enemy, true);
+  for (const changed of [
+    Battle.compare(own, [slot('말자하', 4)], true),
+    Battle.compare(own, enemy, true, { choices: [{}, { instruments: 3 }] }),
+    Battle.compare(own, enemy, true, { traits: false }),
+    Battle.compare(own, enemy, false),
+    Battle.compare(own, enemy, true, { context: 'new' }),
+  ]) {
+    const d = Battle.difference(base, changed);
+    assert.ok(d.issues.length);
+    assert.equal(d.delta, undefined);
+  }
+  const move = Battle.compare([slot('세트', 4), slot('세트', 1)], enemy, true);
+  assert.equal(Battle.difference(base, move).changes.length, 2);
+});
+test('composer instrument count is explicit and spotlight buffs only the selected starting unit', () => {
+  const own = [slot('말자하', 3), slot('레오나', 4), slot('알룬', 5)];
+  const spot = own[1].row + '/4';
+  const normal = rules.lineup(own);
+  const boosted = rules.lineup(own, { instruments: 5, spotlight: spot });
+  assert.deepEqual(
+    boosted.bonuses.map((b, i) => b.abilityPower - normal.bonuses[i].abilityPower),
+    [30, 15, 15],
+  );
+  assert.deepEqual(
+    boosted.bonuses.map((b) => b.spotlight),
+    [0, 1, 0],
+  );
+  assert.deepEqual(rules.lineup(own, { instruments: 6, spotlight: '1/9' }).choices, {
+    instruments: 0,
+    spotlight: '',
+  });
+  const a = { bonus: { spotlight: 2 }, ap: 1, adScale: 1, mana: 0, maxMana: 12 };
+  for (let t = 0; t <= 6; t++) rules.onSecond(a, t);
+  assert.equal(a.ap, 1.12);
+  assert.equal(a.adScale, 1.12);
+  assert.equal(a.mana, 12);
+  const run = (n) => Battle.compare(own, [slot('브라움')], true, { choices: [{ instruments: n }] });
+  assert.deepEqual(Battle.difference(run(1), run(4)).settings, [{ key: 'instruments', from: 1, to: 4 }]);
+});
+test('beach instruments require distinct empty cells, never double-stack and pulse on schedule', () => {
+  const own = ['조이', '타릭', '애쉬', '신드라', '자크'].map((s, i) => ({ ...slot(s, i + 1), row: 1 }));
+  const invalid = rules.lineup(own, { beach1: '1/2', beach2: '5/5' });
+  assert.deepEqual(invalid.choices, { beach1: '', beach2: '' });
+  const dup = rules.lineup(own, { beach1: '2/2', beach2: '2/2' });
+  assert.equal(dup.choices.beach2, '');
+  const p = rules.lineup(own, { beach1: '2/2', beach2: '2/3' });
+  const a = {
+    team: 0,
+    x: 2,
+    y: 4,
+    bonus: p.bonuses[2],
+    speed: 0,
+    maxHp: 1000,
+    hp: 300,
+    mana: 0,
+    maxMana: 50,
+  };
+  rules.setup([a], [], Battle.distance);
+  assert.equal(a.speed, 0.45);
+  const heal = (_, t, n) => {
+    t.hp += n;
+  };
+  for (let t = 0; t <= 6; t++) rules.onSecond(a, t, heal);
+  assert.equal(a.hp, 340);
+  assert.equal(a.mana, 18);
+  a.bonus = { ...a.bonus, beachTier: 3 };
+  a.beachActive = false;
+  rules.onSecond(a, 10, heal);
+  assert.equal(a.hp, 540);
+  assert.equal(a.mana, 48);
 });

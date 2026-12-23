@@ -545,3 +545,35 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .sim-explain summary {cursor:pointer;color:#c7bbff}
 .sim-explain p {margin:5px 0}
 .sim-actor .local-face.sim-face {display:inline-block;width:24px;height:24px;flex:none}
+
+/* Session-only postgame comparison. */
+.sim-reference,.sim-compare-title {display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.sim-reference,.sim-compare {margin:10px 0;padding:10px 14px;background:#25263b;border:1px solid #504776;border-radius:12px;font-size:13px}
+.sim-reference strong,.sim-compare-title strong {color:#e3daff}
+.sim-reference span,.sim-paired,.sim-patch {font-weight:400;color:#c4bfd7;font-size:12px}
+.sim-reference button:first-of-type,.sim-compare-title button {margin-left:auto}
+.sim-reference button,.sim-compare-title button {font-size:12px;padding:6px 10px;min-height:30px}
+.sim-compare-title strong.sim-warning {color:#ffcc8a}
+.sim-patch {margin-left:12px;display:inline-block}
+.sim-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(138px,100%),1fr));gap:6px;margin:9px 0}
+.sim-metrics div {padding:7px 10px;background:#191b2a;border-radius:8px;font-variant-numeric:tabular-nums}
+.sim-metrics span,.sim-metrics small {color:var(--muted);font-size:11px}
+.sim-metrics strong {display:block;color:#ded8ff;font-size:17px}
+.sim-metrics .gain {color:var(--own)}
+.sim-metrics .loss {color:var(--opp)}
+.sim-compare .fine {font-size:11px;margin:6px 0 0}
+.sim-changes {margin:5px 0 0}
+.sim-change {display:grid;grid-template-columns:50px 1fr 18px 1fr;max-width:650px;align-items:center;gap:6px;margin-top:5px}
+.sim-change small {font-size:11px}
+.sim-piece {display:flex;align-items:center;flex-wrap:wrap;gap:4px;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.sim-gear {width:20px;height:20px;border-radius:4px}
+
+.sim-controls {display:flex;gap:4px 10px;flex-wrap:wrap;margin-top:6px}
+.sim-controls label {font-size:11px;flex:1 1 105px;min-width:0;color:#d5cbff}
+.sim-controls select {font-size:12px;min-height:26px;padding:3px 6px}
+#lab-boards .lab-cell.stage-effect {background:#524384;box-shadow:inset 0 0 0 2px #dbc6ff}
+#lab-boards .stage-effect:not(.occupied) .cell-label {display:block;color:#f1e5ff;font-weight:700}
+#lab-boards .opponent .hex-row:nth-child(even) {margin-left:0}
+#lab-boards .opponent .hex-row:nth-child(odd) {margin-left:3%}
+#lab-boards .stage-effect.occupied::after {content:'✦';position:absolute;left:8%;top:31%;color:#ffdf85;background:#362e57;border-radius:50%;font-size:clamp(10px,22cqi,16px);padding:0 3px;pointer-events:none}
+#lab-boards .stage-effect[aria-pressed="true"] {box-shadow:inset 0 0 0 4px #fff3bc}

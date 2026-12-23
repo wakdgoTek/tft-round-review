@@ -25,6 +25,25 @@ def save_preview(page, path):
     page.screenshot(path=path, animations='disabled', timeout=15_000)
 
 
+def check_lab_comparison(page):
+    # Run against the public example only, after its unmodified preview has been saved.
+    loc = page.locator
+    loc('#battle-run').click()
+    loc('#reference-save').click()
+    loc('#rank-picker button').first.click()
+    loc('#battle-run').click()
+    loc('.sim-changes .sim-change').first.wait_for()
+    loc('#battle-traits').uncheck()
+    loc('#battle-run').click()
+    loc('.sim-warning').wait_for()
+    loc('#reference-restore').click()
+    if not loc('#battle-traits').is_checked():
+        raise RuntimeError('Comparison did not restore the trait setting')
+    loc('#battle-run').click()
+    loc('.sim-compare').get_by_text('기준과 같은 배치', exact=False).wait_for()
+    loc('#reference-clear').click()
+
+
 def capture(output):
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as directory, app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
@@ -55,6 +74,7 @@ def capture(output):
                     page.mouse.move(0, 0)
                 save_preview(page, output / 'hexnote-lab.png')
 
+                check_lab_comparison(page)
                 page.locator('#hub-tab').click()
                 page.locator('#hub-decks .tier-title').first.wait_for()
                 save_preview(page, output / 'hexnote-stats.png')

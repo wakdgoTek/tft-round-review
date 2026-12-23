@@ -184,6 +184,7 @@ const Battle = (() => {
     a.layers = a.layers.filter((l) => l.until > time);
     a.shield = a.layers.reduce((sum, l) => sum + l.amount, 0);
     a.wound = Math.max(0, a.burn - time);
+    if (time % 1 === 0) rules.onSecond(a, time, heal);
     if (b.kda && (time === 0 || time === 8)) {
       a.kdaStart = time;
       const mul = b.kda >= 4 ? 1.25 : 1;
@@ -250,7 +251,7 @@ const Battle = (() => {
     a.mr -= a.disks;
     if (!s) return;
     if (s.song && time % 3 === 0) {
-      a.mana = Math.min(a.maxMana, a.mana + 31);
+      a.mana = Math.min(a.maxMana, a.mana + s.effects[s.songMana]);
       for (const t of ordered(a, enemies).slice(0, 3)) hit(q, a, t, s.song);
       for (const f of ordered(a, friends).slice(0, 2)) shield(f, amount(a, s.songShield), time + 3);
     }
@@ -633,13 +634,85 @@ const Battle = (() => {
     return { result, time, hp, teams };
   }
 
+  // Give equivalent boards the same turn order regardless of drag/drop history.
+  // The simulator itself preserves input indices for the per-actor results.
+  function boardOrder(a, b) {
+    return a.row - b.row || a.column - b.column;
+  }
+  function describeBoard(slots) {
+    return [...slots].sort(boardOrder).map((s) => ({
+      row: s.row,
+      column: s.column,
+      id: s.unit.id,
+      stars: s.stars,
+      items: (s.equipment || []).map((item) => item.id).sort(),
+    }));
+  }
+  function changedTiles(before, after) {
+    const index = (slots) => new Map(slots.map((slot) => [slot.row * 10 + slot.column, slot]));
+    const left = index(before),
+      right = index(after);
+    const changes = [];
+    for (const coordinate of [...new Set([...left.keys(), ...right.keys()])].sort((a, b) => a - b)) {
+      const from = left.get(coordinate),
+        to = right.get(coordinate);
+      if (JSON.stringify(from) !== JSON.stringify(to)) changes.push({ from, to });
+    }
+    return changes;
+  }
+  // Store trial outcomes in seed order. A changed enemy, ruleset or simulation
+  // switch would confound the comparison, so report the mismatch instead.
+  function difference(base, current) {
+    const issues = [];
+    if (
+      base.context !== current.context ||
+      base.revision !== current.revision ||
+      base.trials !== current.trials
+    )
+      issues.push('패치 또는 실험 조건');
+    if (base.spells !== current.spells) issues.push('스킬 설정');
+    if (base.traitsEnabled !== current.traitsEnabled) issues.push('특성 설정');
+    if (changedTiles(base.lineups[1], current.lineups[1]).length) issues.push('상대 배치·성급·장비');
+    if (JSON.stringify(base.choices[1]) !== JSON.stringify(current.choices[1])) issues.push('상대 특성 설정');
+    if (issues.length) return { issues };
+    const previous = base.choices[0],
+      next = current.choices[0];
+    const settings = [...new Set([...Object.keys(previous), ...Object.keys(next)])]
+      .filter((k) => previous[k] !== next[k])
+      .map((k) => ({ key: k, from: previous[k], to: next[k] }));
+    const changes = changedTiles(base.lineups[0], current.lineups[0]);
+    let gained = 0,
+      lost = 0;
+    current.outcomes.forEach((winner, i) => {
+      if (winner === 0 && base.outcomes[i] !== 0) gained++;
+      if (winner !== 0 && base.outcomes[i] === 0) lost++;
+    });
+    const metrics = (result) => {
+      const total = (key) => result.average[0].reduce((sum, a) => sum + a[key], 0);
+      return {
+        wins: result.totals[0],
+        hp: result.hp[0] * 100,
+        enemyHp: result.hp[1] * 100,
+        dealt: total('dealt'),
+        healed: total('healed'),
+        blocked: total('blocked'),
+        seconds: result.time,
+      };
+    };
+    const before = metrics(base),
+      after = metrics(current);
+    const delta = Object.fromEntries(Object.keys(before).map((k) => [k, after[k] - before[k]]));
+    return { issues, changes, settings, gained, lost, before, after, delta };
+  }
   function compare(own, opponent, spells, options = {}) {
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
     const revision = options.revision ?? rules.revision;
     const valid = revision === rules.revision;
     const slots = [own, opponent];
-    const profiles = slots.map((team) =>
-      valid && options.traits !== false ? rules.lineup(team) : { bonuses: [], summary: [] },
+    const profiles = slots.map((team, i) =>
+      valid && options.traits !== false
+        ? rules.lineup(team, options.choices?.[i])
+        : { bonuses: [], summary: [] },
     );
     const totals = [0, 0, 0],
       hp = [0, 0];
@@ -654,11 +727,13 @@ const Battle = (() => {
         casts: 0,
       })),
     );
+    const outcomes = [];
     let time = 0,
       example;
     for (let trial = 0; trial < TRIALS; trial++) {
       const outcome = runTrial(slots, profiles, spells, revision, 12345 + trial * 7919);
       totals[outcome.result]++;
+      outcomes.push(outcome.result);
       time += outcome.time;
       outcome.teams.forEach((team, i) => {
         hp[i] += outcome.hp[i];
@@ -686,6 +761,11 @@ const Battle = (() => {
     }
     return {
       trials: TRIALS,
+      choices: profiles.map((p) => p.choices || {}),
+      revision,
+      context: options.context,
+      outcomes,
+      lineups: slots.map(describeBoard),
       totals,
       hp: hp.map((v) => v / TRIALS),
       time: time / TRIALS,
@@ -697,6 +777,6 @@ const Battle = (() => {
       traitsEnabled: valid && options.traits !== false,
     };
   }
-  return { distance, abilityFor, compare };
+  return { distance, abilityFor, compare, difference, boardOrder };
 })();
 if (typeof module !== 'undefined') module.exports = Battle;

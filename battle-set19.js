@@ -4,6 +4,16 @@
 // up by effect type and occurrence (m2 = second flat magic-damage value).
 const Set19 = (() => {
   const revision = '4d2133ad3abc5e9c';
+  const notesRevision = 'dda8ebcd93a118e2';
+  // A unit fingerprint alone cannot detect an item-only patch or a season switch.
+  function supports(data) {
+    return (
+      data?.set === 19 &&
+      data.patchAtSync === '19.2' &&
+      data.dataVersion === '16.24.1' &&
+      data.dataRevision === revision
+    );
+  }
   const plans = {
     Gnar: { every: 3, replace: 'p1', stackAS: 0.09 },
     Neeko: { hit: 'm1', hits: 3 },
@@ -109,6 +119,7 @@ const Set19 = (() => {
     Rakan: { split: 'm1', bursts: 8 },
     Sona: {
       song: 'm1',
+      songMana: 'b1',
       songShield: 's1',
       split: 'm2',
       radius: 12,
@@ -236,6 +247,9 @@ const Set19 = (() => {
   }
   const modeled = {
     Arcanist: '주문력',
+    Malzahar_UniqueTrait: '보유 악기당 아군 주문력 +3% · 말자하는 2배',
+    Manager: '지정한 시작 칸에 공격력·주문력 +6% · 5초마다 중첩 가정',
+    OceanSong: '악기 인접 아군 3초마다 체력 2% 회복 · 비치 팝은 공속·마나 추가',
     Bodyguard: '경호대 생존 중 방어력·마저',
     Choreographer: '앞줄 보호막·뒷줄 피해 증폭',
     Frontman: '체력·첫 시전 강화',
@@ -272,7 +286,31 @@ const Set19 = (() => {
     Rell_UniqueTrait: '기마 전환',
   };
   const emblems = new Map(Object.keys(thresholds).map((k) => [k.toLowerCase(), k]));
-  function lineup(slots) {
+  // External board choices are not inferred from an imported screenshot.
+  // Resolve the requested settings once, before starting the simulation trials.
+  function resolveChoices(slots, counts, requested) {
+    const choices = {};
+    const occupied = new Set(slots.map((s) => s.row + '/' + s.column));
+    if (counts.Malzahar_UniqueTrait) {
+      const n = requested.instruments;
+      choices.instruments = Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
+    }
+    if (counts.Manager) choices.spotlight = occupied.has(requested.spotlight) ? requested.spotlight : '';
+    if (counts.OceanSong) {
+      const taken = new Set();
+      for (let i = 1; i <= Math.min(counts.OceanSong, 2); i++) {
+        const key = 'beach' + i,
+          cell = requested[key];
+        choices[key] =
+          typeof cell === 'string' && /^[1-4]\/[1-7]$/.test(cell) && !occupied.has(cell) && !taken.has(cell)
+            ? cell
+            : '';
+        taken.add(choices[key]);
+      }
+    }
+    return choices;
+  }
+  function lineup(slots, requested = {}) {
     const ids = new Set(),
       counts = {},
       members = [],
@@ -304,8 +342,12 @@ const Set19 = (() => {
       if (k === 'RnB' && tier === 2)
         effect = '스킬 피해 -6% · 멜 피해 70% 전가 · 멜이 가한 피해의 25%만큼 렐 회복';
       if (k === 'Prodigy' && tier === 4) effect = '마나 재생 · 스킬 피해의 10%로 아군 회복';
+      if (k === 'Manager' && tier >= 2) effect += ' · 마나 +8';
+      if (k === 'OceanSong' && tier === 3) effect += ' · 10초마다 비치 팝 체력 20%·마나 30';
       summary.push({ name, count, tier, next: steps[tier], effect });
     }
+    const choices = resolveChoices(slots, counts, requested);
+    const beachCells = [choices.beach1, choices.beach2].filter(Boolean);
     const active = [...ids].filter((k) => !k.includes('Trait')).length;
     const stars = slots
       .map((s, i) => [i, s])
@@ -331,6 +373,7 @@ const Set19 = (() => {
     const bonuses = members.map((mine, i) => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
+      const composer = (choices.instruments || 0) * (mine.has('Malzahar_UniqueTrait') ? 6 : 3);
       const front = slots[i].row <= 2;
       const jazz = counts.Jazz
         ? (counts.Jazz === 1 ? 1 : 1.5) * active * (counts.Jazz === 3 && mine.has('Jazz') ? 1.5 : 1)
@@ -346,7 +389,12 @@ const Set19 = (() => {
         body,
         frontGrowth: value('Frontman', [10, 18, 25]),
         attackDamage: penta + heaven + hit + (heart.has('Kayn') ? 7 : 0),
+        composer,
+        spotlight: choices.spotlight === slots[i].row + '/' + slots[i].column ? counts.Manager : 0,
+        beachCells: beachCells.length ? beachCells : null,
+        beachTier: mine.has('OceanSong') ? counts.OceanSong : 0,
         abilityPower:
+          composer +
           penta +
           heaven +
           value('Arcanist', [25, 50, 80], counts.Arcanist === 1 ? 12 : counts.Arcanist === 2 ? 18 : 35) +
@@ -407,7 +455,7 @@ const Set19 = (() => {
         cougar: mine.has('Nidalee_UniqueTrait'),
       };
     });
-    return { bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
+    return { choices, bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
@@ -416,6 +464,16 @@ const Set19 = (() => {
       if (b.country && a.maxHp - a.baseHp > 450) {
         a.countryActive = true;
         a.durability += 0.15;
+      }
+      if (b.beachCells) {
+        const nearby = b.beachCells.some((cell) => {
+          const [row, column] = cell.split('/').map(Number);
+          return distance(a, { x: column - 1, y: a.team === 0 ? 3 + row : 4 - row }) === 1;
+        });
+        if (nearby) {
+          a.beachActive = true;
+          if (b.beachTier) a.speed += b.beachTier === 1 ? 0.25 : 0.45;
+        }
       }
       if (b.tornado) {
         // Odd rows are displaced by half a hex. Treat the tornado as a lane
@@ -443,6 +501,25 @@ const Set19 = (() => {
     }
   }
 
+  function onSecond(a, time, heal) {
+    const b = a.bonus;
+    if (b.spotlight && time % 5 === 0) {
+      a.ap += 0.06;
+      a.adScale += 0.06;
+      if (b.spotlight >= 2) a.mana = Math.min(a.maxMana, a.mana + 8);
+      a.spotlightPulses = (a.spotlightPulses || 0) + 1;
+    }
+    if (!time) return;
+    if (a.beachActive && time % 3 === 0) {
+      heal(a, a, a.maxHp * 0.02);
+      if (b.beachTier) a.mana = Math.min(a.maxMana, a.mana + (b.beachTier === 1 ? 5 : 9));
+    }
+    if (b.beachTier === 3 && time % 10 === 0) {
+      heal(a, a, a.maxHp * 0.2);
+      a.mana = Math.min(a.maxMana, a.mana + 30);
+      a.seaWind = (a.seaWind || 0) + 1;
+    }
+  }
   function onCast(a, friends, enemies) {
     if (a.bonus.disco && a.casts === 5) {
       for (const f of friends) f.speed += 1.25;
@@ -483,6 +560,10 @@ const Set19 = (() => {
 
   function effects(a) {
     const result = [];
+    if (a.bonus.composer) result.push('작곡가 · 주문력 +' + a.bonus.composer + '%');
+    if (a.spotlightPulses) result.push('스포트라이트 · ' + a.spotlightPulses + '회');
+    if (a.beachActive) result.push(a.bonus.beachTier ? '악기 인접 · 공속·마나·회복' : '악기 인접 · 회복');
+    if (a.seaWind) result.push('바닷바람 · ' + a.seaWind + '회');
     if (a.partner) result.push('탱고 · ' + a.partner + ' · 공속 +15%');
     if (a.soulmate) result.push('멜 → 렐 · 전가한 피해 ' + Math.round(a.redirected || 0));
     if (a.tornadoHits) result.push('회오리 · ' + a.tornadoHits + '명 적중');
@@ -497,6 +578,20 @@ const Set19 = (() => {
     if (a.fever) result.push('디스코 열풍 · 공속 +125%');
     return result;
   }
-  return { revision, skill, amount, lineup, plans, thresholds, setup, onCast, onDamage, effects };
+  return {
+    supports,
+    notesRevision,
+    revision,
+    skill,
+    amount,
+    lineup,
+    plans,
+    thresholds,
+    setup,
+    onSecond,
+    onCast,
+    onDamage,
+    effects,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = Set19;
