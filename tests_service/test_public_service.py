@@ -1,12 +1,14 @@
+import gzip
 import json
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
+from free_service.collect import STATE_KEY, refresh
 from public_data import PublicTftStats
 from public_service import create_app
 from tft_stats import RiotError, TftStats
@@ -115,3 +117,48 @@ class PublicServiceTests(unittest.TestCase):
         self.assertEqual(client.overview_tiers('KR')['patches']['19.2']['matches'], 83)
         with self.assertRaises(RiotError):
             client.sample_tiers('KR', '')
+
+    def test_desktop_uses_its_catalog_for_worker_history(self):
+        app = PublicTftStats(self.root / 'desktop', 'https://test.example')
+        info = self.match('KR_1', version='Version 19.2.0')['info']
+        player = info.pop('participants')[0]
+        player.pop('puuid')
+        history = {'format': 'completed-tft-v1', 'name': 'Sample', 'platform': 'KR', 'matches': [
+            {'id': 'KR_1', 'reviewRef': 'b' * 64, 'info': info, 'player': player},
+        ]}
+        with patch.object(app, 'public_request', return_value=history):
+            result = app.history('Sample#KR1', 'KR', '', 20)
+        game = result['matches'][0]
+        self.assertEqual(game['patch'], '19.2')
+        self.assertEqual({unit['id'] for unit in game['units']}, set(self.units))
+        self.assertEqual(app.views['b' * 64]['placement'], 2)
+        self.assertFalse(game['own'])
+
+    def test_free_collection_restores_progress_on_a_new_runner(self):
+        stored = {}
+        kv = Mock()
+
+        def kv_request(key, value=None):
+            if value is not None:
+                stored[key] = value
+            return stored.get(key)
+
+        kv.request.side_effect = kv_request
+        first = self.stats
+        second = TftStats(self.root / 'new-runner')
+        second.client = Mock()
+        for stats, identifiers in [(first, ['KR_1']), (second, ['KR_1', 'KR_2'])]:
+            stats.client.get.side_effect = lambda _host, path, _key, _params=None: (
+                {'entries': [{'puuid': self.account}]} if '/league/' in path
+                else self.match(path.rsplit('/', 1)[1])
+            )
+            stats.client.match_ids.return_value = identifiers
+            with patch('free_service.collect.catalog.refresh'):
+                refresh(kv, stats, ('KR',), self.key)
+        snapshot = json.loads(stored['tiers:KR'])
+        self.assertTrue(snapshot['sampling'])
+        self.assertEqual(len(snapshot['patches']), 1)
+        self.assertEqual(next(iter(snapshot['patches'].values()))['matches'], 2)
+        self.assertEqual(second.client.get.call_count, 4)
+        self.assertNotIn(self.account.encode(), gzip.decompress(stored[STATE_KEY]))
+        self.assertNotIn(self.account, stored['tiers:KR'].decode())

@@ -162,6 +162,12 @@ def normalize_player(raw, roster, items):
             'damage': safe_number(raw.get('total_damage_to_players')), 'units': place_units(units, roster), 'traits': traits}
 
 
+def format_history_match(match_id, reference, info, player, current, roster, items, own=False):
+    return {**normalize_player(player, roster, items), 'id': match_id,
+            'timestamp': safe_number(info.get('game_datetime')), 'seconds': safe_number(info.get('game_length')),
+            'patch': match_patch(info, current), 'queue': info.get('queue_id'), 'reviewRef': reference, 'own': own}
+
+
 def rank_board_key(player):
     if len(player['units']) < 4:
         return None
@@ -272,12 +278,8 @@ class TftStats:
             match_id = data.get('metadata', {}).get('match_id', '')
             if not player or not MATCH_ID.fullmatch(match_id):
                 continue
-            board = normalize_player(player, roster, items)
             review_key = hashlib.sha256(f'{puuid}/{match_id}'.encode()).hexdigest()
-            details = {**board, 'id': match_id, 'timestamp': safe_number(info.get('game_datetime')),
-                       'seconds': safe_number(info.get('game_length')), 'patch': match_patch(info, current),
-                       'queue': info.get('queue_id'), 'reviewRef': review_key, 'own': own}
-            matches.append(details)
+            matches.append(format_history_match(match_id, review_key, info, player, current, roster, items, own))
         if not public_only:
             self.remember_matches(matches)
         return {'name': account.get('gameName') or name, 'tag': account.get('tagLine') or tag, 'platform': platform, 'matches': matches}

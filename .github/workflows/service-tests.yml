@@ -11,7 +11,9 @@ on:
       - .dockerignore
       - docs/**
       - requirements-service.txt
+      - free_service/**
       - tests_service/**
+      - .github/workflows/free-tier-refresh.yml
       - .github/workflows/service-tests.yml
   pull_request:
 
@@ -33,6 +35,11 @@ jobs:
       - run: python -m pip install -r requirements-service.txt
       - run: python -m unittest discover -s tests -p test_tft_stats.py
       - run: python -m unittest discover -s tests_service
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: node --test free_service/worker.test.mjs
+      - run: npx --yes wrangler@4 deploy --dry-run --config free_service/wrangler.jsonc --outdir "$RUNNER_TEMP/worker-bundle"
       - name: Start the deployment image
         shell: bash
         run: |

@@ -1,12 +1,13 @@
 import json
 import os
+import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from recordings import read_json, write_json
-from tft_stats import RiotError, TftStats, platform_region
+from tft_stats import MATCH_ID, PUBLIC_QUEUES, RiotError, TftStats, format_history_match, platform_region
 
 
 DEFAULT_PUBLIC_API_URL = ''
@@ -58,6 +59,17 @@ class PublicTftStats(TftStats):
     def history(self, riot_id, platform, requested_key, count, own=False):
         platform_region(platform)
         result = self.public_request('history', {'riotId': riot_id, 'platform': platform, 'count': count})
+        if result.get('format') == 'completed-tft-v1':
+            current, roster, items = self._data()
+            try:
+                result['matches'] = [
+                    format_history_match(game['id'], game['reviewRef'], game['info'], game['player'], current, roster, items)
+                    for game in result['matches']
+                    if MATCH_ID.fullmatch(game['id']) and re.fullmatch(r'[0-9a-f]{64}', game['reviewRef'])
+                    and game['info']['queue_id'] in PUBLIC_QUEUES
+                ]
+            except (KeyError, TypeError, AttributeError):
+                raise RiotError('공용 서버의 전적 형식을 확인할 수 없습니다.') from None
         for game in result['matches']:
             game['own'] = False
         self.remember_matches(result['matches'])

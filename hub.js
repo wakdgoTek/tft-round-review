@@ -333,6 +333,7 @@
     byId('hub-own-config').hidden = shared;
     if (shared) {
       byId('hub-refresh-tiers').textContent = '서버 통계 새로고침';
+      byId('hub-search-button').textContent = '최근 전적 검색';
       historyStatus.textContent = 'Riot ID와 서버로 공개 완료 경기를 검색합니다.';
     } else if (value.riotKeyReady) {
       byId('hub-riot-help').textContent = '환경 변수의 Riot API 키를 사용할 수 있습니다.';

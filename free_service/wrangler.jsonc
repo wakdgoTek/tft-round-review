@@ -1,0 +1,17 @@
+{
+  "name": "tft-round-review",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-22",
+  "workers_dev": true,
+  "vars": {
+    "TFT_PUBLIC_HISTORY_APPROVED": "0",
+    "TFT_SHARED_TIERS_APPROVED": "0",
+    "TFT_TIER_PLATFORMS": "KR,NA1,EUW1"
+  },
+  "kv_namespaces": [
+    { "binding": "TFT_META", "id": "00000000000000000000000000000000" }
+  ],
+  "ratelimits": [
+    { "name": "LOOKUP_LIMIT", "namespace_id": "2760814", "simple": { "limit": 5, "period": 60 } }
+  ]
+}

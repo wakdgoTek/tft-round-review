@@ -85,15 +85,23 @@ GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다
 
 [제품 및 심사 페이지](https://wakdgotek.github.io/tft-round-review/)에서 Windows 설치 파일과 예시 실행 방법을 확인할 수 있습니다. Riot 운영 신청의 심사 상태는 [Riot 개발자 포털](https://developer.riotgames.com/app/928224/info)에서 확인할 수 있습니다.
 
-`public_service.py`는 Riot ID와 서버를 받아 완료된 일반·랭크 경기를 조회합니다. 운영 키는 서버 환경 변수 `TFT_RIOT_PRODUCTION_KEY`로만 설정합니다. 공개 전적 검색과 통계 집계는 Riot에서 승인한 범위에 따라 각각 `TFT_PUBLIC_HISTORY_APPROVED`와 `TFT_SHARED_TIERS_APPROVED`를 설정한 뒤 켭니다. Riot Sign On이 필요한 기능은 승인 후 Riot 로그인과 연결합니다.
+Cloudflare Workers Free에서 Riot ID와 서버를 받아 최근 10경기 중 완료된 일반·랭크 전적을 조회합니다. GitHub Actions는 공개 저장소의 표준 Linux 실행기에서 매시간 17분에 랭크 데이터를 수집하고, Cloudflare KV에 게시합니다. 이 구성은 운영자의 PC가 꺼져 있어도 동작합니다. 조회와 저장은 무료 한도를 따르며, 공개 저장소가 60일간 비활성 상태면 GitHub가 예약 실행을 중지할 수 있습니다. [Cloudflare 무료 한도](https://developers.cloudflare.com/workers/platform/pricing/) · [GitHub Actions 요금](https://docs.github.com/en/actions/concepts/billing-and-usage) · [GitHub 예약 실행](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-수집기는 기본적으로 한국·북미·서유럽의 챌린저·그랜드마스터·마스터 래더에서 30분마다 표본을 읽습니다. 경기를 중복 제거해 서버와 패치별로 최대 1,200경기를 유지하고, 덱별 평균 등수와 순방률을 계산합니다. 화면에 표시되는 표본은 이 래더에서 출발해 찾은 경기의 최종 보드입니다. 집계용 보드 자료는 최대 21일 보관하고 최근 여섯 패치의 집계표를 저장합니다. 조회 캐시는 서버 메모리에 유지합니다.
+수집기는 기본적으로 한국·북미·서유럽의 챌린저·그랜드마스터·마스터 래더를 출발점으로 삼습니다. 경기 중복을 제거하고 서버와 패치별로 최대 1,200경기의 최종 보드로 덱별 평균 등수와 순방률을 계산합니다. 집계용 보드 자료는 최대 21일 보관하고 최근 여섯 패치의 집계표를 저장합니다. 다음 실행에는 직전 실행의 데이터베이스를 이어서 사용합니다.
 
-`Dockerfile`로 서버를 실행할 수 있습니다. `render.yaml`에는 검증된 단일 Docker 서비스와 1GB 영속 디스크 구성이 들어 있습니다. Render에서 해당 구성을 만들면 요금이 발생합니다. 사이트 소유권을 다른 호스트에서 확인할 때는 필요에 따라 `RIOT_SITE_VERIFICATION`을 그 서버에만 설정합니다. 공개 Windows 빌드는 승인된 서버의 HTTPS URL을 `TFT_PUBLIC_API_URL`로 연결합니다.
+### 무료 구성 배포
+
+1. Cloudflare 계정의 Workers Free에서 KV 네임스페이스와 `workers.dev` 주소를 준비합니다. `free_service/wrangler.jsonc`의 `TFT_META`에 네임스페이스 ID를 설정합니다.
+2. Riot에서 승인한 범위에 맞게 Worker 설정의 `TFT_PUBLIC_HISTORY_APPROVED`, `TFT_SHARED_TIERS_APPROVED`를 켭니다. 공개 전적에 Riot 로그인이 필요하다는 조건이 있으면 해당 흐름을 연결한 뒤 검색을 켭니다. `npx wrangler@4 deploy --config free_service/wrangler.jsonc`로 배포하고 Riot 운영 키는 `npx wrangler@4 secret put TFT_RIOT_PRODUCTION_KEY --config free_service/wrangler.jsonc`로 저장합니다.
+3. GitHub Actions 변수에 `CLOUDFLARE_ACCOUNT_ID`, `TFT_META_NAMESPACE_ID`를 설정합니다. 운영 키 `TFT_RIOT_PRODUCTION_KEY`와 해당 Cloudflare 계정의 KV 편집용 `CLOUDFLARE_KV_TOKEN`은 Actions 비밀로 저장합니다. 수집 승인 후 변수 `TFT_SHARED_TIERS_APPROVED=1`을 설정하고 **Actions → Refresh shared TFT tiers → Run workflow**에서 첫 집계를 실행합니다. 서버를 변경하려면 Worker와 Actions에서 `TFT_TIER_PLATFORMS`를 같은 값으로 설정합니다.
+4. `/api/v1/status`와 `/api/v1/tiers?platform=KR`로 승인된 기능과 첫 집계 결과를 확인합니다. Windows 앱에서 `TFT_PUBLIC_API_URL`로 HTTPS 주소를 검증하고, 공개 릴리스 전에 `public_data.py`의 기본 주소에 반영합니다.
+
+`public_service.py`, `Dockerfile`, `render.yaml`은 Docker 배포에도 사용할 수 있습니다. Render에서 해당 서비스를 만들면 요금이 발생합니다. 다른 호스트에서 사이트 소유권을 확인할 때는 필요에 따라 `RIOT_SITE_VERIFICATION`을 그 서버에 설정합니다.
 
 Riot 자격 증명 없이 로컬에서 서버 테스트를 실행할 수 있습니다.
 
 ```powershell
 python -m pip install -r requirements-service.txt
 python -m unittest discover -s tests_service
+node --test free_service/worker.test.mjs
 ```
