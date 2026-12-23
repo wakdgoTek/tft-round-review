@@ -15,6 +15,18 @@ const RecordingView = (() => {
   };
   let match;
   let activeIndex;
+  let unitKey, unitRequest;
+  async function recognize(record,round) {
+    if (record.status !== 'complete') return null;
+    const key = [record.id,record.groups.filter(g=>g.review).length,currentState?.active].join('.');
+    if (key !== unitKey || !unitRequest) {
+      unitKey = key;
+      unitRequest = fetch('/api/recordings/' + record.id + '/units').then(r => r.ok ? r.json() : null);
+    }
+    const summary = await unitRequest;
+    if (!summary?.groups && key === unitKey) unitRequest = null;
+    return {row:summary?.groups?.[round.index], final:summary?.final};
+  }
   let currentState;
   let displayVersion = '';
   let listVersion = '';
@@ -290,6 +302,7 @@ const RecordingView = (() => {
     if (round.review) {
       renderReport(round.review, null, false, {
         key: selectedMatch.id + '.' + round.index,
+        recognize: () => recognize(selectedMatch, round),
         read: async () => {
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
           if (!res.ok) throw new Error();

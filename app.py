@@ -41,6 +41,7 @@ ASSETS = {
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
+    '/overlay-portraits.png': ('overlay-portraits.png', 'image/png'),
     '/advice.js': ('advice.js', 'text/javascript; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
     '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
@@ -49,6 +50,7 @@ ASSETS = {
 }
 MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
                          '|'.join(FRAME_NAMES) + r')\.jpg)?')
+UNIT_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/units')
 GEAR_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/([1-9][0-9]?)/gear')
 RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
 RECORDED_FRAME_HINTS = {
@@ -503,6 +505,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == '/api/recordings':
             recorder = getattr(self.server, 'recorder', None)
             return self.send_json(200, {'available': False} if not recorder else {**recorder.status(), 'matches': recorder.matches()})
+        units_path = UNIT_ROUTE.fullmatch(self.path)
+        if units_path:
+            recorder = getattr(self.server, 'recorder', None)
+            record = recorder.match(units_path[1]) if recorder else None
+            if not record or record['status'] != 'complete':
+                return self.send_json(409, {'error': '경기 종료 후에만 기물을 확인할 수 있습니다.'})
+            return self.send_json(200, recorder.unit_review(units_path[1]))
         gear_path = GEAR_ROUTE.fullmatch(self.path)
         if gear_path:
             recorder = getattr(self.server, 'recorder', None)

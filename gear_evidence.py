@@ -11,11 +11,11 @@ import armory
 import board_cues
 
 
-def _features(patches):
+def _features(patches, minimum=320):
     x = patches.astype(np.float32).reshape(len(patches), -1, 3)
     x -= x.mean(axis=1, keepdims=True)
     x = x.reshape(len(patches), -1)
-    return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 320)
+    return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), minimum)
 
 
 @lru_cache(maxsize=1)
@@ -53,12 +53,31 @@ def _icons(img, x, y, keys, matrix):
             break
     if not matches:
         return []
+    # In a full rack, the first slot sometimes overlaps the rank badge or
+    # a counter. Recheck the center separately, strictly at 3rd-slot spacing.
+    if len(matches) == 2:
+        left, right = sorted(matches)
+        if (17 <= right[0]-left[0] <= 22 and -8 <= left[0] <= 2 and
+                abs(left[1]-right[1]) <= 1 and max(left[3],right[3]) >= .85):
+            dy, dx = left[1], left[0]+37-20
+            mask = scores.reshape(-1, width, len(keys))[dy-1:dy+2,dx-2:dx+3]
+            r, c, first = np.unravel_index(mask.argmax(), mask.shape)
+            values = mask[r,c]
+            value = float(values[first])
+            margin = value - float(np.partition(values,-2)[-2])
+            if value >= .66 and margin >= .05:
+                window = patches.reshape(-1,width,8,8,3)[dy-1:dy+2, dx-2:dx+3]
+                centers = _features(window.reshape(-1,8,8,3)[:,1:-1,1:-1])
+                core = _features(matrix.T.reshape(-1,8,8,3)[:,1:-1,1:-1], minimum=1e-6)
+                match = cv2.gemm(centers,core.T,1,None,0).max(axis=0)
+                if match[first] >= .81 and (match.max()-match[first]) < .015:
+                    matches.append((int(dx+c-39),int(dy+r-1),keys[first],round(value,2)))
     # Slots move with the bar, but their spacing and baseline are fixed.
     return [dict(id=key, similarity=score) for dx, dy, key, score in sorted(matches)
             if abs(dy-matches[0][1]) <= 2 and min(abs(abs(dx-matches[0][0])-n) for n in (0, 19, 39)) <= 3]
 
 
-def inspect(image, data, number):
+def inspect(image, data, number, *, bars=None):
     if not data or image.height < 600 or image.width < image.height:
         return None
     season, version, keys, matrix, items = _index()
@@ -70,7 +89,7 @@ def inspect(image, data, number):
         img = cv2.resize(img, (round(image.width * scale), 804), interpolation=cv2.INTER_AREA)
     holders = []
     counts = [0] * 6
-    for side, markers in enumerate(board_cues.markers(image, equipment=True)):
+    for side, markers in enumerate(bars or board_cues.markers(image, equipment=True)):
         for x, y in markers[:15]:
             matches = _icons(img, round(x*scale), round(y*scale), keys, matrix)
             if not matches:

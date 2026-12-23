@@ -1,0 +1,576 @@
+"""Offline evidence for finished recordings only. No player identifiers are persisted."""
+import base64
+import json
+import re
+import threading
+import math
+from collections import Counter
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image
+
+import armory
+import board_cues
+import gear_evidence
+from recordings import FRAME_NAMES, compact_shop_button, read_json, write_json
+
+SOURCE = Path(__file__).with_name('trait-signatures.json')
+ALIASES = {'DA_Ahri19': 'DA_19_Ahri', 'DA_SeraphineIndie19': 'DA_Seraphine19_Indie',
+           'DA_SeraphineRisingStar19': 'DA_Seraphine19_Indie', 'DA_SeraphineSuperstar19': 'DA_Seraphine19_Indie'}
+POP = 'DA_Seraphine19_IndieTrait'
+ICONS = {f'DA_Seraphine19_{name}Trait': POP for name in ('Superstar', 'RisingStar')}
+# Digit shapes in the active-trait counter, sampled inside its dark badge.
+NUMBERS = (
+    '00100 00100 00100 00100 00100 00100 00100',
+    '01110 10001 00001 00010 00100 01000 11111',
+    '11110 00001 00001 00110 00001 00001 11110',
+    '00010 00110 01010 10010 11111 00010 00010',
+    '11111 10000 10000 11110 00001 00001 11110',
+    '00110 01000 10000 11110 10001 10001 01110',
+    '11111 00001 00010 00100 00100 01000 01000',
+    '01110 10001 10001 01110 10001 10001 01110',
+    '01110 10001 10001 01111 00001 00010 01100',
+)
+
+
+def normalized(values):
+    x = values.astype(np.float32).reshape(len(values), -1)
+    x -= x.mean(axis=1, keepdims=True)
+    return x / np.maximum(1, np.linalg.norm(x, axis=1, keepdims=True))
+
+
+@lru_cache(maxsize=1)
+def library():
+    data = json.loads(SOURCE.read_bytes())
+    masks = [np.frombuffer(base64.b64decode(t['mask']), np.uint8).reshape(32, 32)
+             for t in data['traits'].values()]
+    templates = {}
+    for size in (16, 18):
+        scaled = [cv2.resize(m, (size, size), interpolation=cv2.INTER_AREA) for m in masks]
+        templates[size] = normalized(np.stack(scaled)).T.copy()
+    return data, list(data['traits']), templates
+
+
+def read_number(patch):
+    contrast = patch.astype('f') - np.median(patch)
+    y, x = np.where(contrast > max(50, contrast.max()*.42))
+    if len(x) < 6 or not 7 <= np.ptp(y) <= 12 or np.ptp(x) > 8:
+        return None
+    if np.ptp(x) <= 2:
+        return 1
+    pixels = np.maximum(0, contrast[y.min():y.max()+1, x.min():x.max()+1])
+    small = cv2.resize(pixels, (5, 7), interpolation=cv2.INTER_AREA)
+    shapes = np.array([list(s.replace(' ', '')) for s in NUMBERS], dtype='f')
+    scores = (normalized(small[None]) @ normalized(shapes).T)[0]
+    idx = np.argsort(-scores)
+    if scores[idx[0]] >= .45 and scores[idx[0]]-scores[idx[1]] >= .022:
+        return int(idx[0]+1)
+
+
+def trait_panel(image):
+    data, keys, templates = library()
+    region = image.crop((0, 0, round(image.height*110/804), image.height)).convert('L')
+    strip = np.asarray(region.resize((110, 804), Image.Resampling.BILINEAR))
+    found = {}
+    for i in range(9):
+        y = round(211 + i*39.45)
+        scores = []
+        for size, matrix in templates.items():
+            half = size//2
+            cell = strip[y-half-2:y+half+2, 59-half:63+half]
+            patches = np.lib.stride_tricks.sliding_window_view(cell, (size, size))
+            values = cv2.gemm(normalized(patches.reshape(-1, size, size)), matrix, 1, None, 0)
+            scores.append((-values if size == 18 else values).max(axis=0))
+        row = np.maximum(*scores)
+        ix = np.argsort(-row)
+        first = ix[0]
+        key = keys[first]
+        second = next(j for j in ix[1:] if ICONS.get(keys[j], keys[j]) != ICONS.get(key, key))
+        if row[first] < .75 or row[first]-row[second] < .055:
+            continue
+        active = scores[1][first] > scores[0][first]
+        minimum = data['traits'][key]['minimum']
+        n = read_number(strip[y-7:y+8, 84:95]) if active else None
+        if n is None or n < minimum:
+            n = max(1, minimum) if active else 1
+        found[ICONS.get(key, key)] = n
+    return found
+
+
+def times(record):
+    return tuple(datetime.fromisoformat(record[k]).timestamp() for k in ('started', 'ended'))
+
+
+def audio_events(logs, record, ids):
+    """Only use local, allowlisted in-match event types from this finished time window."""
+    start, end = times(record)
+    def stamp(t):
+        return datetime.fromtimestamp(t, timezone.utc).strftime('[%Y.%m.%d-%H.%M.%S')
+    low, high = stamp(start), stamp(end+1)
+    actor = re.compile(r'Actor\[TFTCharacter_(\d+) \{(DA_\w+)\}\]')
+    action = re.compile(r'Audio\.Event\.VO\.(Unit\.Purchase|Unit\.StarUp\.[23]Star|Unit\.Spell|Army\.Round\.UnitCombatVictory)\]')
+    if not logs.exists():
+        return []
+    backups = sorted(logs.glob('TFT-backup-*.log'), reverse=True)[:8]
+    for path in [logs/'TFT.log', *backups]:
+        events = []
+        try:
+            info = path.stat()
+            if info.st_mtime < start or info.st_size > 64*1024*1024:
+                continue
+            with path.open('rb') as stream:
+                for line in stream:
+                    if b'TFTAudioEventSubsystem:' not in line:
+                        continue
+                    text = line[:480].decode('ascii', errors='ignore')
+                    if not low <= text < high or 'TFT: [Client]' not in text:
+                        continue
+                    match, event = actor.search(text), action.search(text)
+                    if not match or not event:
+                        continue
+                    unit = ALIASES.get(match[2], match[2])
+                    if unit in ids:
+                        when = datetime.strptime(text[1:23], '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
+                        events.append((when.timestamp(), event[1].split('.')[-1], match[1], unit))
+        except (OSError, ValueError):
+            continue
+        if events:
+            return events
+    return []
+
+def infer_roster(roster, counts, owned, casting, previous, visible):
+    """Bounded subset search. An owned bench piece is never enough on its own."""
+    available = {k: set(v['traits']) for k, v in roster.items() if v['traits']}
+    observed = set(counts)
+    if len(counts) < 2:
+        return set(casting), set(casting)
+    missing_allowed = len(counts) >= 9
+    scores = {}
+    for unit, traits in available.items():
+        if not traits.intersection(observed) and unit not in casting:
+            continue
+        absent = len(traits - observed)
+        if absent and unit not in casting and not (missing_allowed and unit in owned):
+            continue
+        credit = (6 if unit in casting else 0) + (1.1 if unit in owned else 0)
+        credit += .55 if unit in previous else 0
+        if unit in owned and owned[unit] >= 2:
+            credit += .35
+        scores[unit] = credit - 1.25*absent - .68 - (.65 if unit not in owned and roster[unit]['cost'] >= 5 else 0)
+    priority = sorted(scores, key=lambda k: -scores[k])[:23]
+    # Score how many visible trait counts this roster explains. Emblems can
+    # contribute a count, so a missing match is cheaper than claiming an extra.
+    beam = [(0., (), Counter())]
+    limit = min(12, max(visible, len(casting), 2)+1)
+    for unit in priority:
+        expanded = []
+        for score, team, used in beam:
+            if len(team) >= limit:
+                continue
+            gain = sum(1.65 if used[k] < counts[k] else -2.7 for k in available[unit] & observed)
+            size_penalty = 1.45 if len(team) >= visible else 0
+            total = score + gain + scores[unit] - size_penalty
+            if total <= score and unit not in casting:
+                continue
+            more = used.copy()
+            more.update(available[unit])
+            expanded.append((total, team+(unit,), more))
+        beam = sorted(beam+expanded, key=lambda b: -b[0])[:160]
+    best = set(beam[0][1])
+    stable = best.copy()
+    for score, team, used in beam[1:]:
+        if score < beam[0][0] - .85:
+            break
+        stable.intersection_update(team)
+    stable = {k for k in stable if k in owned or k in previous or
+              (len(counts) < 9 and len(available[k]) > 1 and roster[k]['cost'] < 5)}
+    return stable | casting, best | casting
+
+
+def identify_teams(roster, panel, events, start, end, previous, visible):
+    known = {}
+    bought = {}
+    for t, kind, actor, unit in events:
+        if t > start+2:
+            break
+        if kind in ('Purchase', '2Star', '3Star', 'UnitCombatVictory'):
+            key = actor, unit
+            known[key] = max(known.get(key, 1), int(kind[0]) if kind.endswith('Star') else 1)
+            bought[unit] = max(bought.get(unit, 0), known[key])
+    live = {(actor, unit) for t, kind, actor, unit in events if start-1 <= t <= end and
+            kind in ('Spell', 'UnitCombatVictory')}
+    friendly = {u for a, u in live if (a, u) in known}
+    allies, potential = infer_roster(roster, panel, bought, friendly, previous, visible)
+    rivals = set()
+    for a, unit in live:
+        if (a, unit) in known:
+            continue
+        fits = set(roster[unit]['traits']).issubset(panel)
+        if unit in friendly or (not fits and len(panel) >= 3 and unit not in potential
+                                and (len(panel) < 9 or unit not in bought)):
+            rivals.add(unit)
+        elif unit in potential and unit not in friendly and fits:
+            allies.add(unit)
+    def entry(unit):
+        direct = unit in friendly
+        status = '스킬·보유 기록' if direct else '특성·보유 기록' if unit in bought else '특성 조합'
+        result = dict(id=unit, source=status)
+        stars = max([known.get((a, u), 1) for a, u in live if u == unit] or [1])
+        stars = max(stars, bought.get(unit, 0))
+        if stars > 1:
+            result['stars'] = stars
+        return result
+    return [[entry(u) for u in sorted(allies)], [dict(id=u, source='교전 스킬 추정') for u in sorted(rivals)]]
+
+
+def captured(directory, group, name):
+    if name in group['frames'] and name in FRAME_NAMES:
+        return directory / f"{int(group['index'])}-{name}.jpg"
+
+
+def inspect_group(directory, group, roster, events, previous, data, bounds):
+    report = group.get('review') or {}
+    if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
+        return
+    number = report['factors'][0].get('captureNumber')
+    names = group.get('reviewFrames') or []
+    stage = group.get('stage') or ''
+    if not number or not 1 <= number <= len(names) or not re.fullmatch('[2-9]-[12356]', stage):
+        return
+    slot = names[number-1]
+    if slot in group.get('compactShopFrames', []):
+        return
+    path = captured(directory, group, slot)
+    if not path:
+        return
+    with Image.open(path) as image:
+        if compact_shop_button(image) or image.height < 600:
+            return
+        bars = board_cues.markers(image, equipment=True)
+        if min(map(len, bars)) < 2:
+            return
+        gear = report.get('gear') or gear_evidence.inspect(image, data, number, bars=bars)
+        if gear:
+            gear = {**gear, 'holders': [dict(h) for h in gear['holders']]}
+        if not gear or gear['version'] != data['dataVersion']:
+            return
+        panel = trait_panel(image)
+        start = path.stat().st_mtime
+        last = captured(directory, group, 'last')
+        end = min(last.stat().st_mtime+1.5 if last and last.exists() else start+32, start+46)
+        # Skip events after the first possible scout switch.
+        for name in group.get('compactShopFrames', []):
+            other = captured(directory, group, name)
+            if other and other.exists() and other.stat().st_mtime > start:
+                end = min(end, other.stat().st_mtime-1)
+        if not bounds[0]-2 <= start <= end <= bounds[1]+48:
+            events = []
+        teams = identify_teams(roster, panel, events, start, end, previous, len(bars[0]))
+        badges = {(x,y): star_badge(image,x,y) for x,y in bars[0]}
+        for h in gear['holders']:
+            h['_patch'] = appearance(image, h)
+            if not h['team']:
+                h['badge'] = badges.get((round(h['x']*image.width),round(h['y']*image.height)))
+        ranks = Counter(int(y >= image.height*.39) for _,y in bars[0])
+        return dict(gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
+                    badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
+
+
+def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
+    if not match.get('ended') or match.get('status', 'complete') != 'complete':
+        return {}
+    library_meta = library()[0]
+    if data['dataVersion'] != library_meta['version'] or data['set'] != library_meta['set']:
+        return {}
+    roster = {u['id']:u for u in data['units']}
+    events = audio_events(logs, match, roster)
+    previous, groups = set(), {}
+    bounds = times(match)
+    for g in match['groups']:
+        if paused():
+            return {}
+        try:
+            row = inspect_group(directory, g, roster, events, previous, data, bounds)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error):
+            continue
+        if row:
+            previous = {u['id'] for u in row['teams'][0]}
+            groups[str(g['index'])] = row
+    eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
+    final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
+                      roster, eligible_last=eligible_last)
+    return dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
+
+def clean_boards(players, data):
+    """Keep only the public end-board fields used for matching, never account fields."""
+    if not isinstance(players, list) or not 2 <= len(players) <= 8:
+        return []
+    units = {u['id'] for u in data['units']}
+    items = {i['id'] for i in json.loads(armory.BUNDLED.read_bytes())['items']}
+    result = []
+    for participant in players:
+        team = []
+        pieces = participant.get('boardPieces') or []
+        for piece in pieces[:16]:
+            names = [piece.get(k, '') for k in ('championName', 'endOfGameAlias')]
+            uid = next((ALIASES.get(n, n) for n in names if ALIASES.get(n, n) in units), None)
+            if uid:
+                stars = piece.get('starLevel')
+                equipment = [k for k in piece.get('itemNames', []) if k in items][:3]
+                team.append(dict(id=uid, stars=stars if stars in (1, 2, 3, 4) else None,
+                                 items=equipment, source='경기 결과'))
+        if team:
+            result.append(team)
+    return result
+
+
+def result_boards(logs, match, data):
+    # A later game replaces this file. Reject ties to the wrong session.
+    start, end = times(match)
+    file = logs/'TFTEoGStats.json'
+    try:
+        meta = file.stat()
+        if meta.st_size > 512000 or not max(start, end-100) <= meta.st_mtime <= end+12:
+            return []
+        stats = json.loads(file.read_bytes())['statsBlock']
+        seconds = stats.get('gameLengthSeconds')
+        if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0 or abs(seconds-(end-start)) > 230:
+            return []
+        return clean_boards(stats['players'], data)
+    except (ValueError, OSError, TypeError, KeyError, AttributeError):
+        return []
+
+
+@lru_cache(maxsize=1)
+def recipes():
+    return {i['id']: i.get('recipe', []) for i in json.loads(armory.BUNDLED.read_bytes())['items']}
+
+
+def equipment_fits(observed, final):
+    remaining = list(final)
+    loose = []
+    for item in observed:
+        if item in remaining:
+            remaining.remove(item)
+        else:
+            loose.append(item)
+    # A component might have been completed later. Never excuse a conflicting
+    # completed item, even if the other two slots happen to match.
+    return (not loose or len(loose) == 1 and loose[0].startswith('DA_Component_') and
+            any(loose[0] in recipes().get(i, []) for i in remaining))
+
+
+def shared(a, b):
+    return sum((Counter(a) & Counter(b)).values())
+
+
+def overlap(row, side, board):
+    ids = {u['id'] for u in board}
+    spells = {u['id'] for u in row['teams'][side]}
+    hits = len(ids & spells)
+    pieces = [u['items'] for u in board if u['items']]
+    clusters = [[i['id'] for i in h['items']] for h in row['gear']['holders'] if h['team'] == side]
+    n = shared([it for group in clusters for it in group], [it for group in pieces for it in group])
+    pairs = sum(max([shared(group, target) for target in pieces] or [0]) >= 2 for group in clusters)
+    return hits, n, pairs
+
+
+def match_board(row, side, boards, excluded=None):
+    results = []
+    for i, board in enumerate(boards):
+        if i == excluded:
+            continue
+        hits, items, pairs = overlap(row, side, board)
+        score = hits*3 + items + 3*pairs
+        results.append((score, i, hits, items, pairs))
+    if not results:
+        return None
+    results.sort(reverse=True)
+    score, i, hits, items, pairs = results[0]
+    if len(results) > 1 and score-results[1][0] < 4:
+        return None
+    if (hits >= 2 and items >= 2 and pairs) or (hits >= 3 and items >= 3) or (pairs >= 2 and items >= 5):
+        return i
+    return None
+
+
+def star_badge(image, x, y):
+    # The badge is immediately to the left of a full health bar.
+    size = image.height/804
+    badge = image.crop((x-40*size, y-3*size, x-26*size, y+9*size)).resize((14, 12))
+    r, g, b = np.asarray(badge, dtype=np.int16).transpose(2, 0, 1)
+    if ((b > 135) & (g > 114) & (r > 82) & (b > r + 8)).sum() >= 23:
+        return 2
+    if ((r > 178) & (g > 148) & (r > b+50) & (g > b+38)).sum() >= 12:
+        return 3
+
+
+def bind_equipment(row, side, roster, board=None, previous=()):
+    """Only bind a name to a specific bar with discriminating evidence."""
+    entries = row['teams'][side]
+    names = {u['id'] for u in entries}
+    holders = [h for h in row['gear']['holders'] if h['team'] == side]
+    choices = {}
+    for j, h in enumerate(holders):
+        items = [m['id'] for m in h['items'] if m['similarity'] >= .76]
+        matches = [u for u in board or [] if shared(items, u['items']) >= 2 and
+                   equipment_fits(items, u['items'])]
+        if len(matches) == 1 and (matches[0]['id'] in names or
+                                  (len(items) >= 2 and shared(items, matches[0]['items']) == len(items)
+                                   and board and side and len(names) >= 2)):
+            choices[j] = matches[0]['id'], '결과 장비 대조'
+            continue
+        if side:
+            continue
+        # Require the item pair, location and a compatible lineup on both sides of the transition.
+        links = [p for p in previous if p.get('unitId') in names and p['team'] == side
+                 and shared(items, [i['id'] for i in p['items']]) >= 2 and h['back'] == p['back']
+                 and abs(h['x']-p['x']) < .025 and abs(h['y']-p['y']) < .035]
+        if len(links) == 1:
+            choices[j] = links[0]['unitId'], '직전 교전 장비·위치'
+            continue
+        if abs(len(entries)-row['bars'][side]) > 1 or len(entries) < 2:
+            continue
+        eligible = [u for u in entries if (roster[u['id']]['stats']['range'] > 2) == h['back']]
+        if h.get('badge'):
+            same = [u for u in eligible if u.get('stars') == h['badge']]
+            if len(same) == 1 and row['badgeCounts'].get((h['back'], h['badge'])) == 1:
+                choices[j] = same[0]['id'], '성급·사거리 추정'
+                continue
+        if len(entries) == row['bars'][side] and len(eligible) == 1 and row['ranks'][int(h['back'])] == 1:
+            choices[j] = eligible[0]['id'], '사거리·위치 추정'
+    for j, (unit, source) in choices.items():
+        if sum(other == unit for other, _ in choices.values()) == 1:
+            holders[j].update(unitId=unit, unitSource=source)
+            if unit not in names:
+                entries.append(dict(id=unit, source=source))
+
+
+def reconcile(rows, boards, roster, *, eligible_last=False):
+    if not rows:
+        return {}
+    recent = list(rows.values())[-3:]
+    picks = Counter(i for row in recent if (i := match_board(row, 0, boards)) is not None)
+    own = picks.most_common(1)[0][0] if len(picks) == 1 else None
+    if own is not None:
+        names = {u['id'] for u in boards[own]}
+        support = max(len(names & {u['id'] for u in r['teams'][0]}) for r in recent)
+        if support < 2:
+            own = None
+    previous = []
+    for row in rows.values():
+        opponent = match_board(row, 1, boards, own) if own is not None else None
+        for side, target in enumerate((own, opponent)):
+            if eligible_last and row is recent[-1] and target is not None:
+                # Only substitute the final lineup if the last recorded fight
+                # independently agrees on the bar count and worn item clusters.
+                board = boards[target]
+                hits, n, pairs = overlap(row, side, board)
+                total = sum(len(piece['items']) for piece in board)
+                if (hits >= 2 and pairs >= 2 and n >= max(5, .75*total)
+                        and len(board) == row['bars'][side] and len({u['id'] for u in board}) == len(board)):
+                    row['teams'][side] = [dict(id=u['id'], stars=u.get('stars'), source='최종 결과 대조')
+                                          for u in board]
+                    row.setdefault('confirmed', []).append(side)
+            bind_equipment(row, side, roster, boards[target] if target is not None else None, previous)
+        previous = row['gear']['holders']
+        row.pop('badgeCounts', None)
+        row.pop('ranks', None)
+    carry_links(rows)
+    final = {}
+    if own is not None:
+        final['own'] = boards[own]
+        if eligible_last and opponent is not None:
+            final['opponent'] = boards[opponent]
+    return final
+
+LOCK = threading.Lock()
+
+
+def cached(recorder, identifier, data, snapshot_only=False):
+    """A sidecar leaves earlier reviews and any manual corrections untouched."""
+    if not data or not recorder:
+        return {}
+
+    def paused():
+        return recorder.active or recorder.shutdown.is_set()
+
+    with LOCK:
+        record = recorder.match(identifier)
+        if not record or record['status'] != 'complete' or not record.get('ended'):
+            return {}
+        if record.get('patch') not in (data['patchAtSync'], data['dataVersion']):
+            return {}
+        directory = recorder.root / identifier
+        logs = recorder.root.parent.parent / 'TFT' / 'Saved' / 'Logs'
+        cache = directory/'postgame-units.json'
+        snapshot = directory/'end-boards.json'
+        fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
+        existing = read_json(cache, {})
+        if (existing.get('revision') == 1 and existing.get('version') == data['dataVersion']
+                and existing.get('indices') == fingerprint):
+            return existing
+        if paused():
+            return {}
+        boards = read_json(snapshot, [])
+        if not boards:
+            boards = result_boards(logs, record, data)
+            if boards:
+                write_json(snapshot, boards)
+        if snapshot_only or not fingerprint:
+            return {}
+        result = analyze(directory, record, data, logs, boards, paused)
+        if result and not paused():
+            result.update(revision=1, indices=fingerprint)
+            write_json(cache, result)
+            return result
+        return {}
+
+def appearance(image, h):
+    """A temporary color patch below the item bar. Never persisted."""
+    x, y, scale = h['x']*image.width, h['y']*image.height, image.height/804
+    patch = image.crop((x-26*scale,y+28*scale,x+26*scale,y+75*scale)).resize((26,24))
+    return np.asarray(patch)
+
+
+def carry_links(rows):
+    # Work backwards from unique associations, e.g. a rank-up or an end-board
+    # pair. Require visual agreement and a current-round candidate for the name.
+    later = []
+    for row in reversed(list(rows.values())):
+        holders = row['gear']['holders']
+        for side in range(2):
+            taken = {h.get('unitId') for h in holders if h['team']==side}
+            available = {u['id'] for u in row['teams'][side]} - taken
+            possible = {}
+            for j, h in enumerate(holders):
+                if h['team'] != side or h.get('unitId') or '_patch' not in h:
+                    continue
+                items = [i['id'] for i in h['items']]
+                matches = set()
+                for other in later:
+                    if (other['team'] != side or other.get('unitId') not in available or
+                            '_patch' not in other or abs(h['y']-other['y']) > .045):
+                        continue
+                    common = shared(items, [m['id'] for m in other['items']])
+                    if not common:
+                        continue
+                    sample = other['_patch'][3:-3,3:-3]
+                    if sample.std() < 22:
+                        continue
+                    similarity = cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max()
+                    if similarity > (.60 if common >= 2 else .78):
+                        matches.add(other['unitId'])
+                if len(matches) == 1:
+                    possible[j] = matches.pop()
+            for j, uid in possible.items():
+                if list(possible.values()).count(uid) == 1:
+                    holders[j].update(unitId=uid, unitSource='인접 교전 외형·장비')
+        later = holders
+    for row in rows.values():
+        for h in row['gear']['holders']:
+            h.pop('_patch',None)

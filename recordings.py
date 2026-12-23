@@ -518,7 +518,18 @@ class Recorder:
                 with self.lock:
                     self.active = False
                     self.current_match_id = None
+                if match and complete:
+                    self.unit_review(match.id, snapshot_only=True)
                 self.analysis_wake.set()
+
+    def unit_review(self, identifier, snapshot_only=False):
+        # Optional enrichment must never interrupt capture or the review queue.
+        try:
+            import catalog
+            import unit_evidence
+            return unit_evidence.cached(self, identifier, catalog.load(), snapshot_only)
+        except (ImportError, OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, IndexError, OverflowError):
+            return {}
 
     def _unfinished_session(self, session):
         if session:
@@ -600,6 +611,10 @@ class Recorder:
                     self._cloud_batch(identifier, batch)
                 else:
                     self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
+                finished = self.match(identifier)
+                if (self.provider in ('cloud', 'local') and finished and not finished.get('autoPending')
+                        and identifier not in self.pending and not self.active):
+                    self.unit_review(identifier)
             except OSError:
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'

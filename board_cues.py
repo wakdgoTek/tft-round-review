@@ -74,7 +74,7 @@ def markers(image, equipment=False):
     def find(channel, other):
         mask = (channel-other > 54) & (channel > 91) & (channel-blue > 30)
         points = []
-        for y in range(max(7, int(h*.08)), len(mask)-2, 2):
+        for y in range(max(7, int(h*(.045 if equipment else .08))), len(mask)-2, 2):
             edges = np.flatnonzero(np.diff(mask[y], prepend=False, append=False))
             for start, end in zip(edges[::2], edges[1::2]):
                 if not max(10, h*.027) < end-start < h*.08:

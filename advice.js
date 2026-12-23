@@ -311,11 +311,92 @@ const GearAdvice = (() => {
     } catch {root.hidden=true;}
   }
 
+  function face(gear, unit) {
+    // The 12-column portrait sheet is generated with this release's armory.
+    const keys=Object.keys(gear.portraits).filter(k=>gear.portraits[k]).sort();
+    const index=keys.indexOf(unit.id);
+    const tile=element('span','','advice-art local-face');
+    tile.setAttribute('role','img');
+    tile.setAttribute('aria-label',unit.label);
+    tile.style.backgroundSize='1200% '+(Math.ceil(keys.length/12)*100)+'%';
+    tile.style.backgroundPosition=(index%12*100/11)+'% '+(Math.floor(index/12)*100/Math.max(1,Math.ceil(keys.length/12)-1))+'%';
+    return tile;
+  }
+
+  function lineup(teams, gear, units, items, isFinal=false, confirmed=[]) {
+    const view=element('div','','recognized-teams');
+    for (const [index,side] of teams.entries()) {
+      const team=element('div','','recognized-team');
+      const heading=element('div','','advice-title');
+      heading.append(element('strong',isFinal ? (index?'마지막 상대 후보 · 최종 덱':'내 최종 덱') : (index?'상대':'내')+(confirmed.includes(index)?' 덱 · 결과 대조':' 기물 후보')),
+        element('small',side.length ? side.length+'명' : '미확인'));
+      team.append(heading);
+      const tiles=element('div','','recognized-list');
+      if (isFinal || confirmed.includes(index)) tiles.classList.add('confirmed-list');
+      for (const u of side) {
+        const unit=units.get(u.id);
+        if (!unit) continue;
+        const tile=element('div','','recognized-tile');
+        const portrait=gear.portraits?.[u.id];
+        if (portrait) tile.append(face(gear,unit));
+        if (u.stars>1) tile.append(element('small','★'.repeat(Math.min(4,u.stars)),'recognized-stars'));
+        tile.append(element('span',unit.label));
+        const equipment=element('div','','recognized-items');
+        const names=[];
+        for (const id of u.items||[]) {
+          const item=items.get(id);
+          if (!item) continue;
+          if (item.icon) equipment.append(art(item.icon,item.name));
+          names.push(item.name);
+        }
+        if (names.length) tile.append(equipment);
+        tile.title=[unit.label,u.source,...names].join(' · ');
+        if (!isFinal && !confirmed.includes(index)) tile.append(element('small',u.source));
+        tiles.append(tile);
+      }
+      if (!side.length) tiles.append(element('small','이름을 대조할 근거가 부족합니다.','fine'));
+      team.append(tiles);
+      view.append(team);
+    }
+    return view;
+  }
+
+  function rosterEvidence(root,result,holders,gear,units,items) {
+    const row=result.row;
+    const head=element('div','','advice-title');
+    const checked=row.confirmed?.length===2;
+    head.append(element('h2','교전 기물'),element('small',checked?'마지막 교전 · 결과 대조':'자동 추정 · 일부 누락 가능'));
+    root.append(head);
+    const teams=row.teams.map((entries,side)=>{
+      const visible=new Map(entries.map(u=>[u.id,{...u}]));
+      for (const h of holders.filter(h=>h.team===side && h.unit)) {
+        const uid=h.unit.id;
+        const u=visible.get(uid)||{id:uid,source:'직접 선택'};
+        u.items=h.items.map(i=>i.id);
+        visible.set(uid,u);
+      }
+      return [...visible.values()];
+    });
+    root.append(lineup(teams,gear,units,items,false,row.confirmed));
+    const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
+      '녹화에서 감지한 체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개입니다. '+
+      '화면 특성과 해당 교전의 스킬 기록 등을 대조한 후보입니다. 막대가 겹치거나 스킬 기록이 없는 기물은 누락될 수 있습니다.';
+    root.append(element('p',text,'fine'));
+    if (result.final?.own?.length) {
+      const more=element('details','','advice-drawer final-lineup');
+      more.append(element('summary','경기 종료 시점의 덱과 장비 보기'),
+        element('p','마지막 교전들과 장비·기물이 일치하는 경기 결과입니다. 중간 라운드와 구성이나 착용자가 다를 수 있습니다.','fine'),
+        lineup([result.final.own,result.final.opponent||[]],gear,units,items,true));
+      root.append(more);
+    }
+  }
+
   async function review(root,review,source) {
-    root.textContent='아이템 근거 확인 중…';
+    root.textContent='녹화 화면에서 기물과 장비 대조 중…';
     try {
-      const observed=review.gear || await source?.read();
-      if (!observed?.holders?.some(h=>h.team===0)) {
+      const result=await source?.recognize?.().catch(()=>null);
+      const observed=result?.row?.gear || review.gear || await source?.read();
+      if (!observed || (!result?.row && !observed.holders?.length)) {
         root.textContent='아군 아이템을 식별할 근거가 부족해 배분 판단을 보류했습니다.';
         return;
       }
@@ -331,11 +412,14 @@ const GearAdvice = (() => {
       function draw() {
         root.replaceChildren();
         const holders=observed.holders.map((h,i)=>{
-          const unit=units.get(changes[i]);
+          const excluded=h.items.some((_,j)=>changes[i+'-'+j]);
+          const unit=units.get(changes[i] ?? (excluded ? '' : h.unitId));
           const location=(h.team?'상대':h.back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
-          return {...h,unit,profile:gear.profiles?.[unit?.id],location,
+          const stars=result?.row?.teams[h.team]?.find(u=>u.id===unit?.id)?.stars;
+          return {...h,unit,stars,profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
+        if (result?.row) rosterEvidence(root,result,holders,gear,units,items);
         const priority=Object.keys(changes).length?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
@@ -355,7 +439,9 @@ const GearAdvice = (() => {
             crop.style.backgroundPosition=(22-x)+'px '+(-y+1)+'px';
             head.append(crop);
           }
-          head.append(element('strong',h.unit?h.unit.label:h.location));
+          if (h.unit && gear.portraits?.[h.unit.id]) head.append(face(gear,h.unit));
+          head.append(element('strong',h.unit?(h.team?'상대 · ':'아군 · ')+h.unit.label:h.location));
+          if (h.unit) head.append(element('span', (changes[i]?'직접 선택':h.unitSource)+' · '+h.location,'recognized-basis'));
           const badges=element('span','','advice-icons');
           for (const item of h.items) badges.append(chip(item));
           head.append(badges,element('small','확인 ›'));
@@ -363,7 +449,8 @@ const GearAdvice = (() => {
           const edit=element('div','','advice-edit');
           const select=element('select');
           select.setAttribute('aria-label',h.location+' 기물 지정');
-          select.add(new Option('기물 직접 지정 · '+h.location,''));
+          select.add(new Option('자동 · '+(units.get(h.unitId)?.label || h.location),''));
+          select.add(new Option('이름 미확인으로 두기','?'));
           for (const u of [...units.values()].sort((a,b)=>a.label.localeCompare(b.label,'ko'))) select.add(new Option(u.label,u.id));
           select.value=changes[i]||'';
           select.onchange=()=>{active=i; if(select.value) changes[i]=select.value;else delete changes[i];store();draw();};
@@ -385,7 +472,7 @@ const GearAdvice = (() => {
           for (const plan of plans.slice(1)) more.append(planCard(plan,priority));
           root.append(more);
         }
-        root.append(element('p','기물 행을 열어 이름을 지정하거나 잘못 읽은 아이템을 제외하세요. 유사도는 정답 확률이 아닙니다. 위치는 이동 후일 수 있고, 가려진 장비는 누락될 수 있습니다.','fine'));
+        root.append(element('p','잘못 읽은 이름이나 아이템은 행을 열어 수정할 수 있습니다. 유사도는 정답 확률이 아닙니다. 위치는 이동 후일 수 있고, 가려진 장비는 누락될 수 있습니다.','fine'));
       }
       let active=-1;
       draw();
