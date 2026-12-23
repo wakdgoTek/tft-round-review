@@ -38,7 +38,13 @@ const Set19 = (() => {
     Lucian: { hit: 'p1', hits: 2, projectile: true },
     Lulu: { alternateBuff: 'm1', allyHealth: 'h1', seconds: 5 },
     Samira: { hit: 'p1', hits: 10, projectile: true },
-    Seraphine_Indie: { hit: 'm1' },
+    Seraphine_Indie: {
+      hit: 'm1',
+      chorus: 'm2',
+      bursts: 6,
+      highNote: 'm3',
+      uncertain: '2.5초 음파는 즉시 합산 · 추가 6발은 목표 주변 순서로 분배',
+    },
     Annie: { shield: 's1', area: 'm1', burn: 4 },
     Ashe: { shots: 6, shot: 'p1', pellets: 3, shotAS: 0.5 },
     Ezreal: { hit: 'p1', splash: 'p2', projectile: true },
@@ -116,7 +122,13 @@ const Set19 = (() => {
     Teemo: { poison: 'm1', area: 'm3', radius: 3, falloff: 0.1, projectile: true },
     Pyke: { hit: 'p1', splash: 'p2', execute: [0.1, 0.1, 0.93] },
     BaronNashor: { split: 'p1', split2: 'm1', radius: 12, stun: 1 },
-    Rakan: { split: 'm1', bursts: 8 },
+    Rakan: {
+      feathers: 'm1',
+      bursts: 8,
+      liftRadius: 2,
+      liftSeconds: 0.5,
+      uncertain: '돌진은 목표 위치 기준 · 본체 띄우기 0.5초 가정',
+    },
     Sona: {
       song: 'm1',
       songMana: 'b1',
@@ -125,7 +137,7 @@ const Set19 = (() => {
       radius: 12,
       stun: 2,
       friendShield: 's2',
-      friends: 28,
+      shareShield: true,
       shieldTime: 5,
     },
     Smeech: { timer: 4, shield: 's1', shieldTime: 3, area: 'p1', radius: 2, hit: 'p2', hits: 4 },
@@ -243,9 +255,21 @@ const Set19 = (() => {
       counts[kind] = (counts[kind] || 0) + 1;
       effects[kind + counts[kind]] = e.values[Math.min(stars, e.values.length) - 1];
     }
+    // The base card omits the two upgraded forms. Values pinned to the same 19.2 revision.
+    if (rule.chorus) {
+      const rank = Math.min(stars, 3) - 1;
+      effects.m2 = [20, 30, 45][rank];
+      effects.m3 = [45, 68, 100][rank];
+    }
     return { ...rule, effects, scaling: scaling[key(unit.id)] };
   }
+  const copyRules = { hp: 0.5, damage: 0.3, kinds: new Set(['normal', 'radiant', 'emblem']) };
+  const indieForms = { base: '인디 · 0명', rising: '떠오르는 별 · 1~3명', superstar: '슈퍼스타 · 4명 이상' };
   const modeled = {
+    Seraphine_IndieTrait:
+      '누적 3성 승급 인원 직접 선택 · 추가 음파 6발과 전체 고음 단계별 적용 · 전투 후 보상 제외',
+    Rakan_UniqueTrait:
+      '분신 최대 2명 · 본체 체력 50% · 피해 30% · 완성·찬란·상징 복제 · 빈칸 자동 배치 후 조정 가능',
     Arcanist: '주문력',
     Malzahar_UniqueTrait: '보유 악기당 아군 주문력 +3% · 말자하는 2배',
     Manager: '지정한 시작 칸에 공격력·주문력 +6% · 5초마다 중첩 가정',
@@ -288,16 +312,16 @@ const Set19 = (() => {
   const emblems = new Map(Object.keys(thresholds).map((k) => [k.toLowerCase(), k]));
   // External board choices are not inferred from an imported screenshot.
   // Resolve the requested settings once, before starting the simulation trials.
-  function resolveChoices(slots, counts, requested) {
+  function resolveChoices(slots, counts, requested, source, reserved) {
     const choices = {};
-    const occupied = new Set(slots.map((s) => s.row + '/' + s.column));
+    const occupied = new Set([...reserved, ...slots.map((s) => s.row + '/' + s.column)]);
     if (counts.Malzahar_UniqueTrait) {
       const n = requested.instruments;
       choices.instruments = Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
     }
     if (counts.Manager) choices.spotlight = occupied.has(requested.spotlight) ? requested.spotlight : '';
+    const taken = new Set();
     if (counts.OceanSong) {
-      const taken = new Set();
       for (let i = 1; i <= Math.min(counts.OceanSong, 2); i++) {
         const key = 'beach' + i,
           cell = requested[key];
@@ -308,9 +332,39 @@ const Set19 = (() => {
         taken.add(choices[key]);
       }
     }
+    if (counts.Seraphine_IndieTrait) {
+      choices.indie =
+        typeof requested.indie === 'string' && Object.hasOwn(indieForms, requested.indie)
+          ? requested.indie
+          : 'base';
+    }
+    if (source) {
+      // Keep manual choices (including an explicit empty slot) ahead of automatic placement.
+      const cells = [];
+      for (let row = 1; row <= 4; row++)
+        for (let col = 1; col <= 7; col++) {
+          const pos = row + '/' + col;
+          if (!occupied.has(pos) && !taken.has(pos))
+            cells.push({ pos, d: Math.abs(row - source.row) + Math.abs(col - source.column) });
+        }
+      cells.sort((a, b) => a.d - b.d);
+      const keys = ['clone1', 'clone2'];
+      for (const k of keys) {
+        const pos = requested[k];
+        if (pos === '' || (cells.some((c) => c.pos === pos) && !taken.has(pos))) {
+          choices[k] = pos;
+          taken.add(pos);
+        } else choices[k] = null;
+      }
+      for (const k of keys)
+        if (choices[k] === null) {
+          choices[k] = cells.find((c) => !taken.has(c.pos))?.pos || '';
+          taken.add(choices[k]);
+        }
+    }
     return choices;
   }
-  function lineup(slots, requested = {}) {
+  function lineup(slots, requested = {}, reserved = []) {
     const ids = new Set(),
       counts = {},
       members = [],
@@ -346,8 +400,6 @@ const Set19 = (() => {
       if (k === 'OceanSong' && tier === 3) effect += ' · 10초마다 비치 팝 체력 20%·마나 30';
       summary.push({ name, count, tier, next: steps[tier], effect });
     }
-    const choices = resolveChoices(slots, counts, requested);
-    const beachCells = [choices.beach1, choices.beach2].filter(Boolean);
     const active = [...ids].filter((k) => !k.includes('Trait')).length;
     const stars = slots
       .map((s, i) => [i, s])
@@ -370,6 +422,30 @@ const Set19 = (() => {
       .forEach(({ s, i }) => {
         if (!strongest.has(s.unit.id)) strongest.set(s.unit.id, i);
       });
+    // Summons inherit membership but do not increase trait thresholds or board counts.
+    const boardSize = slots.length;
+    const sourceIndex = slots.findIndex(
+      (s, i) => members[i].has('Rakan_UniqueTrait') && strongest.get(s.unit.id) === i,
+    );
+    const source = slots[sourceIndex];
+    const choices = resolveChoices(slots, counts, requested, source, reserved);
+    const beachCells = [choices.beach1, choices.beach2].filter(Boolean);
+    const copies = [];
+    for (const cloneNumber of [1, 2]) {
+      const pos = choices['clone' + cloneNumber];
+      if (!pos) continue;
+      const [row, column] = pos.split('/').map(Number);
+      copies.push({
+        ...source,
+        row,
+        column,
+        cloneNumber,
+        cloneOf: sourceIndex,
+        equipment: (source.equipment || []).filter((item) => copyRules.kinds.has(item.kind)),
+      });
+      members.push(members[sourceIndex]);
+    }
+    slots = slots.concat(copies);
     const bonuses = members.map((mine, i) => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
@@ -379,12 +455,14 @@ const Set19 = (() => {
         ? (counts.Jazz === 1 ? 1 : 1.5) * active * (counts.Jazz === 3 && mine.has('Jazz') ? 1.5 : 1)
         : 0;
       const heartDef = heart.has('KSante') ? 8 : 0;
-      const heaven = value('Heavenscale', [2, 2, 2]) * Math.min(11, slots.length);
+      const heaven = value('Heavenscale', [2, 2, 2]) * Math.min(11, boardSize);
       const penta = value('Pentakill', [15, 35, 40]);
       const double = mine.has('Choreographer') ? 2 : 1;
       const body = value('Bodyguard', [22, 55, 105], 15);
       const hit = stars.includes(i) ? value('Hitmaker', [20, 45]) : value('Hitmaker', [12, 12]);
       return {
+        clone: i >= boardSize ? { source: sourceIndex, damage: copyRules.damage } : null,
+        indie: mine.has('Seraphine_IndieTrait') ? choices.indie : null,
         guard: mine.has('Bodyguard'),
         body,
         frontGrowth: value('Frontman', [10, 18, 25]),
@@ -455,10 +533,17 @@ const Set19 = (() => {
         cougar: mine.has('Nidalee_UniqueTrait'),
       };
     });
-    return { choices, bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
+    return { choices, copies, bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
+    for (const a of team) {
+      if (!a.bonus.clone) continue;
+      const source = team[a.bonus.clone.source];
+      a.hp = a.maxHp = a.startHp = source.maxHp * copyRules.hp;
+      a.baseHp = source.baseHp * copyRules.hp;
+      a.rawHp = source.rawHp * copyRules.hp;
+    }
     for (const a of team) {
       const b = a.bonus;
       if (b.country && a.maxHp - a.baseHp > 450) {
@@ -560,6 +645,24 @@ const Set19 = (() => {
 
   function effects(a) {
     const result = [];
+    if (a.bonus.clone) result.push('분신 · 체력 50% · 피해 30% · 장비 ' + a.gearCount + '개 복제');
+    if (a.bonus.indie && a.skill)
+      result.push(
+        indieForms[a.bonus.indie] +
+          (a.bonus.indie === 'base'
+            ? ''
+            : a.bonus.indie === 'rising'
+              ? ' · 추가 음파 6발'
+              : ' · 추가 음파 6발 + 전체 고음'),
+      );
+    if (a.sharedShield)
+      result.push(
+        '마지막 합주 · ' +
+          a.sharedShield.count +
+          '명에게 각 ' +
+          Math.round(a.sharedShield.amount) +
+          ' 보호막',
+      );
     if (a.bonus.composer) result.push('작곡가 · 주문력 +' + a.bonus.composer + '%');
     if (a.spotlightPulses) result.push('스포트라이트 · ' + a.spotlightPulses + '회');
     if (a.beachActive) result.push(a.bonus.beachTier ? '악기 인접 · 공속·마나·회복' : '악기 인접 · 회복');
@@ -580,6 +683,7 @@ const Set19 = (() => {
   }
   return {
     supports,
+    indieForms,
     notesRevision,
     revision,
     skill,

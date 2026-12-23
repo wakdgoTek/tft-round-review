@@ -60,6 +60,7 @@ const Battle = (() => {
     return rules.skill(unit, stars);
   }
 
+  const slotName = (slot) => slot.unit.label + (slot.cloneNumber ? ' 분신 ' + slot.cloneNumber : '');
   function startUnit(slot, team, rng, skill, bonus) {
     const { unit, stars, row, column } = slot;
     const stats = unit.stats,
@@ -76,7 +77,8 @@ const Battle = (() => {
     );
     return {
       team,
-      name: unit.label,
+      name: slotName(slot),
+      gearCount: slot.equipment?.length || 0,
       id: unit.id,
       y: team === 0 ? 3 + row : 4 - row,
       x: column - 1,
@@ -331,12 +333,15 @@ const Battle = (() => {
     }
     if (s.shield && !a.mounted) shield(a, amount(a, s.shield), time + (s.shieldTime || 4));
     if (s.friendShield) {
-      const allies = ordered(
-        a,
-        friends.filter((f) => f !== a),
-      );
-      for (const f of allies.slice(0, s.friends))
-        shield(f, amount(a, s.friendShield), time + (s.shieldTime || 4));
+      const allies = s.shareShield
+        ? friends.filter((f) => f.hp > 0)
+        : ordered(
+            a,
+            friends.filter((f) => f !== a),
+          ).slice(0, s.friends);
+      const each = amount(a, s.friendShield) / (s.shareShield ? Math.max(1, allies.length) : 1);
+      if (s.shareShield) a.sharedShield = { count: allies.length, amount: each };
+      for (const f of allies) shield(f, each, time + (s.shieldTime || 4));
     }
     if (s.dot)
       for (const [i, t] of near.slice(0, s.spread + 1).entries()) {
@@ -395,6 +400,18 @@ const Battle = (() => {
         });
     }
     if (a.mounted) hit(q, a, target, s.mounted);
+    if (s.feathers) {
+      // Resolve eight discrete hits. The main body's knock-up extends beyond the feather radius.
+      for (let i = 0; i < s.bursts; i++) hit(q, a, nearby[i % nearby.length], s.feathers);
+      if (!b.clone)
+        for (const t of near)
+          if (distance(target, t) <= s.liftRadius && !t.skill?.song)
+            t.stun = Math.max(t.stun, time + s.liftSeconds);
+    }
+    if (s.chorus && (b.indie === 'rising' || b.indie === 'superstar')) {
+      for (let i = 0; i < s.bursts; i++) hit(q, a, nearby[i % nearby.length], s.chorus);
+      if (b.indie === 'superstar') for (const t of enemies) hit(q, a, t, s.highNote);
+    }
     const split = a.mounted ? s.splitMounted : s.split;
     for (const [i, t] of nearby.entries()) {
       if (split) hit(q, a, t, split, (s.bursts || 1) / nearby.length);
@@ -504,8 +521,12 @@ const Battle = (() => {
     const multiplier =
       Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0) - (a.charm > time && t.bonus.classic ? 0.1 : 0)) *
       (spell ? 1 - (b.spellGuard || 0) : 1);
+    // Bounces reuse the unscaled event, so each hit receives this factor once.
+    const outgoing = raw * (a.bonus.clone?.damage ?? 1);
     const mitigated =
-      kind === 'pure' ? raw : raw * crit * multiplier * Math.max(0.1, 1 - defense) * reduction(resistance);
+      kind === 'pure'
+        ? outgoing
+        : outgoing * crit * multiplier * Math.max(0.1, 1 - defense) * reduction(resistance);
     let incoming = Math.max(0, mitigated - (t.skill?.flatReduction ? t.skill.effects.b1 : 0));
     if (kind !== 'pure') incoming += mitigated * (a.bonus.trueDamage || 0);
     t.armor -= event.stripArmor || 0;
@@ -708,18 +729,19 @@ const Battle = (() => {
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
     const revision = options.revision ?? rules.revision;
     const valid = revision === rules.revision;
-    const slots = [own, opponent];
-    const profiles = slots.map((team, i) =>
+    const boards = [own, opponent];
+    const profiles = boards.map((team, i) =>
       valid && options.traits !== false
         ? rules.lineup(team, options.choices?.[i])
         : { bonuses: [], summary: [] },
     );
+    const slots = boards.map((team, i) => team.concat(profiles[i].copies || []));
     const totals = [0, 0, 0],
       hp = [0, 0];
     const average = slots.map((team) =>
-      team.map(({ unit }) => ({
-        name: unit.label,
-        id: unit.id,
+      team.map((slot) => ({
+        name: slotName(slot),
+        id: slot.unit.id,
         dealt: 0,
         spellDamage: 0,
         healed: 0,
@@ -765,7 +787,7 @@ const Battle = (() => {
       revision,
       context: options.context,
       outcomes,
-      lineups: slots.map(describeBoard),
+      lineups: boards.map(describeBoard),
       totals,
       hp: hp.map((v) => v / TRIALS),
       time: time / TRIALS,

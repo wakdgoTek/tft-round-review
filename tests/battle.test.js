@@ -185,7 +185,7 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 9);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 7);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -300,4 +300,113 @@ test('beach instruments require distinct empty cells, never double-stack and pul
   rules.onSecond(a, 10, heal);
   assert.equal(a.hp, 540);
   assert.equal(a.mana, 48);
+});
+
+test('boy band summons two copies of the strongest Rakan without counting extra units or copying components', () => {
+  const weak = slot('라칸', 1, 1),
+    strong = slot('라칸', 3, 2);
+  strong.equipment = ['normal', 'radiant', 'emblem', 'basic', 'artifact', 'support'].map((kind) =>
+    armory.items.find((i) => i.kind === kind),
+  );
+  const team = [weak, strong];
+  const original = structuredClone(team);
+  const p = rules.lineup(team, { clone1: '1/3', clone2: '1/2' }, ['2/3']);
+  assert.equal(p.choices.clone2, '1/2');
+  assert.equal(p.choices.clone1, '1/4');
+  assert.equal(p.copies.length, 2);
+  for (const copy of p.copies) {
+    assert.equal(copy.cloneOf, 1);
+    assert.deepEqual(
+      copy.equipment.map((i) => i.kind),
+      ['normal', 'radiant', 'emblem'],
+    );
+  }
+  assert.ok(p.summary.every((t) => t.count === 1));
+  assert.equal(p.bonuses.length, 4);
+  assert.deepEqual(team, original);
+  const reserved = Array.from({ length: 28 }, (_, i) => Math.floor(i / 7) + 1 + '/' + ((i % 7) + 1));
+  assert.equal(rules.lineup(team, {}, reserved).copies.length, 0);
+  assert.equal(rules.lineup(team, { clone1: '', clone2: '' }).copies.length, 0);
+  const conflict = rules.lineup(team, { clone1: '2/2', clone2: '2/2' });
+  assert.notEqual(conflict.choices.clone1, conflict.choices.clone2);
+});
+
+// An unarmed, zero-resistance target isolates per-cast values without overkill or mana from incoming hits.
+function stationary(label, column = 3, stats = {}) {
+  const s = slot(label, column, 2);
+  s.row = 1;
+  s.unit = {
+    ...s.unit,
+    stats: {
+      ...s.unit.stats,
+      hp: 1e6,
+      ad: 0,
+      armor: 0,
+      mr: 0,
+      range: 10,
+      startMana: 0,
+      maxMana: 0,
+      ...stats,
+    },
+  };
+  return s;
+}
+test('Rakan deals eight hits and clones use half health and 30 percent spell damage in either team', () => {
+  const source = stationary('라칸', 3, { startMana: 55, maxMana: 55 });
+  const dummy = stationary('세트');
+  for (const i of [0, 1]) {
+    const result = Battle.compare(...(i === 0 ? [[source], [dummy]] : [[dummy], [source]]), true);
+    const [main, ...copies] = result.example[i];
+    assert.equal(result.lineups[i].length, 1);
+    assert.equal(main.casts, 1);
+    assert.equal(main.spellDamage, 8 * 210);
+    assert.equal(copies.length, 2);
+    for (const copy of copies) {
+      assert.equal(copy.maxHp, main.maxHp / 2);
+      assert.equal(copy.spellDamage, 8 * 210 * 0.3);
+      assert.match(copy.name, /분신/);
+    }
+  }
+  for (const options of [{ traits: false }, { revision: 'other' }]) {
+    assert.equal(Battle.compare([source], [dummy], true, options).average[0].length, 1);
+  }
+  const before = Battle.compare([source], [dummy], true);
+  const after = Battle.compare([source], [dummy], true, { choices: [{ clone1: '', clone2: '' }] });
+  const diff = Battle.difference(before, after);
+  assert.equal(diff.changes.length, 0);
+  assert.deepEqual(
+    diff.settings.map((c) => c.key),
+    ['clone1', 'clone2'],
+  );
+});
+
+test('Seraphine history selects six extra waves and one high note per enemy with spell power', () => {
+  const singer = stationary('세라핀', 3, { startMana: 50, maxMana: 50 });
+  singer.equipment = [{ stats: { abilityPower: 50 } }];
+  const targets = [1, 3, 7].map((i) => stationary('세트', i));
+  for (const [indie, raw] of [
+    ['base', 780],
+    ['rising', 960],
+    ['superstar', 1164],
+    ['unknown', 780],
+  ]) {
+    const result = Battle.compare([singer], targets, true, { choices: [{ indie }] });
+    const actor = result.example[0][0];
+    assert.equal(actor.casts, 1);
+    assert.equal(actor.spellDamage, raw * 1.5);
+    assert.equal(result.choices[0].indie, indie === 'unknown' ? 'base' : indie);
+  }
+  const off = Battle.compare([singer], targets, true, { traits: false, choices: [{ indie: 'superstar' }] });
+  assert.equal(off.example[0][0].spellDamage, 780 * 1.5);
+});
+
+test('Sona shares the active shield pool with living allies and can shield herself alone', () => {
+  const singer = stationary('소나', 3, { startMana: 240, maxMana: 240 });
+  const target = stationary('세트');
+  for (const n of [1, 2, 5]) {
+    const team = [singer, ...[1, 2, 4, 5].slice(0, n - 1).map((i) => stationary('세트', i))];
+    const actor = Battle.compare(team, [target], true).example[0][0];
+    assert.ok(actor.casts > 0);
+    assert.ok(actor.interactions.some((line) => line.includes(n + '명에게 각 ' + 650 / n + ' 보호막')));
+  }
 });

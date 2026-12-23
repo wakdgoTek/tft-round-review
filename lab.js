@@ -254,23 +254,39 @@ const Lab = (() => {
     return grid;
   }
 
-  const choiceNames={instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
+    if(key==='indie') return Set19.indieForms[value];
+    if(key.startsWith('clone')&&!value) return '배치 안 함';
     if(key==='instruments') return value+'개';
     return value ? value.replace('/','열 ')+'칸' : '미지정';
   }
-  function traitControls(side,team,board,choices) {
+  function moveSummon(source,coord) {
+    const pos=slotId(coord.row,coord.column);
+    const choices=modifiers[coord.team];
+    if(source.team!==coord.team || pieceAt(coord) || Object.values(choices).includes(pos)) {
+      byId('lab-import').textContent='분신은 같은 팀의 비어 있는 칸으로 옮겨 주세요.';
+      return;
+    }
+    checkpoint();
+    choices[source.summon]=pos;
+    drawBoards();
+    byId('lab-import').textContent=choiceNames[source.summon]+' · '+choiceLabel(source.summon,pos)+' 이동';
+  }
+  function traitControls(side,team,board,{choices,copies}) {
     const controls=element('div','','sim-controls');
     for(const [key,value] of Object.entries(choices)) {
       const label=element('label',choiceNames[key]);
       const select=element('select');
       select.dataset.choice=key;
       select.setAttribute('aria-label',teamNames[team]+' '+choiceNames[key]);
-      if(key==='instruments') {
+      if(key==='indie') {
+        for(const [id,name] of Object.entries(Set19.indieForms))select.add(new Option(name,id));
+      } else if(key==='instruments') {
         for(let n=0;n<=5;n++) select.add(new Option(n+'개',String(n)));
       } else {
-        select.add(new Option('미지정',''));
+        select.add(new Option(choiceLabel(key,''),''));
         for(let row=1;row<=4;row++) for(let col=1;col<=7;col++) {
           const pos=slotId(row,col),placed=board.get(pos);
           if(key==='spotlight'?!placed?.id:placed||Object.entries(choices).some(([other,v])=>other!==key&&v===pos)) continue;
@@ -283,7 +299,18 @@ const Lab = (() => {
           cell.classList.add('stage-effect');
           cell.setAttribute('aria-label',cell.getAttribute('aria-label')+' · '+choiceNames[key]);
           cell.title+=' · '+choiceNames[key];
-          if(key!=='spotlight')cell.querySelector('.cell-label').textContent='♫'+key.at(-1);
+          if(key.startsWith('clone')) {
+            const copy=copies.find(s=>s.cloneNumber===Number(key.at(-1)));
+            const image=portraits[copy.unit.id];
+            if(image) cell.prepend(icon(image,'board-portrait'));
+            cell.classList.add('sim-clone');
+            cell.querySelector('.cell-label').textContent='분신'+copy.cloneNumber;
+            cell.title=choiceNames[key]+' · '+copy.stars+'성 · 체력 50% · 피해 30% · 빈칸으로 드래그';
+            if(copy.equipment.length) cell.title+=' · '+copy.equipment.map(item=>item.name).join(', ');
+            cell.setAttribute('aria-label',teamNames[team]+' '+choiceLabel(key,value)+' '+cell.title);
+            cell.draggable=true;
+            cell.addEventListener('dragstart',event=>beginDrag(event,{team,summon:key}));
+          } else if(key!=='spotlight')cell.querySelector('.cell-label').textContent='♫'+key.at(-1);
         }
       }
       select.value=String(value);
@@ -313,7 +340,7 @@ const Lab = (() => {
       flip.setAttribute('aria-label', teamNames[team] + ' 좌우 반전');
       flip.onclick = () => {
         checkpoint();
-        for(const key of ['spotlight','beach1','beach2']) {
+        for(const key of ['spotlight','beach1','beach2','clone1','clone2']) {
           const pos=modifiers[team][key];
           if(pos) modifiers[team][key]=pos[0]+'/'+(8-Number(pos[2]));
         }
@@ -379,7 +406,8 @@ const Lab = (() => {
             tile.classList.remove('drag-target');
             const source = dragSource;
             endDrag();
-            if (source.item) equip(source, coord);
+            if (source.summon) moveSummon(source,coord);
+            else if (source.item) equip(source, coord);
             else placeUnit(source, coord);
           });
           tile.title = `${row}열 ${column}칸 · ${unit ? `${unit.label} ${placed.stars || '?'}성` : placed?.unresolved || '빈 칸'}`;
@@ -397,10 +425,10 @@ const Lab = (() => {
       side.append(hex);
       if (Set19.supports(catalogData) && slots.length) {
         const placed=combatSlots(board).filter(s=>s.unit && s.stars);
-        const profile=Set19.lineup(placed,modifiers[team]);
+        const profile=Set19.lineup(placed,modifiers[team],board.keys());
         if(itemVersion) modifiers[team]=profile.choices;
         side.append(traitChips(profile.summary,true));
-        traitControls(side,team,board,profile.choices);
+        if(byId('battle-traits').checked) traitControls(side,team,board,profile);
       } else modifiers[team]={};
       area.append(side);
     });
@@ -504,7 +532,9 @@ const Lab = (() => {
     if(modeled) {
       if(modeled.hit||modeled.volley||modeled.fox) mode.push('단일·연속 타격');
       if(modeled.area||modeled.splash||modeled.split||modeled.pulse||modeled.zone) mode.push('범위 효과');
-      if(modeled.shield||modeled.friendShield) mode.push('보호막');
+      if(modeled.feathers) mode.push('깃털 8발 분배 · 본체만 2칸 띄우기');
+      if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
+      if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
       if(modeled.heal||modeled.regen||modeled.onHeal) mode.push('회복');
       if(modeled.stun) mode.push('기절 '+modeled.stun+'초');
       if(modeled.onHit||modeled.every||modeled.shots||modeled.speed) mode.push('기본 공격 강화');
@@ -1004,6 +1034,7 @@ const Lab = (() => {
     const previous=snapshot();
     previous[key.slice('battle-'.length)]=!byId(key).checked;
     checkpoint(previous);
+    if(key==='battle-traits') drawBoards();
   };
   byId('battle-run').addEventListener('click', () => {
     const teams = boards.map(combatSlots);
