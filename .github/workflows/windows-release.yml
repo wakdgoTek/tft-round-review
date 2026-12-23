@@ -56,15 +56,25 @@ jobs:
         run: |
           $install = Join-Path $env:LOCALAPPDATA 'Programs/TFT Round Review'
           $install = [IO.Path]::GetFullPath($install)
+          $binary = Join-Path $install 'TFT-Round-Review.exe'
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcutFolders = @('Desktop', 'Programs')
+          foreach ($folder in $shortcutFolders) {
+            $legacyLink = Join-Path $shell.SpecialFolders.Item($folder) 'TFT 라운드 복기.lnk'
+            $legacyShortcut = $shell.CreateShortcut($legacyLink)
+            $legacyShortcut.TargetPath = $binary
+            $legacyShortcut.Save()
+          }
           $log = Join-Path $env:RUNNER_TEMP 'tft-setup.log'
           $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden
           if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
           if ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/TFT-Round-Review' -Name InstallPath) -ne $install) { throw 'Install path was not registered.' }
-          $binary = Join-Path $install 'TFT-Round-Review.exe'
-          $shell = New-Object -ComObject WScript.Shell
-          foreach ($folder in @('Desktop', 'Programs')) {
+          foreach ($folder in $shortcutFolders) {
             $location = $shell.SpecialFolders.Item($folder)
-            $link = Join-Path $location 'TFT 라운드 복기.lnk'
+            if (Test-Path -LiteralPath (Join-Path $location 'TFT 라운드 복기.lnk')) {
+              throw "The legacy application shortcut is still present in $location."
+            }
+            $link = Join-Path $location '헥스노트.lnk'
             if (-not (Test-Path -LiteralPath $link)) {
               Get-Content -LiteralPath $log | Select-String -Pattern 'Creating the icon|\.lnk'
               throw "Shortcut missing at $link"
@@ -111,7 +121,7 @@ jobs:
             fi
           else
             gh release create "$GITHUB_REF_NAME" \
-              --verify-tag --draft --title "TFT Round Review $GITHUB_REF_NAME" --generate-notes
+              --verify-tag --draft --title "HexNote $GITHUB_REF_NAME" --generate-notes
           fi
           gh release upload "$GITHUB_REF_NAME" dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe dist/SHA256SUMS.txt dist/RUNTIME-LICENSES.txt --clobber
           release_id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)

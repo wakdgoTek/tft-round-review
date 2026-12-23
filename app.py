@@ -20,6 +20,7 @@ from public_data import create_tft_stats
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PORT = 8746
 APP_ID = 'tft-round-review'
+APP_NAME = '헥스노트'
 MODEL = os.environ.get('TFT_REVIEW_MODEL', 'gpt-5.4-mini')
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 21 * 1024 * 1024
@@ -31,6 +32,7 @@ FIELDS = {
 ASSETS = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
+    '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
@@ -396,7 +398,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     import argparse
 
-    parser = argparse.ArgumentParser(description='TFT 라운드 복기')
+    parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument('--port', type=int, default=DEFAULT_PORT)
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()

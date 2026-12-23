@@ -87,7 +87,7 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
         else:
             window = tk.Tk()
             window.withdraw()
-            messagebox.showerror('TFT 라운드 복기', f'로컬 주소의 {port}번 포트를 다른 프로그램에서 사용 중입니다.', parent=window)
+            messagebox.showerror(app.APP_NAME, f'로컬 주소의 {port}번 포트를 다른 프로그램에서 사용 중입니다.', parent=window)
             window.destroy()
         return 0 if running else 1
 
@@ -118,14 +118,14 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
         recorder.start()
     overlay = None
     try:
-        window.title('TFT 라운드 복기')
+        window.title(app.APP_NAME)
         window.resizable(False, False)
         icon_path = app.ROOT / 'TFT-Round-Review.ico'
         if icon_path.exists():
             window.iconbitmap(icon_path)
         panel = ttk.Frame(window, padding=18)
         panel.grid(sticky='nsew')
-        ttk.Label(panel, text=f'TFT 라운드 복기 v{APP_VERSION}', font=('Malgun Gothic', 15, 'bold')).grid(columnspan=2, sticky='w')
+        ttk.Label(panel, text=f'{app.APP_NAME} v{APP_VERSION}', font=('Malgun Gothic', 15, 'bold')).grid(columnspan=2, sticky='w')
         ttk.Label(panel, text='이 창을 닫으면 로컬 앱이 종료됩니다.').grid(columnspan=2, sticky='w', pady=(5, 0))
         ttk.Label(panel, text=url).grid(columnspan=2, sticky='w', pady=(3, 12))
         ttk.Button(panel, text='앱 열기', command=lambda: open_browser(url)).grid(row=3, column=0, sticky='w')
@@ -176,7 +176,7 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='TFT 라운드 복기')
+    parser = argparse.ArgumentParser(description=app.APP_NAME)
     parser.add_argument('--port', type=int, default=app.DEFAULT_PORT)
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--no-browser', action='store_true')
@@ -197,7 +197,7 @@ def main():
             apply_update(target, APP_VERSION)
         except (OSError, ValueError, KeyError, TypeError, UpdateError) as error:
             message = str(error) if isinstance(error, UpdateError) else '업데이트를 적용하지 못했습니다. 앱을 다시 실행해 주세요.'
-            messagebox.showerror('TFT 라운드 복기 업데이트', message)
+            messagebox.showerror(f'{app.APP_NAME} 업데이트', message)
             return 1
         return 0
     if target and args.cleanup_update and Path(args.cleanup_update).name == args.cleanup_update:

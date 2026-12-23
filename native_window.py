@@ -7,11 +7,11 @@ import tkinter as tk
 from urllib.parse import urlsplit
 import webbrowser
 
+from app import APP_NAME
 from overlay import DeckOverlay
 from updater import CHECK_INTERVAL_MS
 
 
-WINDOW_TITLE = 'TFT 라운드 복기'
 APP_USER_MODEL_ID = 'TftRoundReview.Desktop'
 
 
@@ -136,7 +136,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
         menu.append(MenuAction('미니 덱 오버레이 켜기/끄기', toggle_overlay.set))
     webview.settings['ALLOW_FILE_URLS'] = False
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
-    window = webview.create_window(WINDOW_TITLE, url, width=1240, height=840,
+    window = webview.create_window(APP_NAME, url, width=1240, height=840,
                                    min_size=(640, 480), background_color='#f7f4ee',
                                    text_select=True, menu=[Menu('앱', menu)])
     window.events.initialized += supported_renderer

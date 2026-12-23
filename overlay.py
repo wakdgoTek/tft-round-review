@@ -1,8 +1,12 @@
 import threading
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 
+from PIL import Image, ImageTk
+
+from app import APP_NAME
 from recordings import read_json, write_json
 
 
@@ -30,7 +34,9 @@ class DeckOverlay:
         self.dock.overrideredirect(True)
         self.dock.attributes('-topmost', True)
         self.dock.geometry(f'46x45+{self.position[0]}+{self.position[1]}')
-        mark = tk.Label(self.dock, text='◈', bg='#66499e', fg='#fff9ff', font=('Segoe UI', 20, 'bold'),
+        with Image.open(Path(__file__).with_name('TFT-Round-Review.ico')) as icon:
+            self.mark_image = ImageTk.PhotoImage(icon.resize((34, 34), Image.Resampling.LANCZOS), master=self.dock)
+        mark = tk.Label(self.dock, image=self.mark_image, bg='#f3e8fc',
                         relief='solid', borderwidth=1, highlightthickness=1, highlightbackground='#8c6aba',
                         cursor='hand2', takefocus=True)
         mark.pack(expand=True, fill='both')
@@ -115,7 +121,7 @@ class DeckOverlay:
             return
         window = tk.Toplevel(self.root)
         self.guide_window = window
-        window.title('TFT 덱 가이드')
+        window.title(f'{APP_NAME} · 덱 가이드')
         window.attributes('-topmost', True)
         window.attributes('-toolwindow', True)
         window.resizable(False, False)

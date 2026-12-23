@@ -1,6 +1,6 @@
 [Setup]
 AppId=TftRoundReview.Desktop
-AppName=TFT 라운드 복기
+AppName=헥스노트
 AppVersion={#AppVersion}
 AppPublisher=wakdgoTek
 AppPublisherURL=https://github.com/wakdgoTek/tft-round-review
@@ -28,11 +28,37 @@ Source: "{#BuildDir}\TFT-Round-Review.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#BuildDir}\RUNTIME-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userdesktop}\TFT 라운드 복기"; Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; IconFilename: "{app}\TFT-Round-Review.exe"; AppUserModelID: TftRoundReview.Desktop
-Name: "{userprograms}\TFT 라운드 복기"; Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; IconFilename: "{app}\TFT-Round-Review.exe"; AppUserModelID: TftRoundReview.Desktop
+Name: "{userdesktop}\헥스노트"; Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; IconFilename: "{app}\TFT-Round-Review.exe"; AppUserModelID: TftRoundReview.Desktop
+Name: "{userprograms}\헥스노트"; Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; IconFilename: "{app}\TFT-Round-Review.exe"; AppUserModelID: TftRoundReview.Desktop
 
 [Registry]
 Root: HKCU; Subkey: "Software\TFT-Round-Review"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
-Filename: "{app}\TFT-Round-Review.exe"; Description: "TFT 라운드 복기 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\TFT-Round-Review.exe"; Description: "헥스노트 실행"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure RemoveOwnedLegacyShortcut(const LinkPath: string);
+var
+  Shell, Shortcut: Variant;
+begin
+  if not FileExists(LinkPath) then
+    Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(LinkPath);
+    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\TFT-Round-Review.exe')) = 0 then
+      DeleteFile(LinkPath);
+  except
+    Log('Could not inspect the old application shortcut.');
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RemoveOwnedLegacyShortcut(ExpandConstant('{userdesktop}\TFT 라운드 복기.lnk'));
+    RemoveOwnedLegacyShortcut(ExpandConstant('{userprograms}\TFT 라운드 복기.lnk'));
+  end;
+end;
