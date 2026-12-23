@@ -331,7 +331,68 @@ const Lab = (() => {
     }
   }
 
-  function equipmentReport(team,actorLabel) {
+  // The editor and report both project the same two 4x7 boards used by the simulator.
+  function rangeButton(item,a,side,result) {
+    const radius=Gear19.radius(item.id);
+    const start=Battle.position(side,a.row,a.column);
+    const roster=new Map();
+    let count=0;
+    result.average.forEach((team,i)=>{
+      for(const unit of team){
+        const cell=Battle.position(i,unit.row,unit.column);
+        const near=Battle.distance(start,cell)<=radius;
+        roster.set(cell.y+'/'+cell.x,{unit,i,near});
+        if(i!==side&&near)count++;
+      }
+    });
+    const box=element('div','','gear-zone');
+    const toggle=element('button','시작 범위 '+radius+'칸 · 상대 '+count+'명 ▾');
+    toggle.type='button';
+    toggle.setAttribute('aria-label',a.name+' · '+item.name+' 시작 범위');
+    toggle.setAttribute('aria-expanded','false');
+    const view=element('div','','gear-map');
+    view.hidden=true;
+    box.append(toggle,view);
+    toggle.onclick=()=>{
+      view.hidden=!view.hidden;
+      toggle.setAttribute('aria-expanded',String(!view.hidden));
+      toggle.textContent='시작 범위 '+radius+'칸 · 상대 '+count+'명 '+(view.hidden?'▾':'▴');
+      if(view.hidden||view.children.length)return;
+      const board=element('div','','cast-map');
+      const caption=element('div');
+      const targets=[];
+      for(let y=0;y<8;y++){
+        const strip=element('div');
+        for(let x=0;x<7;x++){
+          const tile=element('span','','cast-hex');
+          const entry=roster.get(y+'/'+x);
+          const near=Battle.distance(start,{x,y})<=radius;
+          if(near)tile.classList.add('zone');
+          if(entry){
+            const {unit,i}=entry;
+            tile.title=teamNames[i]+' · '+unit.name;
+            const face=element('b',unit.name.slice(0,2));
+            if(portraits[unit.id])face.append(icon(portraits[unit.id],'cast-face'));
+            if(unit===a)tile.classList.add('casting');
+            else if(i!==side&&near){
+              tile.classList.add('struck');
+              targets.push(unit.name);
+            }else tile.classList.add(i?'foe':'ally');
+            tile.append(face);
+          }
+          strip.append(tile);
+        }
+        board.append(strip);
+      }
+      caption.append(element('strong',item.name),element('p','보라색은 착용자, 주황색은 범위 안의 상대입니다.'),
+        element('p',targets.join(' · ')||'범위 안의 상대가 없습니다.'),
+        element('small','전투 전 배치입니다. 이동하거나 효과가 발동할 때 대상이 달라질 수 있습니다.'));
+      view.append(board,caption);
+    };
+    return box;
+  }
+
+  function equipmentReport(team,actorLabel,result,side) {
     const panel=element('details','','sim-explain gear-report');
     const all=team.flatMap(a=>a.items);
     const skipped=all.filter(i=>i.status==='base').length;
@@ -353,16 +414,18 @@ const Lab = (() => {
         line.append(element('span',item?.name||info.id),element('b',info.text));
         line.title=item?.passive||info.text;
         list.append(line);
+        if(info.status==='active'&&item&&Gear19.radius(info.id))list.append(rangeButton(item,a,side,result));
       }
       if(a.ignoredItems)list.append(element('b','장갑과 함께 읽힌 장비 '+a.ignoredItems+'개는 임시 장비로 보고 제외했습니다.','sim-warning'));
       const measured=[];
-      for(const [k,label] of [['gearMana','추가 마나'],['gearBlocked','보호막 흡수'],['gunHeal','총검 회복']])
-        if(a[k]>0)measured.push(label+' '+format.format(a[k]));
+      for(const [k,label] of [['gearMana','추가 마나'],['gearBlocked','보호막 흡수'],['gunHeal','총검 회복'],['gearDamage','장비 피해'],['sparkTime','파쇄 범위'],['shroudTime','파열 범위']])
+        if(a[k]>0)measured.push(label+' '+format.format(a[k])+(k.endsWith('Time')?'초':''));
       if(measured.length)list.append(element('strong',measured.join(' · '),'gear-values'));
       row.append(list);
       panel.append(row);
     }
-    panel.append(element('p','20회 평균입니다. 추가 마나는 고유 효과로 얻어 마나통에 들어간 양만 셉니다. 장비 보호막 흡수와 총검 회복은 전체 통계에 포함됩니다.','fine'));
+    panel.append(element('p','20회 평균입니다. 추가 마나는 고유 효과로 얻어 마나통에 들어간 양만 셉니다. 장비 피해·흡수·회복은 전체 수치에 포함됩니다.','fine'));
+    if(all.some(i=>i.status==='active'&&Gear19.radius(i.id)))panel.append(element('p','파쇄·파열 범위 시간은 전투 중 범위에 들어온 적별 시간을 합산합니다. 2명이 1초씩 들어오면 2초입니다.','fine'));
     return panel;
   }
 
@@ -396,7 +459,7 @@ const Lab = (() => {
         row.style.setProperty('--amount',a.dealt/peak*100+'%');
         card.append(row);
       }
-      if(team.some(a=>a.items.length))card.append(equipmentReport(team,actorLabel));
+      if(team.some(a=>a.items.length))card.append(equipmentReport(team,actorLabel,result,i));
       const health=element('details','','sim-explain sim-health');
       health.append(element('summary','기물별 생존 · 회복 효율'));
       const legend=element('div','','sim-actor sim-labels');
@@ -1331,12 +1394,13 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['gearDamage','장비 피해',''],['sparkTime','파쇄 범위 누적','초'],['shroudTime','파열 범위 누적','초'],
       ['gearMana','장비 추가 마나',''],['gearBlocked','장비 보호막 흡수',''],['gunHeal','총검 회복',''],
       ['charmSeconds','매료 누적','초'],['charmAmp','매료 추가 증폭','%'],['roses','장미 실제 회복',''],
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
-      if((key.startsWith('gear')||key==='gunHeal')&&!d.before[key]&&!d.after[key])continue;
+      if((key.startsWith('gear')||key==='gunHeal'||key.endsWith('Time'))&&!d.before[key]&&!d.after[key])continue;
       if(key.startsWith('charm')&&!baseline.result.progress[0].classic&&!result.progress[0].classic)continue;
       if(key==='roses'&&!(baseline.result.progress[0].classic?.tier>=2||result.progress[0].classic?.tier>=2))continue;
       if(key.startsWith('idol')&&!d.before.idolHp&&!d.after.idolHp)continue;

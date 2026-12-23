@@ -379,15 +379,26 @@ const Set19 = (() => {
     Aphelios: { p2: hybrid([315, 475, 8000], [60, 90, 300]) },
     Zeri: { p1: hybrid([125, 190, 1000], [30, 45, 500]) },
   };
+  // Keep base 100% separate, so a stat multiplier never compounds every tick.
+  function outputScale(a, base, amp) {
+    const extra = a.gear?.justice || 0;
+    return 1 + (base - 1 + extra * (a.hp > a.maxHp * 0.5 ? 2 : 1)) * (1 + (amp || 0));
+  }
+  function attackScale(a) {
+    return outputScale(a, a.adScale, a.gear?.adAmp);
+  }
+  function powerScale(a) {
+    return outputScale(a, a.ap + (a.converted || 0), a.gear?.apAmp);
+  }
   function amount(a, ref) {
     if (!ref) return 0;
     const formula = a.skill.scaling?.[ref];
     if (!formula) {
       const power = a.skill.adaptive
-        ? Math.max(a.adScale, a.ap)
+        ? Math.max(attackScale(a), powerScale(a))
         : ref.startsWith('p')
-          ? a.adScale
-          : a.ap + (a.converted || 0);
+          ? attackScale(a)
+          : powerScale(a);
       return (a.skill.effects[ref] || 0) * power;
     }
     if (formula.from) return amount(a, formula.from) * formula.ratio;
@@ -395,8 +406,8 @@ const Set19 = (() => {
     if (formula.resists) return (a.armor + a.mr) * formula.resists[i];
     const health = Array.isArray(formula.hp) ? formula.hp[i] : formula.hp || 0;
     const value =
-      (formula.ad?.[i] || 0) * a.adScale +
-      (formula.ap?.[i] || 0) * a.ap +
+      (formula.ad?.[i] || 0) * attackScale(a) +
+      (formula.ap?.[i] || 0) * powerScale(a) +
       health * a.maxHp +
       (formula.flat?.[i] || 0);
     return value * (1 + (a.skill.kdaBoost || 0) * (a.bonus?.kdaStars || 0));
@@ -1156,7 +1167,7 @@ const Set19 = (() => {
       heal(idol, idol, damage * rock.sustain);
     }
     if (a.bonus.bat && !a.stolen && t.ad > 0) {
-      a.stolen = t.ad * t.adScale * 0.08;
+      a.stolen = t.ad * attackScale(t) * 0.08;
       t.adScale *= 0.92;
       a.adScale += a.stolen / Math.max(1, a.ad);
     }
@@ -1305,7 +1316,7 @@ const Set19 = (() => {
     return result;
   }
   function haste(a) {
-    return a.skill.hasteBase + a.skill.hasteRatio[Math.min(3, a.stars) - 1] * a.ap;
+    return a.skill.hasteBase + a.skill.hasteRatio[Math.min(3, a.stars) - 1] * powerScale(a);
   }
   // Trial counters are deliberately separate from the sample combat log.
   function counters(skill, bonus) {
@@ -1499,6 +1510,8 @@ const Set19 = (() => {
     thresholds,
     setup,
     gainMana,
+    attackScale,
+    powerScale,
     onSecond,
     onCast,
     onDamage,

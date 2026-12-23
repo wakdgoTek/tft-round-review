@@ -733,3 +733,17 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .gear-entry.basic b {color:#bfc8df}
 .gear-entry img,.gear-owner .sim-face {flex-shrink:0}
 .gear-values {font-size:11px;color:#c7bcff}
+
+.gear-zone>button {display:block;margin:3px 0 5px auto;border:1px solid #474774;padding:4px 8px;background:#302d53;border-radius:6px;color:#dcd5ff;font-size:11px}
+.gear-zone>button:is(:hover,:focus-visible) {background:#454275;border-color:#a190f4}
+.gear-map:not([hidden]) {container-type:inline-size;display:grid;grid-template-columns:minmax(125px,58%) minmax(0,1fr);gap:8px;align-items:center;padding:9px;border-radius:8px;background:#141827;color:#c2cae3;font-size:11px}
+.gear-map strong {color:#e4dbff}
+.gear-map small {color:#b1bcd4;font-size:10.5px}
+.gear-map .cast-map {width:100%;max-width:230px;justify-self:center}
+.gear-map .cast-hex {font-size:9px}
+.gear-map .cast-hex.zone:not(.struck,.casting,.ally,.foe) {background:#665490}
+.gear-map .cast-hex:not(.zone) {opacity:.52}
+.gear-map .cast-hex b {font-size:8px}
+@container (max-width:265px) {
+  .gear-map .cast-map {max-width:155px}
+}

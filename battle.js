@@ -8,6 +8,10 @@ const Battle = (() => {
   const AD_STAR = [1, 1.5, 2.25, 3.375];
   const positionKey = ({ y, x }) => `${y}/${x}`;
 
+  function position(team, row, column) {
+    return { y: team === 0 ? 3 + row : 4 - row, x: column - 1 };
+  }
+
   function distance(a, b) {
     const dq = a.x - Math.floor(a.y / 2) - b.x + Math.floor(b.y / 2);
     const dr = a.y - b.y;
@@ -87,8 +91,7 @@ const Battle = (() => {
       gearCount: slot.equipment?.length || 0,
       id: unit.id,
       tank: /^(Magic|Attack|Hybrid)Tank(?:_|$)/.test(slot.role || ''),
-      y: team === 0 ? 3 + row : 4 - row,
-      x: column - 1,
+      ...position(team, row, column),
       stars,
       skill,
       bonus,
@@ -109,6 +112,9 @@ const Battle = (() => {
       gear: equipment,
       gearMana: mana - start,
       gearBlocked: 0,
+      gearDamage: 0,
+      sparkTime: 0,
+      shroudTime: 0,
       gunHeal: 0,
       unstoppableUntil: equipment?.quick || 0,
       maxMana,
@@ -154,10 +160,10 @@ const Battle = (() => {
     };
   }
 
-  function shield(who, amount, until, source = who, item = false) {
+  function shield(who, amount, until, source = who, item = false, fade = 0) {
     amount *= (1 + (source.bonus.supportPower || 0)) * (1 + (who.gear?.received || 0));
     if (!(amount > 0)) return;
-    who.layers.push({ amount, until, item });
+    who.layers.push({ amount, until, item, decay: fade ? (amount * STEP) / fade : 0 });
     who.layers.sort((a, b) => a.until - b.until);
     who.shield += amount;
   }
@@ -300,6 +306,8 @@ const Battle = (() => {
         t.wound > 0 ||
         t.shred > time ||
         t.sunder > time ||
+        items.nearby(t, 'armor', distance) ||
+        items.nearby(t, 'mr', distance) ||
         t.weaken > time ||
         t.slow > time ||
         inPaint(t)) &&
@@ -381,9 +389,12 @@ const Battle = (() => {
   function pulse(a, friends, enemies, time, q) {
     const s = a.skill,
       b = a.bonus;
-    a.layers = a.layers.filter((l) => l.until > time);
+    a.layers = a.layers.filter((l) => {
+      if (l.decay) l.amount = Math.max(0, l.amount - l.decay);
+      return l.until > time && l.amount > 0;
+    });
     a.shield = a.layers.reduce((sum, l) => sum + l.amount, 0);
-    a.wound = Math.max(0, a.burn - time);
+    a.wound = items.wound(a, time);
     if (time % 1 === 0) {
       rules.onSecond(a, time, heal);
       items.onSecond(a, time, heal);
@@ -423,7 +434,7 @@ const Battle = (() => {
     }
     // Read the current modifiers without mutating the source stats every tick.
     if (s?.song && b.producer) {
-      a.converted = Math.max(0, a.adScale - 1) + Math.max(0, bonusSpeed(a, time));
+      a.converted = Math.max(0, rules.attackScale(a) - 1) + Math.max(0, bonusSpeed(a, time));
       a.maxConverted = Math.max(a.maxConverted || 0, a.converted);
     }
     if (s?.shadow && a.hp <= 0.7 * a.maxHp) a.shadow = true;
@@ -493,16 +504,7 @@ const Battle = (() => {
     if (a.hp <= 0) return;
     if (b.idol?.tier === 4 && time % rules.rock.period === 0) idolBolts(a, enemies, q);
     if (b.regen) heal(a, a, b.regen * a.maxHp);
-    if (a.burn >= time)
-      q.push({
-        actor: a.burner,
-        target: a,
-        amount: a.maxHp * 0.01,
-        kind: 'pure',
-        spell: true,
-        periodic: true,
-        burn: true,
-      });
+    if (a.fires || a.burn >= time) items.burnTick(a, time, q);
     for (const d of a.dots) {
       q.push({ actor: d.actor, target: a, amount: d.damage, kind: 'mr', spell: true, periodic: true });
       d.left--;
@@ -577,7 +579,7 @@ const Battle = (() => {
     if (actor.nextRoll > time) return;
     actor.nextRoll = time + effect.cooldown;
     actor.rollUntil = time + effect.seconds;
-    actor.rollGuard = effect.guard * actor.ap;
+    actor.rollGuard = effect.guard * rules.powerScale(actor);
     actor.rolls = (actor.rolls || 0) + 1;
     // Prefer safe hexes within firing range. The guard can still activate
     // when surrounded and unable to move.
@@ -670,7 +672,7 @@ const Battle = (() => {
   }
   // Four diagonal neighbors form an X; horizontal neighbors are excluded.
   function cutoff(a) {
-    return Math.min(1, a.skill.execute[Math.min(a.stars, 3) - 1] * a.ap);
+    return Math.min(1, a.skill.execute[Math.min(a.stars, 3) - 1] * rules.powerScale(a));
   }
   function crossStrike(a, target, enemies, queue) {
     const execute = cutoff(a);
@@ -844,7 +846,7 @@ const Battle = (() => {
         a.drainTargets = (a.drainTargets || 0) + targets.length;
         a.drainState = {
           targets,
-          step: (s.drain[Math.min(3, a.stars) - 1] * a.ap * STEP) / s.drainSeconds,
+          step: (s.drain[Math.min(3, a.stars) - 1] * rules.powerScale(a) * STEP) / s.drainSeconds,
           until: time + s.drainSeconds,
         };
       }
@@ -983,7 +985,7 @@ const Battle = (() => {
             : s.baseAttack;
     if (s.violin) {
       const finale = a.attacks > s.every * (s.finalSequence - 1);
-      const base = ref ? amount(a, ref) : a.ad * a.adScale * (0.95 + rng() * 0.1);
+      const base = ref ? amount(a, ref) : a.ad * rules.attackScale(a) * (0.95 + rng() * 0.1);
       const victims = finale ? ray(a, t, enemies) : [t];
       for (const [i, v] of victims.entries()) {
         if (i && base > 0) a.pierced = (a.pierced || 0) + 1;
@@ -1001,7 +1003,7 @@ const Battle = (() => {
     if (ref) {
       for (let i = 0; i < (boost ? s.pellets || 1 : 1); i++) hit(q, a, t, ref, 1, options);
     } else if (a.ad > 0) {
-      const value = a.ad * a.adScale * (0.95 + rng() * 0.1) * (a.enraged > time ? 2 : 1);
+      const value = a.ad * rules.attackScale(a) * (0.95 + rng() * 0.1) * (a.enraged > time ? 2 : 1);
       q.push({ actor: a, target: t, amount: value, kind: 'armor', spell: false });
     }
     if (boost) {
@@ -1065,12 +1067,18 @@ const Battle = (() => {
     const { actor: a, target: t, amount: raw, kind, spell } = event;
     if (t.hp <= 0 || !(raw > 0) || (t.bonus.idol && time < rules.rock.guardSeconds)) return;
     const b = t.bonus;
+    if (t.gear?.plate) items.resist(t, teams[a.team], time);
     const body = b.body && teams[t.team].some((f) => f.hp > 0 && f.bonus.guard) ? b.body : 0;
     const resistance =
       ((t[kind] || 0) + body) *
-      ((kind === 'mr' && t.shred > time) || (kind === 'armor' && t.sunder > time) ? 0.7 : 1) *
+      ((kind === 'mr' && t.shred > time) ||
+      (kind === 'armor' && t.sunder > time) ||
+      items.nearby(t, kind, distance)
+        ? 0.7
+        : 1) *
       (1 - (event.pierce || 0));
-    const crit = (!spell || a.critSpell) && kind !== 'pure' && rng() < a.crit ? a.critPower : 1;
+    const crit =
+      !event.itemDamage && (!spell || a.critSpell) && kind !== 'pure' && rng() < a.crit ? a.critPower : 1;
     const veil = t.skill?.veil;
     const protectedByVeil =
       veil && time < veil.seconds && teams[t.team].filter((f) => f !== t && f.hp > 0).length >= veil.allies;
@@ -1088,13 +1096,16 @@ const Battle = (() => {
       (t.drainState ? t.skill.drainGuard : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
-      Math.max(
-        0.1,
-        a.amp +
-          (t.tank ? a.gear?.tankAmp || 0 : 0) +
-          (a.flailEnd > time ? a.flailStacks * a.gear.flail : 0) -
-          (a.weaken > time ? 0.1 : 0),
-      ) *
+      (!spell && !event.itemDamage ? 1 - (t.gear?.basicGuard || 0) : 1) *
+      (event.itemDamage
+        ? 1
+        : Math.max(
+            0.1,
+            a.amp +
+              (t.tank ? a.gear?.tankAmp || 0 : 0) +
+              (a.flailEnd > time ? a.flailStacks * a.gear.flail : 0) -
+              (a.weaken > time ? 0.1 : 0),
+          )) *
       (isCharmed(a, time) ? 1 - rules.classic.penalty : 1) *
       (spell ? 1 - (b.spellGuard || 0) : 1) *
       (inPaint(t) ? 1 + t.floorPaint.vulnerability : 1);
@@ -1105,7 +1116,7 @@ const Battle = (() => {
     if (event.ignite && !event.bounce) a.igniteHits = (a.igniteHits || 0) + 1;
     // Bounces reuse the unscaled event, so each hit receives this factor once.
     if (t.rollUntil > time && kind !== 'pure') t.guardedHits = (t.guardedHits || 0) + 1;
-    const marks = a.marks?.get(t) || 0;
+    const marks = event.itemDamage ? 0 : a.marks?.get(t) || 0;
     const outgoing = raw * (a.bonus.clone?.damage ?? 1) * (marks ? 1 + marks * a.skill.mark : 1);
     if (event.nail && !event.bounce) {
       a.marks ??= new Map();
@@ -1119,10 +1130,12 @@ const Battle = (() => {
         : outgoing * crit * multiplier * Math.max(0.1, 1 - defense) * reduction(resistance);
     let incoming = Math.max(0, mitigated - (t.skill?.flatReduction ? t.skill.effects.b1 : 0));
     if (a.shadow && kind === 'armor') {
-      const mr = (t.mr + body) * (t.shred > time ? 0.7 : 1);
+      const mr = (t.mr + body) * (t.shred > time || items.nearby(t, 'mr', distance) ? 0.7 : 1);
       incoming += outgoing * crit * multiplier * Math.max(0.1, 1 - defense) * a.skill.shadow * reduction(mr);
     }
-    if (kind !== 'pure') incoming += mitigated * (a.bonus.trueDamage || 0);
+    if (!spell && !event.itemDamage && !event.bounce && t.gear?.bramble)
+      items.bramble(t, teams[a.team], time, queue, distance);
+    if (kind !== 'pure' && !event.itemDamage) incoming += mitigated * (a.bonus.trueDamage || 0);
     t.armor -= event.stripArmor || 0;
     t.mr -= event.stripMR || 0;
     // Split after resistance, before shields. A transfer is not another attack:
@@ -1138,10 +1151,10 @@ const Battle = (() => {
       t.redirected = (t.redirected || 0) + redirected;
     }
     const effective = receive(t, incoming, time, a, event.execute) + redirected;
-    if (t.gear) items.defend(t, before, time, shield, grow, gainMana);
-    if (redirected && t.soulmate.gear)
-      items.defend(t.soulmate, t.soulmate.hp + redirected, time, shield, grow, gainMana);
     if (a.gear) items.onHit(event, crit, effective, time, teams[a.team], heal, gainMana);
+    if (t.gear) items.defend(t, before, time, shield, grow, gainMana, heal);
+    if (redirected && t.soulmate.gear)
+      items.defend(t.soulmate, t.soulmate.hp + redirected, time, shield, grow, gainMana, heal);
     if (event.rows) {
       const row = event.rows.get(t);
       if (row) {
@@ -1160,12 +1173,19 @@ const Battle = (() => {
     if (t.finishers) watchHealth(t, before, teams[t.team], queue);
     if (redirected && t.soulmate.finishers)
       watchHealth(t.soulmate, t.soulmate.hp + redirected, teams[t.team], queue);
-    rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
+    if (event.itemDamage) {
+      a.gearDamage += effective;
+      if (event.burn && effective > 0) a.burnTicks = (a.burnTicks || 0) + 1;
+    } else rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
     a.dealt += effective;
     if (spell) a.spellDamage += effective;
     a.impacts++;
-    const leech = a.leech + ((a.bonus.vamp || 0) * (1 + a.missing)) / 100 + (event.leech || 0);
-    heal(a, a, effective * leech);
+    const leech =
+      a.leech +
+      (a.gear?.drain || 0) * (a.hp < a.maxHp * 0.5 ? 2 : 1) +
+      ((a.bonus.vamp || 0) * (1 + a.missing)) / 100 +
+      (event.leech || 0);
+    if (!event.itemDamage) heal(a, a, effective * leech);
     if (t.hp <= 0 && t.skill?.revive && !t.revived) {
       t.revived = true;
       t.hp = t.maxHp;
@@ -1187,6 +1207,7 @@ const Battle = (() => {
       rules.onKill(a, teams[a.team], grow, t.soulmate);
       spread(t.soulmate, teams[t.team], time, queue);
     }
+    if (event.itemDamage) return;
     if (t.hp <= 0 && a.skill?.killMana) gainMana(a, a.skill.killMana);
     if (!event.recast && !a.bonus.trick) return;
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
@@ -1257,6 +1278,7 @@ const Battle = (() => {
     const trace = frames && { frames, actors: teams.flat() };
     teams.forEach((team, i) => {
       rules.setup(team, teams[1 - i], distance);
+      items.setup(team, teams[1 - i]);
       const painter = team.find((a) => a.skill?.skate);
       if (painter) {
         const paint = { cells: new Set(), vulnerability: painter.skill.vulnerability };
@@ -1278,6 +1300,7 @@ const Battle = (() => {
       }
     let time = 0,
       untargetableEnd = 0;
+    const carriers = teams.flat().filter((a) => a.gear?.spark || a.gear?.aura);
     const audiences = teams.filter((team) => team[0].audience);
     const infiltrators = teams.flat().filter((a) => a.skill?.veil);
     if (infiltrators.length) {
@@ -1301,9 +1324,13 @@ const Battle = (() => {
       const occupied = new Set(actors.map(positionKey));
       const queue = [];
       for (const a of actors) {
+        if (a.gear?.plate || a.gear?.shroud) items.resist(a, alive[1 - a.team], time);
         a.missing = 1 - a.hp / a.maxHp;
         pulse(a, alive[a.team], alive[1 - a.team], time, queue);
       }
+      if (time > 0 && time % 2 === 0)
+        for (const a of actors)
+          if (a.hp > 0 && a.gear?.sun) items.sunfire(a, alive[1 - a.team], time, distance);
       for (const a of actors) {
         if (a.hp <= 0) continue;
         const s = a.skill,
@@ -1311,7 +1338,7 @@ const Battle = (() => {
         gainMana(a, a.manaRegen * STEP);
         const unstoppable = b.unstoppable || a.unstoppableUntil > time;
         if ((a.stun > time && !unstoppable && !s?.song) || a.nextAction > time) continue;
-        const enemies = alive[1 - a.team].filter((t) => t.hp > 0);
+        const enemies = alive[1 - a.team].filter((t) => t.hp > 0 && !(t.hiddenUntil > time));
         if (!enemies.length) continue;
         const casting =
           s &&
@@ -1328,6 +1355,7 @@ const Battle = (() => {
         const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
         const candidates = visible.length ? visible : eligible;
         const [target, gap] = nearest(a, candidates, rng);
+        a.focus = target;
         if (gap > (casting && s.reach ? s.reach : a.range) && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
           const options = neighbors[a.y][a.x].filter(
@@ -1352,6 +1380,7 @@ const Battle = (() => {
         const speed = 1 + (s?.speedToAD ? Math.min(0, extraSpeed) : extraSpeed);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time && !unstoppable ? 0.8 : 1));
         if (casting) {
+          if (a.auras && !s.timer) items.spark(a, a.mana, queue, distance);
           const finish = trace && observeCast(trace, a, time, queue);
           cast(a, target, alive[a.team], enemies, time, queue, occupied, candidates);
           finish?.();
@@ -1374,6 +1403,7 @@ const Battle = (() => {
         }
       }
       for (const event of queue) apply(event, teams, time, rng, queue);
+      for (const a of carriers) if (a.hp > 0) items.countAura(a, alive[1 - a.team], STEP, distance);
       for (const team of audiences) advanceClassic(team, time, trace);
     }
     const live = teams.map((team) => team.some((a) => a.hp > 0));
@@ -1479,6 +1509,9 @@ const Battle = (() => {
         healed: total('healed'),
         gearMana: total('gearMana'),
         gearBlocked: total('gearBlocked'),
+        gearDamage: total('gearDamage'),
+        sparkTime: total('sparkTime'),
+        shroudTime: total('shroudTime'),
         gunHeal: total('gunHeal'),
         blocked: total('blocked'),
         seconds: result.time,
@@ -1533,6 +1566,9 @@ const Battle = (() => {
         counters: rules.counters(skill, bonus).concat(items.counters(equipment)),
         gearMana: 0,
         gearBlocked: 0,
+        gearDamage: 0,
+        sparkTime: 0,
+        shroudTime: 0,
         gunHeal: 0,
         ignoredItems: slot.ignoredItems || 0,
         items: (slot.equipment || [])
@@ -1583,6 +1619,9 @@ const Battle = (() => {
             'casts',
             'gearMana',
             'gearBlocked',
+            'gearDamage',
+            'sparkTime',
+            'shroudTime',
             'gunHeal',
           ])
             average[i][j][k] += a[k] / TRIALS;
@@ -1631,6 +1670,6 @@ const Battle = (() => {
       traitsEnabled: valid && options.traits !== false,
     };
   }
-  return { distance, abilityFor, compare, difference, boardOrder };
+  return { position, distance, abilityFor, compare, difference, boardOrder };
 })();
 if (typeof module !== 'undefined') module.exports = Battle;

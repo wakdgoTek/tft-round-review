@@ -4,6 +4,30 @@
 // Each entry describes the ordinary and radiant item, plus a concise UI label.
 const Gear19 = (() => {
   const effects = {
+    GargoyleStoneplate: [{ plate: 10 }, { plate: 20 }, '공격 대상 지정 수에 따라 방어력·마법 저항력 증가'],
+    BrambleVest: [
+      { hp: 0.06, bramble: 100, basicGuard: 0.05 },
+      { hp: 0.12, bramble: 200, basicGuard: 0.1 },
+      '체력 증가·기본 공격 피해 감소·2초마다 반격',
+    ],
+    RabadonsDeathcap: [{ apAmp: 0.15 }, { apAmp: 0.3 }, '추가 주문력 증폭'],
+    Deathblade: [{ adAmp: 0.15 }, { adAmp: 0.3 }, '추가 공격력 증폭'],
+    Morellonomicon: [{ morello: 0.01 }, { morello: 0.02 }, '피해 후 10초 화상·상처'],
+    RedBuff: [{ red: 0.01 }, { red: 0.02 }, '적중 후 5초 화상·상처'],
+    SunfireCape: [{ hp: 0.08, sun: 0.01 }, { hp: 0.16, sun: 0.02 }, '체력 증가·2초마다 근처 적 화상·상처'],
+    SteraksGage: [{ sterak: 0.4, fade: 4 }, { sterak: 0.8, fade: 6 }, '체력 60%에서 감소하는 보호막'],
+    IonicSpark: [{ spark: 1.5 }, { spark: 3 }, '주변 2칸 파쇄·마나 소모 시 반격'],
+    Evenshroud: [
+      { aura: 2, shroud: 15, shroudTime: 15 },
+      { aura: 3, shroud: 50, shroudTime: 20 },
+      '주변 파열·전투 초반 방어력 및 마법 저항력',
+    ],
+    HandOfJustice: [
+      { justice: 0.18, drain: 0.12 },
+      { justice: 0.35, drain: 0.25 },
+      '체력에 따라 공격력·주문력 또는 흡혈 강화',
+    ],
+    EdgeOfNight: [{ edge: 0.15 }, { edge: 1 }, '체력 40%에서 해제·회복·1초 은신 가정'],
     GiantSlayer: [{ tankAmp: 0.15 }, { tankAmp: 0.3 }, '탱커 추가 피해 증폭'],
     TitansResolve: [
       { titan: 0.02, titanHp: 0.15 },
@@ -49,6 +73,19 @@ const Gear19 = (() => {
     const row = match && Object.hasOwn(effects, match[1]) ? effects[match[1]] : null;
     return row && { values: row[match[2] ? 1 : 0], label: row[2] };
   }
+  function radius(id) {
+    const v = lookup(id)?.values;
+    return v?.aura || (v?.spark || v?.sun ? 2 : v?.bramble ? 1 : 0);
+  }
+  function countAura(a, enemies, step, distance) {
+    const g = a.gear;
+    for (const t of enemies) {
+      if (t.hp <= 0) continue;
+      const gap = distance(a, t);
+      if (g.spark && gap <= 2) a.sparkTime += step;
+      if (g.aura && gap <= g.aura) a.shroudTime += step;
+    }
+  }
   function isGlove(id) {
     return id === 'DA_ThiefsGloves' || id === 'DA_ThiefsGlovesRadiant';
   }
@@ -81,7 +118,18 @@ const Gear19 = (() => {
       if (!row) continue;
       g ??= {};
       for (const [key, value] of Object.entries(row.values)) {
-        g[key] = ['quick', 'shred', 'sunder'].includes(key)
+        g[key] = [
+          'quick',
+          'shred',
+          'sunder',
+          'sun',
+          'red',
+          'morello',
+          'edge',
+          'aura',
+          'shroudTime',
+          'fade',
+        ].includes(key)
           ? Math.max(g[key] || 0, value)
           : (g[key] || 0) + value;
       }
@@ -128,11 +176,15 @@ const Gear19 = (() => {
     if (g.shojin) addMana(a, g.shojin, true);
   }
 
-  function defend(t, before, time, shield, grow, addMana) {
+  function defend(t, before, time, shield, grow, addMana, heal) {
     const g = t.gear;
     if (!g || t.hp <= 0 || before <= t.hp) return;
     // A lethal hit never revives the wearer. Check against the same max HP
     // before Titan's final stack changes the health pool.
+    if (g.sterak && !t.sterakUsed && t.hp <= t.maxHp * 0.6) {
+      t.sterakUsed = 1;
+      shield(t, t.maxHp * g.sterak, time + g.fade, t, true, g.fade);
+    }
     if (g.vow && !t.vowUsed && t.hp <= t.maxHp * 0.4) {
       t.vowUsed = 1;
       shield(t, t.maxHp * g.vow, Infinity, t, true);
@@ -143,12 +195,24 @@ const Gear19 = (() => {
       shield(t, t.maxHp * g.blood, Infinity, t, true);
       t.leech += g.vamp;
     }
+    if (g.edge && !t.edgeUsed && t.hp <= t.maxHp * 0.4) {
+      t.edgeUsed = 1;
+      t.hiddenUntil = time + 1;
+      t.stun = t.slow = t.shred = t.sunder = t.burn = t.wound = t.weaken = t.charm = 0;
+      t.dots = [];
+      t.fires = t.infection = null;
+      t.painted = false;
+      const start = t.hp;
+      heal(t, t, (t.maxHp - t.hp) * g.edge);
+      t.edgeHeal = t.hp - start;
+    }
     titan(t, grow);
   }
   function onHit(event, crit, damage, time, team, heal, addMana) {
     const { actor: a, target: t } = event,
       g = a.gear;
-    if (!g || event.burn) return;
+    if (!g || event.burn || event.itemDamage) return;
+    if (g.red) ignite(a, t, time, 5, g.red);
     if (g.nashor && event.primary && !event.bounce) addMana(a, g.nashor + (crit > 1 ? g.critMana : 0), true);
     if (g.flail && crit > 1) {
       const stacks = time < a.flailEnd ? a.flailStacks : 0;
@@ -157,6 +221,7 @@ const Gear19 = (() => {
       a.flailEnd = time + 5;
     }
     if (damage <= 0) return;
+    if (g.morello) ignite(a, t, time, 10, g.morello);
     if (g.shred) t.shred = Math.max(t.shred, time + g.shred);
     if (g.sunder) t.sunder = Math.max(t.sunder || 0, time + g.sunder);
     if (g.gun) {
@@ -171,8 +236,108 @@ const Gear19 = (() => {
       }
     }
   }
+  // Reapplying the same burn refreshes the end, never the tick clock. A short
+  // radiant burn must not erase a longer ordinary burn underneath it.
+  function ignite(a, t, time, duration, rate) {
+    const fires = (t.fires ??= {});
+    const key = rate > 0.01 ? 'hot' : 'normal';
+    const until = time + duration;
+    if (!fires[key] || fires[key].until < until) fires[key] = { source: a, rate, until };
+    t.wound = Math.max(t.wound || 0, duration);
+  }
+  function wound(t, time) {
+    return Math.max(
+      0,
+      t.burn - time,
+      (t.fires?.hot?.until || 0) - time,
+      (t.fires?.normal?.until || 0) - time,
+    );
+  }
+  function burnTick(t, time, queue) {
+    const fire =
+      t.fires?.hot?.until >= time ? t.fires.hot : t.fires?.normal?.until >= time ? t.fires.normal : null;
+    if (!fire && !(t.burn >= time)) return;
+    queue.push({
+      actor: fire?.source || t.burner,
+      target: t,
+      amount: t.maxHp * (fire?.rate || 0.01),
+      spell: !fire,
+      periodic: true,
+      kind: 'pure',
+      burn: true,
+      itemDamage: !!fire,
+    });
+  }
+  function sunfire(a, enemies, time, distance) {
+    let target,
+      best = Infinity;
+    for (const t of enemies) {
+      const gap = distance(a, t);
+      if (t.hp <= 0 || gap > 2) continue;
+      const score = (wound(t, time) > 0 ? 3 : 0) + gap;
+      if (score < best) {
+        target = t;
+        best = score;
+      }
+    }
+    if (target) ignite(a, target, time, 10, a.gear.sun);
+  }
+  function setup(team, enemies) {
+    const auras = team.filter((a) => a.gear?.aura || a.gear?.spark);
+    if (auras.length) for (const t of enemies) t.auras = auras;
+  }
+  function nearby(t, kind, distance) {
+    return t.auras?.some(
+      (a) =>
+        a.hp > 0 &&
+        (kind === 'mr' ? a.gear.spark && distance(a, t) <= 2 : a.gear.aura && distance(a, t) <= a.gear.aura),
+    );
+  }
+  function resist(a, enemies, time) {
+    const g = a.gear;
+    if (!g?.plate && !g?.shroud) return;
+    let current = time < g.shroudTime ? g.shroud : 0;
+    if (g.plate) {
+      let count = 0;
+      for (const enemy of enemies) if (enemy.hp > 0 && enemy.focus === a && !(a.hiddenUntil > time)) count++;
+      current += count * g.plate;
+      a.platePeak = Math.max(a.platePeak || 0, count);
+    }
+    const delta = current - (a.gearResist || 0);
+    a.armor += delta;
+    a.mr += delta;
+    a.gearResist = current;
+  }
+  function retaliate(actor, target, amount, q) {
+    q.push({ actor, target, amount, kind: 'mr', spell: false, itemDamage: true, periodic: true });
+  }
+  function spark(t, spent, q, distance) {
+    if (!t.auras || !(spent > 0)) return;
+    for (const a of t.auras) {
+      if (a.hp <= 0 || !a.gear.spark || distance(a, t) > 2) continue;
+      retaliate(a, t, spent * a.gear.spark, q);
+      a.sparkHits = (a.sparkHits || 0) + 1;
+    }
+  }
+  function bramble(t, enemies, time, queue, distance) {
+    if (t.brambleReady > time) return;
+    t.brambleReady = time + 2;
+    let fired = false;
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0 || distance(t, enemy) > 1) continue;
+      retaliate(t, enemy, t.gear.bramble, queue);
+      fired = true;
+    }
+    if (fired) t.brambleProcs = (t.brambleProcs || 0) + 1;
+  }
   function counters(g) {
     const labels = [];
+    if (g?.spark) labels.push(['sparkHits', '이온 충격기 반격']);
+    if (g?.plate) labels.push(['platePeak', '가고일 최대 중첩']);
+    if (g?.bramble) labels.push(['brambleProcs', '덤불 조끼 반격']);
+    if (g?.sterak) labels.push(['sterakUsed', '스테락 보호막']);
+    if (g?.edge) labels.push(['edgeUsed', '밤의 끝자락 발동']);
+    if (g?.red || g?.morello || g?.sun) labels.push(['burnTicks', '장비 화상 피해']);
     if (g?.angel) labels.push(['angelTicks', '대천사 중첩']);
     if (g?.kraken) labels.push(['krakenStacks', '크라켄 중첩']);
     if (g?.titan) labels.push(['titanStacks', '거인의 결의 중첩']);
@@ -181,6 +346,27 @@ const Gear19 = (() => {
     if (g?.flail) labels.push(['flailPeak', '철퇴 최대 중첩']);
     return labels.map(([key, label]) => ({ key, label, total: 0, active: 0 }));
   }
-  return { effects, describe, conflicts, fixedSlot, plan, onSecond, onAttack, defend, onHit, counters };
+  return {
+    effects,
+    describe,
+    conflicts,
+    fixedSlot,
+    plan,
+    onSecond,
+    onAttack,
+    defend,
+    onHit,
+    counters,
+    radius,
+    countAura,
+    wound,
+    burnTick,
+    sunfire,
+    setup,
+    nearby,
+    resist,
+    spark,
+    bramble,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = Gear19;

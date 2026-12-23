@@ -1892,3 +1892,123 @@ test('Quicksilver rejects the slow that would otherwise feed Vladimir charm', ()
   assert.equal(classical(team, [enemy]).progress[0].classic.avg.seconds, 4);
   assert.equal(classical(team, [passiveOnly(enemy, 'Quicksilver')]).progress[0].classic.avg.seconds, 0);
 });
+
+test('the pinned armory models every fixed completed and radiant counterpart, excluding random rolls and chests', () => {
+  const fixed = armory.items.filter(
+    (i) =>
+      i.equipable &&
+      ['normal', 'radiant'].includes(i.kind) &&
+      !i.id.includes('ThiefsGloves') &&
+      !i.id.endsWith('Chest'),
+  );
+  assert.equal(fixed.length, 70);
+  for (const item of fixed) assert.equal(gear19.describe(item, true).status, 'active', item.id);
+  assert.equal(gear19.radius('DA_EvenshroudRadiant'), 3);
+  assert.equal(gear19.radius('DA_BrambleVest'), 1);
+  assert.equal(gear19.radius('DA_RedBuff'), 0);
+  assert.equal(Battle.distance(Battle.position(0, 1, 4), Battle.position(1, 1, 4)), 1);
+  assert.equal(Battle.distance(Battle.position(0, 4, 4), Battle.position(1, 4, 4)), 7);
+});
+test('a five-second stronger burn yields to the remaining ordinary duration without recursive refresh or stacking', () => {
+  const source = stationary('바루스', 4, once);
+  const target = stationary('바루스', 4, { hp: 10000 });
+  const run = (...ids) => soloSkills([passiveOnly(source, ...ids)], [target]);
+  const combo = run('RedBuffRadiant', 'Morellonomicon');
+  assert.equal(statLine(combo, 0, 'burnTicks').total, 200);
+  roughly(combo.average[0][0].gearDamage, 18000 * (5 * 0.02 + 5 * 0.01));
+  roughly(combo.example[0][0].spellDamage, 415);
+  roughly(combo.example[0][0].dealt, 415 + 2700);
+  roughly(run('RedBuff', 'RedBuff').average[0][0].gearDamage, 900);
+  roughly(Battle.difference(run('RedBuff'), combo).delta.gearDamage, 1800);
+  const late = run('MorellonomiconRadiant', 'RedBuffRadiant');
+  roughly(late.average[0][0].gearDamage, 3600);
+});
+test('Sunfire waits until two seconds, rotates nearby victims and does not cover an entire board', () => {
+  const wearer = passiveOnly(dummyAt(4), 'SunfireCape');
+  const r = soloSkills([wearer], [dummyAt(3), dummyAt(4), dummyAt(7)]);
+  assert.deepEqual(
+    r.example[1].map((t) => t.taken).sort((a, b) => a - b),
+    [0, 35 * 18000, 37 * 18000],
+  );
+  assert.equal(statLine(r, 0, 'burnTicks').total, 72 * 20);
+  roughly(r.example[0][0].maxHp, 1800000 * 1.08);
+});
+test('Ionic Spark only punishes actual nearby mana expenditure and never stacks MR reductions', () => {
+  const spark = passiveOnly(dummyAt(4), 'IonicSpark');
+  const caster = (column) => stationary('바루스', column, { startMana: 50, maxMana: 50, mr: 100 });
+  const r = soloSkills([spark], [caster(4), caster(7)]);
+  roughly(r.average[0][0].gearDamage, 75 / 1.7);
+  assert.equal(statLine(r, 0, 'sparkHits').total, 20);
+  assert.equal(r.average[0][0].sparkTime, 40);
+  const far = soloSkills([{ ...spark, row: 4 }], [caster(4), caster(7)]);
+  assert.equal(far.average[0][0].gearDamage, 0);
+  assert.equal(Battle.difference(r, far).delta.sparkTime, -40);
+  const shared = passiveOnly(stationary('니코', 4, once), 'IonicSpark', 'VoidStaff');
+  roughly(soloSkills([shared], [stationary('바루스', 4, { mr: 100 })]).example[0][0].dealt, 330 / 1.7);
+});
+test('Evenshroud uses range at impact, discounts armor once and expires its own initial defense', () => {
+  const holder = passiveOnly(stationary('바루스', 4, once), 'Evenshroud', 'LastWhisper');
+  const target = stationary('바루스', 4, { armor: 100, ...once });
+  const r = soloSkills([holder], [target]);
+  roughly(r.example[0][0].dealt, 415 / 1.7);
+  roughly(r.example[0][0].taken, 415 / 1.15);
+  assert.equal(r.average[0][0].shroudTime, 40);
+  const late = chargedCaster('바루스', 0.4, 4, 0);
+  roughly(soloSkills([passiveOnly(dummyAt(4), 'Evenshroud')], [late]).example[0][0].taken, 415);
+});
+test('Gargoyle tracks individual attackers instead of stacking on every hit, and Bramble respects spacing and cooldown', () => {
+  const tank = passiveOnly(dummyAt(4), 'GargoyleStoneplate');
+  const r = soloSkills([tank], [stationary('바루스', 4, once), stationary('바루스', 3, once)]);
+  roughly(r.example[0][0].taken, 830 / 1.2);
+  assert.equal(statLine(r, 0, 'platePeak').total, 40);
+  const bramble = passiveOnly(dummyAt(4), 'BrambleVest');
+  const shooter = stationary('바루스', 4, { ad: 1, as: 1 });
+  const near = soloSkills([bramble], [shooter]);
+  roughly(near.average[0][0].gearDamage, 20 * 100);
+  roughly(near.example[0][0].taken, soloSkills([dummyAt(4)], [shooter]).example[0][0].taken * 0.95);
+  assert.equal(soloSkills([bramble], [{ ...shooter, column: 7 }]).average[0][0].gearDamage, 0);
+});
+
+test('Sterak fades before later casts and is not a second life on lethal damage', () => {
+  const tank = passiveOnly(stationary('바루스', 4, { hp: 350 }), 'SteraksGage');
+  const first = stationary('바루스', 4, once);
+  const simultaneous = soloSkills([tank], [first, { ...first, column: 3 }]);
+  roughly(simultaneous.average[0][0].gearBlocked, 252);
+  const late = soloSkills(
+    [tank],
+    [first, stationary('바루스', 3, { startMana: 0, maxMana: 10, ad: 1, as: 1 })],
+  );
+  roughly(late.average[0][0].gearBlocked, 189);
+  assert.equal(statLine(late, 0, 'sterakUsed').total, 20);
+  const small = passiveOnly(stationary('바루스', 4, { hp: 100 }), 'SteraksGageRadiant');
+  assert.equal(statLine(soloSkills([small], [first]), 0, 'sterakUsed').total, 0);
+});
+test('Edge removes the triggering burn once, heals missing HP and delays new targeted casts', () => {
+  const holder = stationary('바루스', 4, { hp: 350 });
+  const attack = passiveOnly(stationary('바루스', 4, once), 'RedBuff');
+  const run = (name) => soloSkills([passiveOnly(holder, name)], [attack]);
+  roughly(run('EdgeOfNight').example[0][0].healed, 415 * 0.15);
+  roughly(run('EdgeOfNightRadiant').example[0][0].healed, 415);
+  assert.equal(run('EdgeOfNight').average[1][0].gearDamage, 0);
+  const enemy = chargedCaster('바루스', 30, 3, 0);
+  enemy.unit.stats.as = 4;
+  assert.equal(soloSkills([holder], [attack, enemy]).frames[1].time, 0.25);
+  const r = soloSkills([passiveOnly(holder, 'EdgeOfNight')], [attack, enemy]);
+  assert.equal(r.frames[1].time, 1);
+  assert.equal(statLine(r, 0, 'edgeUsed').total, 20);
+});
+test('power and attack amplifiers include gains after the start but never compound the base or earlier ticks', () => {
+  const actor = stationary('바루스', 4, once);
+  actor.equipment.push({ stats: { attackDamage: 40, abilityPower: 20 } });
+  const run = soloSkills([passiveOnly(actor, 'Deathblade', 'RabadonsDeathcapRadiant')], [dummyAt(4)]);
+  roughly(run.example[0][0].dealt, 370 * (1 + 0.4 * 1.15) + 45 * (1 + 0.2 * 1.3));
+  const late = passiveOnly(chargedCaster('니코', 1), 'ArchangelsStaff', 'RabadonsDeathcap');
+  const spells = soloSkills([late], [dummyAt(4)]).frames;
+  roughly(spells[0].units[1].damage, 330);
+  roughly(spells[1].units[1].damage, 330 * (1 + 0.4 * 1.15));
+  const justice = passiveOnly(stationary('바루스', 4, { hp: 350, ...once }), 'HandOfJustice');
+  const duel = soloSkills([stationary('바루스', 4, once)], [justice]);
+  // Both casts are queued at full HP. The second actor's leech uses the health at impact.
+  roughly(duel.example[1][0].dealt, 415 * 1.36);
+  roughly(duel.example[1][0].healed, 415 * 1.36 * 0.24);
+});
