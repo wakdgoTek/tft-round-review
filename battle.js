@@ -122,6 +122,7 @@ const Battle = (() => {
       attacks: 0,
       casts: 0,
       dealt: 0,
+      taken: 0,
       spellDamage: 0,
       healed: 0,
       overheal: 0,
@@ -193,6 +194,37 @@ const Battle = (() => {
       });
   }
 
+  // One active infection per target. Reapplication extends the duration but
+  // preserves the next tick so fast attacks cannot suppress damage.
+  function infect(a, target, time) {
+    const s = a.skill;
+    const current = target.infection;
+    const next = current && current.expires >= time ? current.next : time + 1;
+    target.infection = {
+      actor: a,
+      damage: amount(a, s.poison) / s.poisonTime,
+      expires: time + s.poisonTime,
+      next,
+    };
+  }
+  function spread(dead, team, time, queue) {
+    const infection = dead.infection;
+    if (!infection || infection.expires < time) return;
+    dead.infection = null;
+    const center = ordered(
+      dead,
+      team.filter((t) => t.hp > 0 && (!t.infection || t.infection.expires < time)),
+    )[0];
+    if (!center) return;
+    const source = infection.actor;
+    source.spreads = (source.spreads || 0) + 1;
+    for (const t of team) {
+      if (t.hp <= 0 || distance(center, t) > 1) continue;
+      infect(source, t, time);
+      hit(queue, source, t, source.skill.spreadHit);
+    }
+  }
+
   function bonusSpeed(a, time) {
     const s = a.skill,
       b = a.bonus;
@@ -202,7 +234,7 @@ const Battle = (() => {
       a.speed +
       kda +
       (a.shots ? s.shotAS || 0 : 0) +
-      (a.linkUntil > time ? a.linkSpeed : 0) +
+      (a.linkUntil > time ? (a.linkSpeed * (a.linkUntil - time)) / a.linkDuration : 0) +
       (a.enraged > time ? 2 : 0) +
       (a.buffEnd > time ? s?.buffAS || 0 : 0) +
       (stacks + (b.mosh || 0) * (1 + a.missing)) / 100
@@ -281,9 +313,36 @@ const Battle = (() => {
         a.recovery = null;
       }
     }
+    if (a.wildGrowth) {
+      const g = a.wildGrowth;
+      if (time >= g.next) {
+        for (const t of enemies)
+          if (distance(a, t) <= 1) {
+            hit(q, g.source, t, g.source.skill.alternateBuff);
+            g.source.wildTicks = (g.source.wildTicks || 0) + 1;
+          }
+        g.next++;
+      }
+      if (time >= g.end) {
+        a.maxHp = Math.max(1, a.maxHp - g.amount);
+        a.hp = Math.min(a.maxHp, a.hp);
+        a.wildGrowth = null;
+      }
+    }
+    if (a.infection) {
+      const d = a.infection;
+      if (time > d.expires) a.infection = null;
+      else if (time >= d.next) {
+        q.push({ actor: d.actor, target: a, amount: d.damage, kind: 'mr', spell: true, periodic: true });
+        d.next++;
+      }
+    }
     if (time < a.nextPulse) return;
     a.nextPulse += 1;
-    if (a.revived) a.hp = Math.max(0, a.hp - a.maxHp * 0.22);
+    if (a.revived) {
+      a.hp = Math.max(0, a.hp - a.maxHp * 0.22);
+      if (a.hp <= 0) spread(a, friends, time, q);
+    }
     if (a.hp <= 0) return;
     if (b.regen) heal(a, a, b.regen * a.maxHp);
     if (a.burn >= time)
@@ -366,12 +425,26 @@ const Battle = (() => {
       a.lastHp = [];
     }
     if (s.alternateBuff) {
-      const ally = [...friends].sort((l, r) => r.ad * r.as - l.ad * l.as)[0];
+      const ally = friends.filter((f) => f.hp > 0).sort((l, r) => r.ad * r.as - l.ad * l.as)[0];
       if (a.casts % 2) {
-        ally.linkUntil = time + 5;
+        ally.linkDuration = s.seconds;
+        ally.linkUntil = time + s.seconds;
         ally.linkDamage = amount(a, s.alternateBuff);
-        ally.linkSpeed = [0.8, 0.9, 1, 1][a.stars - 1];
-      } else shield(ally, amount(a, s.allyHealth), time + 5);
+        ally.linkSpeed = rules.haste(a);
+        a.whim = { name: ally.name, speed: ally.linkSpeed };
+      } else {
+        const health = amount(a, s.allyHealth);
+        const old = ally.wildGrowth;
+        // Recasting on the same ally refreshes one pool, not a second health bar.
+        const delta = health - (old?.amount || 0);
+        if (delta > 0) grow(ally, delta);
+        else {
+          ally.maxHp = Math.max(1, ally.maxHp + delta);
+          ally.hp = Math.min(ally.hp, ally.maxHp);
+        }
+        ally.wildGrowth = { source: a, amount: health, end: time + s.seconds, next: old?.next ?? time + 1 };
+        a.wild = { name: ally.name, health };
+      }
     }
     if (s.speed) a.speed += s.speed;
     if (s.shots) a.shots = s.shots;
@@ -482,7 +555,9 @@ const Battle = (() => {
               : s.weak && i > 1
                 ? s.weak
                 : s.area;
-        hit(q, a, t, ref, (s.bursts || 1) * Math.max(0.25, 1 - i * (s.falloff || 0)) * multiplier, aux);
+        const loss = s.distanceFalloff ? distance(target, t) * s.distanceFalloff : i * (s.falloff || 0);
+        if (s.poison) infect(a, t, time);
+        hit(q, a, t, ref, (s.bursts || 1) * Math.max(0.25, 1 - loss) * multiplier, aux);
       }
       if (i && s.splash && (!s.limit || i <= s.limit)) hit(q, a, t, s.splash, multiplier, aux);
       if (i && !(s.area || s.splash || s.split || s.dot)) continue;
@@ -545,7 +620,7 @@ const Battle = (() => {
     if (s.defenseHit) hit(q, a, t, s.defenseHit);
     if (a.buffEnd > time) hit(q, a, t, s.buffShot);
     if (a.linkUntil > time) q.push({ actor: a, target: t, amount: a.linkDamage, kind: 'mr', spell: true });
-    if (s.poison) t.dots.push({ actor: a, damage: amount(a, s.poison) / 15, left: 15 });
+    if (s.poison) infect(a, t, time);
     const area = (boost && s.cleaveShot) || s.cleave || (a.casts && s.slamSplash);
     if (area) for (const other of enemies) if (other !== t && distance(t, other) <= 1) hit(q, a, other, area);
     if (a.ad > 0) a.mana = Math.min(a.maxMana, a.mana + 10);
@@ -556,7 +631,7 @@ const Battle = (() => {
     a.target = t;
     return switched;
   }
-  function receive(t, incoming, time, execute) {
+  function receive(t, incoming, time, source, execute) {
     for (const l of t.layers) {
       const absorbed = Math.min(l.amount, incoming);
       incoming -= absorbed;
@@ -568,6 +643,11 @@ const Battle = (() => {
     let effective = Math.min(t.hp, incoming);
     if (execute && t.hp - effective <= execute * t.maxHp) effective = t.hp;
     t.hp -= effective;
+    t.taken += effective;
+    if (source.bonus.hyperpop && effective > 0) {
+      t.contributors ??= new Set();
+      t.contributors.add(source);
+    }
     t.impacts++;
     if (t.skill?.recover) t.lastHp.push({ at: time, value: effective });
     t.mana = Math.min(t.maxMana, t.mana + Math.min(8, effective / 70));
@@ -610,10 +690,10 @@ const Battle = (() => {
     if (t.soulmate?.hp > 0) {
       const split = incoming * 0.7;
       incoming -= split;
-      redirected = receive(t.soulmate, split, time);
+      redirected = receive(t.soulmate, split, time, a);
       t.redirected = (t.redirected || 0) + redirected;
     }
-    const effective = receive(t, incoming, time, event.execute) + redirected;
+    const effective = receive(t, incoming, time, a, event.execute) + redirected;
     rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
     a.dealt += effective;
     if (spell) a.spellDamage += effective;
@@ -627,8 +707,14 @@ const Battle = (() => {
     }
     // Do not credit the first life of a reviving unit. Redirected lethal damage
     // can defeat the partner independently of the original target.
-    if (t.hp <= 0) rules.onKill(a, teams[a.team], grow);
-    if (redirected > 0 && t.soulmate.hp <= 0) rules.onKill(a, teams[a.team], grow);
+    if (t.hp <= 0) {
+      rules.onKill(a, teams[a.team], grow);
+      spread(t, teams[t.team], time, queue);
+    }
+    if (redirected > 0 && t.soulmate.hp <= 0) {
+      rules.onKill(a, teams[a.team], grow);
+      spread(t.soulmate, teams[t.team], time, queue);
+    }
     if (t.hp <= 0 && a.skill?.killMana) a.mana = Math.min(a.maxMana, a.mana + a.skill.killMana);
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
     if (event.recast && t.hp <= 0 && enemies.length) {
@@ -797,6 +883,8 @@ const Battle = (() => {
         healed: total('healed'),
         blocked: total('blocked'),
         seconds: result.time,
+        hype: result.progress?.[0]?.hype?.avg.gain || 0,
+        score: result.progress?.[0]?.score?.avg.gain || 0,
       };
     };
     const before = metrics(base),
@@ -833,7 +921,8 @@ const Battle = (() => {
         casts: 0,
       })),
     );
-    const outcomes = [];
+    const outcomes = [],
+      progressRuns = [[], []];
     let time = 0,
       example;
     for (let trial = 0; trial < TRIALS; trial++) {
@@ -843,6 +932,7 @@ const Battle = (() => {
       time += outcome.time;
       outcome.teams.forEach((team, i) => {
         hp[i] += outcome.hp[i];
+        progressRuns[i].push(rules.trialProgress(profiles[i], team, outcome.teams[1 - i]));
         team.forEach((a, j) => {
           if (a.hp > 0) average[i][j].survived++;
           for (const k of ['dealt', 'spellDamage', 'healed', 'overheal', 'hp', 'maxHp', 'blocked', 'casts'])
@@ -857,6 +947,7 @@ const Battle = (() => {
             hp: a.hp,
             maxHp: a.maxHp,
             dealt: a.dealt,
+            taken: a.taken,
             casts: a.casts,
             blocked: a.blocked,
             healed: a.healed,
@@ -871,6 +962,7 @@ const Battle = (() => {
     return {
       trials: TRIALS,
       choices: profiles.map((p) => p.choices || {}),
+      progress: profiles.map((p, i) => rules.summarizeProgress(p, progressRuns[i])),
       revision,
       context: options.context,
       outcomes,

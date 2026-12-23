@@ -36,7 +36,14 @@ const Set19 = (() => {
     RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3 },
     Renekton: { grow: 'h1', area: 'p1' },
     Lucian: { hit: 'p1', hits: 2, projectile: true },
-    Lulu: { alternateBuff: 'm1', allyHealth: 'h1', seconds: 5 },
+    Lulu: {
+      alternateBuff: 'm1',
+      allyHealth: 'h1',
+      seconds: 5,
+      hasteBase: 0.35,
+      hasteRatio: [0.45, 0.55, 0.65],
+      uncertain: '공격력×공속이 높은 아군 우선 · 공속 선형 감소 · 급성장 종료 시 최대 체력에 맞춰 조정',
+    },
     Samira: { hit: 'p1', hits: 10, projectile: true },
     Seraphine_Indie: {
       hit: 'm1',
@@ -144,7 +151,16 @@ const Set19 = (() => {
     Zeri: { hit: 'p1', hits: 6, pierce: 0.35 },
     Taliyah: { hit: 'm1', hits: 3, third: 'm2', projectile: true },
     TwistedFate: { shot: 'm1', shots: 5, shotAS: 1, cleaveShot: 'm2' },
-    Teemo: { poison: 'm1', area: 'm3', radius: 3, falloff: 0.1, projectile: true },
+    Teemo: {
+      poison: 'm1',
+      poisonTime: 15,
+      spreadHit: 'm2',
+      area: 'm3',
+      radius: 3,
+      distanceFalloff: 0.2,
+      projectile: true,
+      uncertain: '입소문 지속 시간 갱신 · 좀비 이동 시간 생략',
+    },
     Pyke: { hit: 'p1', splash: 'p2', execute: [0.1, 0.1, 0.93] },
     BaronNashor: { split: 'p1', split2: 'm1', radius: 12, stun: 1 },
     Rakan: {
@@ -339,7 +355,14 @@ const Set19 = (() => {
     const upgrade = favorites[bonus.favorite]?.skill;
     return skill && upgrade ? { ...skill, ...upgrade } : skill;
   }
+  const hypeFactors = [0, 1, 1.5, 2.5, 3];
+  const highScores = [50000, 80000, 125000, 175000, 275000, 500000, 700000, 1000000];
+  const historyLimits = { hype: 99999, score: 9999999, recordKills: record.maxKills };
+  const nextScore = (score) => highScores.find((goal) => goal > score) ?? null;
+  const kobukoHealth = (hype) => hype * 0.75;
   const modeled = {
+    Teemo_UniqueTrait: '전투 후 추정 · 하이퍼팝 기물별로 가한 피해와 받은 피해 각각 2,500마다 추가 열광 1',
+    MissFortune_UniqueTrait: '전투 후 추정 · 미스 포츈 피해 3배로 합산 · 보상 제외',
     Sona_UniqueTrait: '밴드 선택 · 추가 공격력·공격 속도를 주문력으로 1 대 1 전환 가정',
     DrMundo_UniqueTrait:
       '계약 기물 피해 증폭 +5% · 처치당 가장 강한 문도 박사 체력 +25 · 이전 누적 처치 직접 입력',
@@ -354,7 +377,7 @@ const Set19 = (() => {
     Bodyguard: '경호대 생존 중 방어력·마저',
     Choreographer: '앞줄 보호막·뒷줄 피해 증폭',
     Frontman: '체력·첫 시전 강화',
-    GlitterBomb: '체력·공속',
+    GlitterBomb: '체력·공속 · 별 등급과 처치 관여로 전투 후 열광 추정',
     Hitmaker: '장비 수에 따른 공격력',
     IonicSpark: '체력',
     Jazz: '활성 특성당 체력·피해 증폭',
@@ -396,10 +419,14 @@ const Set19 = (() => {
       const n = requested.instruments;
       choices.instruments = Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
     }
-    if (counts.DrMundo_UniqueTrait) {
-      const n = requested.recordKills;
-      choices.recordKills = Number.isInteger(n) && n >= 0 && n <= record.maxKills ? n : 0;
+    function historyValue(name) {
+      const n = requested[name];
+      choices[name] = Number.isInteger(n) && n >= 0 && n <= historyLimits[name] ? n : 0;
     }
+    if (counts.DrMundo_UniqueTrait) historyValue('recordKills');
+    if (counts.GlitterBomb || counts.Teemo_UniqueTrait || slots.some((s) => key(s.unit.id) === 'Kobuko'))
+      historyValue('hype');
+    if (counts.MissFortune_UniqueTrait) historyValue('score');
     if (counts.Manager) choices.spotlight = occupied.has(requested.spotlight) ? requested.spotlight : '';
     const taken = new Set();
     if (counts.OceanSong) {
@@ -490,7 +517,8 @@ const Set19 = (() => {
       if (k === 'Prodigy' && tier === 4) effect = '마나 재생 · 스킬 피해의 10%로 아군 회복';
       if (k === 'Manager' && tier >= 2) effect += ' · 마나 +8';
       if (k === 'OceanSong' && tier === 3) effect += ' · 10초마다 비치 팝 체력 20%·마나 30';
-      summary.push({ name, count, tier, next: steps[tier], effect });
+      const postcombat = k === 'MissFortune_UniqueTrait' || k === 'Teemo_UniqueTrait';
+      summary.push({ name, count, tier, next: steps[tier], effect, postcombat });
     }
     const active = [...ids].filter((k) => !k.includes('Trait')).length;
     const stars = slots
@@ -567,6 +595,7 @@ const Set19 = (() => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
       const composer = (choices.instruments || 0) * (mine.has('Malzahar_UniqueTrait') ? 6 : 3);
+      const hypeHp = first && key(slots[i].unit.id) === 'Kobuko' ? kobukoHealth(choices.hype) : 0;
       const mogul = first && mine.has('DrMundo_UniqueTrait');
       const contracted = !!counts.DrMundo_UniqueTrait && i < boardSize && slots[i].contract === true;
       const front = slots[i].row <= 2;
@@ -590,6 +619,9 @@ const Set19 = (() => {
         producer: mine.has('Sona_UniqueTrait') ? band : null,
         favorite,
         supportPower: gift('Sona', 0.05),
+        hypeHp,
+        hyperpop: mine.has('GlitterBomb') && i < boardSize,
+        triple: mine.has('MissFortune_UniqueTrait'),
         mogul,
         contracted,
         kdaStars,
@@ -619,6 +651,7 @@ const Set19 = (() => {
         vamp: value('Mosher', [8, 10, 12]),
         omnivamp: gift('Yone', 5),
         health:
+          hypeHp +
           (mogul ? choices.recordKills * record.hp : 0) +
           gift('Sett', 75) +
           (counts.Frontman ? 100 : 0) +
@@ -669,6 +702,11 @@ const Set19 = (() => {
     });
     return {
       choices,
+      progress: {
+        hypeTier: counts.GlitterBomb || 0,
+        extra: !!counts.Teemo_UniqueTrait,
+        score: !!counts.MissFortune_UniqueTrait,
+      },
       artists: [...artists.values()],
       copies,
       bonuses,
@@ -792,8 +830,76 @@ const Set19 = (() => {
     grow(mogul, record.hp);
   }
 
+  // Count actual HP lost (no overkill or shield absorption). Compute floors and
+  // milestone crossings per seed before averaging. Never persist simulated loot.
+  function trialProgress(profile, team, enemies) {
+    const p = profile.progress;
+    if (!p || !(p.hypeTier || p.extra || p.score)) return null;
+    const result = {};
+    if (p.hypeTier || p.extra) {
+      let stars = 0,
+        assists = 0,
+        extra = 0;
+      for (const a of team) {
+        if (!a.bonus.hyperpop) continue;
+        if (p.hypeTier) {
+          stars += [3, 6, 12, 40][a.stars - 1];
+          assists += enemies.filter((t) => t.hp <= 0 && t.contributors?.has(a)).length;
+        }
+        if (p.extra) extra += Math.floor(a.dealt / 2500) + Math.floor(a.taken / 2500);
+      }
+      const factor = hypeFactors[p.hypeTier];
+      result.hype = { gain: (stars + assists) * factor + extra, stars, assists, extra };
+    }
+    if (p.score) {
+      const raw = team.reduce((n, a) => n + a.dealt, 0);
+      const bonus = team.reduce((n, a) => n + (a.bonus.triple ? a.dealt * 2 : 0), 0);
+      result.score = { gain: raw + bonus, raw, bonus };
+    }
+    return result;
+  }
+  function summarizeProgress(profile, runs) {
+    if (!runs[0]) return {};
+    const result = {};
+    for (const name of Object.keys(runs[0])) {
+      const start = profile.choices[name];
+      const goal = name === 'score' ? nextScore(start) : null;
+      const rows = runs.map((run) => run[name]);
+      const values = rows.map((row) => row.gain);
+      const avg = {};
+      for (const key of Object.keys(rows[0]))
+        avg[key] = rows.reduce((n, row) => n + row[key], 0) / rows.length;
+      result[name] = {
+        start,
+        goal,
+        avg,
+        min: Math.min(...values),
+        max: Math.max(...values),
+        reached: goal === null ? null : values.filter((n) => n + start >= goal).length,
+        factor: name === 'hype' ? hypeFactors[profile.progress.hypeTier] : 1,
+      };
+    }
+    return result;
+  }
+  function haste(a) {
+    return a.skill.hasteBase + a.skill.hasteRatio[Math.min(3, a.stars) - 1] * a.ap;
+  }
   function effects(a) {
     const result = [];
+    if (a.whim)
+      result.push('변덕쟁이 · ' + a.whim.name + ' · 공속 +' + Math.round(a.whim.speed * 100) + '%부터 감소');
+    if (a.wild)
+      result.push(
+        '급성장 · ' +
+          a.wild.name +
+          ' · 체력 +' +
+          Math.round(a.wild.health) +
+          ' · 인접 피해 ' +
+          (a.wildTicks || 0) +
+          '회',
+      );
+    if (a.bonus.hypeHp) result.push('누적 열광 · 시작 체력 +' + a.bonus.hypeHp);
+    if (a.skill?.poison) result.push('입소문 · 사망 시 전파 ' + (a.spreads || 0) + '회');
     if (a.bonus.producer && a.skill)
       result.push(
         '프로듀서 · ' +
@@ -862,6 +968,12 @@ const Set19 = (() => {
   }
   return {
     supports,
+    haste,
+    kobukoHealth,
+    historyLimits,
+    nextScore,
+    trialProgress,
+    summarizeProgress,
     bands,
     recordSides,
     battleSkill,

@@ -206,7 +206,8 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 5);
+  assert.equal(summary.filter((t) => t.postcombat).length, 2);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 3);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -708,4 +709,131 @@ test('shared Sona shields and outgoing heals receive her band bonus once', () =>
   const g = squad.example[0][1];
   assert.ok(Math.abs(g.overheal - 5 * (60 + 1710 * 0.02) * 1.05) < 1e-6);
   assert.equal(g.healed, 0);
+});
+
+test('the strongest Kobuko receives starting hype before combat and earned hype never rolls into the next seed', () => {
+  const team = [slot('코부코', 1, 1), slot('코부코', 2, 2), slot('룰루', 4, 2)];
+  const profile = rules.lineup(team, { hype: 120 });
+  assert.deepEqual(
+    profile.bonuses.map((b) => b.hypeHp),
+    [0, 90, 0],
+  );
+  assert.equal(profile.bonuses[1].health - profile.bonuses[0].health, 90);
+  for (const hype of [-1, 0.5, Infinity, '7', 100000])
+    assert.equal(rules.lineup(team, { hype }).choices.hype, 0);
+  const enemy = [stationary('세트')],
+    options = { choices: [{ hype: 120 }] };
+  const start = Battle.compare(team, enemy, true);
+  const next = Battle.compare(team, enemy, true, options);
+  assert.equal(next.progress[0].hype.start, 120);
+  assert.equal(next.progress[0].hype.avg.gain, 15);
+  assert.equal(next.example[0][1].maxHp - start.example[0][1].maxHp, 90);
+  assert.equal(Battle.difference(start, next).settings[0].key, 'hype');
+  assert.deepEqual(next, Battle.compare(team, enemy, true, options));
+  for (const opts of [{ traits: false }, { revision: 'outdated' }]) {
+    const off = Battle.compare(team, enemy, true, { ...options, ...opts });
+    assert.deepEqual(off.progress, [{}, {}]);
+    assert.deepEqual(off.choices, [{}, {}]);
+  }
+});
+
+test('Teemo uses hex distance for the mushroom and only refreshes one poison timer per target', () => {
+  const attacker = (as) => stationary('티모', 1, { as, startMana: 100, maxMana: 100 });
+  const target = (col) => stationary('세트', col);
+  const victims = [1, 2, 3, 4, 5].map(target);
+  const run = (as) => Battle.compare([attacker(as)], victims, true).example[1].map((a) => a.taken);
+  const hits = run(2.5);
+  // The closest target is continually refreshed, distant targets receive one 15-second infection.
+  for (const [i, expected] of [
+    725 + (39 * 130) / 15,
+    725 * 0.8 + 130,
+    725 * 0.6 + 130,
+    725 * 0.4 + 130,
+    0,
+  ].entries()) {
+    assert.ok(Math.abs(hits[i] - expected) < 1e-6, 'column ' + (i + 1) + ' ' + hits[i]);
+  }
+  assert.deepEqual(run(0.2), hits);
+});
+
+test('a lethal mushroom spreads once to the nearest uninfected cluster, including its neighbors', () => {
+  const source = stationary('티모', 1, { startMana: 100, maxMana: 100 });
+  const opponent = [stationary('세트', 1, { hp: 100 }), stationary('세트', 6), stationary('세트', 7)];
+  const result = Battle.compare([source], opponent, true);
+  const [first, middle, last] = result.example[1];
+  assert.equal(first.taken, (100 * 1.8 + 75) * 1.3);
+  assert.ok(Math.abs(middle.taken - (105 + (39 * 130) / 15)) < 1e-6);
+  assert.ok(Math.abs(last.taken - (105 + 130)) < 1e-6);
+  assert.match(result.example[0][0].interactions.join(' '), /전파 1회/);
+});
+
+test('hype counts each contributor once per defeated enemy and floors incoming and outgoing damage separately', () => {
+  const profile = rules.lineup([slot('티모'), slot('직스', 2), slot('룰루', 4)]);
+  const units = profile.bonuses.map((bonus, i) => ({
+    bonus,
+    stars: i + 1,
+    dealt: [2499, 2500, 5100][i],
+    taken: [2499, 5000, 100][i],
+  }));
+  const dead = { hp: 0, contributors: new Set([units[0], units[0], units[1]]) };
+  const living = { hp: 100, contributors: new Set(units) };
+  assert.deepEqual(rules.trialProgress(profile, units, [dead, living]).hype, {
+    stars: 21,
+    assists: 2,
+    extra: 5,
+    gain: 39.5,
+  });
+  const foe = stationary('세트', 3, { hp: 100 });
+  const team = [stationary('직스', 3), stationary('티모', 2)];
+  const result = Battle.compare(team, [foe], true);
+  assert.equal(result.progress[0].hype.avg.assists, 2);
+  assert.equal(result.progress[0].hype.avg.gain, 14);
+  assert.ok(Math.abs(result.example[1][0].taken - (100 * 1.8 + 75) * 1.3) < 1e-6);
+});
+
+test('8-bit triples only Miss Fortune damage and counts target crossings per trial without simulated loot', () => {
+  const mf = stationary('미스 포츈', 3, { startMana: 50, maxMana: 50 });
+  const ally = stationary('세라핀', 1, { startMana: 50, maxMana: 50 });
+  const team = [mf, ally],
+    enemy = [stationary('세트')];
+  const opts = { choices: [{ score: 49900 }] };
+  const report = Battle.compare(team, enemy, true, opts);
+  const score = report.progress[0].score;
+  assert.equal(score.goal, 50000);
+  assert.equal(score.reached, 20);
+  assert.ok(Math.abs(score.avg.gain - 3 * report.average[0][0].dealt - report.average[0][1].dealt) < 1e-6);
+  const other = Battle.compare([ally], enemy, true);
+  assert.equal(Battle.difference(other, report).delta.score, score.avg.gain);
+  assert.equal(rules.nextScore(50000), 80000);
+  assert.equal(rules.nextScore(1000000), null);
+  const profile = rules.lineup(team, opts.choices[0]);
+  const runs = [99, 100, 101].map((gain) => ({ score: { gain, raw: gain, bonus: 0 } }));
+  const summary = rules.summarizeProgress(profile, runs).score;
+  assert.equal(summary.reached, 2);
+  assert.equal(summary.avg.gain, 100);
+  assert.equal(summary.min, 99);
+  assert.equal(summary.max, 101);
+});
+
+test('Lulu haste scales from AP and her second cast grants expiring health and five adjacent pulses', () => {
+  for (const [stars, expected] of [
+    [1, 0.8],
+    [2, 0.9],
+    [3, 1],
+    [4, 1],
+  ]) {
+    const skill = rules.skill(slot('룰루').unit, stars);
+    assert.equal(rules.haste({ skill, stars, ap: 1 }), expected);
+  }
+  const source = stationary('룰루', 2, { startMana: 60, maxMana: 60 });
+  source.equipment = [{ stats: { manaRegen: 2, abilityPower: 100 } }];
+  const partner = stationary('세트', 3, { ad: 10, as: 0.05 });
+  const battle = Battle.compare([source, partner], [stationary('세트', 3)], true);
+  const [lulu, sett] = battle.example[0];
+  assert.equal(lulu.casts, 2);
+  assert.equal(lulu.spellDamage, 5 * 60);
+  assert.match(lulu.interactions.join(' '), /공속 \+145%/);
+  assert.match(lulu.interactions.join(' '), /체력 \+520/);
+  assert.equal(sett.maxHp, (1e6 * 1.8 + 75) * 1.3);
+  assert.equal(sett.blocked, 0);
 });

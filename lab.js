@@ -208,12 +208,32 @@ const Lab = (() => {
     const shown=compact ? (active.length?active:summary.slice(0,3)) : summary;
     for(const t of shown) {
       const count=t.count+(t.next?'/'+t.next:'')+(t.name==='K/DA'?'성':'');
-      const chip=element('span',t.name+' '+count+(t.tier&&t.effect==='단계만 계산'?' · 단계만':''),t.tier?'active':'');
+      const chip=element('span',t.name+' '+count+(t.tier&&t.effect==='단계만 계산'?' · 단계만':t.postcombat?' · 집계':''),t.tier?'active':'');
       if(t.effect==='단계만 계산') chip.classList.add('unmodeled');
+      if(t.postcombat)chip.classList.add('postcombat');
       chip.title=t.tier?t.effect:'다음 단계까지 '+(t.next-t.count)+(t.name==='K/DA'?'성':'명');
       strip.append(chip);
     }
     return strip;
+  }
+
+  function traitProgress(card,progress,trials) {
+    const number=n=>format.format(Math.round(n*10)/10);
+    for(const [key,p] of Object.entries(progress)) {
+      const isHype=key==='hype';
+      const box=element('details','','sim-progress '+key);
+      const heading=element('summary');
+      heading.append(element('span',isHype?'하이퍼팝 열광':'8비트 점수'),element('strong','예상 평균 +'+number(p.avg.gain)));
+      if(isHype) heading.append(element('span',number(p.start)+' → '+number(p.start+p.avg.gain)));
+      else heading.append(element('span',p.goal?number(p.goal)+'점 도달 '+p.reached+'/'+trials:'마지막 목표 달성'));
+      box.append(heading);
+      const calc=isHype
+        ? '(성급 '+number(p.avg.stars)+' + 처치 관여 '+number(p.avg.assists)+') × '+number(p.factor)+' + 바람잡이 '+number(p.avg.extra)
+        : '팀 피해 '+number(p.avg.raw)+' + 미스 포츈 추가 점수 '+number(p.avg.bonus)+' · 전투 후 평균 '+number(p.start+p.avg.gain)+'점';
+      box.append(element('p',calc),element('p','예상 증가량 '+number(p.min)+' ~ '+number(p.max)+' · 체력 피해만 집계 · 다음 전투에 자동 누적되지 않음'));
+      if(isHype)box.append(element('p','한 적에게 여러 번 피해를 줘도 처치 관여는 기물당 한 번입니다. 티모를 배치하면 기물별로 가한 피해와 받은 피해를 각각 2,500 단위로 셉니다.'));
+      card.append(box);
+    }
   }
 
   function scoreCards(result) {
@@ -223,6 +243,7 @@ const Lab = (() => {
       const card=element('section','','sim-card');
       card.append(element('h3',teamNames[i]+' · 20회 평균'));
       if(result.traits[i].length) card.append(traitChips(result.traits[i],true));
+      traitProgress(card,result.progress[i],result.trials);
       const labels=element('div','','sim-actor sim-labels');
       for(const label of ['기물','총 피해','스킬 피해','회복','흡수','시전']) labels.append(element('span',label));
       card.append(labels);
@@ -280,9 +301,10 @@ const Lab = (() => {
   }
 
   const choiceLists={band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
-  const choiceNames={band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
+    if(key==='hype'||key==='score')return format.format(value);
     if(key==='recordKills') return value+'회 · 체력 +'+format.format(value*Set19.record.hp);
     if(choiceLists[key]) return choiceLists[key][value];
     if(key.startsWith('favorite'))return value ? lookup.get(value)?.label||value : '미지정';
@@ -302,31 +324,35 @@ const Lab = (() => {
     drawBoards();
     byId('lab-import').textContent=choiceNames[source.summon]+' · '+choiceLabel(source.summon,pos)+' 이동';
   }
+  function historyField(team,key,value,hint) {
+    const history=element('label',choiceNames[key],'sim-history');
+    const field=element('input'),limit=Set19.historyLimits[key];
+    field.type='number';
+    field.min='0';
+    field.max=String(limit);
+    field.value=String(value);
+    field.dataset.choice=key;
+    field.setAttribute('aria-label',teamNames[team]+' '+choiceNames[key]);
+    const note=element('span',hint(value));
+    field.onchange=()=>{
+      const n=field.valueAsNumber;
+      if(!Number.isInteger(n)||n<0||n>limit) {
+        field.value=String(modifiers[team][key]??value);
+        byId('lab-import').textContent=choiceNames[key]+' · 0~'+format.format(limit)+' 사이 정수를 입력해 주세요.';
+        return;
+      }
+      if(n===modifiers[team][key])return;
+      checkpoint();
+      modifiers[team][key]=n;
+      note.textContent=hint(n);
+    };
+    history.append(field,note);
+    return history;
+  }
   // Contracts follow their champion through moves and swaps, unlike stage effects tied to tiles.
   function contractControls(controls,team,board,kills) {
     const box=element('div','','sim-record');
-    const history=element('label',choiceNames.recordKills);
-    const field=element('input');
-    field.type='number';
-    field.min='0';
-    field.max=String(Set19.record.maxKills);
-    field.value=String(kills);
-    field.dataset.choice='recordKills';
-    field.setAttribute('aria-label',teamNames[team]+' '+choiceNames.recordKills);
-    const hp=element('span','체력 +'+format.format(kills*Set19.record.hp));
-    field.onchange=()=>{
-      const n=field.valueAsNumber;
-      if(!Number.isInteger(n)||n<0||n>Set19.record.maxKills) {
-        field.value=String(modifiers[team].recordKills);
-        byId('lab-import').textContent='누적 처치는 0~'+Set19.record.maxKills+' 사이의 정수로 입력해 주세요.';
-        return;
-      }
-      if(n===modifiers[team].recordKills)return;
-      checkpoint();
-      modifiers[team].recordKills=n;
-      hp.textContent='체력 +'+format.format(n*Set19.record.hp);
-    };
-    history.append(field,hp);
+    const history=historyField(team,'recordKills',kills,n=>'체력 +'+format.format(n*Set19.record.hp));
     const artists=element('div','','sim-artists');
     artists.setAttribute('role','group');
     artists.setAttribute('aria-label',teamNames[team]+' 계약 아티스트 선택');
@@ -356,6 +382,14 @@ const Lab = (() => {
   function traitControls(side,team,board,{choices,copies,artists}) {
     const controls=element('div','','sim-controls');
     for(const [key,value] of Object.entries(choices)) {
+      if(key==='score'||key==='hype'){
+        const kobuko=[...board.values()].some(s=>s.id==='DA_Kobuko19');
+        const note=n=>key==='score'
+          ?(Set19.nextScore(n)?'다음 목표 '+format.format(Set19.nextScore(n)):'목표 달성')
+          :(kobuko?'코부코 체력 +'+format.format(Set19.kobukoHealth(n)):'');
+        controls.append(historyField(team,key,value,note));
+        continue;
+      }
       if(key==='recordKills') {
         contractControls(controls,team,board,value);
         continue;
@@ -634,6 +668,8 @@ const Lab = (() => {
     if(modeled) {
       if(modeled.hit||modeled.volley||modeled.fox) mode.push('단일·연속 타격');
       if(modeled.area||modeled.splash||modeled.split||modeled.pulse||modeled.zone) mode.push('범위 효과');
+      if(modeled.alternateBuff) mode.push('변덕쟁이 공속 35% + 주문력의 '+format.format(modeled.hasteRatio[Math.min(3,selectedStars)-1]*100)+'% · 급성장 체력 5초');
+      if(modeled.poison) mode.push('버섯 거리 1칸당 피해 20% 감소 · 입소문 15초 · 사망 시 주변 전파');
       if(modeled.song) mode.push('프로듀서 · 참여 밴드 직접 선택 · 추가 공격력·공속을 주문력으로 1 대 1 전환 가정');
       if(modeled.adaptive) mode.push('공격력과 주문력 중 높은 배율 적용');
       if(modeled.feathers) mode.push('깃털 8발 분배 · 본체만 2칸 띄우기');
@@ -975,8 +1011,10 @@ const Lab = (() => {
     const metrics=element('div','','sim-metrics');
     for(const [key,label,unit,direction] of [
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
-      ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초']
+      ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
+      ['hype','획득 열광',''],['score','획득 8비트 점수','']
     ]) {
+      if((key==='hype'||key==='score') && !baseline.result.progress[0][key] && !result.progress[0][key])continue;
       const tile=element('div');
       const change=d.delta[key];
       const sign=(direction||0)*Math.round(change*10);

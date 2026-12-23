@@ -30,13 +30,26 @@ def check_lab_comparison(page):
     loc = page.locator
     loc('#battle-run').click()
     loc('#reference-save').click()
+    # Keep the test useful when the demo roster changes between sets.
+    hype = loc('#lab-boards .board').first.locator('input[data-choice="hype"]')
+    has_hype = hype.count() > 0
+    if has_hype:
+        loc('.sim-card').first.locator('.sim-progress.hype summary').wait_for()
+        hype.fill('150')
+        hype.press('Tab')
     loc('#rank-picker button').first.click()
     loc('#battle-run').click()
     loc('.sim-changes .sim-change').first.wait_for()
+    if has_hype:
+        loc('.sim-metrics').get_by_text('획득 열광', exact=True).wait_for()
     loc('#battle-traits').uncheck()
     loc('#battle-run').click()
     loc('.sim-warning').wait_for()
+    if loc('.sim-progress').count():
+        raise RuntimeError('Disabling traits did not clear simulated progress')
     loc('#reference-restore').click()
+    if has_hype and hype.input_value() != '0':
+        raise RuntimeError('Comparison did not restore pre-combat hype')
     if not loc('#battle-traits').is_checked():
         raise RuntimeError('Comparison did not restore the trait setting')
     loc('#battle-run').click()
