@@ -43,12 +43,17 @@ export default {
       const choices = [...['AB','ABC','ABD','ABCD'][row[8]]];
       if (row.length === 15) {
         const [front, back, misplaced, components, physical, magic] = row.slice(9);
+        // Focus the model on the strongest observed signals. One incidental
+        // offensive item is too weak to suggest building a specific resistance.
         const checks = [];
-        if (front) checks.push('F');
-        if (back || front >= 2) checks.push('B');
-        if (components) checks.push('C');
         if (misplaced) checks.push('M');
-        if (physical || magic) checks.push('R');
+        if (Math.max(physical, magic) >= 2 && Math.abs(physical - magic) >= 2) checks.push('R');
+        const heavyFront = front >= back + 3;
+        if (components && !heavyFront) checks.push('C');
+        if ((!front && back) || (heavyFront && !checks.includes('R'))) checks.push('B');
+        if (components && !checks.includes('C')) checks.push('C');
+        if (front && (!checks.length || front <= back || front === 1)) checks.push('F');
+        if (!checks.length) checks.push('R');
         properties[names[i]] = {type:'string',enum:choices.flatMap(c=>checks.map(check=>c+check))};
       } else properties[names[i]] = {type:'string',enum:choices};
     });

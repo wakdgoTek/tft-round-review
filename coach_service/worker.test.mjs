@@ -35,5 +35,22 @@ test('equipment priority stays within observed choices',async()=>{
   assert.equal((await run([extended],assert.fail)).status,400);
   assert.equal((await run([[...rows[0],0,0,0,0,0,0]],assert.fail,true,'v2')).status,400);
   assert.equal((await ask('AM')).status,502);
+  assert.equal((await ask('AB')).status,502);
   assert.deepEqual(await (await ask('AC')).json(),{picks:['AC','B'],focus:1});
+});
+
+test('do not repeat the frontline drill when item evidence strongly favors another check',async()=>{
+  const examples = [
+    [...rows[0], 6,1,0,1,1,0],
+    [...rows[0], 2,0,0,1,3,0],
+    [...rows[0], 1,1,0,0,1,1]
+  ];
+  const response=await run(examples, async (_model,inputs)=>{
+    const choices=inputs.response_format.json_schema.properties;
+    assert.deepEqual(choices.r0.enum, ['AB','AC','BB','BC']);
+    assert.ok(choices.r1.enum.includes('AR'));
+    assert.deepEqual(choices.r2.enum, ['AF','BF']);
+    return {response:{focus:'r0',r0:'AB',r1:'AR',r2:'BF'}};
+  },true,'v2');
+  assert.equal(response.status,200);
 });
