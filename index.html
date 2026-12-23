@@ -36,6 +36,10 @@
     <p id="startup-update-status" role="status" class="fine">최신 버전을 확인하고 있습니다.</p>
     <progress id="startup-update-progress" max="100" aria-label="업데이트 다운로드" hidden></progress>
   </dialog>
+  <dialog id="capture-zoom" class="capture-zoom" aria-labelledby="zoom-caption">
+    <div><strong id="zoom-caption"></strong><button id="zoom-close" type="button" class="secondary">닫기</button></div>
+    <img id="zoom-image" alt="">
+  </dialog>
   <main id="review-view">
     <section class="intro review-intro">
       <div class="intro-copy">
@@ -66,8 +70,9 @@
           <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
           <div id="recording-rounds" class="recording-rounds"></div>
         </section>
-        <form id="review-form" class="panel input-panel">
-          <h2>라운드 추가</h2>
+        <details id="manual-entry" class="panel manual-entry">
+          <summary>캡처 직접 추가</summary>
+          <form id="review-form" class="input-panel">
           <label class="drop" id="drop">
             <input id="files" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-describedby="file-help">
             <span class="upload-icon" aria-hidden="true">↑</span>
@@ -95,6 +100,7 @@
           <button id="submit" class="primary" type="submit">라운드 분석</button>
           <p id="status" class="status" role="status" aria-live="polite"></p>
         </form>
+        </details>
         <section class="panel history" aria-labelledby="history-title">
           <h2 id="history-title">저장된 라운드</h2>
           <div id="history"></div>

@@ -166,28 +166,65 @@ const RecordingView = (() => {
     const selectedMatch = match;
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
+    const navigation = element('div', '', 'round-navigation');
+    const current = match.groups.findIndex((item) => item.index === round.index);
+    const back = button('‹', () => showRound(selectedMatch.groups[current - 1]));
+    const next = button('›', () => showRound(selectedMatch.groups[current + 1]));
+    back.setAttribute('aria-label', '이전 라운드');
+    next.setAttribute('aria-label', '다음 라운드');
+    back.disabled = current === 0;
+    next.disabled = current === match.groups.length - 1;
+    navigation.append(back, element('span', (current + 1) + ' / ' + match.groups.length), next);
+    evidence.append(navigation);
     if (!round.review) {
       evidence.append(element('p', round.error || '양쪽 배치와 승패 요인은 AI 분석에서 확인할 수 있습니다.', 'fine'));
     }
-    const gallery = element('div', '', 'recording-frames');
-    for (const name of [...round.frames].sort((a, b) => frameOrder(round, a, b))) {
-      const frame = element('figure');
-      const source = frameUrl(selectedMatch, round, name);
-      const title = frameLabels[name];
-      const open = element('a');
-      open.href = source;
-      open.target = '_blank';
-      open.rel = 'noopener';
-      const image = element('img');
-      image.src = source;
-      image.alt = title;
-      image.loading = 'lazy';
-      open.append(image);
+    const names = [...round.frames].sort((a, b) => frameOrder(round, a, b));
+    const viewer = element('div', '', 'capture-viewer');
+    const hero = element('img');
+    const full = element('a');
+    full.target = '_blank';
+    full.rel = 'noopener';
+    full.append(hero);
+    full.addEventListener('click', (event) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      byId('zoom-caption').textContent = hero.alt;
+      byId('zoom-image').src = full.href;
+      byId('zoom-image').alt = hero.alt;
+      byId('capture-zoom').showModal();
+    });
+    const caption = element('strong');
+    const strip = element('div', '', 'capture-strip');
+    function selectFrame(name) {
+      full.href = hero.src = frameUrl(selectedMatch, round, name);
+      hero.alt = label + ' · ' + frameLabels[name];
+      full.setAttribute('aria-label', hero.alt + ' 원본 열기');
       const seconds = round.frameTimes?.[name];
-      frame.append(open, element('figcaption', title + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : ''), 'fine'));
-      gallery.append(frame);
+      caption.textContent = frameLabels[name] + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : '');
+      for (const tile of strip.children) tile.setAttribute('aria-pressed', String(tile.dataset.frame === name));
     }
-    evidence.append(gallery);
+    for (const name of names) {
+      const tile = button('', () => selectFrame(name));
+      tile.dataset.frame = name;
+      const image = element('img');
+      image.alt = '';
+      image.src = frameUrl(selectedMatch, round, name);
+      tile.append(image, element('span', frameLabels[name]));
+      strip.append(tile);
+    }
+    if (names.length) {
+      const previous = report.querySelector('.capture-viewer');
+      const sameRound = previous?.dataset.round === selectedMatch.id + '/' + round.index;
+      const prior = sameRound && previous.querySelector('[aria-pressed="true"]')?.dataset.frame;
+      viewer.dataset.round = selectedMatch.id + '/' + round.index;
+      selectFrame(names.includes(prior) ? prior : names.includes('opening') ? 'opening' : names[0]);
+      viewer.append(full, caption, strip);
+      evidence.append(viewer);
+    }
+    for (const chip of byId('recording-rounds').children) {
+      chip.setAttribute('aria-pressed', String(chip.dataset.index === String(round.index)));
+    }
     const actions = element('div', '', 'recording-actions');
     if (!round.review && selectedMatch.status !== 'recording') {
       const analyze = button(round.error ? 'AI 분석 다시 시도' : '이 라운드 AI 분석', () => queueReview(round.index));
@@ -231,11 +268,18 @@ const RecordingView = (() => {
       analyzeMatch.disabled = !!busy();
       list.replaceChildren();
       for (const round of match.groups) {
-        const row = element('div', '', 'recording-round');
-        row.append(element('span', round.stage ? `${round.stage} 라운드` : `시간 구간 ${round.index}`, 'fine'));
-        const label = round.review ? '복기 열기' : '캡처 보기';
-        row.append(button(label, () => showRound(round)));
-        list.append(row);
+        const name = round.stage || '구간 ' + round.index;
+        const chip = button(name, () => showRound(round));
+        chip.dataset.index = round.index;
+        chip.title = name + ' · ' + (round.review ? '복기 열기' : '캡처 보기');
+        chip.setAttribute('aria-label', chip.title);
+        chip.setAttribute('aria-pressed', String(round.index === activeIndex));
+        if (round.review) chip.append(element('span', ' ✓'));
+        list.append(chip);
+      }
+      if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
+        const initial = match.groups.find((r) => r.review) || match.groups.find((r) => r.stage) || match.groups[0];
+        if (initial) showRound(initial, false);
       }
       const active = match.groups.find((round) => round.index === activeIndex);
       if (active && report.querySelector('.recording-evidence') &&
@@ -255,9 +299,10 @@ const RecordingView = (() => {
   async function openSelectedMatch() {
     await showMatch();
     if (match?.id !== matchSelect.value) return;
-    const round = match.groups.find((entry) => entry.review) || match.groups[0];
+    const round = match.groups.find((entry) => entry.review) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }
+  byId('zoom-close').addEventListener('click', () => byId('capture-zoom').close());
   matchSelect.addEventListener('change', openSelectedMatch);
   refresh();
   setInterval(refresh, 7000);

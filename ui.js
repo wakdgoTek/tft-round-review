@@ -115,6 +115,7 @@ function renderPreviews() {
 
 function addFiles(files) {
   if (byId('submit').disabled) return;
+  byId('manual-entry').open = true;
   const problems = new Set();
   for (const file of files) {
     if (!imageTypes.has(file.type)) {
