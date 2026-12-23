@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
+from free_service.check_live import MAX_SNAPSHOT_AGE, check_live
 from free_service.collect import STATE_KEY, refresh
 from public_data import PublicTftStats
 from public_service import create_app
@@ -164,3 +165,19 @@ class PublicServiceTests(unittest.TestCase):
         self.assertEqual(second.client.get.call_count, 4)
         self.assertNotIn(self.account.encode(), gzip.decompress(stored[STATE_KEY]))
         self.assertNotIn(self.account, stored['tiers:KR'].decode())
+
+    def test_live_release_requires_keyless_history_and_a_recent_tier_snapshot(self):
+        client = Mock()
+        client.public_request.return_value = {'history': True, 'tierPlatforms': ['KR']}
+        client.history.return_value = {'matches': [{'queue': 1100, 'reviewRef': 'c' * 64}]}
+        client.sample_tiers.return_value = {'sampling': True, 'updated': time.time(), 'patches': {
+            '19.2': {'matches': 2, 'decks': [{'title': 'Sample'}]},
+        }}
+        check_live(client, 'KR', 'Sample#KR1')
+        client.history.assert_called_once_with('Sample#KR1', 'KR', '', 10)
+        client.sample_tiers.return_value['updated'] -= MAX_SNAPSHOT_AGE + 1
+        with self.assertRaisesRegex(RuntimeError, 'recent shared tier snapshot'):
+            check_live(client, 'KR', 'Sample#KR1')
+        client.public_request.return_value['history'] = False
+        with self.assertRaisesRegex(RuntimeError, 'not enabled both shared features'):
+            check_live(client, 'KR', 'Sample#KR1')

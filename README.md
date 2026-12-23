@@ -2,6 +2,8 @@
 
 완료한 TFT 경기의 스크린샷을 라운드별로 분석하고, 기물과 배치를 바꿔 모의전투를 비교하는 윈도우용 로컬 앱입니다.
 
+[공식 웹사이트에서 앱 화면과 다운로드 보기](https://wakdgotek.github.io/tft-round-review/)
+
 ## 실행
 
 1. Windows x64에서는 설치 EXE를 한 번 실행합니다. 설치가 끝나면 바탕화면이나 시작 메뉴에서 **TFT 라운드 복기**를 엽니다. [최신 Windows 설치 파일 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review-Setup.exe)
@@ -94,7 +96,7 @@ Cloudflare Workers Free에서 Riot ID와 서버를 받아 최근 10경기 중 �
 1. Cloudflare 계정의 Workers Free에서 KV 네임스페이스와 `workers.dev` 주소를 준비합니다. `free_service/wrangler.jsonc`의 `TFT_META`에 네임스페이스 ID를 설정합니다.
 2. Riot에서 승인한 범위에 맞게 Worker 설정의 `TFT_PUBLIC_HISTORY_APPROVED`, `TFT_SHARED_TIERS_APPROVED`를 켭니다. 공개 전적에 Riot 로그인이 필요하다는 조건이 있으면 해당 흐름을 연결한 뒤 검색을 켭니다. `npx wrangler@4 deploy --config free_service/wrangler.jsonc`로 배포하고 Riot 운영 키는 `npx wrangler@4 secret put TFT_RIOT_PRODUCTION_KEY --config free_service/wrangler.jsonc`로 저장합니다.
 3. GitHub Actions 변수에 `CLOUDFLARE_ACCOUNT_ID`, `TFT_META_NAMESPACE_ID`를 설정합니다. 운영 키 `TFT_RIOT_PRODUCTION_KEY`와 해당 Cloudflare 계정의 KV 편집용 `CLOUDFLARE_KV_TOKEN`은 Actions 비밀로 저장합니다. 수집 승인 후 변수 `TFT_SHARED_TIERS_APPROVED=1`을 설정하고 **Actions → Refresh shared TFT tiers → Run workflow**에서 첫 집계를 실행합니다. 서버를 변경하려면 Worker와 Actions에서 `TFT_TIER_PLATFORMS`를 같은 값으로 설정합니다.
-4. `/api/v1/status`와 `/api/v1/tiers?platform=KR`로 승인된 기능과 첫 집계 결과를 확인합니다. Windows 앱에서 `TFT_PUBLIC_API_URL`로 HTTPS 주소를 검증하고, 공개 릴리스 전에 `public_data.py`의 기본 주소에 반영합니다.
+4. 첫 집계를 실행하고 예약 실행으로 같은 서버의 집계 시각이 갱신되는지 확인합니다. 승인된 서버를 앱의 기본 주소로 지정하기 전에 `python -m free_service.check_live --url https://공용서버주소`로 키 없는 전적 검색과 최신 티어덱을 검사합니다. 검사용 Riot ID는 `TFT_RELEASE_TEST_RIOT_ID` 환경 변수로 전달합니다. 공용 주소를 기본값으로 설정한 Windows 릴리스는 같은 이름의 GitHub Actions 비밀을 사용해 이 검사를 통과한 뒤 게시됩니다.
 
 `public_service.py`, `Dockerfile`, `render.yaml`은 Docker 배포에도 사용할 수 있습니다. Render에서 해당 서비스를 만들면 요금이 발생합니다. 다른 호스트에서 사이트 소유권을 확인할 때는 필요에 따라 `RIOT_SITE_VERIFICATION`을 그 서버에 설정합니다.
 

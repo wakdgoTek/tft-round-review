@@ -33,6 +33,12 @@ jobs:
         run: python -m pip install -r requirements-build.txt
       - name: Test the release updater
         run: python -m unittest discover -s tests
+      - name: Verify the live server for shared data builds
+        if: github.ref_type == 'tag'
+        env:
+          TFT_RELEASE_TEST_RIOT_ID: ${{ secrets.TFT_RELEASE_TEST_RIOT_ID }}
+          TFT_RELEASE_TEST_PLATFORM: ${{ vars.TFT_RELEASE_TEST_PLATFORM || 'KR' }}
+        run: python -m free_service.check_live
       - name: Build and verify the Windows executable and installer
         shell: pwsh
         run: ./Build.ps1 -Installer
