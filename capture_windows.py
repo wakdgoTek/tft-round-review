@@ -5,7 +5,8 @@ import re
 import threading
 import time
 from ctypes import wintypes
-from pathlib import PureWindowsPath
+
+from game_window import find_tft_window, window_session
 
 from PIL import Image, ImageOps
 from windows_capture import WindowsCapture
@@ -15,72 +16,8 @@ from winrt.windows.storage.streams import Buffer
 
 
 FRAME_INTERVAL = 1.15
-GAME_EXE = 'tftclient-win64-shipping.exe'
 STAGE = re.compile(r'(?<!\d)([1-9])\s*[-‐‑–]\s*([1-9])(?!\d)')
 COUNTDOWN = re.compile(r'(?<!\d)0\s*([0-9](?:\s*[0-9])?)\s*[\^⌃]')
-
-
-def find_tft_window():
-    user = ctypes.WinDLL('user32', use_last_error=True)
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user.EnumWindows.argtypes = (callback_type, wintypes.LPARAM)
-    user.IsWindowVisible.argtypes = (wintypes.HWND,)
-    user.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
-    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    windows = []
-
-    @callback_type
-    def inspect(hwnd, _data):
-        bounds = wintypes.RECT()
-        if not user.IsWindowVisible(hwnd) or not user.GetClientRect(hwnd, ctypes.byref(bounds)):
-            return True
-        if bounds.right < 640 or bounds.bottom < 360:
-            return True
-        pid = wintypes.DWORD()
-        user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        process = kernel.OpenProcess(0x1000, False, pid.value)
-        if not process:
-            return True
-        try:
-            name = ctypes.create_unicode_buffer(32768)
-            size = wintypes.DWORD(len(name))
-            if kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size)):
-                if PureWindowsPath(name.value).name.lower() == GAME_EXE:
-                    windows.append((bounds.right * bounds.bottom, hwnd))
-        finally:
-            kernel.CloseHandle(process)
-        return True
-
-    user.EnumWindows(inspect, 0)
-    return max(windows)[1] if windows else None
-
-
-def window_session(hwnd):
-    user = ctypes.WinDLL('user32', use_last_error=True)
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    user.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    pid = wintypes.DWORD()
-    user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    process = kernel.OpenProcess(0x1000, False, pid.value)
-    if not process:
-        return None
-    try:
-        times = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel.GetProcessTimes(process, *(ctypes.byref(stamp) for stamp in times)):
-            return None
-        created = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
-        return f'{pid.value}:{created}'
-    finally:
-        kernel.CloseHandle(process)
 
 
 class WindowFrames:

@@ -2,6 +2,7 @@ import argparse
 import json
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -10,6 +11,9 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import app
+import game_window
+import windows_instance
+from game_lifecycle import MatchLifecycle
 from native_window import is_installed, refresh_shell_icon, set_app_identity, show_native_window
 from recordings import Recorder
 from public_data import create_tft_stats
@@ -21,8 +25,13 @@ from windows_credentials import WindowsCredential
 APP_VERSION = (app.ROOT / 'VERSION').read_text(encoding='ascii').strip()
 
 
+class DesktopServer(app.ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can let two servers share a port unpredictably.
+    allow_reuse_address = sys.platform != 'win32'
+
+
 def start_server(port, app_updater=None, recorder=None):
-    server = app.ThreadingHTTPServer(('127.0.0.1', port), app.ReviewHandler)
+    server = DesktopServer(('127.0.0.1', port), app.ReviewHandler)
     server.app_updater = app_updater
     server.recorder = recorder
     server.tft_stats = create_tft_stats(app.catalog.DATA_DIR, recorder)
@@ -70,7 +79,31 @@ def open_browser(url):
     threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
 
-def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False):
+def update_hold(recorder):
+    # A game can already be running before the recorder starts on app launch.
+    with recorder.lock:
+        if recorder.active or recorder.current_match_id:
+            return '경기를 기록하고 있어요. 경기 종료 후 업데이트해 주세요.'
+        if recorder.processing:
+            return '복기를 분석하고 있어요. 분석 완료 후 업데이트해 주세요.'
+    try:
+        hwnd = game_window.find_tft_window()
+        if not hwnd:
+            return ''
+        session = game_window.window_session(hwnd)
+        if session:
+            log = recorder.root.parent.parent / 'TFT' / 'Saved' / 'Logs' / 'TFT.log'
+            phase, _ = MatchLifecycle(log).poll(session)
+            if phase == 'lobby':
+                return ''
+            if phase == 'game':
+                return 'TFT 경기 중에는 업데이트를 미룹니다. 경기 종료 후 다시 시도해 주세요.'
+    except (OSError, ValueError):
+        pass
+    return '경기 종료를 확인할 수 없어 설치를 미뤘어요. TFT를 닫고 다시 시도해 주세요.'
+
+
+def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False, activation=None):
     auto_install = bool(target and is_installed(target))
     updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
                       auto_install_on_start=auto_install)
@@ -81,6 +114,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
 
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], review_recording,
                         WindowsCredential()) if target else None
+    if recorder:
+        updater.install_hold = lambda: update_hold(recorder)
     try:
         server, url = start_server(port, updater, recorder)
     except OSError:
@@ -105,6 +140,7 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
             window.destroy()
         return 0 if running else 1
 
+    server.activation = activation
     updater.port = server.server_port
     try:
         if target and not previous_error:
@@ -160,6 +196,10 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
             window.after(CHECK_INTERVAL_MS, periodic_check)
 
         def poll_update():
+            if server.activation and server.activation.poll():
+                window.deiconify()
+                window.lift()
+                open_browser(url)
             state = updater.snapshot()
             phase = state['phase']
             label = state['message']
@@ -190,6 +230,24 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
     return 0
 
 
+def launch_once(target, args):
+    # Portable and installed copies share recordings and must not start two
+    # capture threads, even on distinct ports. Smoke tests skip this path.
+    name = windows_instance.signal_name(app.catalog.DATA_DIR, 'desktop')
+    deadline = time.monotonic() + (4 if args.cleanup_update else 0)
+    while True:
+        with windows_instance.Signal(name) as activation:
+            if not activation.existing:
+                set_app_identity()
+                return run_desktop(args.port, target, args.update_error, not args.no_browser,
+                                   args.browser, activation)
+            if time.monotonic() >= deadline:
+                activation.send()
+                return 0
+        # The installer helper briefly holds the last lease after spawning us.
+        time.sleep(0.08)
+
+
 def main():
     parser = argparse.ArgumentParser(description=app.APP_NAME)
     parser.add_argument('--port', type=int, default=app.DEFAULT_PORT)
@@ -209,7 +267,11 @@ def main():
     target = Path(sys.executable).resolve() if getattr(sys, 'frozen', False) else None
     if args.apply_update and target:
         try:
-            apply_update(target, APP_VERSION)
+            name = windows_instance.signal_name(app.catalog.DATA_DIR, 'desktop')
+            with windows_instance.Signal(name) as lease:
+                if not lease.existing or not windows_instance.helper_authorized(target.parent):
+                    return 1
+                apply_update(target, APP_VERSION)
         except (OSError, ValueError, KeyError, TypeError, UpdateError) as error:
             message = str(error) if isinstance(error, UpdateError) else '업데이트를 적용하지 못했습니다. 앱을 다시 실행해 주세요.'
             messagebox.showerror(f'{app.APP_NAME} 업데이트', message)
@@ -224,7 +286,7 @@ def main():
         except (OSError, ValueError, KeyError, TypeError, UpdateError):
             pass
     if target:
-        set_app_identity()
+        return launch_once(target, args)
     return run_desktop(args.port, target, args.update_error, not args.no_browser, args.browser)
 
 

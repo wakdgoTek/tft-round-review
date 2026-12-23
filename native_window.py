@@ -90,6 +90,8 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
                 recorder.start()
                 overlay_thread = threading.Thread(target=monitor_overlay, daemon=True)
                 overlay_thread.start()
+            if hwnd and server.activation and server.activation.poll():
+                focused.set()
             if hwnd and focused.is_set():
                 focused.clear()
                 if is_minimized():

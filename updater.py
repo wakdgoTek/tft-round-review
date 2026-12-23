@@ -12,6 +12,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from windows_instance import launch_helper
+
 
 REPOSITORY = 'wakdgoTek/tft-round-review'
 LATEST_URL = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
@@ -115,11 +117,12 @@ def child_options():
             'creationflags': subprocess.CREATE_NO_WINDOW}
 
 
-def stage_update(target, release, port, reopen_browser, progress, browser_mode=False):
+def stage_update(target, release, port, reopen_browser, progress, browser_mode=False, check_idle=lambda: None):
     stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=target.parent))
     try:
         payload = stage / 'download.exe'
         download_release(release, payload, progress)
+        check_idle()
         test = subprocess.run([str(payload), '--smoke-test', '--expected-version', release.version],
                               timeout=35, check=False, **child_options())
         if test.returncode != 0:
@@ -129,7 +132,8 @@ def stage_update(target, release, port, reopen_browser, progress, browser_mode=F
         manifest = {'target': target.name, 'port': port, 'version': release.version, 'reopen': reopen_browser, 'browser': browser_mode,
                     'current': checksum(helper), 'download': release.digest}
         (stage / 'update.json').write_text(json.dumps(manifest), encoding='utf-8')
-        subprocess.Popen([str(helper), '--apply-update'], **child_options())
+        check_idle()
+        launch_helper(stage, lambda: subprocess.Popen([str(helper), '--apply-update'], **child_options()), check_idle)
     except Exception:
         cleanup_stage(target, stage.name, attempts=1)
         raise
@@ -150,6 +154,7 @@ def load_manifest(stage):
 
 def replace_when_closed(source, target, current_digest, timeout=30):
     deadline = time.monotonic() + timeout
+    delay = 0.25
     while True:
         if checksum(target) != current_digest:
             raise UpdateError('실행 파일이 이미 변경되었습니다. 앱을 다시 열어 버전을 확인해 주세요.')
@@ -159,7 +164,10 @@ def replace_when_closed(source, target, current_digest, timeout=30):
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise UpdateError('실행 파일을 교체할 수 없습니다. 같은 앱이 여러 개 열려 있다면 닫아 주세요.') from None
-            time.sleep(0.25)
+            # An EXE may still be held by the one-file bootloader. Avoid
+            # hashing the entire executable four times per second for 30 s.
+            time.sleep(min(delay, max(0, deadline - time.monotonic())))
+            delay = min(2, delay * 2)
 
 
 def apply_update(helper, current_version):
@@ -219,6 +227,7 @@ class Updater:
         self.browser_mode = browser_mode
         self.lock = threading.Lock()
         self.release = None
+        self.install_hold = None
         self.state = {'version': version, 'phase': ('error' if message else 'idle') if target else 'disabled',
                       'message': message, 'latest': None, 'progress': 0, 'automatic': False,
                       'autoInstallOnStart': auto_install_on_start, 'lastChecked': None}
@@ -227,11 +236,20 @@ class Updater:
         with self.lock:
             return self.state.copy()
 
+    def _check_idle(self):
+        if self.install_hold:
+            reason = self.install_hold()
+            if reason:
+                raise UpdateError(reason)
+
     def check(self, install_automatically=False):
+        # Do not delay starting the recorder behind a network check mid-match.
+        hold = self.install_hold() if install_automatically and self.install_hold else ''
         with self.lock:
             if self.state['phase'] in ('disabled', 'checking', 'downloading', 'restarting'):
                 return False
-            self.state.update(phase='checking', automatic=install_automatically,
+            self.startup_hold = hold
+            self.state.update(phase='checking', automatic=install_automatically and not hold,
                               message='GitHub에서 최신 버전을 확인하고 있습니다.')
         threading.Thread(target=self._check, daemon=True).start()
         return True
@@ -252,7 +270,7 @@ class Updater:
             if release:
                 auto = self.state['automatic']
                 self.state.update(phase='available', latest=release.version,
-                                  message=f'새 버전 v{release.version}을 설치할 수 있습니다.')
+                                  message=self.startup_hold or f'새 버전 v{release.version}을 설치할 수 있습니다.')
                 if auto:
                     self._begin_install()
             else:
@@ -278,7 +296,8 @@ class Updater:
                 self.state['progress'] = percent
 
         try:
-            stage_update(self.target, release, self.port, reopen_browser, progress, self.browser_mode)
+            self._check_idle()
+            stage_update(self.target, release, self.port, reopen_browser, progress, self.browser_mode, self._check_idle)
         except (OSError, UpdateError, subprocess.TimeoutExpired) as error:
             message = str(error) if isinstance(error, UpdateError) else '업데이트를 설치할 수 없습니다. EXE 폴더의 쓰기 권한과 인터넷 연결을 확인해 주세요.'
             with self.lock:
