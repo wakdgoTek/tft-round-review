@@ -6,4 +6,5 @@
 - 수치와 스킬 효과 항목은 [Blitz의 기물 데이터](https://utils.iesdev.com/static/json/tftTest/set19/ko_kr/units)에서 추출한 데이터입니다. 전체 스킬 설명이나 게임 이미지 파일은 포함하지 않습니다.
 - 패치 정보는 [Riot 공식 패치 노트](https://teamfighttactics.leagueoflegends.com/ko-kr/news/tags/patch-notes/)에 연결합니다.
 - 복기 화면의 요정 일러스트는 Google Gemini에서 생성했습니다.
+- 앱 아이콘은 제공받은 프리즘 크라운 이미지를 다듬어 사용했습니다.
 - 배포용 EXE에는 Python 런타임과 PyInstaller 부트로더가 포함됩니다. Python과 PyInstaller는 각각 [Python 라이선스](https://docs.python.org/3/license.html)와 [PyInstaller 라이선스 및 배포 예외](https://pyinstaller.org/en/stable/license.html)를 따릅니다.

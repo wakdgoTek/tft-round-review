@@ -13,10 +13,16 @@ from updater import CHECK_INTERVAL_MS
 
 
 APP_USER_MODEL_ID = 'TftRoundReview.Desktop'
+SHCNE_UPDATEITEM = 0x00002000
+SHCNF_PATHW = 0x0005
 
 
 def set_app_identity():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+
+
+def refresh_shell_icon(target):
+    ctypes.windll.shell32.SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, ctypes.c_wchar_p(str(target)), None)
 
 
 def is_installed(target):

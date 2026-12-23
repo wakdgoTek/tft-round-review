@@ -10,7 +10,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import app
-from native_window import is_installed, set_app_identity, show_native_window
+from native_window import is_installed, refresh_shell_icon, set_app_identity, show_native_window
 from recordings import Recorder
 from public_data import create_tft_stats
 from overlay import DeckOverlay
@@ -206,6 +206,7 @@ def main():
         try:
             stage = target.parent / args.cleanup_update
             if load_manifest(stage)['target'] == target.name:
+                refresh_shell_icon(target)
                 threading.Thread(target=cleanup_stage, args=(target, stage.name), daemon=True).start()
         except (OSError, ValueError, KeyError, TypeError, UpdateError):
             pass
