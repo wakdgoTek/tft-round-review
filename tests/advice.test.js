@@ -46,3 +46,17 @@ test('coverage counts duplicate slots and keeps unknown opponent items separate'
   assert.equal(result.linked,2);
   assert.deepEqual(result.unknown,[missing]);
 });
+
+test('both kinds of gloves keep their temporary rolls out of all transfer and opponent plans',()=>{
+  for (const glove of ['ThiefsGloves','ThiefsGlovesRadiant']) {
+    const tank=wearer('DA_Lillia19','InfinityEdge','Deathblade',glove);
+    const carry=wearer('DA_Varus19',glove);
+    assert.ok(coach.isRoll(tank,tank.items[0]));
+    assert.ok(!coach.isRoll(tank,tank.items[2]));
+    assert.equal(coach.assess(tank.items[0],tank),null);
+    assert.deepEqual(coach.picks(tank,items),[]);
+    assert.deepEqual(coach.buildPlan([tank,{...tank,team:1}],items),[]);
+    const normal=wearer('DA_Lillia19','InfinityEdge');
+    assert.doesNotMatch(coach.buildPlan([normal,carry],items)[0].title,/→/);
+  }
+});

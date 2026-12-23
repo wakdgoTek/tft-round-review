@@ -475,17 +475,18 @@ def opponent_casts(events, start, end):
             if start-1 <= t <= end and kind == 'Spell' and (actor, uid) not in owned}
 
 
-GLOVES = {'DA_ThiefsGloves', 'DA_ThiefsGlovesRadiant'}
+GLOVES = gear_evidence.GLOVES
+CACHE_REVISION = 4
 
 
 def stable_items(items):
     # The two rolled slots change at each combat. Keep them on screen but
     # never use them to identify either a player or the holder.
-    return [k for k in items if k in GLOVES] or items
+    return [k for k in items if k in GLOVES][:1] or items
 
 
 def evidence(h):
-    return stable_items([m['id'] for m in h['items'] if m['similarity'] >= .76])
+    return [m['id'] for m in gear_evidence.permanent(h['items']) if m['similarity'] >= .76]
 
 
 def rematch(left, right):
@@ -575,6 +576,46 @@ def bind_rival(row, board):
         holders[j].update(unitId=uid, unitSource=source)
 
 
+def corroborate_gloves(rows, targets):
+    """A unique glove at game end may have moved. Verify its wearer separately."""
+    proposals = []
+    for r, target in zip(rows, targets):
+        for h in r['gear']['holders']:
+            if h.get('unitSource') != '도적의 장갑·상대 덱 추정':
+                continue
+            uid = h['unitId']
+            # A current cast or independently identified roster entry suffices.
+            if any(u['id'] == uid and u.get('source') != h['unitSource'] for u in r['teams'][1]):
+                continue
+            witness = None
+            for other, rival in zip(rows, targets):
+                if r is other or target is None or target != rival or not rematch(r, other):
+                    continue
+                matches = [k for k in other['gear']['holders'] if k['team'] and k.get('unitId') == uid
+                           and evidence(h) == evidence(k) and abs(h['y']-k['y']) <= .045
+                           and visual_match(h, k) >= .80]
+                if len(matches) == 1:
+                    witness = other, matches[0]
+                    break
+            proposals.append((r, h, uid, witness))
+    for row, h, uid, witness in proposals:
+        if witness:
+            other, anchor = witness
+            attach_witness(h, other, anchor)
+            h['unitSource'] = '재대결 외형·도적의 장갑 추정'
+        else:
+            row['teams'][1] = [u for u in row['teams'][1] if u['id'] != uid or u.get('source') != h['unitSource']]
+            h.pop('unitSource')
+            h.pop('unitId')
+
+
+def attach_witness(holder, row, anchor):
+    if 'index' in row:
+        holder['witness'] = dict(index=row['index'], stage=row['stage'],
+                                 capture=row['gear']['capture'], aspect=row['gear']['aspect'],
+                                 x=anchor['x'], y=anchor['y'])
+
+
 def revisit_opponents(rows, targets, boards):
     links = []
     for row, target in zip(rows, targets):
@@ -587,7 +628,7 @@ def revisit_opponents(rows, targets, boards):
             if not h['team'] or h.get('unitId') or '_patch' not in h:
                 continue
             items = evidence(h)
-            if not items or not any(not k.startswith('DA_Component_') for k in items):
+            if not items or items[0] in GLOVES or not any(not k.startswith('DA_Component_') for k in items):
                 continue
             # A spare component can move. To allow a different last slot require
             # two intact equipment matches plus an independent visual match.
@@ -607,9 +648,12 @@ def revisit_opponents(rows, targets, boards):
                     if (not anchor['team'] or anchor.get('unitId') != uid or '_patch' not in anchor
                             or not shared(complete, evidence(anchor))):
                         continue
-                    patch = anchor['_patch'][3:-3, 3:-3]
-                    similarity = (cv2.matchTemplate(h['_patch'], patch, cv2.TM_CCOEFF_NORMED).max()
-                                  if patch.std() >= 22 else 0)
+                    if not consistent_racks(h, anchor):
+                        # A different completed item may indicate a transfer.
+                        fixed = [k for k in evidence(anchor) if not k.startswith('DA_Component_')]
+                        if not (equipment_fits(complete, fixed) or equipment_fits(fixed, complete)):
+                            continue
+                    similarity = visual_match(h, anchor)
                     same_rank = h.get('badge') and h['badge'] == anchor.get('badge')
                     aligned = abs(h['y']-anchor['y']) <= .052
                     same_column = abs(h['x']-anchor['x'])*row['gear'].get('aspect', 2) < .043
@@ -635,10 +679,7 @@ def revisit_opponents(rows, targets, boards):
             team.append(dict(id=uid, source=source))
         holder = row['gear']['holders'][j]
         holder.update(unitId=uid, unitSource=source)
-        if 'index' in other:
-            holder['witness'] = dict(index=other['index'], stage=other['stage'],
-                                     capture=other['gear']['capture'], aspect=other['gear']['aspect'],
-                                     x=anchor['x'], y=anchor['y'])
+        attach_witness(holder, other, anchor)
 
 
 def overlap(row, side, board):
@@ -697,15 +738,17 @@ def bind_equipment(row, side, roster, board=None, previous=()):
     holders = [h for h in row['gear']['holders'] if h['team'] == side]
     choices = {}
     for j, h in enumerate(holders):
-        items = [m['id'] for m in h['items'] if m['similarity'] >= .76]
-        matches = [u for u in board or [] if shared(items, u['items']) >= 2 and
-                   equipment_fits(items, u['items'])]
+        items = evidence(h)
+        visible = stable_items([m['id'] for m in h['items']])
+        matches = [u for u in board or [] if shared(items, stable_items(u['items'])) >= 2 and
+                   equipment_fits(visible, stable_items(u['items']))]
         if len(matches) == 1 and matches[0]['id'] in names:
             choices[j] = matches[0]['id'], '결과 장비 대조'
             continue
         # Require the item pair, location and a compatible lineup on both sides of the transition.
         links = [p for p in previous if p.get('unitId') in names and p['team'] == side
-                 and shared(items, [i['id'] for i in p['items']]) >= 2 and h['back'] == p['back']
+                 and shared(items, evidence(p)) >= 2 and h['back'] == p['back']
+                 and consistent_racks(h, p) and p.get('unitSource') != '직전 교전 장비·위치'
                  and abs(h['x']-p['x']) < .025 and abs(h['y']-p['y']) < .035]
         if len(links) == 1:
             choices[j] = links[0]['unitId'], '직전 교전 장비·위치'
@@ -739,25 +782,30 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
         if support < 2:
             own = None
     previous = []
+    prior = None
     ordered = list(rows.values())
     targets = rival_boards(ordered, boards, own)
     for row, opponent in zip(ordered, targets):
+        if prior and not consecutive(prior, row):
+            previous = []
         for side, target in enumerate((own, opponent)):
             if eligible_last and row is recent[-1] and target is not None:
                 # Only substitute the final lineup if the last recorded fight
                 # independently agrees on the bar count and worn item clusters.
                 board = boards[target]
                 hits, n, pairs = overlap(row, side, board)
-                total = sum(len(piece['items']) for piece in board)
+                total = sum(len(stable_items(piece['items'])) for piece in board)
                 if (hits >= 2 and pairs >= 2 and n >= max(5, .75*total)
                         and len(board) == row['bars'][side] and len({u['id'] for u in board}) == len(board)):
                     row['teams'][side] = [dict(id=u['id'], stars=u.get('stars'), source='최종 결과 대조')
                                           for u in board]
                     row.setdefault('confirmed', []).append(side)
             bind_equipment(row, side, roster, boards[target] if target is not None else None, previous)
+        prior = row
         previous = row['gear']['holders']
         row.pop('badgeCounts', None)
         row.pop('ranks', None)
+    corroborate_gloves(ordered, targets)
     revisit_opponents(ordered, targets, boards)
     for row in ordered:
         opening_mana.assign(row, roster)
@@ -797,7 +845,9 @@ def cached(recorder, identifier, data, snapshot_only=False):
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
         existing = read_json(cache, {})
-        if (existing.get('revision') == 3 and existing.get('version') == data['dataVersion']
+        if (existing.get('revision') == CACHE_REVISION and existing.get('version') == data['dataVersion']
+                and existing.get('catalogRevision') == data.get('dataRevision')
+                and existing.get('patch') == data['patchAtSync']
                 and existing.get('indices') == fingerprint):
             return existing
         if paused():
@@ -811,7 +861,8 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         result = analyze(directory, record, data, logs, boards, paused)
         if result and not paused():
-            result.update(revision=3, indices=fingerprint)
+            result.update(revision=CACHE_REVISION, indices=fingerprint, patch=data['patchAtSync'],
+                          catalogRevision=data.get('dataRevision'))
             write_json(cache, result)
             return result
         return {}
@@ -823,40 +874,110 @@ def appearance(image, h):
     return np.asarray(patch)
 
 
+def consecutive(a, b):
+    """Skip only PvE and carousel stages. Do not bridge a missing PvP capture."""
+    def number(row):
+        stage = row.get('stage') or ''
+        if re.fullmatch('[2-9]-[12356]', stage):
+            return int(stage[0])*5+'12356'.index(stage[2])
+    left, right = number(a), number(b)
+    return left is not None and right == left+1
+
+
+def consistent_racks(a, b):
+    """Allow incomplete reads and component completion, not conflicting full items."""
+    left, right = (stable_items([m['id'] for m in h['items']]) for h in (a, b))
+    return equipment_fits(left, right) or equipment_fits(right, left)
+
+
+def visual_match(h, anchor):
+    if '_patch' not in h or '_patch' not in anchor:
+        return 0
+    sample = anchor['_patch'][3:-3, 3:-3]
+    # A flat colored square can have high RGB variance but no spatial texture.
+    if sample.std() < 22 or sample.std(axis=(0, 1)).mean() < 16:
+        return 0
+    return float(cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max())
+
+
+def own_path(rows, start, end, holder, anchor):
+    """An uninterrupted trail requires one unique permanent item at the same tile."""
+    uid = anchor['unitId']
+    keys = set(evidence(holder)) & set(evidence(anchor))
+    keys = {k for k in keys if k not in GLOVES and not k.startswith('DA_Component_')}
+    if not keys or not consistent_racks(holder, anchor):
+        return False
+    previous, rank = None, 0
+    for row in rows[min(start, end):max(start, end)+1]:
+        if previous and not consecutive(previous, row):
+            return False
+        previous = row
+        if sum(e['id'] == uid for e in row['teams'][0]) != 1:
+            return False
+        ours = [h for h in row['gear']['holders'] if not h['team']]
+        near = [h for h in ours if abs(h['x']-holder['x']) < .018 and abs(h['y']-holder['y']) < .024]
+        if len(near) != 1:
+            return False
+        candidate = near[0]
+        if candidate.get('unitId', uid) != uid or any(
+                h is not candidate and h.get('unitId') == uid for h in ours):
+            return False
+        if not consistent_racks(candidate, anchor) or not consistent_racks(candidate, holder):
+            return False
+        # A badge decreasing along the track suggests a replacement.
+        badge = candidate.get('badge') or rank
+        if badge < rank:
+            return False
+        rank = badge
+        keys.intersection_update(evidence(candidate))
+        for other in ours:
+            if other is not candidate:
+                keys.difference_update(m['id'] for m in other['items'])
+        if not keys:
+            return False
+    return True
+
+
 def carry_links(rows):
-    # Work backwards from unique associations, e.g. a rank-up or an end-board
-    # pair. Require visual agreement and a current-round candidate for the name.
-    later = []
-    for row in reversed(list(rows.values())):
+    # Proposals are applied together. Neither a copied name nor an item from
+    # Thief's Gloves can seed another association.
+    ordered = list(rows.values())
+    anchors = [[h for h in r['gear']['holders'] if not h['team'] and h.get('unitId')
+                and h.get('unitSource') in ('결과 장비 대조', '성급·사거리 추정', '사거리·위치 추정')]
+               for r in ordered]
+    proposals = []
+    for i, row in enumerate(ordered):
+        choices = {}
         holders = row['gear']['holders']
-        # Opponents may change between consecutive fights.
-        taken = {h.get('unitId') for h in holders if h['team']==0}
-        available = {u['id'] for u in row['teams'][0]} - taken
-        possible = {}
         for j, h in enumerate(holders):
-            if h['team'] != 0 or h.get('unitId') or '_patch' not in h:
+            if h['team'] or h.get('unitId') or '_patch' not in h or not evidence(h):
                 continue
-            items = [i['id'] for i in h['items']]
-            matches = set()
-            for other in later:
-                if (other['team'] != 0 or other.get('unitId') not in available or
-                        '_patch' not in other or abs(h['y']-other['y']) > .045):
+            possible = {}
+            for k in range(max(0, i-4), min(len(ordered), i+5)):
+                if i == k:
                     continue
-                common = shared(items, [m['id'] for m in other['items']])
-                if not common:
-                    continue
-                sample = other['_patch'][3:-3,3:-3]
-                if sample.std() < 22:
-                    continue
-                similarity = cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max()
-                if similarity > (.60 if common >= 2 else .78):
-                    matches.add(other['unitId'])
-            if len(matches) == 1:
-                possible[j] = matches.pop()
-        for j, uid in possible.items():
-            if list(possible.values()).count(uid) == 1:
-                holders[j].update(unitId=uid, unitSource='인접 교전 외형·장비')
-        later = holders
-    for row in rows.values():
+                for other in anchors[k]:
+                    if abs(h['x']-other['x']) >= .018 or abs(h['y']-other['y']) >= .024:
+                        continue
+                    if not own_path(ordered, i, k, h, other):
+                        continue
+                    common = shared(evidence(h), evidence(other))
+                    rating = visual_match(h, other)
+                    if rating < (.62 if common >= 2 else .80):
+                        continue
+                    uid = other['unitId']
+                    if uid not in possible or rating > possible[uid][0]:
+                        possible[uid] = rating, k, other
+            if len(possible) == 1:
+                uid, (_, k, other) = next(iter(possible.items()))
+                choices[j] = uid, k, other
+        counts = Counter(value[0] for value in choices.values())
+        for j, (uid, k, other) in choices.items():
+            if counts[uid] == 1:
+                proposals.append((holders[j], uid, ordered[k], other))
+    for h, uid, origin, anchor in proposals:
+        h.update(unitId=uid, unitSource='연속 교전 외형·장비 추정')
+        attach_witness(h, origin, anchor)
+    for row in ordered:
         for h in row['gear']['holders']:
-            h.pop('_patch',None)
+            h.pop('_patch', None)

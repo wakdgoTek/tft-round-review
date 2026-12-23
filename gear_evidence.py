@@ -12,6 +12,16 @@ import armory
 import board_cues
 
 
+GLOVES = frozenset(('DA_ThiefsGloves', 'DA_ThiefsGlovesRadiant'))
+
+
+def permanent(matches):
+    # Check before filtering on similarity. A faint glove must not turn its
+    # two rolled items into apparently strong evidence of a permanent loadout.
+    gloves = [m for m in matches if m['id'] in GLOVES]
+    return gloves[:1] or matches
+
+
 def _features(patches, minimum=320):
     x = patches.astype(np.float32).reshape(len(patches), -1, 3)
     x -= x.mean(axis=1, keepdims=True)
@@ -114,6 +124,10 @@ def inspect(image, data, number, *, bars=None):
             back = y >= image.height * .39
             holders.append(dict(team=side, x=round(x/image.width, 4), y=round(y/image.height, 4),
                                 back=back, items=matches))
+            # Keep all icons for manual inspection, but exclude randomized
+            # items from cloud-coach counts and permanent allocation advice.
+            if any(m['id'] in GLOVES for m in matches):
+                continue
             for match in matches:
                 item = items[match['id']]
                 if item['kind'] == 'basic' and not side:

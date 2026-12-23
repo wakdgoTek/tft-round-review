@@ -4,6 +4,9 @@
 // never a claim that an item caused the outcome.
 const GearAdvice = (() => {
   const code = item => item.id.replace(/^DA_/, '');
+  const isGlove = item => /^DA_ThiefsGloves(Radiant)?$/.test(item?.id);
+  const hasGloves = holder => Boolean(holder.items?.some(isGlove));
+  const isRoll = (holder,item) => hasGloves(holder) && !isGlove(item);
   const inSet = (id, list) => list.split(' ').includes(id);
   const classOf = r => r?.role || '';
   const roleName = role => {
@@ -26,12 +29,11 @@ const GearAdvice = (() => {
 
   function assess(item, holder) {
     const role = classOf(holder.profile);
-    if (!role || item.kind !== 'normal') return null;
+    if (!role || item.kind !== 'normal' || isGlove(item) || isRoll(holder,item)) return null;
     const id = code(item), tank = role.includes('Tank'), melee = /Fighter|Assassin/.test(role);
     const magic = role.startsWith('Magic'), attack = role.startsWith('Attack');
     const mana = holder.unit.stats.maxMana;
     const rate = (value, why) => ({value, why});
-    if (id === 'ThiefsGloves') return null;
     if (purpose(item) === '마나') {
       if (role.includes('Specialist')) return null;
       if (role.includes('Manaless') || mana === 0) return rate(-3,'마나를 쓰지 않아 마나 회복 효과를 활용하기 어렵습니다.');
@@ -80,7 +82,10 @@ const GearAdvice = (() => {
   }
 
   function buildPlan(holders, catalog, priority) {
-    const ours = holders.filter(h => !h.team), enemies = holders.filter(h => h.team);
+    // A rolled item is visible this round but cannot be redistributed. Do not
+    // count it as a fixed damage type, component, or spare recipient slot.
+    const permanent = holders.filter(h=>!hasGloves(h));
+    const ours = permanent.filter(h => !h.team), enemies = permanent.filter(h => h.team);
     const pairs = ours.flatMap(h => h.items.map(item => ({h,item})));
     const worn = pairs.map(p => p.item);
     const count = back => pairs.filter(p => p.h.back === back && p.item.kind === 'normal').length;
@@ -90,7 +95,7 @@ const GearAdvice = (() => {
     for (const {item,h} of pairs) {
       const fit = assess(item,h);
       if (!fit || fit.value >= 1) continue;
-      const other = ours.filter(b => b !== h && b.items.length < 3 && !b.items.some(i=>code(i)==='ThiefsGloves'))
+      const other = ours.filter(b => b !== h && b.items.length < 3)
         .map(b => ({b, fit:assess(item,b)})).filter(x=>x.fit && x.fit.value>=2)
         .sort((a,b)=>b.fit.value-a.fit.value || (b.b.stars||0)-(a.b.stars||0))[0];
       const move = other ? holderTitle(other.b) + '에 넘기는 안을 비교하세요. ' + other.fit.why :
@@ -193,7 +198,7 @@ const GearAdvice = (() => {
   }
   function picks(h, catalog) {
     const role=classOf(h.profile);
-    if (!role) return [];
+    if (!role || hasGloves(h)) return [];
     const magic=role.startsWith('Magic');
     let ids;
     if (role.includes('Tank')) ids='GargoyleStoneplate WarmogsArmor SpiritVisage BrambleVest DragonsClaw';
@@ -214,10 +219,11 @@ const GearAdvice = (() => {
     return img;
   }
 
-  function chip(item) {
+  function chip(item,temporary=false) {
     const badge=element('span','','advice-chip');
     if (item.icon) badge.append(art(item.icon,item.name));
     badge.append(element('span',item.name));
+    if (temporary) badge.append(element('small','임시','rolled-gear'));
     badge.title=item.passive || item.name;
     return badge;
   }
@@ -236,9 +242,10 @@ const GearAdvice = (() => {
       area.append(element('strong',holderTitle(h)+' · '+roleName(classOf(h.profile))),
         element('p',h.unit.ability.name+' · 사거리 '+s.range+mana+(evidence?' · '+evidence.label+' 표기값 '+evidence.values[h.stars-1]+(evidence.percent?'%':''):''),'fine'));
     }
+    if (hasGloves(h)) area.append(element('p','도적의 장갑으로 나온 임시 장비는 다른 기물에게 옮길 수 없어 배분 제안에서 제외했습니다.','fine'));
     for (const item of h.items) {
       const row=element('div','','advice-effect');
-      row.append(chip(item));
+      row.append(chip(item,isRoll(h,item)));
       const reason=assess(item,h)?.why;
       const copy=element('div');
       if (reason) copy.append(element('p',reason));
@@ -482,7 +489,7 @@ const GearAdvice = (() => {
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
         if (result?.row) rosterEvidence(root,result,holders,gear,units,items);
-        const priority=Object.keys(changes).length?null:observed.priority;
+        const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
@@ -503,9 +510,12 @@ const GearAdvice = (() => {
           }
           if (h.unit && gear.portraits?.[h.unit.id]) head.append(face(gear,h.unit));
           head.append(element('strong',h.unit?(h.team?'상대 · ':'아군 · ')+h.unit.label:h.location));
-          if (h.unit) head.append(element('span', h.reason+' · '+h.location,'recognized-basis'));
+          if (h.unit) {
+            const witness=h.witness && !changes[i]?' · '+h.witness.stage+' 대조':'';
+            head.append(element('span',h.reason+' · '+h.location+witness,'recognized-basis'));
+          }
           const badges=element('span','','advice-icons');
-          for (const item of h.items) badges.append(chip(item));
+          for (const item of h.items) badges.append(chip(item,isRoll(h,item)));
           head.append(badges,element('small','확인 ›'));
           box.append(head);
           const edit=element('div','','advice-edit');
@@ -530,8 +540,8 @@ const GearAdvice = (() => {
               if (!box.open || inspect.childElementCount) return;
               const here=evidenceCrop(source,{...observed,x:h.x,y:h.y},'현재 교전');
               if (here) inspect.append(here);
-              if (h.witness && !changes[i]) {
-                const there=evidenceCrop(source,h.witness,h.witness.stage+' 재대결 후보');
+              if (h.witness && h.unit && !changes[i]) {
+                const there=evidenceCrop(source,h.witness,h.witness.stage+(h.team?' 재대결 후보':' 아군 배치 대조'));
                 if (there) inspect.append(there);
               }
               if (h.unit && !changes[i]) {
@@ -560,6 +570,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face};
+  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;
