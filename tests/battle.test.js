@@ -7,6 +7,7 @@ const armory = require('../armory.json');
 function slot(label, column = 3, stars = 2, items = []) {
   const unit = catalog.units.find((u) => u.label === label);
   return {
+    role: armory.profiles[unit.id].role,
     row: unit.stats.range > 2 ? 4 : 1,
     column,
     stars,
@@ -206,8 +207,8 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.postcombat).length, 2);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 3);
+  assert.equal(summary.filter((t) => t.postcombat).length, 3);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 2);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -851,4 +852,121 @@ test('equipment verification gates combat rules independently of published patch
   const pending = assess(version, { ...catalog, notes: { ...catalog.notes, revision: 'new' } });
   assert.equal(pending.enabled, true);
   assert.equal(pending.state, 'saved');
+});
+
+const tdAkali = '아칼리 (True Damage)';
+const tdSquad = [tdAkali, '세나', '케넨', '야스오', '에코'].map((name, i) => slot(name, i + 1));
+
+test('Akali boosts only the slash against actual tanks and moves behind an occupied target in either team', () => {
+  const slash = stationary(tdAkali, 3, { startMana: 10000, maxMana: 10000 });
+  const attack = (label, reverse = false) => {
+    const enemies = [stationary(label, 3), stationary('바루스', 6)];
+    const both = reverse ? [enemies, [slash]] : [[slash], enemies];
+    return Battle.compare(...both, true, { traits: false }).example[Number(reverse)][0];
+  };
+  for (const reverse of [false, true]) {
+    for (const tank of ['세트', '케넨', '가렌', '그라가스', '올라프']) {
+      const a = attack(tank, reverse);
+      assert.equal(a.casts, 1);
+      // Kennen reduces both the slash and the bomb by 16 at two stars.
+      assert.equal(a.spellDamage, 835 * 1.5 + 875 - (tank === '케넨' ? 32 : 0));
+      assert.match(a.interactions.join(), /탱커 베기 1회 · 대상 뒤 이동 1회/);
+    }
+    const b = attack('바루스', reverse);
+    assert.equal(b.spellDamage, 835 + 875);
+    assert.match(b.interactions.join(), /탱커 베기 0회/);
+  }
+  const full = [
+    stationary('세트', 3),
+    stationary('세트', 2),
+    stationary('세트', 4),
+    { ...stationary('세트', 3), row: 2 },
+    { ...stationary('세트', 4), row: 2 },
+  ];
+  const blocked = Battle.compare([slash], full, true, { traits: false }).example[0][0];
+  assert.match(blocked.interactions.join(), /대상 뒤 이동 0회/);
+  assert.ok(Math.abs(blocked.spellDamage - (835 * 1.5 + 875)) < 1e-6);
+});
+test('a slash guards against targeted spells for the cast window but is not spell immunity', () => {
+  const cast = { startMana: 10000, maxMana: 10000 };
+  const target = stationary(tdAkali, 3, cast);
+  const enemy = stationary('니코', 3, cast);
+  const run = (stats) => Battle.compare([stats], [enemy], true, { traits: false }).example[1][0].spellDamage;
+  const guarded = run(target),
+    plain = run(stationary(tdAkali, 3));
+  assert.ok(plain > 0);
+  assert.ok(Math.abs(guarded - plain * 0.7) < 1e-5);
+  // At t=0 the marksman must skip a slashing Akali. The first basic
+  // attack can acquire her again at 0.5s, when the guard has also ended.
+  const only = stationary('바루스', 3, { ad: 100000, as: 0.001 });
+  const round = (stats) =>
+    Battle.compare([stationary(tdAkali, 3, { ...stats, hp: 1000 })], [only], true, { traits: false });
+  assert.equal(round(cast).time, 0.75);
+  assert.equal(round({}).time, 0.25);
+});
+test('True Damage A counts defeated units once and B handles entering loss streaks, draws and player recovery', () => {
+  const foe = { hp: 0, bonus: {} };
+  const clone = { hp: 0, bonus: { clone: {} } };
+  const alive = { hp: 1, bonus: {} };
+  for (const n of [3, 5]) {
+    const own = tdSquad.slice(0, n);
+    const a = rules.lineup(own, { bling: 47, side: 'A', freestyle: 3, losses: 2 });
+    assert.deepEqual(a.choices, { side: 'A', bling: 47 });
+    const b = rules.lineup(own, { bling: 47, side: 'B', freestyle: 3, losses: 2 });
+    const calc = (p, team, enemy) => rules.trialProgress(p, team, enemy).bling;
+    assert.equal(calc(a, [alive], [foe, foe, clone]).gain, n === 3 ? 19 : 28);
+    assert.equal(calc(a, [foe], [alive, foe, clone]).gain, n === 3 ? 2 : 4);
+    const lost = calc(b, [foe], [alive]);
+    assert.equal(lost.gain, 30);
+    assert.equal(lost.xp, n === 3 ? 0 : 2);
+    assert.equal(lost.playerHp, lost.xp);
+    assert.equal(calc(b, [alive], [foe]).gain, -4.7);
+    assert.equal(calc(b, [alive], [alive]).gain, 0);
+    assert.equal(calc(b, [foe], [foe]).gain, 0);
+  }
+});
+test('Freestyle credits the strongest Akali, ignores copies and floors four assists before averaging', () => {
+  const p = rules.lineup([...tdSquad, { ...slot(tdAkali, 6, 3) }], { side: 'B', freestyle: 3 });
+  assert.deepEqual(
+    p.bonuses.map((b, i) => (b.freestyle ? i : -1)).filter((i) => i >= 0),
+    [5],
+  );
+  const team = p.bonuses.map((bonus) => ({ bonus, hp: 1 }));
+  const dead = { hp: 0, contributors: new Set([team[5], team[5]]) };
+  const other = { hp: 0, contributors: new Set([team[0]]) };
+  const run = (enemies) => rules.trialProgress(p, team, enemies);
+  const some = run([dead, other, { ...dead, hp: 1 }, { ...dead, bonus: { clone: {} } }]);
+  assert.equal(some.bling.assists, 1);
+  const both = rules.summarizeProgress(p, [some, run([other])]).bling;
+  assert.equal(both.avg.playerHp, 2.5);
+  assert.equal(both.avg.extra, 0.5);
+  assert.equal(both.avg.xp, 2);
+  const bad = rules.lineup(tdSquad, { side: 'B', losses: -10, freestyle: 4, bling: Infinity });
+  assert.deepEqual(bad.choices, { side: 'B', bling: 0, losses: 0, freestyle: 0 });
+  assert.deepEqual(rules.lineup(tdSquad.slice(0, 2), { side: 'B' }).choices, {});
+});
+test('actual Akali damage credits one assist, with record inputs isolated by team and comparison', () => {
+  const team = [
+    stationary(tdAkali, 3, { startMana: 10000, maxMana: 10000 }),
+    stationary('케넨', 1),
+    stationary('세나', 6),
+  ];
+  const enemy = [stationary('그라가스', 3, { hp: 500 })];
+  const prev = { side: 'B', bling: 60, freestyle: 3, losses: 4 };
+  const simulate = (side, opts = {}) =>
+    Battle.compare(team, enemy, true, { choices: [{ ...prev, side }], ...opts });
+  const a = simulate('A'),
+    b = simulate('B');
+  assert.equal(a.progress[0].bling.avg.gain, 17);
+  assert.equal(b.progress[0].bling.avg.assists, 1);
+  assert.equal(b.progress[0].bling.avg.playerHp, 1);
+  const d = Battle.difference(a, b);
+  assert.equal(d.delta.playerHp, 1);
+  assert.equal(d.delta.bling, -23);
+  assert.deepEqual(
+    Battle.compare(enemy, team, true, { choices: [{}, prev] }).progress[1].bling,
+    b.progress[0].bling,
+  );
+  for (const options of [{ traits: false }, { revision: 'future' }])
+    assert.deepEqual(simulate('B', options).progress, [{}, {}]);
 });

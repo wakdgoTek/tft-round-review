@@ -80,6 +80,7 @@ const Battle = (() => {
       name: slotName(slot),
       gearCount: slot.equipment?.length || 0,
       id: unit.id,
+      tank: /^(Magic|Attack)Tank(?:_|$)/.test(slot.role || ''),
       y: team === 0 ? 3 + row : 4 - row,
       x: column - 1,
       stars,
@@ -388,8 +389,31 @@ const Battle = (() => {
       }
     }
   }
+  // Pick the empty adjacent hex most closely aligned with the forward
+  // direction. Never swap, enter a blocked cell or teleport off the board.
+  function blinkPast(a, target, occupied) {
+    const centerX = (cell) => cell.x + (cell.y % 2) / 2;
+    const dx = centerX(target) - centerX(a),
+      dy = target.y - a.y;
+    let best = 0,
+      landing;
+    for (const cell of neighbors[target.y][target.x]) {
+      if (occupied.has(positionKey(cell))) continue;
+      const projection = (centerX(cell) - centerX(target)) * dx + 0.75 * (cell.y - target.y) * dy;
+      if (projection > best) {
+        best = projection;
+        landing = cell;
+      }
+    }
+    if (!landing) return;
+    occupied.delete(positionKey(a));
+    Object.assign(a, landing);
+    occupied.add(positionKey(a));
+    a.blinks = (a.blinks || 0) + 1;
+  }
+
   // Queue hits before resolving them so a simultaneous knockout can draw.
-  function cast(a, target, friends, enemies, time, q) {
+  function cast(a, target, friends, enemies, time, q, occupied) {
     const s = a.skill,
       b = a.bonus;
     a.casts++;
@@ -410,6 +434,14 @@ const Battle = (() => {
       stripMR: s.stripMR,
       leech: s.spellLeech || 0,
     };
+    if (s.slash) {
+      a.slashUntil = time + s.slash.seconds;
+      if (target.tank) a.tankSlashes = (a.tankSlashes || 0) + 1;
+      hit(q, a, target, s.hit, target.tank ? s.slash.tank : 1);
+      blinkPast(a, target, occupied);
+      for (const t of nearby) hit(q, a, t, s.split, 1 / nearby.length);
+      return;
+    }
     if (s.form && b.cougar && a.hp >= 0.75 * a.maxHp) {
       for (let i = 0; i < 4; i++) hit(q, a, target, s.form, 1 + 0.4 * i);
       return;
@@ -644,7 +676,7 @@ const Battle = (() => {
     if (execute && t.hp - effective <= execute * t.maxHp) effective = t.hp;
     t.hp -= effective;
     t.taken += effective;
-    if (source.bonus.hyperpop && effective > 0) {
+    if ((source.bonus.hyperpop || source.bonus.freestyle) && effective > 0) {
       t.contributors ??= new Set();
       t.contributors.add(source);
     }
@@ -665,6 +697,7 @@ const Battle = (() => {
     const curve = b.durabilityCurve;
     const defense =
       t.durability +
+      (t.slashUntil > time ? t.skill.slash.guard : 0) +
       (t.recovery ? t.skill.chargeGuard || 0 : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
@@ -758,7 +791,8 @@ const Battle = (() => {
           a.mr += b.alone;
         }
       }
-    let time = 0;
+    let time = 0,
+      slashEnd = 0;
     for (; time < MAX_TIME; time += STEP) {
       const alive = teams.map((team) => team.filter((a) => a.hp > 0));
       if (alive.some((t) => !t.length)) break;
@@ -777,8 +811,17 @@ const Battle = (() => {
         if ((a.stun > time && !b.unstoppable && !s?.song) || a.nextAction > time) continue;
         const enemies = alive[1 - a.team].filter((t) => t.hp > 0);
         if (!enemies.length) continue;
-        const visible = enemies.filter((t) => !t.bonus.mist || time >= 12);
-        const [target, gap] = nearest(a, visible.length ? visible : enemies, rng);
+        const casting =
+          s &&
+          !a.recovery &&
+          (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots);
+        // During a slash, targeted spells and area damage still connect.
+        // Already queued attacks have acquired their target before the dash.
+        const eligible =
+          casting || time >= slashEnd ? enemies : enemies.filter((t) => !(t.slashUntil > time));
+        if (!eligible.length) continue;
+        const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
+        const [target, gap] = nearest(a, visible.length ? visible : eligible, rng);
         if (gap > a.range && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
           const options = neighbors[a.y][a.x].filter(
@@ -795,13 +838,10 @@ const Battle = (() => {
         }
         const speed = 1 + bonusSpeed(a, time);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
-        if (
-          s &&
-          !a.recovery &&
-          (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots)
-        ) {
-          cast(a, target, alive[a.team], enemies, time, queue);
-          a.nextAction = time + (s.landing ? s.seconds : 0.5);
+        if (casting) {
+          cast(a, target, alive[a.team], enemies, time, queue, occupied);
+          if (s.slash) slashEnd = Math.max(slashEnd, a.slashUntil);
+          a.nextAction = time + (s.landing ? s.seconds : (s.slash?.seconds ?? 0.5));
         } else if (!s?.song) {
           basic(a, target, enemies, time, queue, rng);
           a.nextAction = Math.max(time + STEP, Math.max(time - STEP, a.nextAction) + cooldown);
@@ -885,6 +925,9 @@ const Battle = (() => {
         seconds: result.time,
         hype: result.progress?.[0]?.hype?.avg.gain || 0,
         score: result.progress?.[0]?.score?.avg.gain || 0,
+        bling: result.progress?.[0]?.bling?.avg.gain || 0,
+        playerHp: result.progress?.[0]?.bling?.avg.playerHp || 0,
+        xp: result.progress?.[0]?.bling?.avg.xp || 0,
       };
     };
     const before = metrics(base),

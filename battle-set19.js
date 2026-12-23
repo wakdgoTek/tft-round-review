@@ -147,7 +147,13 @@ const Set19 = (() => {
     },
     Vladimir: { vamp: 0.3, area: 'm1', limit: 3, radius: 8, charm: 3, fifth: 'm2' },
     AkaliKDA: { area: 'p1', radius: 2, thirdArea: 'p2' },
-    Akali_TrueDamage: { hit: 'm1', split: 'm2', radius: 2 },
+    Akali_TrueDamage: {
+      hit: 'm1',
+      split: 'm2',
+      radius: 2,
+      slash: { tank: 1.5, guard: 0.3, seconds: 0.5 },
+      uncertain: '시전 0.5초 가정 · 폭탄은 시전 시 대상 칸 기준으로 분배',
+    },
     Aphelios: {
       seconds: 4,
       buffAS: 0.75,
@@ -347,7 +353,17 @@ const Set19 = (() => {
     Pentakill: '펜타킬',
     TrueDamage: 'True Damage',
   };
-  const recordSides = { A: 'A면 · 추가 고정 피해', B: 'B면 · 전투 후 보상 제외' };
+  const trueDamage = {
+    percent: [18, 30],
+    perKill: [2, 4],
+    win: [15, 20],
+    onLoss: (previousLosses) => 22 + 4 * previousLosses,
+    onWin: (balance) => -balance / 10,
+    health: [0, 2],
+    xp: [0, 2],
+    assistsPerHeal: 4,
+  };
+  const recordSides = { A: 'A면 · 추가 고정 피해', B: 'B면 · 연패 블링' };
   const favorites = {
     Sett: { text: '4초마다 최대 체력 4~8% 회복', skill: { heartRegen: 0.04 } },
     KSante: { text: '방어력·마법 저항력 +25 · 기본 공격 추가 피해', skill: { defenseHit: 'p2' } },
@@ -368,7 +384,14 @@ const Set19 = (() => {
   }
   const hypeFactors = [0, 1, 1.5, 2.5, 3];
   const highScores = [50000, 80000, 125000, 175000, 275000, 500000, 700000, 1000000];
-  const historyLimits = { hype: 99999, score: 9999999, recordKills: record.maxKills };
+  const historyLimits = {
+    bling: 99999,
+    losses: 99,
+    freestyle: trueDamage.assistsPerHeal - 1,
+    hype: 99999,
+    score: 9999999,
+    recordKills: record.maxKills,
+  };
   const nextScore = (score) => highScores.find((goal) => goal > score) ?? null;
   const kobukoHealth = (hype) => hype * 0.75;
   const modeled = {
@@ -416,7 +439,8 @@ const Set19 = (() => {
     EDM: '잭스·바이 강화',
     Collab: '8회 피해 후 공격력·주문력',
     Heavenscale: '배치 인원 기준 레벨 추정',
-    TrueDamage: '레코드 면 선택 · 프리즘과 전투 후 보상 제외',
+    TrueDamage: '레코드 면 선택 · 프리즘과 보상 교환 제외',
+    Akali_TrueDamage_UniqueTrait: '전투 후 추정 · B면에서 처치 관여 4회당 플레이어 체력 +1 · A면 골드 미확인',
     Nidalee_UniqueTrait: '체력에 따른 형태',
     Rell_UniqueTrait: '기마 전환',
   };
@@ -433,6 +457,14 @@ const Set19 = (() => {
     function historyValue(name) {
       const n = requested[name];
       choices[name] = Number.isInteger(n) && n >= 0 && n <= historyLimits[name] ? n : 0;
+    }
+    if (counts.TrueDamage) {
+      choices.side = requested.side === 'B' ? 'B' : 'A';
+      historyValue('bling');
+      if (choices.side === 'B') {
+        historyValue('losses');
+        if (counts.Akali_TrueDamage_UniqueTrait) historyValue('freestyle');
+      }
     }
     if (counts.DrMundo_UniqueTrait) historyValue('recordKills');
     if (counts.GlitterBomb || counts.Teemo_UniqueTrait || slots.some((s) => key(s.unit.id) === 'Kobuko'))
@@ -521,15 +553,21 @@ const Set19 = (() => {
       if (k === 'Heartsteel' && tier === 4) effect += ' · 멤버 보너스 140% 추가 가정';
       if (k === 'TrueDamage' && tier)
         effect =
-          recordSides[side] + (side === 'A' ? ' +' + [18, 30][tier - 1] + '%' : ' · 추가 고정 피해 없음');
+          recordSides[side] +
+          (side === 'A' ? ' +' + trueDamage.percent[tier - 1] + '%' : ' · 추가 고정 피해 없음');
       if (k === 'KDA' && tier === 7) effect += ' · 멤버 4성 승천';
       if (k === 'RnB' && tier === 2)
         effect = '스킬 피해 -6% · 멜 피해 70% 전가 · 멜이 가한 피해의 25%만큼 렐 회복';
       if (k === 'Prodigy' && tier === 4) effect = '마나 재생 · 스킬 피해의 10%로 아군 회복';
       if (k === 'Manager' && tier >= 2) effect += ' · 마나 +8';
       if (k === 'OceanSong' && tier === 3) effect += ' · 10초마다 비치 팝 체력 20%·마나 30';
-      const postcombat = k === 'MissFortune_UniqueTrait' || k === 'Teemo_UniqueTrait';
+      const postcombat =
+        k === 'Akali_TrueDamage_UniqueTrait' || k === 'MissFortune_UniqueTrait' || k === 'Teemo_UniqueTrait';
       summary.push({ name, count, tier, next: steps[tier], effect, postcombat });
+    }
+    if (counts.Akali_TrueDamage_UniqueTrait && !(counts.TrueDamage && side === 'B')) {
+      const info = summary.find((t) => t.name === thresholds.Akali_TrueDamage_UniqueTrait[0]);
+      info.inactiveReason = 'B면 필요';
     }
     const active = [...ids].filter((k) => !k.includes('Trait')).length;
     const stars = slots
@@ -564,7 +602,6 @@ const Set19 = (() => {
     const source = slots[sourceIndex];
     const choices = resolveChoices(slots, counts, requested, source, reserved);
     if (counts.Sona_UniqueTrait) choices.band = band;
-    if (counts.TrueDamage) choices.side = side;
     // An emblem can belong to a weaker duplicate. Choose the strongest eligible
     // copy for each distinct champion, without changing the underlying board.
     const artists = new Map();
@@ -631,6 +668,7 @@ const Set19 = (() => {
         favorite,
         supportPower: gift('Sona', 0.05),
         hypeHp,
+        freestyle: first && choices.freestyle !== undefined && mine.has('Akali_TrueDamage_UniqueTrait'),
         hyperpop: mine.has('GlitterBomb') && i < boardSize,
         triple: mine.has('MissFortune_UniqueTrait'),
         mogul,
@@ -691,7 +729,7 @@ const Set19 = (() => {
         bounces: value('Trickshot', [1, 1, 2]),
         encore: value('Encore', [0.25, 0.5]),
         edm: !!counts.EDM,
-        trueDamage: side === 'A' ? value('TrueDamage', [0.18, 0.3]) : 0,
+        trueDamage: side === 'A' ? value('TrueDamage', trueDamage.percent) / 100 : 0,
         collab: value('Collab', [12, 25]),
         spellGuard: counts.RnB ? 0.06 : 0,
         regen: counts.Nunu_UniqueTrait ? 0.008 : 0,
@@ -714,6 +752,7 @@ const Set19 = (() => {
     return {
       choices,
       progress: {
+        recordTier: counts.TrueDamage || 0,
         hypeTier: counts.GlitterBomb || 0,
         extra: !!counts.Teemo_UniqueTrait,
         score: !!counts.MissFortune_UniqueTrait,
@@ -841,12 +880,46 @@ const Set19 = (() => {
     grow(mogul, record.hp);
   }
 
+  // A-side kill credit is team-wide here. Count defeated original units once,
+  // ignoring Rakan copies and the first life of a revived target.
+  function recordProgress(profile, team, enemies) {
+    const { side, bling, losses, freestyle } = profile.choices;
+    const tier = profile.progress.recordTier - 1;
+    const alive = team.some((a) => a.hp > 0);
+    const draw = alive === enemies.some((t) => t.hp > 0);
+    const win = !draw && alive;
+    const loss = !draw && !alive;
+    const defeated = enemies.filter((t) => t.hp <= 0 && !t.bonus?.clone);
+    const aSide = side === 'A';
+    const kills = aSide ? defeated.length : 0;
+    const killGain = kills * trueDamage.perKill[tier];
+    const winGain = win ? (aSide ? trueDamage.win[tier] : trueDamage.onWin(bling)) : 0;
+    const lossGain = loss && !aSide ? trueDamage.onLoss(losses) : 0;
+    const akali = freestyle !== undefined && team.find((a) => a.bonus.freestyle);
+    const assists = akali ? defeated.filter((t) => t.contributors?.has(akali)).length : 0;
+    const extra = akali ? Math.floor((assists + freestyle) / trueDamage.assistsPerHeal) : 0;
+    const xp = aSide ? 0 : trueDamage.xp[tier];
+    const playerHp = aSide ? 0 : trueDamage.health[tier] + extra;
+    return {
+      gain: killGain + winGain + lossGain,
+      kills,
+      killGain,
+      winGain,
+      lossGain,
+      assists,
+      extra,
+      xp,
+      playerHp,
+    };
+  }
+
   // Count actual HP lost (no overkill or shield absorption). Compute floors and
   // milestone crossings per seed before averaging. Never persist simulated loot.
   function trialProgress(profile, team, enemies) {
     const p = profile.progress;
-    if (!p || !(p.hypeTier || p.extra || p.score)) return null;
+    if (!p || !(p.hypeTier || p.extra || p.score || p.recordTier)) return null;
     const result = {};
+    if (p.recordTier) result.bling = recordProgress(profile, team, enemies);
     if (p.hypeTier || p.extra) {
       let stars = 0,
         assists = 0,
@@ -882,6 +955,13 @@ const Set19 = (() => {
         avg[key] = rows.reduce((n, row) => n + row[key], 0) / rows.length;
       result[name] = {
         start,
+        ...(name === 'bling'
+          ? {
+              side: profile.choices.side,
+              losses: profile.choices.losses,
+              freestyle: profile.choices.freestyle,
+            }
+          : {}),
         goal,
         avg,
         min: Math.min(...values),
@@ -897,6 +977,14 @@ const Set19 = (() => {
   }
   function effects(a) {
     const result = [];
+    if (a.skill?.slash && a.casts)
+      result.push(
+        '도미노처럼 쓰러뜨려 · 탱커 베기 ' +
+          (a.tankSlashes || 0) +
+          '회 · 대상 뒤 이동 ' +
+          (a.blinks || 0) +
+          '회',
+      );
     if (a.whim)
       result.push('변덕쟁이 · ' + a.whim.name + ' · 공속 +' + Math.round(a.whim.speed * 100) + '%부터 감소');
     if (a.wild)
@@ -989,6 +1077,7 @@ const Set19 = (() => {
     summarizeProgress,
     bands,
     recordSides,
+    trueDamage,
     battleSkill,
     indieForms,
     record,

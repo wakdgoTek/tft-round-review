@@ -199,7 +199,7 @@ const Lab = (() => {
   }
 
   function combatSlots(board) {
-    return [...board.values()].sort(Battle.boardOrder).map(slot=>({...slot,unit:lookup.get(slot.id),
+    return [...board.values()].sort(Battle.boardOrder).map(slot=>({...slot,unit:lookup.get(slot.id),role:profiles[slot.id]?.role,
       equipment:(slot.items||[]).map(id=>itemLookup.get(id)).filter(Boolean)}));
   }
 
@@ -209,9 +209,9 @@ const Lab = (() => {
     const shown=compact ? (active.length?active:summary.slice(0,3)) : summary;
     for(const t of shown) {
       const count=t.count+(t.next?'/'+t.next:'')+(t.name==='K/DA'?'성':'');
-      const chip=element('span',t.name+' '+count+(t.tier&&t.effect==='단계만 계산'?' · 단계만':t.postcombat?' · 집계':''),t.tier?'active':'');
-      if(t.effect==='단계만 계산') chip.classList.add('unmodeled');
-      if(t.postcombat)chip.classList.add('postcombat');
+      const chip=element('span',t.name+' '+count+(t.tier&&t.effect==='단계만 계산'?' · 단계만':t.inactiveReason?' · '+t.inactiveReason:t.postcombat?' · 집계':''),t.tier?'active':'');
+      if(t.effect==='단계만 계산'||t.inactiveReason) chip.classList.add('unmodeled');
+      if(t.postcombat&&!t.inactiveReason)chip.classList.add('postcombat');
       chip.title=t.tier?t.effect:'다음 단계까지 '+(t.next-t.count)+(t.name==='K/DA'?'성':'명');
       strip.append(chip);
     }
@@ -224,6 +224,25 @@ const Lab = (() => {
       const isHype=key==='hype';
       const box=element('details','','sim-progress '+key);
       const heading=element('summary');
+      if(key==='bling'){
+        const a=p.avg;
+        const sign=a.gain>0?'+':'';
+        heading.append(element('span','True Damage '+p.side+'면'),element('strong','평균 블링 '+sign+number(a.gain)),
+          element('span',number(p.start)+' → '+number(p.start+a.gain)));
+        if(a.gain<0)box.classList.add('negative');
+        box.append(heading);
+        if(p.side==='A'){
+          box.append(element('p','팀 처치 '+number(a.kills)+'명으로 평균 +'+number(a.killGain)+' · 승리 보너스 평균 +'+number(a.winGain)),
+            element('p','분신을 뺀 팀 처치 기준 추정치입니다. 아칼리 A면 골드는 수치가 확인되지 않아 제외합니다.'));
+        }else{
+          box.append(element('p','패배 시 22 + 이전 '+p.losses+'연패 × 4 · 승리 시 보유량의 10% 차감'),
+            element('p','플레이어 체력 평균 +'+number(a.playerHp)+' · 경험치 +'+number(a.xp)+' · 전투 결과에는 미반영'));
+          if(p.freestyle!==undefined)box.append(element('p','프리스타일 · 기존 '+p.freestyle+'/4 · 이번 전투 평균 '+number(a.assists)+'회 관여 · 회복량에 +'+number(a.extra)+' 포함'));
+        }
+        box.append(element('p','블링 변동 '+number(p.min)+' ~ '+number(p.max)+' · 프리즘·보상 교환 제외 · 자동 누적 안 됨'));
+        card.append(box);
+        continue;
+      }
       heading.append(element('span',isHype?'하이퍼팝 열광':'8비트 점수'),element('strong','예상 평균 +'+number(p.avg.gain)));
       if(isHype) heading.append(element('span',number(p.start)+' → '+number(p.start+p.avg.gain)));
       else heading.append(element('span',p.goal?number(p.goal)+'점 도달 '+p.reached+'/'+trials:'마지막 목표 달성'));
@@ -302,10 +321,12 @@ const Lab = (() => {
   }
 
   const choiceLists={band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
-  const choiceNames={hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
-    if(key==='hype'||key==='score')return format.format(value);
+    if(key==='losses')return value+'연패';
+    if(key==='freestyle')return value+'/4';
+    if(key==='hype'||key==='score'||key==='bling')return format.format(value);
     if(key==='recordKills') return value+'회 · 체력 +'+format.format(value*Set19.record.hp);
     if(choiceLists[key]) return choiceLists[key][value];
     if(key.startsWith('favorite'))return value ? lookup.get(value)?.label||value : '미지정';
@@ -383,6 +404,12 @@ const Lab = (() => {
   function traitControls(side,team,board,{choices,copies,artists}) {
     const controls=element('div','','sim-controls');
     for(const [key,value] of Object.entries(choices)) {
+      if(key==='bling'||key==='losses'||key==='freestyle'){
+        const hint=n=>key==='losses'?'패배 시 +'+Set19.trueDamage.onLoss(n):key==='freestyle'?'체력 +1까지 '+(Set19.trueDamage.assistsPerHeal-n)+'회':
+          choices.side==='B'?'승리 시 −'+format.format(-Set19.trueDamage.onWin(n)):'보유량';
+        controls.append(historyField(team,key,value,hint));
+        continue;
+      }
       if(key==='score'||key==='hype'){
         const kobuko=[...board.values()].some(s=>s.id==='DA_Kobuko19');
         const note=n=>key==='score'
@@ -560,7 +587,16 @@ const Lab = (() => {
       if (ruleRevision() && slots.length) {
         const placed=combatSlots(board).filter(s=>s.unit && s.stars);
         const profile=Set19.lineup(placed,modifiers[team],board.keys());
-        if(itemVersion) modifiers[team]=profile.choices;
+        if(itemVersion) {
+          // Preserve B-side inputs while comparing A. Only active settings reach results.
+          const prior=modifiers[team];
+          modifiers[team]={...profile.choices};
+          if(profile.choices.side==='A'){
+            if(prior.losses!==undefined)modifiers[team].losses=prior.losses;
+            if(prior.freestyle!==undefined&&placed.some(s=>s.unit.id==='DA_Akali_TrueDamage19'))
+              modifiers[team].freestyle=prior.freestyle;
+          }
+        }
         if(profile.choices.recordKills===undefined) {
           for(const slot of board.values()) delete slot.contract;
         }
@@ -677,6 +713,7 @@ const Lab = (() => {
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
       if(modeled.totalHeal) mode.push(modeled.seconds+'초에 걸쳐 총 회복량 분배');
+      if(modeled.slash) mode.push('탱커 베기 +50% · 시전 중 내구력 +30% · 기본 공격 대상 지정 불가 · 반경 2칸 폭탄 분배');
       if(modeled.landing) mode.push('충전 중 내구력 +15%');
       if(modeled.largeHit) mode.push('최대 체력 3,000부터 체력 +25% · 기본 공격 강화');
       if(modeled.kdaBoost) mode.push('3성 이상 K/DA 1명당 회복·추가 피해 +12%');
@@ -1040,8 +1077,11 @@ const Lab = (() => {
     for(const [key,label,unit,direction] of [
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
-      ['hype','획득 열광',''],['score','획득 8비트 점수','']
+      ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key==='bling'&&!baseline.result.progress[0].bling&&!result.progress[0].bling)continue;
+      if((key==='playerHp'||key==='xp')&&!d.before[key]&&!d.after[key])continue;
       if((key==='hype'||key==='score') && !baseline.result.progress[0][key] && !result.progress[0][key])continue;
       const tile=element('div');
       const change=d.delta[key];

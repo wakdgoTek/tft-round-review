@@ -611,3 +611,8 @@ button.recognized-tile:hover, .unbound-rack:hover {
 #battle-compatibility { margin-right: auto; font-size: 12px; font-weight: 650; color: #acb7cc; }
 #battle-compatibility[data-state="ready"] { color: #72dfc1; }
 #battle-compatibility:is([data-state="basic"], [data-state="saved"]) { color: #ffcc7d; }
+
+.sim-progress.bling {background:#2a2541}
+.sim-progress.bling strong {color:#d2bcff}
+.sim-progress.bling.negative strong {color:#ffb3ad}
+.sim-history input:is([data-choice=losses],[data-choice=freestyle]) {width:52px}
