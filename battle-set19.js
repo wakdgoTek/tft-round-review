@@ -75,7 +75,7 @@ const Set19 = (() => {
     Ashe: { shots: 6, shot: 'p1', pellets: 3, shotAS: 0.5 },
     Ezreal: { hit: 'p1', splash: 'p2', projectile: true },
     Illaoi: { heal: 'h1', area: 'm1', radius: 2, limit: 2 },
-    Jax: { hit: 'm1', spellLeech: 0.2, speed: 0.15, edm: 'm2' },
+    Jax: { hit: 'm1', spellLeech: 0.2, speed: 0.15, edm: 'm2', beams: 2 },
     Camille: { area: 'p2', switchHit: 'p1', cone: 2, uncertain: '발차기는 전방 120도 · 최대 2칸 가정' },
     Karthus: { hit: 'm1', recast: 0.7 },
     Qiyana: { hit: 'p1', splash: 'p2', radius: 2 },
@@ -176,7 +176,13 @@ const Set19 = (() => {
       penetration: 0.4,
       uncertain: '13회째 공격부터 바이올린 유지 · 관통은 기본 공격만 적용',
     },
-    Jinx: { volley: 'p1', projectile: true, uncertain: '미사일 수 미제공 · 1발 기준' },
+    Jinx: {
+      volley: 'p1',
+      projectile: true,
+      missiles: true,
+      limit: 3,
+      uncertain: '미사일 수 미제공 · 보드 아래에서 시전당 발사 수 설정',
+    },
     Kayle: { onHit: 'm1', buffAS: 0.8, seconds: 4, finish: 'm2', perAttack: 'm3' },
     Gwen: { onHit: 'm1', cleave: 'm2', area: 'm3', split: 'm4' },
     Nunu: { manaRegen: 10, roll: 'm1' },
@@ -196,6 +202,8 @@ const Set19 = (() => {
     MissFortune: { ricochet: 'p1', hits: 12, projectile: true },
     Vi: {
       edmHit: true,
+      edmLeech: 0.15,
+      uncertain: '주먹 연타는 즉시 합산 · 주변 피해는 주 대상 2칸 안에 시전당 한 번 가정',
       shield: 's1',
       shieldTime: 2,
       friendShield: 's2',
@@ -432,6 +440,15 @@ const Set19 = (() => {
     return { ...rule, effects, scaling: scaling[key(unit.id)] };
   }
   const copyRules = { hp: 0.5, damage: 0.3, kinds: new Set(['normal', 'radiant', 'emblem']) };
+  // The published tooltip has a '?' for the reduction. Keep this an explicit
+  // per-team scenario, not an inferred patch constant.
+  const edmLosses = Object.freeze({
+    0: '0% · 감쇠 생략',
+    10: '10%씩 감소',
+    20: '20%씩 감소',
+    30: '30%씩 감소',
+    50: '50%씩 감소',
+  });
   const indieForms = { base: '인디 · 0명', rising: '떠오르는 별 · 1~3명', superstar: '슈퍼스타 · 4명 이상' };
   const classic = { amp: [8, 20, 38], interval: 6, ampPerStep: 1, penalty: 0.1, rose: 0.08, recruit: 0.15 };
   const record = { hp: 25, amp: 5, maxKills: 999 };
@@ -607,7 +624,29 @@ const Set19 = (() => {
     Sona: { text: '마나 재생 +2', skill: { manaRegen: 2 } },
     Emblem: { text: 'HEARTSTEEL 추가 효과 125% 적용' },
   };
-  function battleSkill(skill, bonus) {
+  // Spell-only experiments must remain available with trait effects disabled.
+  // This is a bounded sensitivity test, not a guessed attack-speed formula.
+  const missileCounts = Object.freeze(
+    Object.fromEntries(
+      Array.from({ length: 32 }, (_, i) => [String(i + 1), i === 0 ? '1발 · 기본값' : i + 1 + '발']),
+    ),
+  );
+  function missileChoice(value) {
+    return typeof value === 'string' && Object.hasOwn(missileCounts, value) ? value : '1';
+  }
+  function spellChoices(slots, requested = {}) {
+    if (!slots.some((s) => key(s.unit.id) === 'Jinx')) return {};
+    return { missiles: missileChoice(requested.missiles) };
+  }
+  function battleSkill(skill, bonus, choices) {
+    if (skill?.missiles) {
+      const hits = Number(missileChoice(choices?.missiles));
+      return {
+        ...skill,
+        hits,
+        uncertain: '공속별 발사 수 미제공 · 시전마다 ' + hits + '발을 가까운 적 최대 3명에게 분배 가정',
+      };
+    }
     const upgrade = favorites[bonus.favorite]?.skill;
     return skill && upgrade ? { ...skill, ...upgrade } : skill;
   }
@@ -667,7 +706,7 @@ const Set19 = (() => {
     Zeri_UniqueTrait: '첫 피해 대상의 공격력 8% 흡수',
     Gwen_UniqueTrait: '초반 안개',
     RnB: '스킬 피해 감소',
-    EDM: '잭스·바이 강화',
+    EDM: '잭스 관통 광선 최대 2줄 · 바이 6타 및 스킬 피해 15% 회복',
     Collab: '8회 피해 후 공격력·주문력',
     Heavenscale: '배치 인원 기준 레벨 추정',
     TrueDamage: '레코드 면 선택 · 프리즘과 보상 교환 제외',
@@ -681,6 +720,10 @@ const Set19 = (() => {
   function resolveChoices(slots, counts, requested, source, reserved) {
     const choices = {};
     const occupied = new Set([...reserved, ...slots.map((s) => s.row + '/' + s.column)]);
+    if (counts.EDM && slots.some((s) => key(s.unit.id) === 'Jax')) {
+      const value = requested.edmLoss;
+      choices.edmLoss = typeof value === 'string' && Object.hasOwn(edmLosses, value) ? value : '0';
+    }
     if (counts.Malzahar_UniqueTrait) {
       const n = requested.instruments;
       choices.instruments = Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
@@ -1001,6 +1044,7 @@ const Set19 = (() => {
         bounces: value('Trickshot', [1, 1, 2]),
         encore: value('Encore', [0.25, 0.5]),
         edm: !!counts.EDM,
+        edmLoss: Number(choices.edmLoss || 0) / 100,
         trueDamage: side === 'A' ? value('TrueDamage', trueDamage.percent) / 100 : 0,
         collab: value('Collab', [12, 25]),
         spellGuard: counts.RnB ? 0.06 : 0,
@@ -1326,6 +1370,15 @@ const Set19 = (() => {
       (skill?.charm || skill?.charmSmaller || skill?.critCharm || skill?.distantCharm || skill?.violinCharm)
     )
       fields.charms = '매료 적용·연장';
+    if (bonus.edm && skill?.edm)
+      Object.assign(fields, { edmBeams: '광선 발사', edmHits: '광선 적중', edmPierced: '광선 추가 관통' });
+    if (skill?.missiles) Object.assign(fields, { launched: '미사일 발사', missileHits: '미사일 적중' });
+    if (skill?.edmHit)
+      Object.assign(fields, {
+        punches: '주먹 적중',
+        splashHits: '주변 피해 적중',
+        shieldAllies: '보호막 지원',
+      });
     if (skill?.violin) Object.assign(fields, { violinShots: '바이올린 발사', pierced: '추가 관통' });
     if (skill?.drain) fields.drainTargets = '흡수 대상 합계';
     if (skill?.fifth) fields.chandeliers = '샹들리에';
@@ -1355,6 +1408,35 @@ const Set19 = (() => {
   }
   function effects(a) {
     const result = [];
+    if (a.skill?.missiles && a.casts)
+      result.push(
+        '시전당 ' +
+          a.skill.hits +
+          '발 가정 · 발사 ' +
+          a.launched +
+          '발 · 적중 ' +
+          (a.missileHits || 0) +
+          '발',
+      );
+    if (a.skill?.edm && a.casts) {
+      result.push('공격 속도 +' + Math.round(a.casts * a.skill.speed * 100) + '% · 강타 피해 20% 회복');
+      if (a.bonus.edm)
+        result.push(
+          '광선 ' +
+            a.edmBeams +
+            '줄 · 관통마다 ' +
+            Math.round(a.bonus.edmLoss * 100) +
+            '% 감소 가정 · 피해 ' +
+            Math.round(a.beamDamage),
+        );
+    }
+    if (a.skill?.edmHit && a.casts)
+      result.push(
+        '주먹 ' +
+          (a.punches || 0) +
+          '회 적중 · ' +
+          (a.bonus.edm ? '스킬로 실제 회복 ' + Math.round(a.viHealing) : 'EDM 미활성'),
+      );
     if (a.charms) result.push('직접 매료 적용·연장 ' + a.charms + '회');
     if (a.maxViolins)
       result.push('바이올린 최대 ' + a.maxViolins + '개 · 추가 관통 ' + (a.pierced || 0) + '회');
@@ -1498,6 +1580,9 @@ const Set19 = (() => {
     idolId,
     battleSkill,
     indieForms,
+    edmLosses,
+    missileCounts,
+    spellChoices,
     classic,
     record,
     onKill,

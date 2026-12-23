@@ -459,6 +459,20 @@ const Lab = (() => {
         row.style.setProperty('--amount',a.dealt/peak*100+'%');
         card.append(row);
       }
+      if(result.choices[i].missiles!==undefined){
+        const row=element('div','','edm-score');
+        const shots=team.flatMap(a=>a.counters).filter(c=>c.key==='missileHits').reduce((sum,c)=>sum+c.total,0);
+        row.append(element('strong','징크스'),element('span','시전당 '+result.choices[i].missiles+'발 가정'),
+          element('span','전투당 평균 '+format.format(shots/result.trials)+'발 적중'),element('small','공속별 발사 수 미제공'));
+        card.append(row);
+      }
+      if(result.spells && result.choices[i].edmLoss!==undefined) {
+        const edm=element('div','','edm-score');
+        const total=k=>format.format(Math.round(team.reduce((sum,a)=>sum+a[k],0)*10)/10);
+        edm.append(element('strong','EDM'),element('span','잭스 광선 피해 '+total('beamDamage')),element('span','바이 스킬 회복 '+total('viHealing')),
+          element('small','관통당 '+result.choices[i].edmLoss+'% 감소 가정'));
+        card.append(edm);
+      }
       if(team.some(a=>a.items.length))card.append(equipmentReport(team,actorLabel,result,i));
       const health=element('details','','sim-explain sim-health');
       health.append(element('summary','기물별 생존 · 회복 효율'));
@@ -515,9 +529,9 @@ const Lab = (() => {
   }
 
   const rockStages={2:'2스테이지',3:'3스테이지',4:'4스테이지',5:'5스테이지',6:'6스테이지 이상'};
-  const choiceLists={rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
+  const choiceLists={missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
-  const choiceNames={rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
     if(key==='mixMode')return mixNames[value];
@@ -758,6 +772,12 @@ const Lab = (() => {
         byId('lab-boards').children[team].querySelector('[data-choice="'+key+'"]')?.focus({preventScroll:true});
       };
       label.append(select);
+      if(key==='missiles'){
+        label.append(element('small','공속별 발사 수 미제공 · 실험값','favorite-effect'));
+      }
+      if(key==='edmLoss'){
+        label.append(element('small','감소율 미제공 · 실험값','favorite-effect'));
+      }
       if(key.startsWith('favorite')&&value) {
         const hint=element('small','','favorite-effect');
         if(portraits[value])hint.append(icon(portraits[value],'sim-face'));
@@ -881,10 +901,11 @@ const Lab = (() => {
       if (ruleRevision() && slots.length) {
         const placed=combatSlots(board).filter(s=>s.unit && s.stars);
         const profile=Set19.lineup(placed,modifiers[team],board.keys());
+        const spellChoices=Set19.spellChoices(placed,modifiers[team]);
         if(itemVersion) {
           // Preserve B-side inputs while comparing A. Only active settings reach results.
           const prior=modifiers[team];
-          modifiers[team]={...profile.choices};
+          modifiers[team]={...profile.choices,...spellChoices};
           if(profile.choices.side==='A'){
             if(prior.losses!==undefined)modifiers[team].losses=prior.losses;
             if(prior.freestyle!==undefined&&placed.some(s=>s.unit.id==='DA_Akali_TrueDamage19'))
@@ -895,7 +916,10 @@ const Lab = (() => {
           for(const slot of board.values()) delete slot.contract;
         }
         side.append(traitChips(profile.summary,true));
-        if(byId('battle-traits').checked) traitControls(side,team,board,profile);
+        const settings=byId('battle-traits').checked?{...profile,choices:{...profile.choices}}:{choices:{}};
+        if(byId('battle-spells').checked)Object.assign(settings.choices,spellChoices);
+        else delete settings.choices.edmLoss;
+        if(Object.keys(settings.choices).length)traitControls(side,team,board,settings);
       } else modifiers[team]={};
       area.append(side);
     });
@@ -1010,6 +1034,8 @@ const Lab = (() => {
       if(modeled.spin)mode.push('자신과 인접한 적을 벤 뒤 대상 적출 · 매료 8초');
       if(modeled.charmSmaller)mode.push('장판 5초 · 최대 체력이 자신보다 낮은 적 매료');
       if(modeled.lowerStarCharm)mode.push('독소 2중첩 + 주변 2명에게 1중첩 · 매료 3초, 별 등급이 낮은 적은 6초');
+      if(modeled.edm)mode.push('강타 피해의 20% 회복 · 시전마다 공속 +15% · EDM 활성 시 가까운 적 최대 2명 방향으로 관통 광선');
+      if(modeled.edmHit)mode.push('2초간 자신과 가까운 아군 2명에게 보호막 · 주먹 5회 · EDM 활성 시 6회 및 스킬 피해의 15% 회복');
       if(modeled.critCharm)mode.push('치명타 적중 시 7초 매료');
       if(modeled.drain)mode.push('6초마다 미매료 최원거리 적을 12초 매료 · 최대 체력 '+modeled.drain[Math.min(3,selectedStars)-1]+' × 주문력 배율 흡수 · 내구력 +15%');
       if(modeled.violin)mode.push('추가 공속 1% → 공격력 0.8% · 4번째 공격 강화 · 바이올린 4초 매료');
@@ -1394,12 +1420,14 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['beamDamage','잭스 광선 피해',''],['viHealing','바이 스킬 회복',''],
       ['gearDamage','장비 피해',''],['sparkTime','파쇄 범위 누적','초'],['shroudTime','파열 범위 누적','초'],
       ['gearMana','장비 추가 마나',''],['gearBlocked','장비 보호막 흡수',''],['gunHeal','총검 회복',''],
       ['charmSeconds','매료 누적','초'],['charmAmp','매료 추가 증폭','%'],['roses','장미 실제 회복',''],
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if((key==='beamDamage'||key==='viHealing')&&!d.before[key]&&!d.after[key])continue;
       if((key.startsWith('gear')||key==='gunHeal'||key.endsWith('Time'))&&!d.before[key]&&!d.after[key])continue;
       if(key.startsWith('charm')&&!baseline.result.progress[0].classic&&!result.progress[0].classic)continue;
       if(key==='roses'&&!(baseline.result.progress[0].classic?.tier>=2||result.progress[0].classic?.tier>=2))continue;
@@ -1419,7 +1447,7 @@ const Lab = (() => {
     }
     const explain=element('details','','sim-explain sim-changes');
     explain.open=d.changes.length+d.settings.length<=3;
-    const edits=[d.changes.length?d.changes.length+'칸':'',d.settings.length?'특성 설정 '+d.settings.length+'개':''].filter(Boolean);
+    const edits=[d.changes.length?d.changes.length+'칸':'',d.settings.length?(d.settings.some(s=>s.key==='missiles')?'실험 설정 ':'특성 설정 ')+d.settings.length+'개':''].filter(Boolean);
     explain.append(element('summary','내 덱 변경 '+edits.join(' · ')+' · 기준 → 현재'));
     for(const {key,from,to} of d.settings)
       explain.append(element('p',choiceNames[key]+' · '+choiceLabel(key,from)+' → '+choiceLabel(key,to)));
@@ -1457,6 +1485,39 @@ const Lab = (() => {
     }
     panel.append(metrics,explain,element('p','같은 상대와 같은 난수 시드로 각각 20회 실험했습니다. 체력·피해·회복·흡수·시간은 평균입니다. 실제 승률은 다를 수 있어요.','fine'));
     return panel;
+  }
+
+  // Show only resolved hits. A ray can be aimed through a unit defeated
+  // by the primary hit, so the first surviving target can have depth > 0.
+  function beamPaths(frame,cells,actors,loss) {
+    const paths=new Map();
+    for(const u of frame.units) for(const event of u.beams||[]) {
+      if(!paths.has(event.beam))paths.set(event.beam,[]);
+      paths.get(event.beam).push({...event,u});
+    }
+    const group=element('div','','edm-paths');
+    group.append(element('small','광선별 적중 순서 · 체력 피해 · 관통당 '+loss+'% 감소 가정'));
+    for(const [index,path] of [...paths].sort(([i],[j])=>i-j)){
+      const row=element('div','','edm-path');
+      row.append(element('b','광선 '+index));
+      for(const event of path.sort((a,b)=>a.depth-b.depth)) {
+        const {u,damage,depth,scale}=event;
+        const unit=actors[u.index],tile=cells.get(u.y+'/'+u.x);
+        const hit=element('span');
+        const value=format.format(Math.round(damage*10)/10);
+        hit.tabIndex=0;
+        if(portraits[unit.id])hit.append(icon(portraits[unit.id],'sim-face'));
+        else hit.append(element('b',unit.name.slice(0,2)));
+        hit.append(element('strong',value),element('small',Math.round(100*scale)+'%'));
+        hit.title=unit.name+' · '+(depth+1)+'번째 · 피해 배율 '+format.format(Math.round(1000*scale)/10)+'% · 체력 피해 '+value;
+        hit.setAttribute('aria-label',hit.title);
+        hit.onmouseenter=hit.onfocus=()=>tile.classList.add('highlight');
+        hit.onmouseleave=hit.onblur=()=>tile.classList.remove('highlight');
+        row.append(hit);
+      }
+      group.append(row);
+    }
+    return group;
   }
 
   function castViewer(result) {
@@ -1539,7 +1600,11 @@ const Lab = (() => {
         if(u.heal||u.shield)tile.classList.add('support');
         if(u.index===f.actor)tile.classList.add('casting');
         const parts=[];
-        if(u.hits)parts.push(u.hits+'회 적중'+(u.ignited?' · 점화':''));
+        if(u.hits){
+          const direct=u.missiles||u.punches||(u.splash?1:u.hits);
+          parts.push((u.missiles?'미사일 ':u.punches?'주먹 ':u.splash?'주변 피해 ':'')+direct+'회 적중'+(u.ignited?' · 점화':''));
+          if(u.hits>direct)parts.push('추가 타격 '+(u.hits-direct)+'회');
+        }
         if(u.charmed)parts.push('매료 상태');
         const metrics=[['damage','피해'],['transferred','분담'],['absorbed','흡수'],['heal','회복'],['shield','보호막']];
         for(const [k,text] of metrics) if(u[k]>0)parts.push(text+' '+format.format(Math.round(u[k]*10)/10));
@@ -1558,6 +1623,9 @@ const Lab = (() => {
         line.title=name+' · 위에서 '+(u.y+1)+'행 '+(u.x+1)+'칸';
         log.append(line);
         tile.title+=' · '+parts.join(' · ');
+      }
+      if(f.units.some(u=>u.beams)){
+        info.insertBefore(beamPaths(f,cells,actors,result.choices[side(f.actor)].edmLoss),log);
       }
       board.setAttribute('aria-label','시전 직전 배치 · '+description.join(', '));
       if(!log.children.length)log.append(element('p','이 시점에 집계된 직접 타격이나 즉시 회복·보호막이 없습니다.','fine'));
@@ -1710,7 +1778,8 @@ const Lab = (() => {
     const previous=snapshot();
     previous[key.slice('battle-'.length)]=!byId(key).checked;
     checkpoint(previous);
-    if(key==='battle-traits') {drawBoards();showItem();}
+    drawBoards();
+    if(key==='battle-traits')showItem();
   };
   byId('battle-run').addEventListener('click', () => {
     const teams = boards.map(combatSlots);

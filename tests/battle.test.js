@@ -2012,3 +2012,165 @@ test('power and attack amplifiers include gains after the start but never compou
   roughly(duel.example[1][0].dealt, 415 * 1.36);
   roughly(duel.example[1][0].healed, 415 * 1.36 * 0.24);
 });
+
+const edmLine = () => [dummyAt(4), dummyAt(5, 2), dummyAt(5, 3), dummyAt(6, 4)];
+const edmPair = () => [chargedCaster('잭스', 0), stationary('바이', 2)];
+test('EDM aims from Jax and tracks both rays through consecutive hexes with independent decay', () => {
+  const pair = edmPair();
+  const run = (loss) => Battle.compare(pair, edmLine(), true, { choices: [{ edmLoss: loss }] });
+  const base = run('0'),
+    r = run('20');
+  assert.equal(r.frames.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(r.frames)), r.frames);
+  const enemies = r.frames[0].units.slice(2);
+  assert.deepEqual(
+    enemies.map((t) => t.hits),
+    [3, 2, 2, 2],
+  );
+  for (const [depth, t] of enemies.entries()) {
+    assert.deepEqual(
+      t.beams.map((b) => b.beam),
+      [1, 2],
+    );
+    for (const b of t.beams) {
+      assert.equal(b.depth, depth);
+      roughly(b.scale, 0.8 ** depth);
+      roughly(b.damage, 63 * 0.8 ** depth);
+    }
+  }
+  const avg = r.average[0][0];
+  roughly(avg.beamDamage, 63 * 2 * (1 + 0.8 + 0.64 + 0.512));
+  roughly(avg.spellDamage, 285 + avg.beamDamage);
+  roughly(avg.overheal, 285 * 0.2);
+  assert.equal(statLine(r, 0, 'edmBeams').total, 40);
+  assert.equal(statLine(r, 0, 'edmHits').total, 160);
+  assert.equal(statLine(r, 0, 'edmPierced').total, 120);
+  const diff = Battle.difference(base, r);
+  assert.deepEqual(diff.settings, [{ key: 'edmLoss', from: '0', to: '20' }]);
+  roughly(diff.delta.beamDamage, avg.beamDamage - 504);
+  assert.deepEqual(run('20').frames, r.frames);
+});
+test('EDM requires distinct members, clamps unknown loss and isolates each team and patch', () => {
+  const pair = edmPair();
+  for (const bad of ['100', '-20', -1, 'constructor', '__proto__', null, ['10']])
+    assert.equal(rules.lineup(pair, { edmLoss: bad }).choices.edmLoss, '0');
+  assert.deepEqual(rules.lineup([pair[0], stationary('잭스', 1)], { edmLoss: '20' }).choices, {});
+  const r = Battle.compare(pair, pair, true, { choices: [{ edmLoss: '10' }, { edmLoss: '50' }] });
+  assert.deepEqual(r.choices, [{ edmLoss: '10' }, { edmLoss: '50' }]);
+  assert.deepEqual(Battle.difference(r, Battle.compare(pair, pair, true)).issues, ['상대 특성 설정']);
+  for (const options of [{ traits: false }, { revision: 'future' }]) {
+    const off = Battle.compare(pair, edmLine(), true, options);
+    assert.deepEqual(off.choices, [{}, {}]);
+    assert.equal(off.average[0][0].beamDamage, 0);
+    assert.equal(statLine(off, 0, 'edmHits'), undefined);
+  }
+  assert.equal(Battle.compare(pair, edmLine(), false).average[0][0].beamDamage, 0);
+});
+test('Jax fires just one beam against a lone enemy and healing excludes the beam', () => {
+  const v = chargedCaster('잭스', 0.4, 4, 0);
+  const enemy = stationary('바루스', 4, { ad: 1000, as: 0.1 });
+  const r = Battle.compare([v, stationary('바이', 1)], [enemy], true);
+  roughly(r.frames[0].units[0].heal, 57);
+  roughly(r.frames[0].units[2].damage, 348);
+  assert.equal(statLine(r, 0, 'edmBeams').total, statLine(r, 0, 'edmHits').total);
+  assert.equal(statLine(r, 0, 'edmPierced').total, 0);
+  roughly(r.average[0][0].beamDamage, 63 * r.average[0][0].casts);
+});
+test('Jax credits actual damage only, even if the strike defeats the front unit before both beams arrive', () => {
+  const targets = edmLine();
+  targets[0] = stationary('바루스', 4, { hp: 10 });
+  const r = Battle.compare(edmPair(), targets, true, { choices: [{ edmLoss: '50' }] });
+  const front = r.frames[0].units[2];
+  assert.equal(front.hits, 1);
+  assert.equal(front.beams, undefined);
+  roughly(front.damage, 18);
+  roughly(r.frames[0].units[3].damage, 63);
+  roughly(r.average[0][0].beamDamage, 63 * (1 + 0.5 + 0.25));
+});
+test('Vi shields the two closest allies for their own amounts and only splashes nearby non-primary targets', () => {
+  const vi = chargedCaster('바이', 0);
+  const own = [vi, stationary('잭스', 1), stationary('바루스', 3), stationary('바루스', 5)];
+  const foes = [dummyAt(4), dummyAt(5), dummyAt(7)];
+  const r = Battle.compare(own, foes, true);
+  const rows = r.frames[0].units;
+  assert.deepEqual(
+    rows.slice(0, 4).map((t) => t.shield),
+    [400, 0, 165, 165],
+  );
+  assert.equal(rows[4].punches, 6);
+  assert.equal(rows[4].damage, 1200);
+  assert.equal(rows[5].splash, true);
+  assert.equal(rows[5].damage, 55);
+  assert.equal(rows[6].hits, undefined);
+  assert.equal(statLine(r, 0, 'punches').total, 120);
+  assert.equal(statLine(r, 0, 'splashHits').total, 20);
+  assert.equal(statLine(r, 0, 'shieldAllies').total, 40);
+  roughly(r.average[0][0].overheal, 1255 * 0.15);
+  roughly(r.average[0][0].viHealing, 0);
+  const off = soloSkills(own, foes);
+  assert.equal(off.frames[0].units[4].punches, 5);
+  roughly(off.average[0][0].overheal, 0);
+});
+test('EDM heals Vi on actual primary and splash damage and separates equipment vamp in comparisons', () => {
+  const vi = chargedCaster('바이', 0.4, 4, 0);
+  const enemy = stationary('바루스', 4, { ad: 1000, as: 0.1 });
+  const run = () => Battle.compare([vi, stationary('잭스', 1)], [enemy, dummyAt(3), dummyAt(7)], true);
+  const r = run();
+  roughly(r.frames[0].units[0].heal, (1200 + 55) * 0.15);
+  roughly(r.average[0][0].viHealing, r.average[0][0].spellDamage * 0.15);
+  vi.equipment[0].stats.omnivamp = 10;
+  const vamp = run();
+  roughly(vamp.frames[0].units[0].heal, (1200 + 55) * 0.25);
+  roughly(vamp.average[0][0].viHealing, vamp.average[0][0].spellDamage * 0.15);
+  roughly(Battle.difference(r, vamp).delta.viHealing, 0);
+});
+
+test('Jinx accepts a bounded missile scenario per side without requiring trait bonuses', () => {
+  const jinx = chargedCaster('징크스', 0);
+  const own = [jinx],
+    foes = [dummyAt(4), dummyAt(3), dummyAt(5), dummyAt(7)];
+  const run = (missiles, traits = false) =>
+    Battle.compare(own, foes, true, { traits, choices: [{ missiles }] });
+  const base = run('1'),
+    r = run('8');
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((t) => t.missiles || 0),
+    [3, 3, 2, 0],
+  );
+  roughly(r.average[0][0].spellDamage, 8 * 77);
+  assert.equal(statLine(r, 0, 'launched').total, 160);
+  assert.equal(statLine(r, 0, 'missileHits').total, 160);
+  assert.deepEqual(Battle.difference(base, r).settings, [{ key: 'missiles', from: '1', to: '8' }]);
+  assert.equal(run('8', true).choices[0].missiles, '8');
+  assert.match(r.example[0][0].uncertain, /8발/);
+  for (const n of ['0', '1e2', '100', '__proto__', Infinity, 2, [], null])
+    assert.equal(rules.spellChoices(own, { missiles: n }).missiles, '1');
+  assert.equal(run('32').average[0][0].spellDamage, 32 * 77);
+  const mirror = Battle.compare(own, own, true, { choices: [{ missiles: '3' }, { missiles: '7' }] });
+  assert.deepEqual(mirror.choices, [{ missiles: '3' }, { missiles: '7' }]);
+  assert.deepEqual(Battle.compare(own, own, false).choices, [{}, {}]);
+  assert.deepEqual(Battle.compare(own, own, true, { revision: 'unknown' }).choices, [{}, {}]);
+});
+test('Jinx applies each hybrid missile and distinguishes launches from hits on a defeated unit', () => {
+  const jinx = chargedCaster('징크스', 0);
+  jinx.equipment[0].stats.attackDamage = 50;
+  jinx.equipment[0].stats.abilityPower = 100;
+  const foe = dummyAt(4);
+  const run = () => Battle.compare([jinx], [foe], true, { traits: false, choices: [{ missiles: '4' }] });
+  roughly(run().average[0][0].spellDamage, 4 * (68 * 1.5 + 9 * 2));
+  foe.unit.stats.hp = 100;
+  const r = run();
+  assert.equal(statLine(r, 0, 'launched').total, 80);
+  assert.equal(statLine(r, 0, 'missileHits').total, 40);
+  assert.equal(r.frames[0].units[1].missiles, 2);
+  roughly(r.average[0][0].spellDamage, 180);
+});
+
+test('changing an opposing missile assumption invalidates paired results without changing the raw board', () => {
+  const left = edmPair(),
+    right = [chargedCaster('징크스', 0)];
+  const before = structuredClone(right);
+  const run = (n) => Battle.compare(left, right, true, { choices: [{}, { missiles: n }] });
+  assert.deepEqual(Battle.difference(run('3'), run('4')).issues, ['상대 스킬 실험 설정']);
+  assert.deepEqual(right, before);
+});

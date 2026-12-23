@@ -142,6 +142,8 @@ const Battle = (() => {
       dealt: 0,
       taken: 0,
       spellDamage: 0,
+      beamDamage: 0,
+      viHealing: 0,
       healed: 0,
       overheal: 0,
       blocked: 0,
@@ -180,6 +182,7 @@ const Battle = (() => {
     who.hp += n;
     who.received = (who.received || 0) + n;
     source.healed += n;
+    return n;
   }
 
   function checkGrowth(a) {
@@ -815,12 +818,19 @@ const Battle = (() => {
         ? friends.filter((f) => f.hp > 0)
         : ordered(
             a,
-            friends.filter((f) => f !== a),
+            friends.filter((f) => f !== a && f.hp > 0),
           ).slice(0, s.friends);
       const each = amount(a, s.friendShield) / (s.shareShield ? Math.max(1, allies.length) : 1);
       if (s.shareShield)
         a.sharedShield = { count: allies.length, amount: each * (1 + (b.supportPower || 0)) };
       for (const f of allies) shield(f, each, time + (s.shieldTime || 4), a);
+      if (s.edmHit) a.shieldAllies = (a.shieldAllies || 0) + allies.length;
+    }
+    if (s.edmHit) {
+      const leech = b.edm ? s.edmLeech : 0;
+      for (let i = 0; i < s.hits + Number(!!b.edm); i++) hit(q, a, target, s.hit, 1, { leech, punch: true });
+      for (const t of nearby) if (t !== target) hit(q, a, t, s.splash, 1, { leech, punchSplash: true });
+      return;
     }
     if (s.dot) {
       const poisoned = (t) => t.dots.some((d) => d.toxin);
@@ -871,7 +881,6 @@ const Battle = (() => {
       stun(target, time, 1);
       if (a.casts > 1) hit(q, a, target, s.thirdCombo);
     }
-    if (s.edm && b.edm) for (const t of near.slice(0, 2)) hit(q, a, t, s.edm);
     if (s.fifth) {
       const closest = ordered(a, enemies).slice(0, s.limit);
       for (const t of closest) hit(q, a, t, s.area, 1, { charmUntil: time + s.charm });
@@ -888,8 +897,12 @@ const Battle = (() => {
     if (s.volley) {
       const list = s.beamRange
         ? ordered(a, enemies).filter((t) => distance(a, t) <= s.beamRange)
-        : near.slice(0, s.limit || 3);
+        : (s.missiles ? ordered(a, candidates) : near).slice(0, s.limit || 3);
       if (!list.length) return;
+      if (s.missiles) {
+        a.launched = (a.launched || 0) + s.hits;
+        aux.missile = true;
+      }
       if (s.beamRange) a.beamTargets = (a.beamTargets || 0) + Math.min(s.hits, list.length);
       for (let i = 0; i < (s.hits || 1); i++) hit(q, a, list[i % list.length], s.volley, multiplier, aux);
     }
@@ -901,13 +914,25 @@ const Battle = (() => {
         a.marked = marked ? null : target;
         if (marked) a.amp += 0.08;
       }
-      const num = s.volley ? 1 : (s.hits || 1) + (b.edm && s.edmHit ? 1 : 0);
+      const num = s.volley ? 1 : s.hits || 1;
       for (let i = 0; i < num; i++)
         hit(q, a, target, ref, multiplier, {
           ...aux,
           recast: s.recast,
           killPower: s.killPower,
         });
+    }
+    if (s.edm && b.edm) {
+      // Aim from the caster, not the primary victim. Give a tied primary
+      // priority. Each ray has an independent penetration sequence.
+      const aims = ordered(a, [target, ...candidates.filter((t) => t !== target)]).slice(0, s.beams);
+      a.edmBeams = (a.edmBeams || 0) + aims.length;
+      for (const [index, aim] of aims.entries()) {
+        for (const [depth, t] of ray(a, aim, enemies).entries()) {
+          const scale = (1 - b.edmLoss) ** depth;
+          hit(q, a, t, s.edm, scale, { beam: index + 1, depth, scale });
+        }
+      }
     }
     if (s.extraVolley) for (let i = 0; i < 5; i++) hit(q, a, target, s.extraVolley);
     if (a.mounted) hit(q, a, target, s.mounted);
@@ -1155,12 +1180,32 @@ const Battle = (() => {
     if (t.gear) items.defend(t, before, time, shield, grow, gainMana, heal);
     if (redirected && t.soulmate.gear)
       items.defend(t.soulmate, t.soulmate.hp + redirected, time, shield, grow, gainMana, heal);
+    if (!event.bounce) {
+      if (event.beam) {
+        a.edmHits = (a.edmHits || 0) + 1;
+        if (event.depth) a.edmPierced = (a.edmPierced || 0) + 1;
+        a.beamDamage += effective;
+      }
+      if (event.missile) a.missileHits = (a.missileHits || 0) + 1;
+      if (event.punch) a.punches = (a.punches || 0) + 1;
+      if (event.punchSplash) a.splashHits = (a.splashHits || 0) + 1;
+    }
     if (event.rows) {
       const row = event.rows.get(t);
       if (row) {
         row.hits = (row.hits || 0) + 1;
         row.damage = (row.damage || 0) + (effective - redirected);
         row.absorbed = (row.absorbed || 0) + (t.blocked - blockedBefore);
+        if (event.beam && !event.bounce)
+          (row.beams ??= []).push({
+            beam: event.beam,
+            depth: event.depth,
+            scale: event.scale,
+            damage: effective - redirected,
+          });
+        if (event.missile && !event.bounce) row.missiles = (row.missiles || 0) + 1;
+        if (event.punch && !event.bounce) row.punches = (row.punches || 0) + 1;
+        if (event.punchSplash && !event.bounce) row.splash = true;
         if (event.ignite) row.ignited = true;
         if (isCharmed(t, time)) row.charmed = true;
       }
@@ -1185,7 +1230,15 @@ const Battle = (() => {
       (a.gear?.drain || 0) * (a.hp < a.maxHp * 0.5 ? 2 : 1) +
       ((a.bonus.vamp || 0) * (1 + a.missing)) / 100 +
       (event.leech || 0);
-    if (!event.itemDamage) heal(a, a, effective * leech);
+    if (!event.itemDamage && leech > 0) {
+      const restored = heal(a, a, effective * leech) || 0;
+      // Credit only the actual portion from Vi's ability after wounds,
+      // overheal and other simultaneous sources of omnivamp.
+      if ((event.punch || event.punchSplash) && event.leech && !event.bounce)
+        a.viHealing += (restored * event.leech) / leech;
+      const caster = event.rows?.get(a);
+      if (caster && restored && !event.bounce) caster.heal += restored;
+    }
     if (t.hp <= 0 && t.skill?.revive && !t.revived) {
       t.revived = true;
       t.hp = t.maxHp;
@@ -1231,7 +1284,8 @@ const Battle = (() => {
         const bonus = profiles[i].bonuses[j] || {};
         const slot = bonus.ascend ? { ...original, stars: 4 } : original;
         const skill = spells
-          ? bonus.idol?.skill || rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus)
+          ? bonus.idol?.skill ||
+            rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus, profiles[i].choices)
           : null;
         return { slot, bonus, skill, equipment: items.plan(slot, revision === rules.revision) };
       }),
@@ -1484,7 +1538,10 @@ const Battle = (() => {
     if (base.spells !== current.spells) issues.push('스킬 설정');
     if (base.traitsEnabled !== current.traitsEnabled) issues.push('특성 설정');
     if (changedTiles(base.lineups[1], current.lineups[1]).length) issues.push('상대 배치·성급·장비');
-    if (JSON.stringify(base.choices[1]) !== JSON.stringify(current.choices[1])) issues.push('상대 특성 설정');
+    if (JSON.stringify(base.choices[1]) !== JSON.stringify(current.choices[1]))
+      issues.push(
+        base.choices[1].missiles !== current.choices[1].missiles ? '상대 스킬 실험 설정' : '상대 특성 설정',
+      );
     if (issues.length) return { issues };
     const previous = base.choices[0],
       next = current.choices[0];
@@ -1510,6 +1567,8 @@ const Battle = (() => {
         gearMana: total('gearMana'),
         gearBlocked: total('gearBlocked'),
         gearDamage: total('gearDamage'),
+        beamDamage: total('beamDamage'),
+        viHealing: total('viHealing'),
         sparkTime: total('sparkTime'),
         shroudTime: total('shroudTime'),
         gunHeal: total('gunHeal'),
@@ -1554,6 +1613,11 @@ const Battle = (() => {
         ? rules.lineup(team, options.choices?.[i])
         : { bonuses: [], summary: [] },
     );
+    for (const [i, profile] of profiles.entries()) {
+      if (valid && spells)
+        profile.choices = { ...profile.choices, ...rules.spellChoices(boards[i], options.choices?.[i]) };
+      else if (profile.choices) delete profile.choices.edmLoss;
+    }
     const slots = boards.map((team, i) => team.concat(profiles[i].summons || []));
     const prepared = prepare(slots, profiles, spells, revision);
     const totals = [0, 0, 0],
@@ -1578,6 +1642,8 @@ const Battle = (() => {
         id: slot.unit.id,
         dealt: 0,
         spellDamage: 0,
+        beamDamage: 0,
+        viHealing: 0,
         healed: 0,
         overheal: 0,
         hp: 0,
@@ -1611,6 +1677,8 @@ const Battle = (() => {
           for (const k of [
             'dealt',
             'spellDamage',
+            'beamDamage',
+            'viHealing',
             'healed',
             'overheal',
             'hp',

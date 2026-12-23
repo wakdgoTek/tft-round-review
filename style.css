@@ -747,3 +747,14 @@ button.recognized-tile:hover, .unbound-rack:hover {
 @container (max-width:265px) {
   .gear-map .cast-map {max-width:155px}
 }
+
+.edm-score,.edm-path,.edm-path span {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.edm-score,.edm-paths {background:#192e3f;border:1px solid #2f5069;border-radius:9px;padding:7px 10px;margin:7px 0;color:#e2f3ff;font-size:12px;font-variant-numeric:tabular-nums}
+.edm-score strong,.edm-path>b {color:#78ebec}
+.edm-score small,.edm-paths small {color:#b8cee1;font-size:11px}
+.edm-score small {margin-left:auto}
+.edm-path {margin-top:4px}
+.edm-path span {gap:5px;background:#182238;border-radius:6px;padding:3px 6px;cursor:default}
+.edm-path span:is(:hover,:focus) {outline:2px solid #a5f4df}
+.edm-path span+span::before {content:'›';color:#7ca8bc}
+.edm-path .sim-face {width:23px;height:23px;border-radius:5px}
