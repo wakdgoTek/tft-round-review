@@ -170,6 +170,57 @@ const Set19 = (() => {
   };
   const key = (id) => id.replace(/^DA_/, '').replace('19', '').replace(/^_/, '');
   const effectKeys = { '마법 피해': 'm', '물리 피해': 'p', '체력 계열': 'h', 보호막: 's', '추가 효과': 'b' };
+  // Catalog tooltips use 100% AD/AP and base 1-star HP. Model the separate
+  // coefficients from this revision, including the child hits, before mitigation.
+  const hybrid = (ad, ap) => ({ ad, ap });
+  const scaling = {
+    Varus: { p1: hybrid([245, 370, 590], [30, 45, 70]), p2: { from: 'p1', ratio: 0.5 } },
+    Sett: { h1: { hp: 0.04, ap: [200, 210, 220] }, p1: { hp: 0.07 } },
+    Olaf: { h1: { hp: 0.01, ap: [12, 16, 25] } },
+    Yunara: { p1: hybrid([14, 21, 33], [3, 5, 7]) },
+    Kayn: { p1: hybrid([105, 160, 240], [15, 25, 45]) },
+    Kobuko: { h1: { hp: 0.01, ap: [35, 45, 60] } },
+    Gragas: { h1: { hp: 0.02, ap: [55, 60, 65] }, m1: { hp: 0.06, ap: [60, 80, 100] } },
+    Renekton: { p1: { hp: 0.08, ad: [100, 145, 240] } },
+    Lucian: { p1: hybrid([90, 135, 205], [8, 12, 18]) },
+    Samira: { p1: hybrid([31, 47, 70], [4, 6, 9]) },
+    Ezreal: { p1: hybrid([200, 300, 460], [30, 45, 70]), p2: { from: 'p1', ratio: 0.33 } },
+    Camille: { p2: hybrid([195, 290, 475], [60, 90, 135]) },
+    Qiyana: { p1: hybrid([210, 315, 475], [30, 45, 70]), p2: { from: 'p1', ratio: 0.5 } },
+    Tristana: { p1: hybrid([140, 210, 315], [15, 20, 30]), p2: { from: 'p1', ratio: 2 } },
+    Galio: { s1: { hp: 0.1, ap: [300, 350, 550] } },
+    Draven: { p2: hybrid([125, 190, 300], [15, 25, 35]) },
+    Braum: { s1: { hp: 0.1, ap: [275, 325, 375] } },
+    Viego: { p1: hybrid([26, 40, 63], [3, 5, 7]) },
+    Senna: { p1: hybrid([175, 265, 450], [25, 35, 60]), p2: { from: 'p1', ratio: 1.5 } },
+    Kaisa: { p1: hybrid([35, 53, 85], [6, 9, 15]) },
+    Garen: { h1: { hp: 0.12, ap: [375, 435, 1500] } },
+    Graves: { p1: hybrid([42, 63, 325], [5, 7, 35]) },
+    Yasuo: { p3: hybrid([180, 270, 2000], [30, 45, 200]) },
+    Wukong: { h1: { hp: 0.08, ap: [400, 500, 2000] } },
+    Yorick: { h1: { hp: 0.08, ap: [475, 565, 1500] } },
+    Xayah: { p1: hybrid([23, 35, 150], [3, 5, 16]) },
+    Zac: { h1: { hp: 0.12, ap: [475, 525, 1500] } },
+    Jhin: { p2: hybrid([80, 120, 744], [14, 21, 104]) },
+    Jinx: { p1: hybrid([45, 68, 350], [6, 9, 30]) },
+    LeeSin: {
+      p1: hybrid([200, 320, 9900], [15, 20, 660]),
+      p2: { from: 'p1', ratio: 1.35 },
+      p3: { from: 'p1', ratio: 2.25 },
+    },
+    MissFortune: { p1: hybrid([150, 225, 1337], [15, 25, 908]) },
+    AkaliKDA: { p1: hybrid([70, 105, 5000], [10, 15, 999]), p2: { from: 'p1', ratio: 3.25 } },
+    Aphelios: { p2: hybrid([315, 475, 8000], [60, 90, 300]) },
+    Zeri: { p1: hybrid([125, 190, 1000], [30, 45, 500]) },
+  };
+  function amount(a, ref) {
+    if (!ref) return 0;
+    const formula = a.skill.scaling?.[ref];
+    if (!formula) return (a.skill.effects[ref] || 0) * (ref.startsWith('p') ? a.adScale : a.ap);
+    if (formula.from) return amount(a, formula.from) * formula.ratio;
+    const i = Math.min(3, a.stars) - 1;
+    return (formula.ad?.[i] || 0) * a.adScale + (formula.ap?.[i] || 0) * a.ap + (formula.hp || 0) * a.maxHp;
+  }
   function skill(unit, stars) {
     const rule = plans[key(unit.id)];
     if (!rule) return null;
@@ -181,7 +232,7 @@ const Set19 = (() => {
       counts[kind] = (counts[kind] || 0) + 1;
       effects[kind + counts[kind]] = e.values[Math.min(stars, e.values.length) - 1];
     }
-    return { ...rule, effects };
+    return { ...rule, effects, scaling: scaling[key(unit.id)] };
   }
   const modeled = {
     Arcanist: '주문력',
@@ -205,7 +256,12 @@ const Set19 = (() => {
     Heartsteel: '멤버별 기본 보너스',
     Amumu_UniqueTrait: '단독 배치 방어력·마저',
     Garen_UniqueTrait: '위기 보호막',
-    Nunu_UniqueTrait: '초당 아군 회복',
+    Nunu_UniqueTrait: '매초 체력 0.8% 회복 · 5회 시전 후 공속 +125%',
+    Alistar_UniqueTrait: '시작 추가 체력 450 초과 시 내구력 +15%',
+    TwistedFate_UniqueTrait: '가장 가까운 아군과 공속 +15% · 화상·상처',
+    Janna_UniqueTrait: '전방 같은 열의 적을 공중에 띄움 · 경로 근사',
+    BaronNashor_UniqueTrait: '저지 불가 · 첫 시전 시 적 능력치 5% 흡수',
+    Zeri_UniqueTrait: '첫 피해 대상의 공격력 8% 흡수',
     Gwen_UniqueTrait: '초반 안개',
     RnB: '스킬 피해 감소',
     EDM: '잭스·바이 강화',
@@ -244,7 +300,11 @@ const Set19 = (() => {
       const tier = steps.filter((n) => count >= n).length;
       if (tier) ids.add(k);
       counts[k] = tier;
-      summary.push({ name, count, tier, next: steps[tier], effect: modeled[k] || '단계만 계산' });
+      let effect = modeled[k] || '단계만 계산';
+      if (k === 'RnB' && tier === 2)
+        effect = '스킬 피해 -6% · 멜 피해 70% 전가 · 멜이 가한 피해의 25%만큼 렐 회복';
+      if (k === 'Prodigy' && tier === 4) effect = '마나 재생 · 스킬 피해의 10%로 아군 회복';
+      summary.push({ name, count, tier, next: steps[tier], effect });
     }
     const active = [...ids].filter((k) => !k.includes('Trait')).length;
     const stars = slots
@@ -253,8 +313,24 @@ const Set19 = (() => {
       .sort(([, a], [, b]) => (b.equipment?.length || 0) - (a.equipment?.length || 0) || b.stars - a.stars)
       .slice(0, counts.Hitmaker || 0)
       .map(([i]) => i);
+    // Resolve duplicates once. Star rank, equipment count and then board
+    // placement form the model's deterministic strongest-copy tie break.
+    const strongest = new Map();
+    slots
+      .map((s, i) => ({ s, i }))
+      .sort(
+        ({ s: a }, { s: b }) =>
+          b.stars - a.stars ||
+          (b.equipment?.length || 0) - (a.equipment?.length || 0) ||
+          a.row - b.row ||
+          a.column - b.column,
+      )
+      .forEach(({ s, i }) => {
+        if (!strongest.has(s.unit.id)) strongest.set(s.unit.id, i);
+      });
     const bonuses = members.map((mine, i) => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
+      const first = strongest.get(slots[i].unit.id) === i;
       const front = slots[i].row <= 2;
       const jazz = counts.Jazz
         ? (counts.Jazz === 1 ? 1 : 1.5) * active * (counts.Jazz === 3 && mine.has('Jazz') ? 1.5 : 1)
@@ -316,7 +392,16 @@ const Set19 = (() => {
         spellGuard: counts.RnB ? 0.06 : 0,
         regen: counts.Nunu_UniqueTrait ? 0.008 : 0,
         alone: value('Amumu_UniqueTrait', [[25, 40, 55, 55][slots[i].stars - 1]]),
-        mist: mine.has('Gwen_UniqueTrait'),
+        mist: first && mine.has('Gwen_UniqueTrait'),
+        tornado: first && mine.has('Janna_UniqueTrait') ? [1.25, 1.75, 99, 99][slots[i].stars - 1] : 0,
+        country: first && mine.has('Alistar_UniqueTrait'),
+        tango: first && mine.has('TwistedFate_UniqueTrait'),
+        bat: first && mine.has('Zeri_UniqueTrait'),
+        disco: first && mine.has('Nunu_UniqueTrait'),
+        unstoppable: mine.has('BaronNashor_UniqueTrait'),
+        soul: counts.RnB === 2 && first && key(slots[i].unit.id) === 'Mel',
+        soulTank: counts.RnB === 2 && first && key(slots[i].unit.id) === 'Rell',
+        prodigyHeal: counts.Prodigy === 4 && mine.has('Prodigy'),
         courage: mine.has('Garen_UniqueTrait'),
         mount: mine.has('Rell_UniqueTrait'),
         cougar: mine.has('Nidalee_UniqueTrait'),
@@ -324,6 +409,94 @@ const Set19 = (() => {
     });
     return { bonuses, summary: summary.sort((a, b) => b.tier - a.tier) };
   }
-  return { revision, skill, lineup, plans, thresholds };
+  // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
+  function setup(team, enemies, distance) {
+    for (const a of team) {
+      const b = a.bonus;
+      if (b.country && a.maxHp - a.baseHp > 450) {
+        a.countryActive = true;
+        a.durability += 0.15;
+      }
+      if (b.tornado) {
+        // Odd rows are displaced by half a hex. Treat the tornado as a lane
+        // hitting the caster's column plus half-offset cells on either side.
+        const lane = (u) => u.x + (u.y % 2) / 2;
+        for (const t of enemies) {
+          if (!t.bonus.unstoppable && !t.skill?.song && Math.abs(lane(a) - lane(t)) <= 0.5) {
+            t.stun = Math.max(t.stun, b.tornado);
+            a.tornadoHits = (a.tornadoHits || 0) + 1;
+          }
+        }
+      }
+      if (b.tango) {
+        const mate = team
+          .filter((u) => u !== a)
+          .sort((l, r) => distance(a, l) - distance(a, r) || l.y - r.y || l.x - r.x)[0];
+        if (mate)
+          for (const u of [a, mate]) {
+            u.tango = true;
+            u.speed += 0.15;
+            u.partner = u === a ? mate.name : a.name;
+          }
+      }
+      if (b.soul) a.soulmate = team.find((f) => f.bonus.soulTank);
+    }
+  }
+
+  function onCast(a, friends, enemies) {
+    if (a.bonus.disco && a.casts === 5) {
+      for (const f of friends) f.speed += 1.25;
+      a.fever = true;
+    }
+    if (a.bonus.unstoppable && a.casts === 1) {
+      for (const t of enemies) {
+        for (const stat of ['adScale', 'ap', 'speed', 'crit']) {
+          // Speed is stored relative to base AS. Steal a proportion of the
+          // current multiplier, not just the bonus from equipment.
+          const fraction = Math.max(0, t[stat] + (stat === 'speed' ? 1 : 0)) * 0.05;
+          t[stat] -= fraction;
+          a[stat] += fraction;
+        }
+      }
+      a.orchestra = enemies.length;
+    }
+  }
+
+  function onDamage(a, t, damage, spell, burn, friends, time, heal) {
+    if (damage <= 0) return;
+    if (a.bonus.bat && !a.stolen && t.ad > 0) {
+      a.stolen = t.ad * t.adScale * 0.08;
+      t.adScale *= 0.92;
+      a.adScale += a.stolen / Math.max(1, a.ad);
+    }
+    if (a.tango && !burn && t.burn < time + 3) {
+      t.burn = time + 3;
+      t.burner = a;
+      t.wound = 3;
+    }
+    if (a.soulmate?.hp > 0) heal(a, a.soulmate, damage * 0.25);
+    if (a.bonus.prodigyHeal && spell && !burn) {
+      const weakest = friends.filter((f) => f.hp > 0).sort((l, r) => l.hp - r.hp)[0];
+      if (weakest) heal(a, weakest, damage * 0.1);
+    }
+  }
+
+  function effects(a) {
+    const result = [];
+    if (a.partner) result.push('탱고 · ' + a.partner + ' · 공속 +15%');
+    if (a.soulmate) result.push('멜 → 렐 · 전가한 피해 ' + Math.round(a.redirected || 0));
+    if (a.tornadoHits) result.push('회오리 · ' + a.tornadoHits + '명 적중');
+    if (a.bonus.country)
+      result.push(
+        '추가 체력 ' +
+          Math.round(a.startHp - a.baseHp) +
+          (a.countryActive ? ' · 내구력 +15%' : ' · 450 초과 시 강화'),
+      );
+    if (a.orchestra) result.push('합주 · 적 ' + a.orchestra + '명 능력치 흡수');
+    if (a.stolen) result.push('첫 타격 · 공격력 ' + a.stolen.toFixed(1) + ' 흡수');
+    if (a.fever) result.push('디스코 열풍 · 공속 +125%');
+    return result;
+  }
+  return { revision, skill, amount, lineup, plans, thresholds, setup, onCast, onDamage, effects };
 })();
 if (typeof module !== 'undefined') module.exports = Set19;

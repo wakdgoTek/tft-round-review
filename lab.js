@@ -241,6 +241,11 @@ const Lab = (() => {
         const details=element('details','','sim-explain');
         details.append(element('summary','활성 특성 '+list.length+'개 · 적용 내역'));
         for(const t of list) details.append(element('p',t.name+' '+t.count+' · '+t.effect));
+        const examples=result.example[i].filter(a=>a.interactions.length);
+        if(examples.length) {
+          details.append(element('h4','첫 전투에서 발동한 효과와 조건'));
+          for(const a of examples) details.append(element('p',a.name+' · '+a.interactions.join(' / ')));
+        }
         card.append(details);
       }
       grid.append(card);
@@ -454,6 +459,22 @@ const Lab = (() => {
     }
     const preview=modeled?'모의전투 '+selectedStars+'성 · '+(mode.join(' · ')||'고유 효과 근사'):'현재 데이터와 계산 규칙이 다릅니다.';
     details.append(element('p', preview, 'reason'));
+    if(modeled?.scaling) {
+      const info=element('details','','sim-explain');
+      const index=Math.min(3,selectedStars)-1;
+      info.append(element('summary',(index+1)+'성 스킬 계산식'+(selectedStars>3?' · 4성 계수 미제공':'')));
+      const label=ref=>({p:'물리 피해',m:'마법 피해',s:'보호막',h:'체력 회복'}[ref[0]]+' '+ref.slice(1));
+      for(const [ref,f] of Object.entries(modeled.scaling)) {
+        const parts=[];
+        if(f.from) parts.push(label(f.from)+' × '+format.format(f.ratio));
+        if(f.ad) parts.push('공격력 '+f.ad[index]+'%');
+        if(f.ap) parts.push('주문력 '+f.ap[index]+'%');
+        if(f.hp) parts.push('최대 체력 '+format.format(f.hp*100)+'%');
+        info.append(element('p',label(ref)+' · '+parts.join(' + ')));
+      }
+      info.append(element('p','공격력과 주문력은 각각 기본 100% 기준입니다. 피해 감소 적용 전 수치입니다.','fine'));
+      details.append(info);
+    }
   }
 
   function drawItems() {

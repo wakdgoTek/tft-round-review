@@ -85,6 +85,8 @@ const Battle = (() => {
       bonus,
       hp,
       maxHp: hp,
+      startHp: hp,
+      baseHp: stats.hp * HP_STAR[stars - 1],
       rawHp,
       ad: stats.ad * AD_STAR[stars - 1],
       adScale: 1 + (gear.attackDamage || 0) / 100,
@@ -160,11 +162,7 @@ const Battle = (() => {
     return [...units].sort((a, b) => distance(center, a) - distance(center, b));
   }
 
-  function amount(a, ref) {
-    if (!ref) return 0;
-    const raw = a.skill.effects[ref] || 0;
-    return raw * (ref.startsWith('p') ? a.adScale : a.ap);
-  }
+  const amount = rules.amount;
 
   function hit(q, a, t, ref, factor = 1, opts = {}) {
     if (!ref || !t || factor <= 0) return;
@@ -235,9 +233,17 @@ const Battle = (() => {
     if (a.hp <= 0) return;
     if (b.regen) heal(a, a, b.regen * a.maxHp);
     if (a.burn >= time)
-      q.push({ actor: a.burner, target: a, amount: a.maxHp * 0.01, kind: 'pure', spell: true });
+      q.push({
+        actor: a.burner,
+        target: a,
+        amount: a.maxHp * 0.01,
+        kind: 'pure',
+        spell: true,
+        periodic: true,
+        burn: true,
+      });
     for (const d of a.dots) {
-      q.push({ actor: d.actor, target: a, amount: d.damage, kind: 'mr', spell: true });
+      q.push({ actor: d.actor, target: a, amount: d.damage, kind: 'mr', spell: true, periodic: true });
       d.left--;
     }
     a.dots = a.dots.filter((d) => d.left > 0);
@@ -273,6 +279,7 @@ const Battle = (() => {
     const s = a.skill,
       b = a.bonus;
     a.casts++;
+    rules.onCast(a, friends, enemies);
     a.mana = 0;
     if (s.timer) a.timer = time + s.timer;
     if (a.casts === 1 && b.frontGrowth) grow(a, (a.rawHp * b.frontGrowth) / 100);
@@ -465,6 +472,24 @@ const Battle = (() => {
     a.target = t;
     return switched;
   }
+  function receive(t, incoming, time, execute) {
+    for (const l of t.layers) {
+      const absorbed = Math.min(l.amount, incoming);
+      incoming -= absorbed;
+      l.amount -= absorbed;
+      t.blocked += absorbed;
+      t.shield -= absorbed;
+      if (!incoming) break;
+    }
+    let effective = Math.min(t.hp, incoming);
+    if (execute && t.hp - effective <= execute * t.maxHp) effective = t.hp;
+    t.hp -= effective;
+    t.impacts++;
+    if (t.skill?.recover) t.lastHp.push({ at: time, value: effective });
+    t.mana = Math.min(t.maxMana, t.mana + Math.min(8, effective / 70));
+    return effective;
+  }
+
   function apply(event, teams, time, rng, queue) {
     const { actor: a, target: t, amount: raw, kind, spell } = event;
     if (t.hp <= 0 || !(raw > 0)) return;
@@ -484,23 +509,20 @@ const Battle = (() => {
     if (kind !== 'pure') incoming += mitigated * (a.bonus.trueDamage || 0);
     t.armor -= event.stripArmor || 0;
     t.mr -= event.stripMR || 0;
-    for (const l of t.layers) {
-      const absorbed = Math.min(l.amount, incoming);
-      incoming -= absorbed;
-      l.amount -= absorbed;
-      t.blocked += absorbed;
-      t.shield -= absorbed;
-      if (!incoming) break;
+    // Split after resistance, before shields. A transfer is not another attack:
+    // do not reapply resistance, lifesteal, on-hit procs or a second transfer.
+    let redirected = 0;
+    if (t.soulmate?.hp > 0) {
+      const split = incoming * 0.7;
+      incoming -= split;
+      redirected = receive(t.soulmate, split, time);
+      t.redirected = (t.redirected || 0) + redirected;
     }
-    let effective = Math.min(t.hp, incoming);
-    if (event.execute && t.hp - effective <= event.execute * t.maxHp) effective = t.hp;
-    t.hp -= effective;
+    const effective = receive(t, incoming, time, event.execute) + redirected;
+    rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
     a.dealt += effective;
     if (spell) a.spellDamage += effective;
-    t.impacts++;
     a.impacts++;
-    if (t.skill?.recover) t.lastHp.push({ at: time, value: effective });
-    t.mana = Math.min(t.maxMana, t.mana + Math.min(8, effective / 70));
     const leech = a.leech + ((a.bonus.vamp || 0) * (1 + a.missing)) / 100 + (event.leech || 0);
     heal(a, a, effective * leech);
     if (t.hp <= 0 && t.skill?.revive && !t.revived) {
@@ -513,7 +535,7 @@ const Battle = (() => {
     if (event.recast && t.hp <= 0 && enemies.length) {
       queue.push({ ...event, target: ordered(t, enemies)[0], amount: raw * event.recast });
     }
-    if (a.bonus.trick && !event.bounce) {
+    if (a.bonus.trick && !event.bounce && !event.periodic) {
       ordered(t, enemies)
         .slice(0, a.bonus.bounces)
         .forEach((other, i) => {
@@ -535,6 +557,7 @@ const Battle = (() => {
         ),
       ),
     );
+    teams.forEach((team, i) => rules.setup(team, teams[1 - i], distance));
     for (const team of teams)
       for (const a of team) {
         const b = a.bonus;
@@ -560,7 +583,7 @@ const Battle = (() => {
         const s = a.skill,
           b = a.bonus;
         a.mana = Math.min(a.maxMana, a.mana + a.manaRegen * STEP);
-        if (a.stun > time || a.nextAction > time) continue;
+        if ((a.stun > time && !b.unstoppable && !s?.song) || a.nextAction > time) continue;
         const enemies = alive[1 - a.team].filter((t) => t.hp > 0);
         if (!enemies.length) continue;
         const visible = enemies.filter((t) => !t.bonus.mist || time >= 12);
@@ -657,6 +680,7 @@ const Battle = (() => {
             spellDamage: a.spellDamage,
             range: a.range,
             uncertain: a.skill?.uncertain,
+            interactions: rules.effects(a),
           })),
         );
     }
