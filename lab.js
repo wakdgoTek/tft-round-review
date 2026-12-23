@@ -183,6 +183,10 @@ const Lab = (() => {
       if (!unit || (from === to && fromKey === toKey)) return;
       checkpoint();
       const displaced = to.get(toKey);
+      if(from!==to) {
+        delete unit.contract;
+        if(displaced) delete displaced.contract;
+      }
       from.delete(fromKey);
       if (displaced) from.set(fromKey, {...displaced, row: source.row, column: source.column});
       to.set(toKey, {...unit, row: destination.row, column: destination.column});
@@ -222,41 +226,63 @@ const Lab = (() => {
       const labels=element('div','','sim-actor sim-labels');
       for(const label of ['기물','총 피해','스킬 피해','회복','흡수','시전']) labels.append(element('span',label));
       card.append(labels);
-      for(const a of [...team].sort((a,b)=>b.dealt-a.dealt)) {
-        const row=element('div','','sim-actor');
+      function actorLabel(a) {
         const name=element('span',a.name);
         if(portraits[a.id] && result.valid) {
           const face=GearAdvice.face({portraits},lookup.get(a.id));
           face.classList.add('sim-face');
           name.prepend(face);
         }
-        row.append(name);
+        return name;
+      }
+      for(const a of [...team].sort((a,b)=>b.dealt-a.dealt)) {
+        const row=element('div','','sim-actor');
+        row.append(actorLabel(a));
         for(const n of [a.dealt,a.spellDamage,a.healed,a.blocked,a.casts]) {
           row.append(element('span',format.format(Math.round(n*10)/10)));
         }
         row.style.setProperty('--amount',a.dealt/peak*100+'%');
         card.append(row);
       }
+      const health=element('details','','sim-explain sim-health');
+      health.append(element('summary','기물별 생존 · 회복 효율'));
+      const legend=element('div','','sim-actor sim-labels');
+      for(const text of ['기물','생존','종료 체력','실제 회복','초과 회복','효율']) legend.append(element('span',text));
+      health.append(legend);
+      const rounded=n=>format.format(Math.round(n));
+      for(const a of [...team].sort((x,y)=>y.survived-x.survived||y.healed-x.healed)) {
+        const line=element('div','','sim-actor');
+        const pool=a.healed+a.overheal;
+        const end=element('span',rounded(a.hp));
+        end.title='종료 시 평균 최대 체력 '+rounded(a.maxHp);
+        line.append(actorLabel(a),element('span',a.survived+'/'+result.trials),end,
+          element('span',rounded(a.healed)),element('span',rounded(a.overheal)),element('span',pool?Math.round(100*a.healed/pool)+'%':'—'));
+        line.style.setProperty('--amount',a.survived/result.trials*100+'%');
+        health.append(line);
+      }
+      health.append(element('p','막대는 생존한 전투 비율입니다. 종료 체력은 사망 시 0으로 셉니다. 회복 효율은 치유 감소 적용 후 아군과 자신에게 준 회복량 중 실제로 채운 비율입니다.','fine'));
       const list=result.traits[i].filter(t=>t.tier);
-      if(list.length) {
+      const examples=result.example[i].filter(a=>a.interactions.length);
+      if(list.length||examples.length) {
         const details=element('details','','sim-explain');
-        details.append(element('summary','활성 특성 '+list.length+'개 · 적용 내역'));
+        details.append(element('summary',list.length?'활성 특성 '+list.length+'개 · 적용 내역':'스킬 적용 내역'));
         for(const t of list) details.append(element('p',t.name+' '+t.count+' · '+t.effect));
-        const examples=result.example[i].filter(a=>a.interactions.length);
         if(examples.length) {
           details.append(element('h4','첫 전투에서 발동한 효과와 조건'));
           for(const a of examples) details.append(element('p',a.name+' · '+a.interactions.join(' / ')));
         }
         card.append(details);
       }
+      card.append(health);
       grid.append(card);
     });
     return grid;
   }
 
-  const choiceNames={clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
+    if(key==='recordKills') return value+'회 · 체력 +'+format.format(value*Set19.record.hp);
     if(key==='indie') return Set19.indieForms[value];
     if(key.startsWith('clone')&&!value) return '배치 안 함';
     if(key==='instruments') return value+'개';
@@ -274,9 +300,64 @@ const Lab = (() => {
     drawBoards();
     byId('lab-import').textContent=choiceNames[source.summon]+' · '+choiceLabel(source.summon,pos)+' 이동';
   }
+  // Contracts follow their champion through moves and swaps, unlike stage effects tied to tiles.
+  function contractControls(controls,team,board,kills) {
+    const box=element('div','','sim-record');
+    const history=element('label',choiceNames.recordKills);
+    const field=element('input');
+    field.type='number';
+    field.min='0';
+    field.max=String(Set19.record.maxKills);
+    field.value=String(kills);
+    field.dataset.choice='recordKills';
+    field.setAttribute('aria-label',teamNames[team]+' '+choiceNames.recordKills);
+    const hp=element('span','체력 +'+format.format(kills*Set19.record.hp));
+    field.onchange=()=>{
+      const n=field.valueAsNumber;
+      if(!Number.isInteger(n)||n<0||n>Set19.record.maxKills) {
+        field.value=String(modifiers[team].recordKills);
+        byId('lab-import').textContent='누적 처치는 0~'+Set19.record.maxKills+' 사이의 정수로 입력해 주세요.';
+        return;
+      }
+      if(n===modifiers[team].recordKills)return;
+      checkpoint();
+      modifiers[team].recordKills=n;
+      hp.textContent='체력 +'+format.format(n*Set19.record.hp);
+    };
+    history.append(field,hp);
+    const artists=element('div','','sim-artists');
+    artists.setAttribute('role','group');
+    artists.setAttribute('aria-label',teamNames[team]+' 계약 아티스트 선택');
+    artists.append(element('span','계약 선택 · 피해 증폭 +5%'));
+    for(const slot of [...board.values()].sort(Battle.boardOrder)) {
+      const unit=lookup.get(slot.id);
+      if(!unit||!slot.stars)continue;
+      const button=element('button','','record-artist');
+      button.type='button';
+      button.title=unit.label+' · '+slot.row+'열 '+slot.column+'칸 · 계약 전환';
+      button.setAttribute('aria-label',teamNames[team]+' '+button.title);
+      button.setAttribute('aria-pressed',String(!!slot.contract));
+      button.dataset.pos=slotId(slot.row,slot.column);
+      if(portraits[slot.id])button.append(icon(portraits[slot.id],'sim-face'));
+      button.append(element('span',[...unit.label].slice(0,2).join('')));
+      button.onclick=()=>{
+        checkpoint();
+        slot.contract=!slot.contract;
+        drawBoards();
+        byId('lab-boards').children[team].querySelector('.record-artist[data-pos="'+button.dataset.pos+'"]')?.focus({preventScroll:true});
+      };
+      artists.append(button);
+    }
+    box.append(history,artists);
+    controls.append(box);
+  }
   function traitControls(side,team,board,{choices,copies}) {
     const controls=element('div','','sim-controls');
     for(const [key,value] of Object.entries(choices)) {
+      if(key==='recordKills') {
+        contractControls(controls,team,board,value);
+        continue;
+      }
       const label=element('label',choiceNames[key]);
       const select=element('select');
       select.dataset.choice=key;
@@ -427,6 +508,9 @@ const Lab = (() => {
         const placed=combatSlots(board).filter(s=>s.unit && s.stars);
         const profile=Set19.lineup(placed,modifiers[team],board.keys());
         if(itemVersion) modifiers[team]=profile.choices;
+        if(profile.choices.recordKills===undefined) {
+          for(const slot of board.values()) delete slot.contract;
+        }
         side.append(traitChips(profile.summary,true));
         if(byId('battle-traits').checked) traitControls(side,team,board,profile);
       } else modifiers[team]={};
@@ -535,7 +619,11 @@ const Lab = (() => {
       if(modeled.feathers) mode.push('깃털 8발 분배 · 본체만 2칸 띄우기');
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
-      if(modeled.heal||modeled.regen||modeled.onHeal) mode.push('회복');
+      if(modeled.totalHeal) mode.push(modeled.seconds+'초에 걸쳐 총 회복량 분배');
+      if(modeled.landing) mode.push('충전 중 내구력 +15%');
+      if(modeled.largeHit) mode.push('최대 체력 3,000부터 체력 +25% · 기본 공격 강화');
+      if(modeled.kdaBoost) mode.push('3성 이상 K/DA 1명당 회복·추가 피해 +12%');
+      if(modeled.heal||modeled.regen||modeled.onHeal) mode.push(modeled.regen?'매초 회복':'회복');
       if(modeled.stun) mode.push('기절 '+modeled.stun+'초');
       if(modeled.onHit||modeled.every||modeled.shots||modeled.speed) mode.push('기본 공격 강화');
       if(modeled.uncertain) mode.push(modeled.uncertain);
@@ -552,7 +640,8 @@ const Lab = (() => {
         if(f.from) parts.push(label(f.from)+' × '+format.format(f.ratio));
         if(f.ad) parts.push('공격력 '+f.ad[index]+'%');
         if(f.ap) parts.push('주문력 '+f.ap[index]+'%');
-        if(f.hp) parts.push('최대 체력 '+format.format(f.hp*100)+'%');
+        if(f.hp) parts.push('최대 체력 '+format.format((Array.isArray(f.hp)?f.hp[index]:f.hp)*100)+'%');
+        if(f.flat) parts.push('고정 수치 '+format.format(f.flat[index]));
         info.append(element('p',label(ref)+' · '+parts.join(' + ')));
       }
       info.append(element('p','공격력과 주문력은 각각 기본 100% 기준입니다. 피해 감소 적용 전 수치입니다.','fine'));
@@ -885,6 +974,7 @@ const Lab = (() => {
       if(!slot) {info.textContent='빈 칸';return info;}
       if(portraits[slot.id])info.append(icon(portraits[slot.id],'sim-face'));
       info.append(document.createTextNode((lookup.get(slot.id)?.label||slot.id)+' '+slot.stars+'성'));
+      if(slot.contract)info.append(element('small','계약','sim-signed'));
       for(const id of slot.items) {
         const item=itemLookup.get(id);
         if(item?.icon) {
@@ -916,7 +1006,7 @@ const Lab = (() => {
       tile.append(element('h3', label), element('p', value));
       tiles.append(tile);
     }
-    const info = element('p', `평균 종료 ${format.format(result.time)}초 · 시작 체력 대비 생존 체력 ${percent(result.hp[0])} / ${percent(result.hp[1])}`, 'reason');
+    const info = element('p', `평균 종료 ${format.format(result.time)}초 · 종료 시 최대 체력 대비 남은 체력 ${percent(result.hp[0])} / ${percent(result.hp[1])}`, 'reason');
     const cases=scoreCards(result);
     const modes=element('p',result.valid?
       '스킬 '+(result.spells?'켜짐':'꺼짐')+' · 특성 '+(result.traitsEnabled?'켜짐':'꺼짐')+' · 스킬 피해는 총 피해에 포함되며 흡수는 보호막으로 막은 피해입니다.':
@@ -996,7 +1086,9 @@ const Lab = (() => {
     if (!id) return;
     const {team, row, column} = selected;
     checkpoint();
-    boards[team].set(slotId(row, column), {id, row, column, stars: Number(byId('lab-stars').value), items: [...draftItems]});
+    const current=pieceAt(selected);
+    const contract=current?.id===id && !!current.contract;
+    boards[team].set(slotId(row, column), {id, row, column, contract, stars: Number(byId('lab-stars').value), items: [...draftItems]});
     drawBoards();
     byId('lab-import').textContent = `${teamNames[team]} ${row}열 ${column}칸에 ${lookup.get(id).label} 배치`;
   });

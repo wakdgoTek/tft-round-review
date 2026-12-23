@@ -39,7 +39,17 @@ test('all units fight with finite health, results and repeatable seeds', () => {
       unit.label,
     );
     for (const a of result.average.flat())
-      for (const key of ['dealt', 'healed', 'blocked', 'casts', 'spellDamage'])
+      for (const key of [
+        'dealt',
+        'healed',
+        'overheal',
+        'hp',
+        'maxHp',
+        'survived',
+        'blocked',
+        'casts',
+        'spellDamage',
+      ])
         assert.ok(Number.isFinite(a[key]) && a[key] >= 0, unit.label + ' ' + key);
   }
   const run = () =>
@@ -92,8 +102,8 @@ test('hybrid coefficients match the pinned tooltip at every star and every linke
         count++;
       }
     }
-  assert.equal(champions, 34);
-  assert.equal(count, 44 * 3);
+  assert.equal(champions, 35);
+  assert.equal(count, 47 * 3);
 });
 test('attack, spell power and max health contribute only to their respective terms', () => {
   const actor = (name) => ({
@@ -185,7 +195,7 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const slots = catalog.units.map((unit) => ({ unit, row: 1, column: 3, stars: 2 }));
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 7);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 6);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -408,5 +418,147 @@ test('Sona shares the active shield pool with living allies and can shield herse
     const actor = Battle.compare(team, [target], true).example[0][0];
     assert.ok(actor.casts > 0);
     assert.ok(actor.interactions.some((line) => line.includes(n + '명에게 각 ' + 650 / n + ' 보호막')));
+  }
+});
+
+test('Mundo separates rank-specific flat values, health and spell power at all ranks', () => {
+  for (const [stars, total, onHit, tick] of [
+    [1, 930, 170, 64],
+    [2, 1030, 195, 72],
+    [3, 7000, 5000, 260],
+    [4, 7000, 5000, 260],
+  ]) {
+    const actor = {
+      skill: rules.skill(slot('문도 박사').unit, stars),
+      stars,
+      ap: 2,
+      adScale: 1,
+      maxHp: 4000,
+    };
+    assert.equal(rules.amount(actor, 'h1'), total);
+    assert.equal(rules.amount(actor, 'm1'), onHit);
+    assert.equal(rules.amount(actor, 'm2'), tick);
+  }
+});
+
+test('one Mundo cast heals one pool over five seconds and hits five times, while Gragas heals every second', () => {
+  const enemy = stationary('세라핀', 3, { startMana: 50, maxMana: 50 });
+  enemy.equipment = [{ stats: { abilityPower: 50 } }];
+  const caster = (name, hp) => stationary(name, 3, { hp, startMana: 80, maxMana: 80 });
+  const actor = Battle.compare([caster('문도 박사', 1300)], [enemy], true).example[0][0];
+  assert.equal(actor.casts, 1);
+  assert.ok(Math.abs(actor.healed - (550 + 2340 * 0.12)) < 1e-6);
+  assert.ok(Math.abs(actor.spellDamage - 5 * (16 + 2340 * 0.01)) < 1e-6);
+  const gragas = caster('그라가스', 950);
+  const g = Battle.compare([gragas], [enemy], true).example[0][0];
+  assert.ok(Math.abs(g.healed - 5 * (60 + 1710 * 0.02)) < 1e-6);
+  const companion = slot('그라가스', 2, 3);
+  const bonus = rules.lineup([gragas, companion]).bonuses[0];
+  const a = { skill: rules.skill(gragas.unit, 2), stars: 2, bonus, maxHp: 1710, ap: 1, adScale: 1 };
+  assert.equal(bonus.kdaStars, 1);
+  assert.equal(rules.amount(a, 'm1'), (80 + 1710 * 0.06) * 1.12);
+  assert.equal(rules.amount(a, 'h1'), (60 + 1710 * 0.02) * 1.12);
+});
+
+test('Zac mitigates damage while charging and lands only if he survives both seconds', () => {
+  const zac = stationary('자크', 3, { hp: 1300, startMana: 110, maxMana: 110 });
+  const enemy = stationary('세라핀', 3, { hp: 100, startMana: 50, maxMana: 50 });
+  const battle = Battle.compare([zac], [enemy], true);
+  assert.equal(battle.time, 2.25);
+  assert.equal(battle.example[1][0].spellDamage, 780 * 0.85);
+  assert.ok(Math.abs(battle.example[0][0].healed - 780 * 0.85) < 1e-6);
+  assert.equal(battle.example[0][0].spellDamage, 180);
+  enemy.equipment = [{ stats: { abilityPower: 400 } }];
+  const lethal = Battle.compare([zac], [enemy], true);
+  assert.equal(lethal.example[0][0].spellDamage, 0);
+  assert.equal(lethal.example[0][0].healed, 0);
+});
+
+test('only signed kills grant 25 health to the strongest living Mundo and can cross the 3000 threshold', () => {
+  const artist = stationary('세라핀', 3, { startMana: 50, maxMana: 50 });
+  const source = stationary('문도 박사', 2, { hp: 1300 });
+  const weaker = slot('문도 박사', 1, 1);
+  const enemies = [stationary('세트', 3, { hp: 100 }), stationary('세트', 7)];
+  const team = [artist, source, weaker],
+    opts = { choices: [{ recordKills: 26 }] };
+  const no = Battle.compare(team, enemies, true, opts);
+  assert.equal(no.example[0][1].maxHp, 2990);
+  artist.contract = true;
+  const yes = Battle.compare(team, enemies, true, opts);
+  assert.equal(yes.example[0][1].maxHp, 3015 * 1.25);
+  assert.equal(yes.example[0][2].maxHp, 1300);
+  assert.match(yes.example[0][0].interactions.join(' '), /1처치/);
+  assert.equal(Battle.difference(no, yes).changes[0].to.contract, true);
+  const off = Battle.compare(team, enemies, true, { ...opts, traits: false });
+  assert.equal(off.example[0][1].maxHp, 2340);
+  assert.equal(
+    off.lineups[0].some((s) => s.contract),
+    false,
+  );
+  const unsigned = Battle.compare([artist], [stationary('세트')], true);
+  assert.equal(unsigned.example[0][0].spellDamage, 780);
+  const signed = Battle.compare([artist, source], [stationary('세트')], true);
+  assert.equal(signed.example[0][0].spellDamage, 780 * 1.05);
+  assert.deepEqual(yes, Battle.compare(team, enemies, true, opts));
+});
+
+test('contracts ignore invalid history, clones and the first life of a reviving target', () => {
+  const mundo = stationary('문도 박사', 1, { hp: 1300 });
+  const rakan = { ...slot('라칸'), contract: true };
+  for (const bad of [-1, 0.5, 1000, '1', NaN, Infinity]) {
+    const profile = rules.lineup([mundo, rakan], { recordKills: bad });
+    assert.equal(profile.choices.recordKills, 0);
+    assert.deepEqual(
+      profile.bonuses.map((b) => b.contracted),
+      [false, true, false, false],
+    );
+  }
+  const artist = { ...stationary('세라핀', 3, { startMana: 50, maxMana: 50 }), contract: true };
+  const olaf = stationary('올라프', 3, { hp: 100 });
+  const result = Battle.compare([artist, mundo], [olaf], true);
+  assert.equal(result.example[0][1].maxHp, 2340);
+  assert.match(result.example[0][0].interactions.join(' '), /0처치/);
+});
+
+test('per-unit survival and excess healing include dead trials but exclude max-health growth', () => {
+  const zac = stationary('자크', 3, { hp: 1300, startMana: 110, maxMana: 110 });
+  const enemy = stationary('세라핀', 3, { hp: 100, startMana: 50, maxMana: 50 });
+  const result = Battle.compare([zac], [enemy], true);
+  const a = result.average[0][0],
+    b = result.average[1][0];
+  assert.equal(a.survived, 20);
+  assert.equal(b.survived, 0);
+  assert.equal(b.hp, 0);
+  assert.ok(Math.abs(a.healed - 663) < 1e-6);
+  assert.ok(Math.abs(a.healed + a.overheal - (525 + 0.12 * 2340)) < 1e-6);
+  assert.ok(Math.abs(a.hp - a.maxHp) < 1e-6);
+  const idle = stationary('문도 박사', 3, { hp: 3000 });
+  const grown = Battle.compare([idle], [stationary('세트')], true).average[0][0];
+  assert.equal(grown.maxHp, 6750);
+  assert.equal(grown.healed + grown.overheal, 0);
+});
+
+test('a last-hit contract triggers growth even if the fight ends on the same tick', () => {
+  const artist = { ...stationary('세라핀', 3, { startMana: 50, maxMana: 50 }), contract: true };
+  const source = stationary('문도 박사', 1, { hp: 1300 });
+  const result = Battle.compare([artist, source], [stationary('세트', 3, { hp: 100 })], true, {
+    choices: [{ recordKills: 26 }],
+  });
+  assert.equal(result.time, 0.25);
+  assert.equal(result.example[0][1].maxHp, 3015 * 1.25);
+  assert.ok(result.example[0][1].interactions.some((effect) => effect.includes('넘치는 기운 · 체력')));
+});
+
+test('the reviewed 19.2 percentage effects still agree with the bundled ability data', () => {
+  for (const [name, prop] of [
+    ['문도 박사', 'largeGrowth'],
+    ['자크', 'chargeGuard'],
+    ['그라가스', 'kdaBoost'],
+  ]) {
+    const unit = slot(name).unit,
+      ability = rules.skill(unit, 1);
+    const percentages = unit.ability.effects.filter((e) => e.percent);
+    assert.equal(percentages.length, 1, name);
+    assert.equal(ability[prop], percentages[0].values[0] / 100, name);
   }
 });

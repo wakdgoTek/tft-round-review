@@ -124,6 +124,7 @@ const Battle = (() => {
       dealt: 0,
       spellDamage: 0,
       healed: 0,
+      overheal: 0,
       blocked: 0,
       impacts: 0,
       lastHp: [],
@@ -149,15 +150,26 @@ const Battle = (() => {
 
   function heal(source, who, amount) {
     if (who.hp <= 0 || !(amount > 0)) return;
-    const n = Math.min(who.maxHp - who.hp, amount * (who.wound > 0 ? 0.67 : 1));
+    const available = amount * (who.wound > 0 ? 0.67 : 1);
+    const n = Math.min(Math.max(0, who.maxHp - who.hp), available);
+    source.overheal += available - n;
     who.hp += n;
     who.received = (who.received || 0) + n;
     source.healed += n;
   }
 
+  function checkGrowth(a) {
+    const s = a.skill;
+    if (!s?.largeHit || a.large || a.maxHp < s.largeThreshold) return;
+    a.large = true;
+    const extra = a.maxHp * s.largeGrowth;
+    a.maxHp += extra;
+    a.hp += extra;
+  }
   function grow(a, amount) {
     a.maxHp += amount;
     a.hp += amount;
+    checkGrowth(a);
   }
 
   function ordered(center, units) {
@@ -215,10 +227,6 @@ const Battle = (() => {
       a.enraged = time + 6;
       grow(a, 300);
     }
-    if (s?.largeHit && a.maxHp >= 3000 && !a.large) {
-      a.large = true;
-      grow(a, a.maxHp * 0.25);
-    }
     if (b.collab && !a.inspired && a.impacts >= 8) {
       a.inspired = true;
       a.adScale += b.collab / 100;
@@ -229,6 +237,27 @@ const Battle = (() => {
       for (const other of enemies.filter((e) => distance(e, t) <= 2)) hit(q, a, other, s.finish);
       hit(q, a, t, s.perAttack, a.buffAttacks);
       a.buffEnd = 0;
+    }
+    // A total over a duration is not a per-second heal. Snapshot the pool at cast,
+    // then resolve on the caster's own clock, including fractional cast times.
+    if (a.recovery) {
+      const phase = a.recovery;
+      heal(a, a, phase.perStep);
+      if (s.periodicArea && time >= phase.nextArea) {
+        phase.nextArea++;
+        for (const t of enemies) if (distance(a, t) <= s.radius) hit(q, a, t, s.periodicArea);
+      }
+      if (time >= a.buffEnd) {
+        if (s.landing) {
+          a.landings = (a.landings || 0) + 1;
+          for (const t of enemies)
+            if (distance(phase.target, t) <= s.radius) {
+              hit(q, a, t, s.landing);
+              if (!t.skill?.song && !t.bonus.unstoppable) t.stun = Math.max(t.stun, time + s.liftSeconds);
+            }
+        }
+        a.recovery = null;
+      }
     }
     if (time < a.nextPulse) return;
     a.nextPulse += 1;
@@ -329,6 +358,8 @@ const Battle = (() => {
     if (s.seconds) {
       a.buffEnd = time + s.seconds;
       a.buffAttacks = 0;
+      if (s.totalHeal)
+        a.recovery = { target, perStep: (amount(a, s.totalHeal) * STEP) / s.seconds, nextArea: time + 1 };
       if (s.zone) a.zone = { x: target.x, y: target.y };
     }
     if (s.shield && !a.mounted) shield(a, amount(a, s.shield), time + (s.shieldTime || 4));
@@ -517,7 +548,10 @@ const Battle = (() => {
       ((t[kind] || 0) + body) * (kind === 'mr' && t.shred > time ? 0.7 : 1) * (1 - (event.pierce || 0));
     const crit = (!spell || a.critSpell) && kind !== 'pure' && rng() < a.crit ? a.critPower : 1;
     const curve = b.durabilityCurve;
-    const defense = t.durability + (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
+    const defense =
+      t.durability +
+      (t.recovery ? t.skill.chargeGuard || 0 : 0) +
+      (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
       Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0) - (a.charm > time && t.bonus.classic ? 0.1 : 0)) *
       (spell ? 1 - (b.spellGuard || 0) : 1);
@@ -552,6 +586,10 @@ const Battle = (() => {
       t.hp = t.maxHp;
       t.speed += 1;
     }
+    // Do not credit the first life of a reviving unit. Redirected lethal damage
+    // can defeat the partner independently of the original target.
+    if (t.hp <= 0) rules.onKill(a, teams[a.team], grow);
+    if (redirected > 0 && t.soulmate.hp <= 0) rules.onKill(a, teams[a.team], grow);
     if (t.hp <= 0 && a.skill?.killMana) a.mana = Math.min(a.maxMana, a.mana + a.skill.killMana);
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
     if (event.recast && t.hp <= 0 && enemies.length) {
@@ -583,6 +621,7 @@ const Battle = (() => {
     for (const team of teams)
       for (const a of team) {
         const b = a.bonus;
+        checkGrowth(a);
         shield(a, b.shield, Infinity);
         if (b.alone && !team.some((f) => a !== f && distance(a, f) === 1)) {
           a.armor += b.alone;
@@ -637,9 +676,13 @@ const Battle = (() => {
           (a.buffEnd > time ? s?.buffAS || 0 : 0) +
           (stacks + (b.mosh || 0) * (1 + a.missing)) / 100;
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
-        if (s && (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots)) {
+        if (
+          s &&
+          !a.recovery &&
+          (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots)
+        ) {
           cast(a, target, alive[a.team], enemies, time, queue);
-          a.nextAction = time + 0.5;
+          a.nextAction = time + (s.landing ? s.seconds : 0.5);
         } else if (!s?.song) {
           basic(a, target, enemies, time, queue, rng);
           a.nextAction = Math.max(time + STEP, Math.max(time - STEP, a.nextAction) + cooldown);
@@ -660,14 +703,17 @@ const Battle = (() => {
   function boardOrder(a, b) {
     return a.row - b.row || a.column - b.column;
   }
-  function describeBoard(slots) {
-    return [...slots].sort(boardOrder).map((s) => ({
-      row: s.row,
-      column: s.column,
-      id: s.unit.id,
-      stars: s.stars,
-      items: (s.equipment || []).map((item) => item.id).sort(),
-    }));
+  function describeBoard(slots, bonuses) {
+    return slots
+      .map((s, i) => ({
+        contract: !!bonuses[i]?.contracted,
+        row: s.row,
+        column: s.column,
+        id: s.unit.id,
+        stars: s.stars,
+        items: (s.equipment || []).map((item) => item.id).sort(),
+      }))
+      .sort(boardOrder);
   }
   function changedTiles(before, after) {
     const index = (slots) => new Map(slots.map((slot) => [slot.row * 10 + slot.column, slot]));
@@ -745,6 +791,10 @@ const Battle = (() => {
         dealt: 0,
         spellDamage: 0,
         healed: 0,
+        overheal: 0,
+        hp: 0,
+        maxHp: 0,
+        survived: 0,
         blocked: 0,
         casts: 0,
       })),
@@ -760,7 +810,8 @@ const Battle = (() => {
       outcome.teams.forEach((team, i) => {
         hp[i] += outcome.hp[i];
         team.forEach((a, j) => {
-          for (const k of ['dealt', 'spellDamage', 'healed', 'blocked', 'casts'])
+          if (a.hp > 0) average[i][j].survived++;
+          for (const k of ['dealt', 'spellDamage', 'healed', 'overheal', 'hp', 'maxHp', 'blocked', 'casts'])
             average[i][j][k] += a[k] / TRIALS;
         });
       });
@@ -774,6 +825,7 @@ const Battle = (() => {
             casts: a.casts,
             blocked: a.blocked,
             healed: a.healed,
+            overheal: a.overheal,
             spellDamage: a.spellDamage,
             range: a.range,
             uncertain: a.skill?.uncertain,
@@ -787,7 +839,7 @@ const Battle = (() => {
       revision,
       context: options.context,
       outcomes,
-      lineups: boards.map(describeBoard),
+      lineups: boards.map((board, i) => describeBoard(board, profiles[i].bonuses)),
       totals,
       hp: hp.map((v) => v / TRIALS),
       time: time / TRIALS,

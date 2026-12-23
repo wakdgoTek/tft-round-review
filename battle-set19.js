@@ -30,7 +30,7 @@ const Set19 = (() => {
     Kayn: { area: 'p1', radius: 2, limit: 2 },
     Kobuko: { regen: 'h1', seconds: 8 },
     Taric: { shield: 's1', friendShield: 's1', friends: 1 },
-    Gragas: { regen: 'h1', buffShot: 'm1', seconds: 5 },
+    Gragas: { regen: 'h1', buffShot: 'm1', seconds: 5, kdaBoost: 0.12 },
     Nasus: { regen: 'h1', allyRegen: 'h2', pulse: 'm1', radius: 2, seconds: 5 },
     Lux: { hit: 'm1', splash: 'm2', limit: 1, killMana: 8 },
     RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3 },
@@ -88,7 +88,15 @@ const Set19 = (() => {
     Yorick: { heal: 'h1', area: 'm2', radius: 2, slow: 4 },
     Yuumi: { hit: 'm1', disk: true, projectile: true },
     Xayah: { hit: 'p1', hits: 30, stripArmor: 1, projectile: true },
-    Zac: { regen: 'h1', seconds: 2, area: 'm1', stun: 0.5 },
+    Zac: {
+      totalHeal: 'h1',
+      seconds: 2,
+      landing: 'm1',
+      chargeGuard: 0.15,
+      liftSeconds: 0.5,
+      radius: 1,
+      uncertain: '2초 뒤 목표 주변에 충돌 · 도약 경로 생략 · 띄우기 0.5초 가정',
+    },
     Jhin: { violin: 'p1', every: 4, replace: 'p2' },
     Jinx: { volley: 'p1', projectile: true, uncertain: '미사일 수 미제공 · 1발 기준' },
     Kayle: { onHit: 'm1', buffAS: 0.8, seconds: 4, finish: 'm2', perAttack: 'm3' },
@@ -98,7 +106,15 @@ const Set19 = (() => {
     Rell: { shield: 's1', pulse: 'm1', seconds: 4, mounted: 'm2', splitMounted: 'm3' },
     LeeSin: { hit: 'p1', second: 'p2', thirdCombo: 'p3' },
     Mordekaiser: { area: 'm1', radius: 3, slam: 'm2', slamSplash: 'm3' },
-    DrMundo: { regen: 'h1', pulse: 'm2', radius: 2, seconds: 5, largeHit: 'm1' },
+    DrMundo: {
+      totalHeal: 'h1',
+      periodicArea: 'm2',
+      radius: 2,
+      seconds: 5,
+      largeHit: 'm1',
+      largeThreshold: 3000,
+      largeGrowth: 0.25,
+    },
     MissFortune: { ricochet: 'p1', hits: 12, projectile: true },
     Vi: {
       edmHit: true,
@@ -198,6 +214,11 @@ const Set19 = (() => {
   const hybrid = (ad, ap) => ({ ad, ap });
   const scaling = {
     Varus: { p1: hybrid([245, 370, 590], [30, 45, 70]), p2: { from: 'p1', ratio: 0.5 } },
+    DrMundo: {
+      h1: { hp: [0.12, 0.12, 1], flat: [450, 550, 3000] },
+      m1: { hp: [0.03, 0.03, 1], flat: [50, 75, 1000] },
+      m2: { hp: [0.01, 0.01, 0.04], ap: [12, 16, 50] },
+    },
     Sett: { h1: { hp: 0.04, ap: [200, 210, 220] }, p1: { hp: 0.07 } },
     Olaf: { h1: { hp: 0.01, ap: [12, 16, 25] } },
     Yunara: { p1: hybrid([14, 21, 33], [3, 5, 7]) },
@@ -242,7 +263,13 @@ const Set19 = (() => {
     if (!formula) return (a.skill.effects[ref] || 0) * (ref.startsWith('p') ? a.adScale : a.ap);
     if (formula.from) return amount(a, formula.from) * formula.ratio;
     const i = Math.min(3, a.stars) - 1;
-    return (formula.ad?.[i] || 0) * a.adScale + (formula.ap?.[i] || 0) * a.ap + (formula.hp || 0) * a.maxHp;
+    const health = Array.isArray(formula.hp) ? formula.hp[i] : formula.hp || 0;
+    const value =
+      (formula.ad?.[i] || 0) * a.adScale +
+      (formula.ap?.[i] || 0) * a.ap +
+      health * a.maxHp +
+      (formula.flat?.[i] || 0);
+    return value * (1 + (a.skill.kdaBoost || 0) * (a.bonus?.kdaStars || 0));
   }
   function skill(unit, stars) {
     const rule = plans[key(unit.id)];
@@ -265,7 +292,10 @@ const Set19 = (() => {
   }
   const copyRules = { hp: 0.5, damage: 0.3, kinds: new Set(['normal', 'radiant', 'emblem']) };
   const indieForms = { base: '인디 · 0명', rising: '떠오르는 별 · 1~3명', superstar: '슈퍼스타 · 4명 이상' };
+  const record = { hp: 25, amp: 5, maxKills: 999 };
   const modeled = {
+    DrMundo_UniqueTrait:
+      '계약 기물 피해 증폭 +5% · 처치당 가장 강한 문도 박사 체력 +25 · 이전 누적 처치 직접 입력',
     Seraphine_IndieTrait:
       '누적 3성 승급 인원 직접 선택 · 추가 음파 6발과 전체 고음 단계별 적용 · 전투 후 보상 제외',
     Rakan_UniqueTrait:
@@ -318,6 +348,10 @@ const Set19 = (() => {
     if (counts.Malzahar_UniqueTrait) {
       const n = requested.instruments;
       choices.instruments = Number.isInteger(n) && n >= 0 && n <= 5 ? n : 0;
+    }
+    if (counts.DrMundo_UniqueTrait) {
+      const n = requested.recordKills;
+      choices.recordKills = Number.isInteger(n) && n >= 0 && n <= record.maxKills ? n : 0;
     }
     if (counts.Manager) choices.spotlight = occupied.has(requested.spotlight) ? requested.spotlight : '';
     const taken = new Set();
@@ -424,6 +458,7 @@ const Set19 = (() => {
       });
     // Summons inherit membership but do not increase trait thresholds or board counts.
     const boardSize = slots.length;
+    const kdaStars = slots.filter((slot, i) => members[i].has('KDA') && slot.stars >= 3).length;
     const sourceIndex = slots.findIndex(
       (s, i) => members[i].has('Rakan_UniqueTrait') && strongest.get(s.unit.id) === i,
     );
@@ -450,6 +485,8 @@ const Set19 = (() => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
       const composer = (choices.instruments || 0) * (mine.has('Malzahar_UniqueTrait') ? 6 : 3);
+      const mogul = first && mine.has('DrMundo_UniqueTrait');
+      const contracted = !!counts.DrMundo_UniqueTrait && i < boardSize && slots[i].contract === true;
       const front = slots[i].row <= 2;
       const jazz = counts.Jazz
         ? (counts.Jazz === 1 ? 1 : 1.5) * active * (counts.Jazz === 3 && mine.has('Jazz') ? 1.5 : 1)
@@ -461,6 +498,10 @@ const Set19 = (() => {
       const body = value('Bodyguard', [22, 55, 105], 15);
       const hit = stars.includes(i) ? value('Hitmaker', [20, 45]) : value('Hitmaker', [12, 12]);
       return {
+        mogul,
+        contracted,
+        kdaStars,
+        recordHp: mogul ? choices.recordKills * record.hp : 0,
         clone: i >= boardSize ? { source: sourceIndex, damage: copyRules.damage } : null,
         indie: mine.has('Seraphine_IndieTrait') ? choices.indie : null,
         guard: mine.has('Bodyguard'),
@@ -488,12 +529,14 @@ const Set19 = (() => {
         vamp: value('Mosher', [8, 10, 12]),
         omnivamp: heart.has('Yone') ? 5 : 0,
         health:
+          (mogul ? choices.recordKills * record.hp : 0) +
           (heart.has('Sett') ? 75 : 0) +
           (counts.Frontman ? 100 : 0) +
           value('GlitterBomb', [100, 150, 200, 350]) +
           value('IonicSpark', [100, 225, 400, 400]),
         percentHp: jazz + value('Frontman', [15, 22, 35]) + (counts.Heavenscale >= 2 ? heaven : 0),
         damageAmp:
+          (contracted ? record.amp : 0) +
           jazz +
           value('Virtuosos', [8, 20, 38]) +
           (!front && counts.Choreographer ? [6, 9, 13, 18][counts.Choreographer - 1] * double : 0),
@@ -643,8 +686,33 @@ const Set19 = (() => {
     }
   }
 
+  function onKill(a, friends, grow) {
+    if (!a.bonus.contracted) return;
+    a.recordKills = (a.recordKills || 0) + 1;
+    const mogul = friends.find((f) => f.bonus.mogul);
+    if (!mogul || mogul.hp <= 0) return;
+    mogul.recordGain = (mogul.recordGain || 0) + record.hp;
+    grow(mogul, record.hp);
+  }
+
   function effects(a) {
     const result = [];
+    if (a.bonus.mogul)
+      result.push('음반계 거물 · 이전 체력 +' + a.bonus.recordHp + ' · 이번 전투 +' + (a.recordGain || 0));
+    if (a.bonus.contracted) result.push('계약 아티스트 · 피해 증폭 +5% · ' + (a.recordKills || 0) + '처치');
+    if (a.skill?.largeHit)
+      result.push(
+        a.large ? '넘치는 기운 · 체력 +25% · 기본 공격 강화' : '넘치는 기운 미발동 · 체력 3,000 필요',
+      );
+    if (a.skill?.kdaBoost && a.bonus.kdaStars)
+      result.push(
+        '3성 이상 K/DA ' +
+          a.bonus.kdaStars +
+          '명 · 회복·추가 피해 +' +
+          Math.round(100 * a.skill.kdaBoost * a.bonus.kdaStars) +
+          '%',
+      );
+    if (a.skill?.landing && a.casts) result.push('2초 충전 · 내구력 +15% · 충돌 ' + (a.landings || 0) + '회');
     if (a.bonus.clone) result.push('분신 · 체력 50% · 피해 30% · 장비 ' + a.gearCount + '개 복제');
     if (a.bonus.indie && a.skill)
       result.push(
@@ -684,6 +752,8 @@ const Set19 = (() => {
   return {
     supports,
     indieForms,
+    record,
+    onKill,
     notesRevision,
     revision,
     skill,
