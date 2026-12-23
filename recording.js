@@ -20,6 +20,17 @@ const RecordingView = (() => {
   let listVersion = '';
   let saving = false;
   let settingsDirty = false;
+  const provider = byId('ai-provider');
+
+  function showProvider() {
+    const local = provider.value === 'local';
+    byId('openai-settings').hidden = local;
+    byId('local-ai-help').hidden = !local;
+  }
+  provider.addEventListener('change', () => {
+    settingsDirty = true;
+    showProvider();
+  });
 
   async function refresh() {
     if (saving) return;
@@ -32,14 +43,20 @@ const RecordingView = (() => {
       panel.hidden = false;
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
-      byId('recorder-forget').hidden = !data.localKey;
+      if (!settingsDirty) provider.value = data.provider || 'openai';
+      showProvider();
+      const local = data.provider === 'local';
+      byId('api-settings').hidden = local;
+      byId('hub-openai-settings').hidden = local;
+      byId('recorder-forget').hidden = local || !data.localKey;
       keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
-      configured = data.keyReady;
+      configured = local || data.keyReady;
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = streaming ? `기록 중 · ${streaming.rounds}구간 · 캡처 ${streaming.captures}장 저장`
         : data.active ? 'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.'
           : data.enabled ? '다음 TFT 경기를 기다리는 중입니다.' : '자동 기록이 꺼져 있습니다.';
-      status.textContent = [captureState, data.message, data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
+      status.textContent = [captureState, data.message, local ? '로컬 AI · API 요금 없음' :
+        data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
       const current = matchSelect.value;
       const rows = JSON.stringify(data.matches);
       if (matchSelect.dataset.rows !== rows) {
@@ -53,7 +70,7 @@ const RecordingView = (() => {
         matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
       }
       const summary = data.matches.find((row) => row.id === matchSelect.value);
-      const version = JSON.stringify([summary, data.analysis, data.queued, data.keyReady]);
+      const version = JSON.stringify([summary, data.analysis, data.queued, data.keyReady, data.provider]);
       if (version !== listVersion || !match) {
         await showMatch();
         listVersion = version;
@@ -72,8 +89,9 @@ const RecordingView = (() => {
       const response = await fetch('/api/recordings', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
           enabled: byId('recorder-enabled').checked, autoAnalyze: byId('recorder-auto').checked,
-          apiKey: includeKey ? keyField.value.trim() : '',
-          rememberKey: includeKey && byId('recorder-remember-key').checked,
+          provider: includeKey ? provider.value : currentState.provider,
+          apiKey: includeKey && provider.value === 'openai' ? keyField.value.trim() : '',
+          rememberKey: includeKey && provider.value === 'openai' && byId('recorder-remember-key').checked,
           forgetKey: forget,
         }),
       });
@@ -137,8 +155,14 @@ const RecordingView = (() => {
 
   async function queueReview(index) {
     if (!match || busy()) return;
-    const key = keyField.value.trim() || byId('api-key').value.trim();
-    if (!key && !currentState?.keyReady) {
+    if (provider.value !== currentState?.provider) {
+      byId('recorder-settings').open = true;
+      analysisStatus.textContent = '분석 설정을 먼저 저장해 주세요.';
+      return;
+    }
+    const local = currentState?.provider === 'local';
+    const key = local ? '' : keyField.value.trim() || byId('api-key').value.trim();
+    if (!local && !key && !currentState?.keyReady) {
       byId('recorder-settings').open = true;
       keyField.focus();
       analysisStatus.textContent = 'OpenAI API 키를 입력한 뒤 다시 분석해 주세요.';
@@ -242,7 +266,10 @@ const RecordingView = (() => {
       strip.append(tile);
     }
     if (names.length) {
-      const prior = sameRound && previous.dataset.current;
+      const source = round.review?.factors?.[0]?.captureNumber;
+      const preferred = round.review?.analysisProvider === 'local' && round.reviewFrames?.[source - 1];
+      const prior = (sameRound && previous.dataset.analyzed && previous.dataset.current) || preferred || (sameRound && previous.dataset.current);
+      if (round.review) viewer.dataset.analyzed = '1';
       selectFrame(names.includes(prior) ? prior : ['both-bars', 'opening', 'middle'].find(name => names.includes(name)) || names[0]);
       viewer.append(full, caption, strip, pick);
       evidence.append(viewer);
@@ -260,7 +287,8 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false);
-      report.append(evidence);
+      if (round.review.analysisProvider === 'local') report.firstElementChild.after(evidence);
+      else report.append(evidence);
     } else {
       report.replaceChildren(evidence);
     }
@@ -287,7 +315,7 @@ const RecordingView = (() => {
       const progress = match.groups.filter((round) => round.review).length + '/' + match.groups.length + ' 복기';
       const pending = currentState?.analysis?.match === match.id ? 'AI 분석 진행 중' :
         currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
-      const waitingForKey = match.autoPending && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
+      const waitingForKey = match.autoPending && currentState?.provider !== 'local' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       analysisStatus.textContent = [progress, pending, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
@@ -301,7 +329,14 @@ const RecordingView = (() => {
         chip.title = name + ' · ' + (round.review ? '복기 열기' : '캡처 보기');
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
-        if (round.review) chip.append(element('span', ' ✓'));
+        if (round.review) {
+          const streak = round.review.endStreak;
+          chip.append(element('span', streak ? ' ' + streak : ' ✓'));
+          if (streak) {
+            chip.title = name + ' · ' + streak + ' 추정 · 복기 열기';
+            chip.setAttribute('aria-label', chip.title);
+          }
+        }
         else if (round.error) {
           chip.classList.add('round-failed');
           chip.append(element('span', ' !'));
@@ -310,7 +345,7 @@ const RecordingView = (() => {
         list.append(chip);
       }
       if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
-        const initial = match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
+        const initial = match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);
       }
       const active = match.groups.find((round) => round.index === activeIndex);

@@ -216,11 +216,19 @@ function renderReport(data, entry = null, example = !entry) {
     metric.append(element('small', label), element('strong', data.state[key] || '미확인'));
     metrics.append(metric);
   }
+  if (data.streak && data.streak !== '미확인') {
+    const streak = element('div', '', 'metric');
+    streak.append(element('small', '교전 전 → 종료 · 추정'),
+      element('strong', data.streak + ' → ' + (data.endStreak || '미확인')));
+    metrics.append(streak);
+  }
   heading.append(metrics);
   if (data.analysisModel && Array.isArray(data.perspectives)) {
     const method = element('details', '', 'context');
-    method.append(element('summary', 'AI 분석 근거 · OpenAI / ' + data.analysisModel),
-      element('p', '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
+    const local = data.analysisProvider === 'local';
+    method.append(element('summary', 'AI 분석 근거 · ' + (local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
+      element('p', local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
+        '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
     for (const frame of data.perspectives) {
       method.append(line('캡처 ' + frame.number + ' · ' + frame.view, frame.basis));
     }
@@ -262,7 +270,7 @@ function renderReport(data, entry = null, example = !entry) {
     boards.append(labActions);
   }
 
-  const factors = section('승패 요인');
+  const factors = section(data.analysisProvider === 'local' ? '배치 실험 · 확인할 점' : '승패 요인');
   const factorGrid = element('div', '', 'result-grid');
   for (const factor of data.factors) {
     const tile = element('article', '', 'tile');
@@ -309,6 +317,14 @@ function renderReport(data, entry = null, example = !entry) {
   evidence.append(evidenceList);
   const shortcuts = element('nav', '', 'report-jumps');
   shortcuts.setAttribute('aria-label', '분석 항목으로 이동');
+  if (data.analysisProvider === 'local') {
+    for (const metric of [...metrics.children]) {
+      if (metric.lastChild.textContent === '미확인') metric.remove();
+    }
+    if (!metrics.children.length) metrics.remove();
+    report.replaceChildren(heading, factors, economy, evidence);
+    return;
+  }
   for (const [name, target] of [['배치', boards], ['승패 요인', factors], ['덱 전환', decks], ['골드 운용', economy]]) {
     const button = element('button', name, 'secondary');
     button.type = 'button';
@@ -394,7 +410,7 @@ form.addEventListener('submit', async (event) => {
     const response = await fetch('/api/review', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({captures: images, details, apiKey}),
-      signal: AbortSignal.timeout(120000),
+      signal: AbortSignal.timeout(330000),
     });
     const review = await response.json();
     if (!response.ok) throw new Error(review.error || '분석을 완료하지 못했습니다.');

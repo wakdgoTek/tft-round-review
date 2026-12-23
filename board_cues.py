@@ -1,0 +1,129 @@
+"""Post-match UI cues. No player names, images or game logs leave the PC."""
+import numpy as np
+from PIL import Image
+
+from recordings import compact_shop_button
+
+
+# Small binary digit shapes in the streak counter. Reject ambiguous matches.
+DIGITS = (
+    '01110 11011 11011 11011 11011 11011 01110',
+    '00110 01110 10110 00110 00110 00110 00110',
+    '01110 11011 10011 00110 01100 11000 11111',
+    '11111 00011 00110 00111 00011 10011 01110',
+    '00011 00111 01111 11011 11111 00011 00011',
+    '11111 11000 11110 00011 00011 10011 01110',
+    '01110 11000 11000 11110 11011 11011 01110',
+    '11111 00011 00110 00110 01100 01100 01100',
+    '01110 11011 11011 01110 11011 11011 01110',
+    '01110 11011 11011 01111 00011 00011 01110',
+)
+
+
+def counter(image):
+    w, h = image.size
+    if h < 500 or w < h:
+        return None
+    # Offsets are proportional to viewport height, including ultrawide monitors.
+    box = (round(w/2 + h*53/804), round(h*650/804), round(w/2 + h*105/804), round(h*677/804))
+    patch = np.asarray(image.crop(box).resize((52, 27)), dtype=np.int16)
+    red, _, blue = patch[5:22, 6:19].transpose(2, 0, 1)
+    hot = ((red - blue > 68) & (red > 126)).sum()
+    cold = ((blue - red > 56) & (blue > 90)).sum()
+    if max(hot, cold) < 16 or min(hot, cold) > 6:
+        return None
+    bits = patch[:, 29:].mean(axis=2) > 150
+    y, x = np.where(bits)
+    if not len(y) or not 9 <= np.ptp(y) <= 14 or not 3 <= np.ptp(x) <= 10:
+        return None
+    glyph = bits[y.min():y.max()+1, x.min():x.max()+1]
+    if glyph.shape[1] <= 6:
+        digit = 1
+    else:
+        small = np.asarray(Image.fromarray(glyph.astype('uint8')*255).resize((5, 7), Image.Resampling.BOX)) >= 112
+        scores = sorted((int((small.flatten() != np.array(list(pattern.replace(' ', '')), dtype=int)).sum()), i)
+                        for i, pattern in enumerate(DIGITS) if i != 1)
+        if scores[0][0] > 9 or scores[1][0] == scores[0][0]:
+            return None
+        digit = scores[0][1]
+    return (digit if hot > cold else -digit) or None
+
+
+def label(value):
+    return f'{abs(value)}연{"승" if value > 0 else "패"}' if value else '미확인'
+
+
+def transition(start, end):
+    if not start or not end:
+        return None
+    if end == (start + 1 if start > 0 else 1):
+        return '승리'
+    if end == (start - 1 if start < 0 else -1):
+        return '패배'
+    return None
+
+
+def markers(image):
+    """Find red/green horizontal runs enclosed by dark health bar borders."""
+    w, h = image.size
+    left = max(0, int(w/2 - h*.45))
+    pix = np.asarray(image.crop((left, 0, w-left, int(h*.60))), dtype=np.int16)
+    red, green, blue = pix.transpose(2, 0, 1)
+    dark = pix.mean(axis=2) < 48
+
+    def find(channel, other):
+        mask = (channel-other > 54) & (channel > 91) & (channel-blue > 30)
+        points = []
+        for y in range(max(7, int(h*.08)), len(mask)-2, 2):
+            edges = np.flatnonzero(np.diff(mask[y], prepend=False, append=False))
+            for start, end in zip(edges[::2], edges[1::2]):
+                if not max(10, h*.027) < end-start < h*.08:
+                    continue
+                x = (start+end)//2
+                if not mask[y+1, x]:
+                    continue
+                probes = [start+4, x, end-5]
+                if not any(all(dark[k, probes]) for k in range(y-7, y)):
+                    continue
+                if not any(all(dark[k, probes]) for k in range(y+2, min(len(mask), y+9))):
+                    continue
+                if any(abs(px-x-left) < h*.04 and abs(py-y) < h*.012 for px, py in points):
+                    continue
+                points.append((int(x+left), y))
+        return points
+    return find(green, red), find(red, green)
+
+
+def inspect(images, captures, stage):
+    frames, values, candidates = [], [], []
+    neutral = stage.startswith('1-') or stage.endswith(('-4', '-7'))
+    for i, (image, capture) in enumerate(zip(images, captures), 1):
+        slot = capture.get('slot')
+        view, basis = '판별 불가', '교전 시점이나 양 진영을 확인하기 어렵습니다.'
+        if capture.get('compactShop') or compact_shop_button(image):
+            basis = '상점이 접혀 있어 정찰·공동 선택 가능성이 있습니다.'
+        elif neutral:
+            basis = '공동 선택 또는 몬스터 라운드 가능성이 있어 대인전 분석에서 제외했습니다.'
+        else:
+            value = counter(image)
+            if slot == 'last' or capture.get('phase') == '전투 후':
+                if value:
+                    values.append((True, value))
+                    basis = '종료 무렵 연속 기록 표시 · ' + label(value)
+            else:
+                if value:
+                    values.append((False, value))
+                own, enemy = markers(image)
+                if len(own) >= 2 and len(enemy) >= 2 and capture.get('phase') != '전투 전':
+                    view = '내 실제 교전'
+                    basis = f'교전 후보 · 초록 막대 {len(own)}개, 빨간 막대 {len(enemy)}개'
+                    candidates.append((i, own, enemy))
+                elif own and not enemy:
+                    view, basis = '내 준비 화면', f'초록 막대 {len(own)}개 감지 · 상대 진영 미확인'
+        frames.append(dict(number=i, view=view, basis=basis, visibleStage='', beforeMovement=False))
+    before = [v for last, v in values if not last]
+    after = [v for last, v in values if last]
+    start = before[0] if len(before) >= 2 and len(set(before)) == 1 else None
+    end = after[0] if len(after) == 1 else None
+    best = candidates[0] if candidates else None
+    return frames, best, start, end

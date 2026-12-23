@@ -315,7 +315,7 @@ class TftStats:
         return record['id'], [dict(stage=group['stage'], verdict=group['review'].get('verdict'), summary=group['review'].get('summary'))
                               for group in record['groups'] if group['review']]
 
-    def match_review(self, reference, ai_key, analyze):
+    def match_review(self, reference, ai_key, analyze, *, local=False):
         if not isinstance(reference, str) or not re.fullmatch(r'[a-f0-9]{64}', reference):
             raise RiotError('경기 복기 주소를 확인해 주세요.')
         with self.lock:
@@ -323,12 +323,12 @@ class TftStats:
         if not game:
             raise RiotError('전적을 다시 검색하고 경기를 선택해 주세요.')
         linked, rounds = self._linked_rounds(game)
-        output_path = self.root / f'review-{reference}.json'
+        output_path = self.root / (f'local-review-{reference}.json' if local else f'review-{reference}.json')
         cached = read_json(output_path, {})
         if cached.get('linked') == linked and cached.get('roundCount') == len(rounds) and cached.get('analysis'):
             return cached
         result = {'linked': linked, 'roundCount': len(rounds), 'analysis': None}
-        if not ai_key:
+        if not ai_key and not local:
             return result
         context = {key: value for key, value in game.items() if key not in ('id', 'reviewRef', 'timestamp', 'own')}
         context['units'] = [{key: value for key, value in unit.items() if key not in ('row', 'column')}

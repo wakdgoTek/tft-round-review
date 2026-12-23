@@ -60,6 +60,25 @@ class RecordingTests(unittest.TestCase):
         self.assertIn('승리', str(self.recorder.match(match.id)))
         self.assertNotIn('test-key', self.recorder.settings.read_text(encoding='utf-8'))
 
+    def test_local_worker_defers_during_capture_and_never_passes_a_key(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        match.frame('3-6', 102, self.image())
+        match.frame('3-6', 105, self.image())
+        match.finish(True)
+        self.recorder.configure(True, False, '', provider='local')
+        self.assertTrue(Recorder(self.root, lambda: '', self.analyze).local_ai)
+        self.recorder.active = True
+        self.recorder.queue_review(match.id, 1, '')
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        time.sleep(.1)
+        self.assertEqual(self.requests, [])
+        self.recorder.active = False
+        self.recorder.analysis_wake.set()
+        self.wait_for(lambda: len(self.requests) == 1)
+        self.assertTrue(self.requests[0][0]['local'])
+        self.assertEqual(self.requests[0][1], '')
+
     def wait_for(self, predicate):
         deadline = time.monotonic() + 4
         while not predicate():

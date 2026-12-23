@@ -20,7 +20,7 @@ ANALYSIS_ERRORS = {
     401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
     403: '이 OpenAI API 키에 모델 사용 권한이 없습니다.',
     404: '이 OpenAI 프로젝트에서 분석 모델을 사용할 수 없습니다.',
-    429: 'OpenAI API 사용 한도 또는 결제 설정을 확인해 주세요.',
+    429: 'OpenAI 요청이 제한됐습니다(429). 잠시 후 다시 시도하거나 분석 설정에서 로컬 AI를 선택하세요.',
 }
 
 
@@ -30,6 +30,8 @@ def analysis_error(error):
             body = json.loads(error.read(8192))
             reason = body.get('error') if isinstance(body, dict) else None
             code = (reason.get('code') or reason.get('type')) if isinstance(reason, dict) else None
+            if not code and isinstance(body, dict):
+                code = body.get('code') or body.get('type')
         except (OSError, ValueError, AttributeError):
             code = None
         if code in ('insufficient_quota', 'billing_hard_limit_reached'):
@@ -304,6 +306,7 @@ class Recorder:
         saved = read_json(self.settings, {})
         self.enabled = saved.get('enabled', False) is True
         self.auto_analyze = saved.get('autoAnalyze', False) is True
+        self.local_ai = saved.get('provider') == 'local'
         self.key = ''
         self.saved_key = False
         self.message = ''
@@ -340,13 +343,19 @@ class Recorder:
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
+                    'provider': 'local' if self.local_ai else 'openai',
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message,
                     'analysis': {'match': self.processing[0], 'round': self.processing[1]} if self.processing else None,
                     'queued': list(self.pending)}
 
-    def configure(self, enabled, auto_analyze, key, remember=False, forget=False):
+    def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None):
         with self.lock:
+            if provider not in (None, 'local', 'openai'):
+                raise ValueError('분석 방식을 다시 선택해 주세요.')
+            use_local = self.local_ai if provider is None else provider == 'local'
+            if self.local_ai != use_local and (self.processing or self.pending):
+                raise ValueError('진행 중인 분석이 끝난 뒤 방식을 변경해 주세요.')
             if remember and not key:
                 raise ValueError('저장할 OpenAI API 키를 입력해 주세요.')
             if (remember or forget) and self.credentials is None:
@@ -362,7 +371,9 @@ class Recorder:
             except OSError as error:
                 raise ValueError('Windows 자격 증명 관리자에서 API 키 설정을 저장하지 못했습니다.') from error
             self.settings.parent.mkdir(parents=True, exist_ok=True)
-            write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze})
+            write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze,
+                                       'provider': 'local' if use_local else 'openai'})
+            self.local_ai = use_local
             self.enabled = enabled
             self.auto_analyze = auto_analyze
             if key:
@@ -528,7 +539,7 @@ class Recorder:
         return None
 
     def queue_review(self, identifier, index, key):
-        if not self.get_key() and not key:
+        if not self.local_ai and not self.get_key() and not key:
             raise ValueError('OpenAI API 키를 입력한 뒤 AI 분석을 시작해 주세요.')
         match = self.match(identifier)
         if not match or match['status'] == 'recording':
@@ -548,6 +559,10 @@ class Recorder:
 
     def _review_queue(self):
         while not self.shutdown.is_set():
+            if self.local_ai and self.active:
+                self.analysis_wake.wait(3)
+                self.analysis_wake.clear()
+                continue
             with self.lock:
                 identifier = next(iter(self.pending), None)
                 if identifier:
@@ -557,7 +572,7 @@ class Recorder:
                     if not targets:
                         del self.pending[identifier]
                     self.processing = identifier, index
-            if not identifier and self.auto_analyze and self.get_key():
+            if not identifier and self.auto_analyze and (self.local_ai or self.get_key()):
                 identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending']), None)
                 if identifier:
                     match = self.match(identifier)
@@ -570,7 +585,7 @@ class Recorder:
                 self.analysis_wake.clear()
                 continue
             try:
-                self._review_saved(identifier, index, key or self.get_key())
+                self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
             except OSError:
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
@@ -598,7 +613,7 @@ class Recorder:
                                          'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
                 if not captures:
                     raise ValueError('저장된 캡처를 읽지 못했습니다.')
-                group['review'] = self.analyze({'captures': captures, 'recorded': True,
+                group['review'] = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
                                                'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, api_key)
                 group['reviewFrames'] = [capture['slot'] for capture in captures]
                 group['error'] = ''

@@ -56,10 +56,17 @@
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p id="recorder-status" class="fine" role="status"></p>
           <details id="recorder-settings" class="context"><summary>경기 후 AI 분석 설정</summary>
+            <label>분석 방식<select id="ai-provider">
+              <option value="local">이 PC에서 분석 · API 요금 없음</option>
+              <option value="openai">OpenAI · API 사용료 별도</option>
+            </select></label>
+            <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
+            <div id="openai-settings">
             <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
             <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>
             <p class="fine">경기 후 선택한 캡처를 OpenAI의 이미지 분석 모델에 보냅니다. 화면에서 확인한 배치와 패치 자료를 바탕으로 조언하며, 라운드마다 API 요금이 적용됩니다.</p>
+            </div>
             <div class="recording-actions">
               <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
               <button id="recorder-forget" class="secondary" type="button" hidden>키 삭제</button>
@@ -139,8 +146,10 @@
               <label>Riot API 키<input id="hub-riot-key" type="password" autocomplete="off" spellcheck="false"></label>
               <p id="hub-riot-help" class="fine">개인 테스트용 조회 키는 이 창에 입력하거나 RIOT_API_KEY 환경 변수로 설정할 수 있습니다.</p>
             </div>
-            <label>OpenAI API 키<input id="hub-ai-key" type="password" autocomplete="off" spellcheck="false"></label>
-            <p class="fine">경기를 열면 AI 복기에 필요한 일부 전적 정보가 OpenAI로 전송되고 API 요금이 적용됩니다.</p>
+            <div id="hub-openai-settings">
+              <label>OpenAI API 키<input id="hub-ai-key" type="password" autocomplete="off" spellcheck="false"></label>
+              <p class="fine">경기를 열면 AI 복기에 필요한 일부 전적 정보가 OpenAI로 전송되고 API 요금이 적용됩니다.</p>
+            </div>
           </details>
           <button class="primary" id="hub-search-button" type="submit">최근 20경기 검색</button>
         </form>
