@@ -133,6 +133,11 @@ jobs:
             gh release create "$GITHUB_REF_NAME" \
               --verify-tag --draft --title "HexNote $GITHUB_REF_NAME" --generate-notes
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe +            dist/SHA256SUMS.txt dist/RUNTIME-LICENSES.txt dist/hexnote-review.png dist/hexnote-lab.png dist/hexnote-stats.png --clobber
+          assets=(
+            dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe
+            dist/SHA256SUMS.txt dist/RUNTIME-LICENSES.txt
+            dist/hexnote-review.png dist/hexnote-lab.png dist/hexnote-stats.png
+          )
+          gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           release_id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)
           gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false -f make_latest=legacy --jq .html_url
