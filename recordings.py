@@ -94,19 +94,57 @@ BAR_THRESHOLD = [0 if value < 58 else 255 for value in range(256)]
 BAR_RUN = re.compile(b'(?<!\xff)\xff{8,48}(?!\xff)')
 
 
+def compact_shop_button(image):
+    # A collapsed shop/return control is shared by scouting and shared selection.
+    # Its presence lowers evidential priority and cannot identify a player.
+    width, height = image.size
+    if image.mode not in ('RGB', 'RGBA') or min(width, height) < 32 or width < height * .24:
+        return False
+    def pixel(x, y):
+        return image.getpixel((round(width / 2 + x * height), round(y * height)))[:3]
+    for y in (.90, .93):
+        for x in (-.08, .08):
+            red, green, blue = pixel(x, y)
+            if not (25 <= red <= 55 and 48 <= green <= 85 and 75 <= blue <= 113 and blue > green > red):
+                return False
+    for x in (-.113, .113):
+        red, green, blue = pixel(x, .91)
+        if not (green - red > 48 and blue - red > 64):
+            return False
+    return True
+
+
+def saved_compact_views(directory, group):
+    from PIL import Image
+    limited = []
+    for slot in group['frames']:
+        if slot in FRAME_NAMES:
+            try:
+                with Image.open(directory / f"{group['index']}-{slot}.jpg") as image:
+                    if compact_shop_button(image):
+                        limited.append(slot)
+            except OSError:
+                continue
+    return limited
+
+
 def review_frames(group):
     chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
     times = group.get('frameTimes', {})
     prep = 'planning'
     if 'before-bars' in times and ('planning' not in times or 0 <= times['planning'] - times['before-bars'] <= 6):
         prep = 'before-bars'
+    limited = set(group.get('compactShopFrames', []))
+    if prep in limited:
+        prep = next((name for name in ('middle', 'first', 'planning', 'before-bars')
+                     if name in group['frames'] and name not in limited), prep)
     # A player can travel to the other arena a few seconds after the first bar
     # cue. Keep that transition even when several slot names hold the same image.
     priority = (prep, 'both-bars', 'opening-alt', 'combat-sample', 'last',
                 'opening-late', 'planning', 'opening', 'before-bars', 'middle', 'first')
     chosen = []
     used = set()
-    for name in priority:
+    for name in sorted(priority, key=lambda slot: slot in limited):
         sample = times.get(name, name)
         if name in group['frames'] and sample not in used:
             chosen.append(name)
@@ -154,6 +192,12 @@ class MatchCapture:
         group['frameTimes'][name] = round(stamp - self.group_started, 1)
         if name not in group['frames']:
             group['frames'].append(name)
+        limited = group.setdefault('compactShopFrames', [])
+        if compact_shop_button(image):
+            if name not in limited:
+                limited.append(name)
+        elif name in limited:
+            limited.remove(name)
 
     def frame(self, stage, stamp, image, remaining=None):
         current = self.groups[-1]['stage'] if self.groups else None
@@ -532,10 +576,12 @@ class Recorder:
         if group and not group['review']:
             try:
                 captures = []
+                if 'compactShopFrames' not in group:
+                    group['compactShopFrames'] = saved_compact_views(directory, group)
                 for name in review_frames(group):
                     data = self.image(identifier, index, name)
                     if data:
-                        captures.append({'phase': '미지정', 'slot': name,
+                        captures.append({'phase': '미지정', 'slot': name, 'compactShop': name in group['compactShopFrames'],
                                          'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
                 if not captures:
                     raise ValueError('저장된 캡처를 읽지 못했습니다.')

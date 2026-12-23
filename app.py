@@ -166,6 +166,8 @@ def build_input(payload, recorded=False):
         if len(image) > MAX_IMAGE_BYTES:
             raise ValueError('캡처는 한 장당 5MB까지 올릴 수 있습니다.')
         hint = RECORDED_FRAME_HINTS.get(capture.get('slot')) if recorded else None
+        if recorded and capture.get('compactShop') is True:
+            hint = (hint or phase) + ' · 하단 상점이 접혀 있어 정찰·공동 선택 여부를 다른 장면과 대조해야 한다.'
         content.extend([
             {'type': 'input_text', 'text': f'캡처 {number} / 시점: {hint or phase}'},
             {'type': 'input_image', 'image_url': capture['data'], 'detail': 'high'},

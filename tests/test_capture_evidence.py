@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 import app
-from recordings import MatchCapture, opposing_bar_candidate, review_frames
+from recordings import MatchCapture, compact_shop_button, opposing_bar_candidate, review_frames, saved_compact_views
 
 
 class CaptureEvidenceTests(unittest.TestCase):
@@ -53,6 +53,30 @@ class CaptureEvidenceTests(unittest.TestCase):
         self.assertEqual(report['perspectives'][0]['view'], '판별 불가')
         self.assertEqual(report['boards']['opponent']['coverage'], '미확인')
         self.assertFalse(report['factors'])
+
+    def test_compact_shop_frames_remain_available_but_clear_evidence_is_preferred(self):
+        times = {'first': 0, 'middle': 15, 'planning': 27, 'opening': 29, 'opening-alt': 32,
+                 'before-bars': 33, 'both-bars': 35, 'combat-sample': 40, 'last': 66}
+        group = dict(index=3, frames=list(times), frameTimes=times)
+        normal = Image.new('RGB', (800, 450), '#272735')
+        compact = normal.copy()
+        draw = ImageDraw.Draw(compact)
+        draw.rectangle((342, 387, 458, 431), fill='#30bfda')
+        draw.rectangle((353, 393, 447, 427), fill='#254261')
+        self.assertTrue(compact_shop_button(compact))
+        self.assertFalse(compact_shop_button(normal))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for slot in times:
+                image = compact if slot in ('planning', 'opening') else normal
+                image.save(folder / f'3-{slot}.jpg', quality=88)
+            group['compactShopFrames'] = saved_compact_views(folder, group)
+        self.assertEqual(group['compactShopFrames'], ['planning', 'opening'])
+        chosen = review_frames(group)
+        self.assertIn('middle', chosen)
+        self.assertIn('opening-alt', chosen)
+        self.assertFalse(set(chosen).intersection(group['compactShopFrames']))
+        self.assertEqual(group['frames'], list(times))
 
     def test_scouting_and_moving_units_are_not_starting_positions(self):
         report = json.loads((app.ROOT / 'demo.json').read_bytes())

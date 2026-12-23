@@ -228,6 +228,7 @@ const RecordingView = (() => {
       full.setAttribute('aria-label', hero.alt + ' 원본 열기');
       const seconds = round.frameTimes?.[name];
       caption.textContent = frameLabels[name] + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : '');
+      if (round.compactShopFrames?.includes(name)) caption.textContent += ' · 상점 접힘, 시점 확인';
       for (const tile of strip.children) tile.setAttribute('aria-pressed', String(tile.dataset.frame === name));
     }
     for (const name of names) {
