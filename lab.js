@@ -1174,11 +1174,68 @@ const Lab = (() => {
     drawItems();
   }
 
+  function renderRuleAudit(data,state) {
+    const area=byId('rule-audit');
+    if(!data)return;
+    const strip=element('div','','rule-strip');
+    for (const {key,name,ok,info} of Set19.checks(data,combatRevision)) {
+      const card=element('div');
+      card.dataset.check=key;
+      card.dataset.match=String(ok);
+      card.append(element('b',name),element('strong',ok===null?'대기':ok?'일치':'검토 필요'),element('small',info));
+      strip.append(card);
+    }
+    const source=data.checksFromBundle?'배포본 기준 · 패치 갱신으로 원본을 다시 확인하세요.':'';
+    const action=state.state==='basic'?'기본 공격만 계산합니다. 갱신 후에도 차이가 있으면 새 계산 규칙이 필요합니다.':
+      state.state==='saved'?'공지와 다른 저장본 기준입니다. 새 공지의 변경점은 계산에 포함되지 않을 수 있습니다.':
+      '원본 일치는 저장된 규칙과 비교한 결과입니다. 개별 효과와 전투 결과에는 추정치가 포함됩니다.';
+    area.replaceChildren(strip,element('p',[source,action].filter(Boolean).join(' '),'fine'));
+  }
+
+  function patchHistory(data) {
+    const history=element('div','','patch-history');
+    const bar=element('div','','patch-categories');
+    const list=element('ul','','detail-list patch-changes');
+    const group=change=>change.kind||'unit';
+    function draw(key) {
+      for(const btn of bar.children)btn.setAttribute('aria-pressed',String(btn.dataset.kind===key));
+      list.replaceChildren();
+      for(const change of data.changes) {
+        if(key!=='all'&&group(change)!==key)continue;
+        const amounts='before' in change?' ('+(change.before??'미확인')+' → '+(change.after??'미확인')+')':'';
+        list.append(element('li',change.unit+' · '+change.field+amounts));
+      }
+      if(!list.children.length)list.append(element('li','저장된 변경 이력이 없습니다.'));
+      list.scrollTop=0;
+    }
+    for(const [key,name] of [['all','최근 변경 전체'],['unit','기물 카드'],['skill','스킬 원본'],['trait','특성 원본']]){
+      const count=data.changes.filter(c=>key==='all'||group(c)===key).length;
+      if(!count)continue;
+      const button=element('button',name+' '+count,'secondary');
+      button.type='button';
+      button.dataset.kind=key;
+      button.onclick=()=>draw(key);
+      bar.append(button);
+    }
+    draw('all');
+    if(bar.childElementCount>1) history.append(bar);
+    history.append(list);
+    return history;
+  }
+
+  byId('battle-compatibility').onclick=()=>{
+    const panel=byId('patch-audit');
+    panel.open=true;
+    panel.querySelector('summary').focus({preventScroll:true});
+    panel.scrollIntoView({block:'nearest'});
+  };
+
   function showCompatibility() {
     const state = Set19.assess(catalogData, combatRevision);
     const badge = byId('battle-compatibility');
     badge.dataset.state = state.state;
     badge.textContent = state.text;
+    renderRuleAudit(catalogData,state);
     for (const id of ['battle-spells', 'battle-traits']) byId(id).disabled = !state.enabled;
     byId('battle-run').disabled = state.state === 'loading';
   }
@@ -1237,7 +1294,7 @@ const Lab = (() => {
   }
 
   function simulationContext(data) {
-    return JSON.stringify([data?.set,data?.patchAtSync,data?.dataVersion,data?.dataRevision,combatRevision]);
+    return JSON.stringify([data?.set,data?.patchAtSync,data?.dataVersion,data?.dataRevision,data?.skillRevision,data?.traitRevision,combatRevision]);
   }
   function ruleRevision() {
     return Set19.assess(catalogData,combatRevision).enabled?catalogData.dataRevision:'';
@@ -1288,13 +1345,7 @@ const Lab = (() => {
     const stamp = data.statsPublished && !Number.isNaN(Date.parse(data.statsPublished)) ? new Date(data.statsPublished).toLocaleString('ko-KR') : '미확인';
     const sources = element('p', '', 'fine');
     sources.append(document.createTextNode(`저장된 데이터 패치 ${data.patchAtSync} · 수치 제공처 수정 ${stamp} · `), externalLink('Riot 기물 목록', data.sources.roster), document.createTextNode(' · '), externalLink('스탯 원본', data.sources.stats));
-    const changes = element('ul', '', 'detail-list patch-changes');
-    for (const change of data.changes) {
-      const amounts = 'before' in change ? ` (${change.before ?? '미확인'} → ${change.after ?? '미확인'})` : '';
-      changes.append(element('li', `${change.unit} · ${change.field}${amounts}`));
-    }
-    if (!changes.children.length) changes.append(element('li', '저장된 기물 수치 변경 이력이 없습니다.'));
-    container.replaceChildren(latest, sources, changes);
+    container.replaceChildren(latest, sources, patchHistory(data));
     if (data.notes.recent.length > 1) {
       const links = element('p', '', 'fine');
       for (const item of data.notes.recent.slice(1, 4)) {
@@ -1312,7 +1363,7 @@ const Lab = (() => {
     refreshing = true;
     const button = byId('patch-refresh');
     button.disabled = true;
-    if (force) byId('data-status').textContent = 'Riot 패치 노트와 기물 데이터를 확인하고 있습니다…';
+    if (force) byId('data-status').textContent = '패치 노트와 기물·스킬·특성 원본을 확인하고 있습니다…';
     try {
       const response = await fetch('/api/catalog/refresh', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({force})});
       const data = await response.json();

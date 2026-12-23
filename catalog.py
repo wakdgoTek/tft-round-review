@@ -28,6 +28,10 @@ NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOT
 # Optional corrections for a specific roster. New seasons work without an entry.
 SEASONS = {
     19: {
+        # Alternate abilities not present in Data Dragon's playable roster.
+        'forms': ('DA_SeraphineRisingStar19', 'DA_SeraphineSuperstar19',
+                  'DA_Sona19_Heartsteel', 'DA_Sona19_IonicSpark', 'DA_Sona19_KDA',
+                  'DA_Sona19_Pentakill', 'DA_Sona19_TrueDamage'),
         'aliases': {'DA_19_Ahri': 'DA_Ahri19', 'DA_Seraphine19_Indie': 'DA_SeraphineIndie19'},
         'variants': {'DA_AkaliKDA19': 'K/DA', 'DA_Akali_TrueDamage19': 'True Damage'},
         'health': dict.fromkeys(('DA_Locke19', 'DA_Shyvana19', 'DA_Sona19', 'DA_Tibbers19'), 1000),
@@ -51,6 +55,88 @@ def signature(value):
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def rule_text(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('비어 있는 스킬 또는 특성 설명입니다.')
+    return ' '.join(value.split())
+
+
+def rule_digest(checks):
+    # Labels are for explaining the difference. They are not combat inputs.
+    return signature({key: row[1] for key, row in checks.items()})
+
+
+def mechanics(set_number, units, stats, traits):
+    """Fingerprint fields lost when the short stat cards are extracted."""
+    season = SEASONS.get(set_number, {})
+    aliases = season.get('aliases', {})
+    skills, thresholds = {}, {}
+    ids = {u['id']: u['label'] for u in units}
+    ids.update({key: stats[key]['name'] for key in season.get('forms', ())})
+    required = {t for u in units for t in u['traits']}
+    for key, label in ids.items():
+        raw = stats[key] if key in stats else stats[aliases[key]]
+        ability = raw['ability']
+        calculations = ability['calculations']
+        if not isinstance(calculations, dict):
+            raise ValueError('스킬 계산식 형식이 달라졌습니다.')
+        memberships = sorted((raw.get('origin') or []) + (raw.get('class') or []))
+        required.update(memberships)
+        skills[key] = [rule_text(label), signature([
+            rule_text(ability['description']), calculations,
+            ability.get('manaStart'), ability.get('manaCost'), raw.get('role'), memberships])]
+    if not required:
+        raise ValueError('확인할 특성 데이터가 없습니다.')
+    for key in sorted(required):
+        trait = traits[key]
+        bonuses = []
+        for tier in trait['bonuses']:
+            start, end = tier['needed'], tier['max']
+            if (type(start) is not int or start < 1
+                    or (end is not None and (type(end) is not int or end < start))):
+                raise ValueError('특성 활성 인원이 올바르지 않습니다.')
+            bonuses.append([start, end, rule_text(tier['effect'])])
+        if not bonuses:
+            raise ValueError('특성 구간 정보가 없습니다.')
+        bonuses.sort(key=lambda b: b[0])
+        thresholds[key] = [rule_text(trait['name']), signature([
+            ' '.join(trait['description'].split()), bonuses])]
+    return {'skillChecks': skills, 'skillRevision': rule_digest(skills),
+            'traitChecks': thresholds, 'traitRevision': rule_digest(thresholds)}
+
+
+def validate_mechanics(data):
+    # All four fields are absent on legacy offline snapshots.
+    if not {'skillChecks', 'traitChecks', 'skillRevision', 'traitRevision'}.intersection(data):
+        return
+    skills = {u['id'] for u in data['units']}
+    skills.update(SEASONS.get(data['set'], {}).get('forms', ()))
+    traits = {t for u in data['units'] for t in u['traits']}
+    for group, required in [('skill', skills), ('trait', traits)]:
+        rows = data.get(group + 'Checks')
+        if (not isinstance(rows, dict) or not rows or not required.issubset(rows)
+                or not all(isinstance(row, list) and len(row) == 2 and rule_text(row[0])
+                           and isinstance(row[1], str) and re.fullmatch(r'[a-f0-9]{16}', row[1])
+                           for row in rows.values())
+                or rule_digest(rows) != data.get(group + 'Revision')):
+            raise ValueError('스킬·특성 비교 정보가 올바르지 않습니다.')
+
+
+def with_bundled_checks(data):
+    # Offline upgrades can use the reviewed package, but never attest an
+    # unrecognized local revision or claim a fresh comparison took place.
+    if 'skillChecks' in data:
+        return data
+    shipped = read_snapshot(BUNDLED)
+    if ('skillChecks' in shipped and shipped.get('statsPublished')
+            and all(data.get(k) == shipped[k] for k in
+                    ('set', 'patchAtSync', 'dataVersion', 'dataRevision', 'statsPublished'))):
+        data.update({k: shipped[k] for k in ('skillChecks', 'skillRevision', 'traitChecks', 'traitRevision')})
+        data['traitsPublished'] = shipped.get('traitsPublished', '')
+        data['checksFromBundle'] = True
+    return data
 
 
 def valid_unit(unit):
@@ -79,6 +165,7 @@ def validate(data):
             or int(data['patchAtSync'].split('.')[0]) != data['set']
             or datetime.fromisoformat(data['checked']).tzinfo is None
             or datetime.fromisoformat(data['synced']).tzinfo is None
+            or not isinstance(data.get('traitsPublished', ''), str)
             or not isinstance(data['changes'], list)
             or not isinstance(data.get('appliedRevisions', []), list)
             or not all(isinstance(value, str) and value.strip() for value in data.get('appliedRevisions', []))
@@ -86,6 +173,7 @@ def validate(data):
             or not all(isinstance(data['notes'][key], str) for key in ('patch', 'revision', 'url'))
             or not all(isinstance(data['sources'][key], str) for key in ('stats', 'roster'))):
         raise ValueError('저장한 패치 정보가 올바르지 않습니다.')
+    validate_mechanics(data)
 
 
 @lru_cache(maxsize=6)
@@ -108,7 +196,7 @@ def load():
     rejected = False
     for path in (LOCAL, LEGACY, BUNDLED):
         try:
-            data = read_snapshot(path)
+            data = with_bundled_checks(read_snapshot(path))
         except FileNotFoundError:
             continue
         except BAD_DATA:
@@ -174,7 +262,7 @@ def unit_effects(description):
     return found
 
 
-def normalize(roster, stats, notes, modified, checked):
+def normalize(roster, stats, notes, modified, checked, traits):
     set_number = int(notes['patch'].split('.')[0])
     season = SEASONS.get(set_number, {})
     units = []
@@ -199,6 +287,7 @@ def normalize(roster, stats, notes, modified, checked):
     complete = sum(bool(unit['ability']['name'] and all(isinstance(unit['stats'][key], (int, float)) for key in ('hp', 'ad', 'as', 'range', 'armor', 'mr'))) for unit in units)
     version = roster['version']
     return {'set': set_number, 'patchAtSync': notes['patch'], 'dataVersion': version, 'dataRevision': signature(units),
+            **mechanics(set_number, units, stats, traits),
             'statsPublished': modified, 'synced': checked, 'units': units, 'complete': complete,
             'sources': {'roster': f'{DDRAGON}/cdn/{version}/data/ko_KR/tft-champion.json',
                         'stats': f'{STATS_HOST}/set{set_number}/ko_kr/units'},
@@ -234,14 +323,29 @@ def differences(old, new):
         if previous['traits'] != unit['traits'] or previous['cost'] != unit['cost']:
             diff.append({'unit': unit['label'], 'field': '특성 또는 코스트 변경'})
     diff.extend({'unit': unit['label'], 'field': '기물 제거'} for key, unit in before.items() if key not in after)
+    for group, label in [('skill', '스킬 설명·계수·역할'), ('trait', '특성 구간·효과')]:
+        earlier, later = old.get(group + 'Checks'), new.get(group + 'Checks')
+        if not earlier or not later:
+            continue
+        for key in sorted(earlier.keys() | later.keys()):
+            action = '추가' if key not in earlier else '제거' if key not in later else '변경'
+            if action == '변경' and earlier[key][1] == later[key][1]:
+                continue
+            diff.append({'unit': (later.get(key) or earlier[key])[0], 'kind': group,
+                         'field': f'{label} 원본 {action}'})
     return diff
 
 
-def is_older(left, right):
+def feed_behind(modified, prior, published, *, require_date=False):
+    """Guard against stale mirrors. A rules-only hotfix requires dated evidence."""
+    if not modified:
+        return require_date
     try:
-        return parsedate_to_datetime(left) < datetime.fromisoformat(right.replace('Z', '+00:00'))
-    except (TypeError, ValueError):
-        return False
+        stamp = parsedate_to_datetime(modified)
+        return ((prior and stamp < parsedate_to_datetime(prior))
+                or stamp < datetime.fromisoformat(published.replace('Z', '+00:00')))
+    except (TypeError, ValueError, OverflowError):
+        return True
 
 
 def notes_timestamp(notes):
@@ -306,6 +410,22 @@ def save(updated, path=None):
         pending.unlink(missing_ok=True)
 
 
+def fetch_roster(version, notes, checked):
+    """Read the data sources once. The maintenance check never touches the user cache."""
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ValueError('Data Dragon 버전 형식이 바뀌었습니다.')
+    roster = json.loads(get_url(f'{DDRAGON}/cdn/{version}/data/ko_KR/tft-champion.json')[0])
+    set_number = int(notes['patch'].split('.')[0])
+    raw, modified = get_url(f'{STATS_HOST}/set{set_number}/ko_kr/units')
+    trait_raw, traits_modified = get_url(f'{STATS_HOST}/set{set_number}/ko_kr/traits')
+    updated = normalize(roster, json.loads(raw), notes, modified, checked, json.loads(trait_raw))
+    validate(updated)
+    if updated['dataVersion'] != version or updated['patchAtSync'] != notes['patch']:
+        raise ValueError('요청한 버전과 제공처의 데이터가 다릅니다.')
+    updated['traitsPublished'] = traits_modified
+    return updated
+
+
 def refresh(force=False):
     with LOCK:
         previous = load()
@@ -329,25 +449,35 @@ def refresh(force=False):
         try:
             realm = json.loads(get_url(f'{DDRAGON}/realms/kr.json')[0])
             version = realm['v']
-            if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-                raise ValueError('Data Dragon 버전 형식이 바뀌었습니다.')
-            roster = json.loads(get_url(f'{DDRAGON}/cdn/{version}/data/ko_KR/tft-champion.json')[0])
-            set_number = int(notes['patch'].split('.')[0])
-            raw, modified = get_url(f'{STATS_HOST}/set{set_number}/ko_kr/units')
-            updated = normalize(roster, json.loads(raw), notes, modified, checked)
-            validate(updated)
-            if (updated['dataVersion'] != version
-                    or updated['patchAtSync'] != notes['patch']
-                    or tuple(map(int, version.split('.'))) < tuple(map(int, previous['dataVersion'].split('.')))):
+            updated = fetch_roster(version, notes, checked)
+            set_number = updated['set']
+            modified, traits_modified = updated['statsPublished'], updated['traitsPublished']
+            if tuple(map(int, version.split('.'))) < tuple(map(int, previous['dataVersion'].split('.'))):
                 raise ValueError('제공처의 패치 또는 버전이 이전보다 오래됐습니다.')
-            source_behind = is_older(modified, notes_timestamp(notes))
-            unchanged = updated['dataRevision'] == previous['dataRevision']
+            published = notes_timestamp(notes)
+            cards_unchanged = updated['dataRevision'] == previous['dataRevision']
+            skills_changed = updated['skillRevision'] != previous.get('skillRevision')
+            traits_changed = updated['traitRevision'] != previous.get('traitRevision')
+            unchanged = cards_unchanged and not (skills_changed or traits_changed)
             # Compare with the last *applied* notes, not the most recent failed check.
             waiting = previous['patchAtSync'] != notes['patch'] or applied != notes['revision']
+            # A changed trait can be the entire hotfix. An unchanged unit feed
+            # need not be republished. New metadata on a legacy cache alone
+            # cannot establish that the hotfix has been applied.
+            rules_only = waiting and cards_unchanged
+            source_behind = rules_only and not previous.get('skillRevision')
+            if skills_changed or not cards_unchanged:
+                source_behind = source_behind or feed_behind(
+                    modified, previous.get('statsPublished'), published, require_date=rules_only)
+            if traits_changed:
+                source_behind = source_behind or feed_behind(
+                    traits_modified, previous.get('traitsPublished'), published, require_date=rules_only)
             if source_behind or (unchanged and waiting):
                 pending['updateStatus'] = '패치 노트가 수치보다 앞서 있어 기존 버전을 유지합니다.'
                 save(pending)
                 return pending
+            if not traits_changed and not traits_modified and previous.get('traitsPublished'):
+                updated['traitsPublished'] = previous['traitsPublished']
             updated['appliedNotesRevision'] = notes['revision']
             updated['appliedRevisions'] = notes['revisions']
             import armory
@@ -360,9 +490,10 @@ def refresh(force=False):
             if set_number != previous['set']:
                 save(previous, archive_path(previous['set']))
             updated['changes'] = previous.get('changes', []) if unchanged else differences(previous, updated)
-            updated['updateStatus'] = '기물 데이터가 이미 최신 조회본과 같습니다.' if unchanged else '기물 데이터를 갱신했습니다.'
+            updated['updateStatus'] = ('기물·스킬·특성 원본에 변화가 없습니다.' if unchanged else
+                                       '기물·스킬·특성 데이터를 갱신했습니다. 변경 내역을 확인하세요.')
         except BAD_DATA:
-            pending['updateStatus'] = '기물 데이터의 버전 또는 수치 확인에 실패해 기존 버전을 유지합니다.'
+            pending['updateStatus'] = '기물·스킬·특성 원본을 확인하지 못해 기존 버전을 유지합니다.'
             save(pending)
             return pending
         save(updated)

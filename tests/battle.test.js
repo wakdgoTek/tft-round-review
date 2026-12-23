@@ -2174,3 +2174,25 @@ test('changing an opposing missile assumption invalidates paired results without
   assert.deepEqual(Battle.difference(run('3'), run('4')).issues, ['상대 스킬 실험 설정']);
   assert.deepEqual(right, before);
 });
+
+test('skill and trait fingerprints independently gate combat even when the visible unit card is unchanged', () => {
+  const equipment = rules.combatRevision;
+  assert.equal(catalog.skillRevision, rules.skillRevision);
+  assert.equal(catalog.traitRevision, rules.traitRevision);
+  assert.equal(rules.checks(catalog, equipment).filter((row) => row.ok).length, 5);
+  for (const key of ['skill', 'trait']) {
+    const changed = { ...catalog, [key + 'Revision']: 'new' };
+    assert.equal(rules.supports(changed), false);
+    assert.equal(rules.assess(changed, equipment).enabled, false);
+    assert.deepEqual(
+      rules
+        .checks(changed, equipment)
+        .filter((row) => !row.ok)
+        .map((row) => row.key),
+      [key],
+    );
+    delete changed[key + 'Revision'];
+    assert.equal(rules.assess(changed, equipment).state, 'basic');
+  }
+  assert.equal(rules.checks(catalog, null).find((row) => row.key === 'gear').ok, null);
+});

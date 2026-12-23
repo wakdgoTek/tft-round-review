@@ -69,12 +69,12 @@ class PatchIntegrityTests(unittest.TestCase):
         del gear['portraits'][key]
         self.assertFalse(armory.matches(gear, self.data))
 
-    def refresh(self, updated, gear):
+    def refresh(self, updated, gear, modified=''):
         path = '/ko-kr/news/game-updates/teamfight-tactics-patch-19-3/'
         index = {'blades': [{'items': [{'action': {'payload': {'url': path}}}]}]}
         realm = json.dumps({'v': updated['dataVersion']}).encode()
         with (
-            patch.object(catalog, 'get_url', return_value=(realm, '')),
+            patch.object(catalog, 'get_url', return_value=(realm, modified)),
             patch.object(catalog, 'parse_page', return_value=index),
             patch.object(catalog, 'notes_from', return_value=updated['notes']),
             patch.object(catalog, 'normalize', return_value=updated),
@@ -123,3 +123,107 @@ class PatchIntegrityTests(unittest.TestCase):
             current = self.refresh(newer, self.gear)
             self.assertEqual(current['appliedNotesRevision'], 'original')
             self.assertIsNone(app.catalog_for({'details': {'patch': '19.2b'}}))
+
+    def test_checks_cover_bundled_alternate_forms_and_traits(self):
+        data = self.data
+        self.assertEqual(len(data['skillChecks']), len(data['units']) + 7)
+        self.assertIn('DA_Sona19_KDA', data['skillChecks'])
+        self.assertIn('DA_Seraphine19_SuperstarTrait', data['traitChecks'])
+        self.assertIn('DA_19_Ahri', data['skillChecks'])
+        for group in ('trait', 'skill'):
+            key = group + 'Checks'
+            partial = dict(data)
+            del partial[key]
+            with self.assertRaises(ValueError):
+                catalog.validate(partial)
+            damaged = dict(data, **{key: dict(data[key])})
+            damaged[key][next(iter(damaged[key]))] = ['test', '0' * 16]
+            with self.assertRaises(ValueError):
+                catalog.validate(damaged)
+
+    def test_bundle_fallback_requires_exact_legacy_source_without_modifying_cache(self):
+        legacy = dict(self.data)
+        for key in ('skillChecks', 'skillRevision', 'traitChecks', 'traitRevision', 'traitsPublished'):
+            del legacy[key]
+        catalog.save(legacy)
+        original = catalog.LOCAL.read_bytes()
+        upgraded = catalog.load()
+        self.assertTrue(upgraded['checksFromBundle'])
+        self.assertEqual(upgraded['skillRevision'], self.data['skillRevision'])
+        self.assertEqual(original, catalog.LOCAL.read_bytes())
+        for k in ('dataVersion', 'patchAtSync', 'statsPublished'):
+            catalog.save(dict(legacy, **{k: '19.1.1' if k == 'dataVersion' else '19.1'}))
+            self.assertNotIn('skillRevision', catalog.load())
+
+    def test_hidden_scaling_and_trait_changes_are_independent_of_card_stats(self):
+        ability = {'description': '광선  2회', 'calculations': {'x': {'formula': [1, 2]}},
+                   'name': '빛', 'manaStart': 0, 'manaCost': 40}
+        roster = {'version': '17.1.1', 'data': {'A': {'cost': 1, 'name': '기물'}}}
+        raw = {'A': {'ability': ability, 'origin': ['T'], 'role': 'caster',
+                     'stats': {'defense': {'health': 100, 'armor': 10, 'magicResist': 10},
+                               'offense': {'damage': 20, 'attackSpeed': 1, 'range': 2}}}}
+        bonus = {'needed': 2, 'max': None, 'style': 4, 'effect': '주문력 10'}
+        traits = {'T': {'name': '특성', 'description': '', 'bonuses': [bonus]}}
+        notes = dict(self.data['notes'], patch='20.1')
+
+        def normalize():
+            return catalog.normalize(roster, raw, notes, '', self.data['checked'], traits)
+
+        original = normalize()
+        catalog.validate(original)
+        ability['description'] = ' 광선 2회 '
+        bonus['style'] = 2
+        self.assertEqual(normalize(), original)
+        ability['description'] = '광선 3회'
+        self.assertNotEqual(normalize()['skillRevision'], original['skillRevision'])
+        ability['description'] = '광선 2회'
+        ability['calculations']['x']['formula'][0] = 7
+        changed = normalize()
+        self.assertEqual(changed['dataRevision'], original['dataRevision'])
+        self.assertNotEqual(changed['skillRevision'], original['skillRevision'])
+        self.assertEqual(changed['traitRevision'], original['traitRevision'])
+        bonus['needed'] = 3
+        self.assertNotEqual(changed['traitRevision'], normalize()['traitRevision'])
+        bonus['needed'] = 2
+        bonus['effect'] = '주문력 20'
+        self.assertNotEqual(changed['traitRevision'], normalize()['traitRevision'])
+        changes = catalog.differences(original, normalize())
+        self.assertEqual([c['kind'] for c in changes], ['skill', 'trait'])
+        bonus['effect'] = ''
+        with self.assertRaises(ValueError):
+            normalize()
+        traits.clear()
+        with self.assertRaises(KeyError):
+            normalize()
+
+    def test_trait_only_hotfix_waits_for_timestamp_then_displays_named_difference(self):
+        catalog.save(self.data)
+        updated = catalog.load()
+        updated['notes'].update(revision='newer', published='2026-12-21T00:00:00Z', revisions=[])
+        updated['traitChecks']['DA_EDM19'][1] = 'a' * 16
+        updated['traitRevision'] = catalog.rule_digest(updated['traitChecks'])
+        for stamp in ('', 'unknown', self.data['traitsPublished']):
+            held = self.refresh(updated, self.gear, stamp)
+            self.assertEqual(held['traitRevision'], self.data['traitRevision'])
+            self.assertNotEqual(held['appliedNotesRevision'], 'newer')
+        fresh = 'Tue, 22 Dec 2026 02:21:04 GMT'
+        applied = self.refresh(updated, self.gear, fresh)
+        self.assertEqual(applied['appliedNotesRevision'], 'newer')
+        self.assertEqual(applied['dataRevision'], self.data['dataRevision'])
+        self.assertEqual(applied['traitRevision'], updated['traitRevision'])
+        self.assertEqual(applied['changes'][0]['unit'], 'EDM')
+        self.assertEqual(self.refresh(updated, self.gear, fresh)['changes'], applied['changes'])
+        old = dict(self.data, notes=updated['notes'])
+        self.assertEqual(self.refresh(old, self.gear, self.data['traitsPublished'])['traitRevision'],
+                         applied['traitRevision'])
+
+    def test_missing_trait_response_keeps_previous_snapshot_even_when_the_stats_changed(self):
+        catalog.save(self.data)
+        updated = catalog.load()
+        updated['units'][0]['stats']['hp'] += 50
+        updated['dataRevision'] = catalog.signature(updated['units'])
+        del updated['traitChecks']
+        held = self.refresh(updated, self.gear)
+        self.assertEqual(held['dataRevision'], self.data['dataRevision'])
+        self.assertIn('기존 버전', held['updateStatus'])
+        self.assertEqual(catalog.load()['traitRevision'], self.data['traitRevision'])

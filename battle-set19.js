@@ -4,10 +4,12 @@
 // up by effect type and occurrence (m2 = second flat magic-damage value).
 const Set19 = (() => {
   const revision = '4d2133ad3abc5e9c';
+  const skillRevision = 'eb9630d440da2b24';
+  const traitRevision = '6a8d8866ce0e357a';
   const combatRevision = '7241145fe49aebf7';
   const notesRevision = 'dda8ebcd93a118e2';
   // A unit fingerprint alone cannot detect an item-only patch or a season switch.
-  function supports(data) {
+  function rosterMatches(data) {
     return (
       data?.set === 19 &&
       data.patchAtSync === '19.2' &&
@@ -15,10 +17,52 @@ const Set19 = (() => {
       data.dataRevision === revision
     );
   }
+  function supports(data) {
+    return (
+      rosterMatches(data) && data.skillRevision === skillRevision && data.traitRevision === traitRevision
+    );
+  }
+  function checks(data, equipment) {
+    return [
+      {
+        key: 'roster',
+        name: '기물 능력치',
+        ok: rosterMatches(data),
+        info: data.complete + '명 · ' + data.patchAtSync,
+      },
+      {
+        key: 'skill',
+        name: '스킬·계수',
+        ok: data.skillRevision === skillRevision,
+        info: '변형 포함 ' + Object.keys(data.skillChecks || {}).length + '개',
+      },
+      {
+        key: 'trait',
+        name: '특성·구간',
+        ok: data.traitRevision === traitRevision,
+        info: '변형 포함 ' + Object.keys(data.traitChecks || {}).length + '개',
+      },
+      {
+        key: 'gear',
+        name: '장비·역할',
+        ok: equipment === null ? null : equipment === combatRevision,
+        info: '능력치·고유 효과',
+      },
+      {
+        key: 'notes',
+        name: '패치 노트',
+        ok: data.notes?.patch === data.patchAtSync && data.notes?.revision === notesRevision,
+        info: '공지 ' + data.notes?.patch,
+      },
+    ];
+  }
   function assess(data, equipment) {
     const basic = (reason) => ({ enabled: false, state: 'basic', text: '기본 전투 · ' + reason });
     if (!data || equipment === null) return { enabled: false, state: 'loading', text: '패치 확인 중' };
-    if (!supports(data)) return basic('기물 데이터와 계산 규칙 불일치');
+    if (!rosterMatches(data)) return basic('기물 데이터와 계산 규칙 불일치');
+    if (!data.skillRevision || !data.traitRevision) return basic('스킬·특성 확인 필요');
+    if (data.skillRevision !== skillRevision) return basic('스킬·계수 원본 변경');
+    if (data.traitRevision !== traitRevision) return basic('특성 구간·효과 변경');
     if (!equipment) return basic('아이템 도감 확인 실패');
     if (equipment !== combatRevision) return basic('장비·역할 데이터와 계산 규칙 불일치');
     if (data.notes?.patch !== data.patchAtSync || data.notes?.revision !== notesRevision)
@@ -1564,6 +1608,9 @@ const Set19 = (() => {
   }
   return {
     supports,
+    checks,
+    skillRevision,
+    traitRevision,
     combatRevision,
     assess,
     haste,

@@ -181,7 +181,7 @@
     </section>
     <section class="panel data-banner" aria-label="패치와 기물 데이터">
       <div class="data-meta"><strong id="data-version">기물 데이터 읽는 중…</strong><span id="data-status" class="fine" role="status"></span></div>
-      <details class="context"><summary>패치 노트와 데이터 변경 보기</summary><div id="patch-details"></div></details>
+      <details class="context" id="patch-audit"><summary>패치 검증과 변경 내역</summary><div id="rule-audit"></div><div id="patch-details"></div></details>
     </section>
     <div class="lab-layout">
       <section class="panel lab-board-panel">
@@ -205,7 +205,7 @@
         <p class="fine" id="champion-picker-help">초상화를 보드 칸으로 끌어 놓거나 클릭해 선택한 칸에 배치하세요.</p>
         <div id="champion-picker" class="champion-picker" aria-label="챔피언 검색 결과" aria-describedby="champion-picker-help"></div>
         <div class="battle-actions">
-          <span id="battle-compatibility" role="status">패치 확인 중</span>
+          <button id="battle-compatibility" class="secondary" type="button" aria-controls="patch-audit" aria-live="polite" title="패치 검증과 변경 내역 열기">패치 확인 중</button>
           <label class="check"><input id="battle-spells" type="checkbox" checked> 스킬</label>
           <label class="check"><input id="battle-traits" type="checkbox" checked> 특성</label>
           <button id="battle-example" class="secondary" type="button">예시 배치</button>

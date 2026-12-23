@@ -758,3 +758,19 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .edm-path span:is(:hover,:focus) {outline:2px solid #a5f4df}
 .edm-path span+span::before {content:'›';color:#7ca8bc}
 .edm-path .sim-face {width:23px;height:23px;border-radius:5px}
+
+#battle-compatibility {min-height:26px;padding:4px 8px;background:#232d3e;border-color:#3b4965}
+#battle-compatibility::after {content:' ↗';color:var(--muted)}
+#battle-compatibility:hover {border-color:currentColor}
+#patch-audit {min-width:0;scroll-margin:16px}
+.rule-strip {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,152px),1fr));gap:6px;margin-bottom:7px}
+.rule-strip>div {display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px;color:#e1e7ff;background:#222b3f;border:1px solid #354362;border-radius:9px;padding:9px 10px;font-size:12px}
+.rule-strip small {grid-column:1/-1;font-size:11px;color:#acb9ce}
+.rule-strip strong {font-size:11px;color:#aebbd4}
+.rule-strip [data-match=true] strong {color:#78e6c8}
+.rule-strip [data-match=false] {background:#382c2d;border-color:#79564a}
+.rule-strip [data-match=false] strong {color:#ffd28f}
+.patch-categories {display:flex;gap:6px;flex-wrap:wrap}
+.patch-categories button {font-size:12px;padding:4px 9px;min-height:26px}
+.patch-categories [aria-pressed=true] {background:#473c77;border-color:#9581ea;color:white}
+.patch-history {min-width:0;overflow-wrap:anywhere}
