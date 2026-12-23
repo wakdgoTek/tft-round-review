@@ -143,7 +143,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
     webview.settings['ALLOW_FILE_URLS'] = False
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
     window = webview.create_window(APP_NAME, url, width=1240, height=840,
-                                   min_size=(640, 480), background_color='#f7f4ee',
+                                   min_size=(640, 480), maximized=True, background_color='#151820',
                                    text_select=True, menu=[Menu('앱', menu)])
     window.events.initialized += supported_renderer
     window.events.before_show += configure_window

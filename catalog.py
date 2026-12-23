@@ -23,10 +23,18 @@ DDRAGON = 'https://ddragon.leagueoflegends.com'
 STATS_HOST = 'https://utils.iesdev.com/static/json/tftTest'
 PATCH_PATH = re.compile(r'/ko-kr/news/game-updates/teamfight-tactics-patch-(\d+)-(\d+)(?:-[a-z0-9-]+)?/?')
 NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
-ALIASES = {'DA_19_Ahri': 'DA_Ahri19', 'DA_Seraphine19_Indie': 'DA_SeraphineIndie19'}
-# The stats feed uses zero as a placeholder for these Set 19 health values.
-# Cross-checked against the Set 19 data audit and champion stat table.
-HEALTH_CORRECTIONS = dict.fromkeys(('DA_Locke19', 'DA_Shyvana19', 'DA_Sona19', 'DA_Tibbers19'), 1000)
+# Optional corrections for a specific roster. New seasons work without an entry.
+SEASONS = {
+    19: {
+        'aliases': {'DA_19_Ahri': 'DA_Ahri19', 'DA_Seraphine19_Indie': 'DA_SeraphineIndie19'},
+        'variants': {'DA_AkaliKDA19': 'K/DA', 'DA_Akali_TrueDamage19': 'True Damage'},
+        'health': dict.fromkeys(('DA_Locke19', 'DA_Shyvana19', 'DA_Sona19', 'DA_Tibbers19'), 1000),
+        'examples': [
+            ('바루스 물리 조합', ('세트', '릴리아', '케인', '나르', '바루스', '조이'), '바루스', ('무한의 대검', '죽음의 검', '거인 학살자')),
+            ('아리 주문력 조합', ('가렌', '레오나', '애니', '룰루', '럭스', '아리'), '아리', ('대천사의 지팡이', '라바돈의 죽음모자', '거인 학살자')),
+        ],
+    },
+}
 EFFECTS = {'magicdamage': '마법 피해', 'physicaldamage': '물리 피해', 'truedamage': '고정 피해',
            'scalehealth': '체력 계열', 'tftbonus': '추가 효과', 'healing': '회복', 'shield': '보호막'}
 EFFECT_TAG = re.compile(r'<(' + '|'.join(EFFECTS) + r')\b[^>]*>(.*?)</\1>', re.DOTALL | re.IGNORECASE)
@@ -98,16 +106,18 @@ def unit_effects(description):
 
 
 def normalize(roster, stats, notes, modified, checked):
+    set_number = int(notes['patch'].split('.')[0])
+    season = SEASONS.get(set_number, {})
     units = []
     for unit_id, official in roster['data'].items():
-        raw = stats.get(unit_id, stats.get(ALIASES.get(unit_id, ''), {}))
+        raw = stats.get(unit_id, stats.get(season.get('aliases', {}).get(unit_id, ''), {}))
         defense = raw.get('stats', {}).get('defense', {})
         offense = raw.get('stats', {}).get('offense', {})
         ability = raw.get('ability', {})
         name = official['name']
-        variant = {'DA_AkaliKDA19': 'K/DA', 'DA_Akali_TrueDamage19': 'True Damage'}.get(unit_id)
+        variant = season.get('variants', {}).get(unit_id)
         start, maximum = ability.get('manaStart'), ability.get('manaCost')
-        stats_row = {'hp': defense.get('health') or HEALTH_CORRECTIONS.get(unit_id), 'ad': offense.get('damage'),
+        stats_row = {'hp': defense.get('health') or season.get('health', {}).get(unit_id), 'ad': offense.get('damage'),
                      'as': offense.get('attackSpeed'), 'range': offense.get('range'), 'armor': defense.get('armor'),
                      'mr': defense.get('magicResist'), 'startMana': start, 'maxMana': maximum}
         units.append({'id': unit_id, 'name': name, 'label': f'{name} ({variant})' if variant else name,
@@ -120,7 +130,6 @@ def normalize(roster, stats, notes, modified, checked):
     complete = sum(bool(unit['ability']['name'] and all(isinstance(unit['stats'][key], (int, float)) for key in ('hp', 'ad', 'as', 'range', 'armor', 'mr'))) for unit in units)
     version = roster['version']
     signature = hashlib.sha256(json.dumps(units, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-    set_number = int(notes['patch'].split('.')[0])
     return {'set': set_number, 'patchAtSync': notes['patch'], 'dataVersion': version, 'dataRevision': signature,
             'statsPublished': modified, 'synced': checked, 'units': units, 'complete': complete,
             'sources': {'roster': f'{DDRAGON}/cdn/{version}/data/ko_KR/tft-champion.json',
@@ -187,13 +196,18 @@ def notes_timestamp(notes):
     return max(dates).isoformat()
 
 
-def save(updated):
-    LOCAL.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=LOCAL.parent, delete=False) as stream:
+def archive_path(set_number):
+    return LOCAL.with_name(f'catalog-set-{set_number}.json')
+
+
+def save(updated, path=None):
+    path = LOCAL if path is None else path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
         pending = Path(stream.name)
         json.dump(updated, stream, ensure_ascii=False, separators=(',', ':'))
     try:
-        pending.replace(LOCAL)
+        pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
 
@@ -230,6 +244,15 @@ def refresh(force=False):
             if unchanged and (patch_changed or previous['patchAtSync'] != notes['patch'] or '기존 버전을 유지' in previous.get('updateStatus', '')):
                 save(pending)
                 return pending
+            if set_number != previous['set']:
+                import armory
+                equipment = armory.load(version, set_number)
+                if (set_number < previous['set'] or equipment['version'] != version or not equipment['items']
+                        or not all(equipment['portraits'].get(unit['id']) for unit in updated['units'])):
+                    pending['updateStatus'] = '다음 세트의 기물·아이템 데이터가 준비되면 함께 전환합니다.'
+                    save(pending)
+                    return pending
+                save(previous, archive_path(previous['set']))
             updated['changes'] = previous.get('changes', []) if unchanged else differences(previous, updated)
             updated['updateStatus'] = '기물 데이터가 이미 최신 조회본과 같습니다.' if unchanged else '기물 데이터를 갱신했습니다.'
         except (OSError, ValueError, TypeError, KeyError):

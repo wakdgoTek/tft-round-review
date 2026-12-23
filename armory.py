@@ -61,30 +61,35 @@ def item_entry(identifier, name, raw, icon):
 def load(version, set_number):
     with LOCK:
         bundled = json.loads(BUNDLED.read_bytes())
-        if bundled['version'] == version:
+        if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not 1 <= set_number <= 99:
+            raise ValueError('잘못된 세트 또는 버전입니다.')
+        if bundled['version'] == version and bundled['set'] == set_number:
             return bundled
+        cache = CACHE.with_name(f'armory-{set_number}-{version}.json')
+        for path in (cache, CACHE):
+            try:
+                local = json.loads(path.read_bytes())
+                if local['version'] == version and local.get('set', 19) == set_number:
+                    return local
+            except (OSError, ValueError, KeyError):
+                continue
         try:
-            local = json.loads(CACHE.read_bytes())
-            if local['version'] == version:
-                return local
-        except (OSError, ValueError, KeyError):
-            pass
-        try:
-            if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not 1 <= set_number <= 99:
-                raise ValueError('잘못된 버전입니다.')
             prefix = f'{catalog.DDRAGON}/cdn/{version}/data/ko_KR'
             roster = json.loads(catalog.get_url(f'{prefix}/tft-champion.json')[0])
             official = json.loads(catalog.get_url(f'{prefix}/tft-item.json')[0])
             stats = json.loads(catalog.get_url(f'{catalog.STATS_HOST}/set{set_number}/ko_kr/items')[0])
+            if not stats or not roster.get('data'):
+                raise ValueError('현재 시즌의 기물·아이템 데이터가 비어 있습니다.')
             normalized = normalize(roster, official, stats)
+            normalized['set'] = set_number
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=CACHE.parent, delete=False) as handle:
                 temporary = Path(handle.name)
                 json.dump(normalized, handle, ensure_ascii=False, separators=(',', ':'))
             try:
-                temporary.replace(CACHE)
+                temporary.replace(cache)
             finally:
                 temporary.unlink(missing_ok=True)
             return normalized
         except (OSError, KeyError, ValueError, TypeError):
-            return bundled
+            return {'version': '', 'set': set_number, 'portraits': {}, 'items': []}

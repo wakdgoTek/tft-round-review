@@ -217,6 +217,12 @@ function renderReport(data, entry = null, example = !entry) {
     metrics.append(metric);
   }
   heading.append(metrics);
+  const firstAction = data.adjustments?.[0];
+  if (firstAction) {
+    const takeaway = element('div', '', 'analysis-notice');
+    takeaway.append(element('strong', '다음 라운드 · ' + firstAction.action), element('p', firstAction.reason));
+    heading.append(takeaway);
+  }
   if (entry) {
     const note = element('div', '', 'report-note');
     const remove = element('button', '이 라운드 삭제', 'remove');
@@ -292,6 +298,15 @@ function renderReport(data, entry = null, example = !entry) {
   for (const item of data.unknowns) evidenceList.append(element('li', `추가 확인 · ${item}`));
   if (!evidenceList.children.length) evidenceList.append(element('li', '확인된 정보가 없습니다.'));
   evidence.append(evidenceList);
+  const shortcuts = element('nav', '', 'report-jumps');
+  shortcuts.setAttribute('aria-label', '분석 항목으로 이동');
+  for (const [name, target] of [['배치', boards], ['승패 요인', factors], ['덱 전환', decks], ['골드 운용', economy]]) {
+    const button = element('button', name, 'secondary');
+    button.type = 'button';
+    button.addEventListener('click', () => { target.tabIndex = -1; target.focus(); target.scrollIntoView({block:'start'}); });
+    shortcuts.append(button);
+  }
+  heading.append(shortcuts);
   report.replaceChildren(heading, boards, factors, decks, economy);
   if (data.adjustments?.length) report.append(next);
   report.append(evidence);

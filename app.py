@@ -15,7 +15,7 @@ import catalog
 import armory
 from tft_stats import RiotError
 from public_data import create_tft_stats
-from recordings import FRAME_NAMES, MAX_GROUPS
+from recordings import FRAME_NAMES, MAX_GROUPS, analysis_error
 
 
 ROOT = Path(__file__).resolve().parent
@@ -166,7 +166,17 @@ def catalog_for(payload):
     valid = {'', data['patchAtSync'], data['dataVersion']}
     if data['notes']['patch'] == data['patchAtSync'] and data['notes'].get('revisions'):
         valid.add(data['patchAtSync'] + 'b')
-    return data if patch.lower() in valid else None
+    if patch.lower() in valid:
+        return data
+    old = re.fullmatch(r'(\d{1,2})\.\d{1,2}b?', patch.lower())
+    if old and int(old[1]) != data['set']:
+        try:
+            archived = json.loads(catalog.archive_path(int(old[1])).read_bytes())
+            if patch.lower() == archived['patchAtSync']:
+                return archived
+        except (OSError, ValueError, KeyError):
+            pass
+    return None
 
 
 def match_report(review, data):
@@ -320,7 +330,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self.send_json(200, catalog.load())
         if self.path == '/api/armory':
             data = catalog.load()
-            return self.send_json(200, armory.load(data['dataVersion'], data['set']))
+            equipment = armory.load(data['dataVersion'], data['set'])
+            return self.send_json(200, {**equipment, 'set': data['set'],
+                                        'costs': {unit['id']: unit['cost'] for unit in data['units']}})
         if self.path == '/api/app-update':
             updater = getattr(self.server, 'app_updater', None)
             return self.send_json(200, updater.snapshot() if updater else {'phase': 'disabled'})
@@ -435,14 +447,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         except RiotError as error:
             return self.send_json(502, {'error': str(error)})
         except HTTPError as error:
-            messages = {
-                400: 'OpenAI가 분석 요청을 처리하지 못했습니다. 캡처를 PNG 또는 JPG로 저장해 다시 시도해 주세요.',
-                401: 'OpenAI API 키를 확인해 주세요.',
-                403: '이 API 키의 프로젝트 권한을 확인해 주세요.',
-                404: '이 API 프로젝트에서 분석 모델을 사용할 수 있는지 확인해 주세요.',
-                429: 'OpenAI API 사용 한도 또는 결제 설정을 확인해 주세요.',
-            }
-            return self.send_json(502, {'error': messages.get(error.code, 'OpenAI 서비스 응답 오류입니다. 잠시 후 다시 시도해 주세요.')})
+            return self.send_json(502, {'error': analysis_error(error)})
         except (URLError, TimeoutError):
             return self.send_json(502, {'error': 'OpenAI에 연결할 수 없거나 응답 시간이 초과됐습니다.'})
         except RuntimeError as error:

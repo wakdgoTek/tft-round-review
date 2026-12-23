@@ -142,7 +142,8 @@ def name_item(identifier, known):
 
 def normalize_player(raw, roster, items):
     units = []
-    aliases = {'DA_Ahri19': 'DA_19_Ahri', 'DA_SeraphineIndie19': 'DA_Seraphine19_Indie'}
+    aliases = {alias: official for season in catalog.SEASONS.values()
+               for official, alias in season.get('aliases', {}).items() if official in roster}
     for unit in raw.get('units', []):
         identifier = unit.get('character_id') or unit.get('characterId') or ''
         identifier = aliases.get(identifier, identifier)
@@ -374,11 +375,13 @@ class TftStats:
         data, roster, items = self._data()
         by_name = {unit['name']: unit for unit in roster.values()}
         by_item = {item['name']: item for item in items.values()}
-        choices = [
-            ('바루스 물리 조합', ('세트', '릴리아', '케인', '나르', '바루스', '조이'), '바루스', ('무한의 대검', '죽음의 검', '거인 학살자')),
-            ('아리 주문력 조합', ('가렌', '레오나', '애니', '룰루', '럭스', '아리'), '아리', ('대천사의 지팡이', '라바돈의 죽음모자', '거인 학살자')),
-        ]
+        choices = catalog.SEASONS.get(data['set'], {}).get('examples', [])
         decks = []
+        if not choices:
+            fronts = [u['name'] for u in roster.values() if u['stats'].get('range') == 1]
+            backs = [u['name'] for u in roster.values() if (u['stats'].get('range') or 0) >= 3]
+            names = list(dict.fromkeys(fronts[:3] + backs[:3]))
+            choices = [(f"세트 {data['set']} 전열·후열 배치", names, '', ())] if names else []
         for title, names, carry, equipment in choices:
             units = [{'id': by_name[name]['id'], 'name': name, 'stars': 2,
                       'items': [by_item[item]['id'] for item in equipment if item in by_item] if name == carry else [],
@@ -409,13 +412,15 @@ class TftStats:
     def overlay_guides(self):
         cached = self.tiers('KR')
         pinned = read_json(self.root / 'overlay-deck.json', None)
-        if cached['patches']:
-            patch = max(cached['patches'], key=lambda value: tuple(int(part) for part in value.split('.')))
+        season = str(catalog.load()['set'])
+        current_patches = [value for value in cached['patches'] if value.split('.')[0] == season]
+        if current_patches:
+            patch = max(current_patches, key=lambda value: tuple(int(part) for part in value.split('.')))
             guides = cached['patches'][patch]['decks'][:4]
         else:
             examples = self.example_decks()
             patch, guides = examples['patch'], examples['decks']
         results = [{**guide, 'patch': patch} for guide in guides]
-        if pinned:
+        if pinned and pinned.get('patch', '').split('.')[0] == season:
             results = [pinned, *(guide for guide in results if (guide['title'], guide['patch']) != (pinned['title'], pinned['patch']))]
         return results

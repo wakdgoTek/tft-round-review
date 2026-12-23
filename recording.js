@@ -162,7 +162,7 @@ const RecordingView = (() => {
 
   function showRound(round, focus = true) {
     activeIndex = round.index;
-    displayVersion = JSON.stringify([match.id, round, busy()]);
+    displayVersion = JSON.stringify([match.id, round, busy(), currentState?.analysis?.round]);
     const selectedMatch = match;
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
@@ -177,7 +177,14 @@ const RecordingView = (() => {
     navigation.append(back, element('span', (current + 1) + ' / ' + match.groups.length), next);
     evidence.append(navigation);
     if (!round.review) {
-      evidence.append(element('p', round.error || '양쪽 배치와 승패 요인은 AI 분석에서 확인할 수 있습니다.', 'fine'));
+      const running = currentState?.analysis?.match === match.id && currentState.analysis.round === round.index;
+      const notice = element('div', '', 'analysis-notice');
+      notice.setAttribute('role', 'status');
+      notice.dataset.failed = String(Boolean(round.error && !running));
+      notice.append(element('strong', running ? 'AI가 이 라운드를 분석하고 있습니다' : round.error ? 'AI 복기를 만들지 못했습니다' : '캡처 저장됨 · AI 복기 전'));
+      notice.append(element('p', running ? '완료되면 이 자리에 승패 요인과 다음 선택이 표시됩니다.' :
+        round.error || '분석하면 승패 요인과 다음 선택을 이 자리에서 볼 수 있어요.'));
+      evidence.append(notice);
     }
     const names = [...round.frames].sort((a, b) => frameOrder(round, a, b));
     const viewer = element('div', '', 'capture-viewer');
@@ -232,7 +239,7 @@ const RecordingView = (() => {
       actions.append(analyze);
     }
     actions.append(button('수동 분석에 캡처 넣기', () => loadCaptures(selectedMatch, round)));
-    evidence.append(actions);
+    evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false);
       report.append(evidence);
@@ -248,6 +255,7 @@ const RecordingView = (() => {
     if (!matchId) {
       list.replaceChildren();
       analyzeMatch.hidden = true;
+      analysisStatus.textContent = '';
       match = null;
       return;
     }
@@ -264,6 +272,7 @@ const RecordingView = (() => {
       const waitingForKey = match.autoPending && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       analysisStatus.textContent = [progress, pending, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
+      analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
       analyzeMatch.hidden = match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);
       analyzeMatch.disabled = !!busy();
       list.replaceChildren();
@@ -275,15 +284,20 @@ const RecordingView = (() => {
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) chip.append(element('span', ' ✓'));
+        else if (round.error) {
+          chip.classList.add('round-failed');
+          chip.append(element('span', ' !'));
+          chip.setAttribute('aria-label', name + ' · AI 분석 실패, 오류 보기');
+        }
         list.append(chip);
       }
       if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
-        const initial = match.groups.find((r) => r.review) || match.groups.find((r) => r.stage) || match.groups[0];
+        const initial = match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);
       }
       const active = match.groups.find((round) => round.index === activeIndex);
       if (active && report.querySelector('.recording-evidence') &&
-          displayVersion !== JSON.stringify([match.id, active, busy()])) {
+          displayVersion !== JSON.stringify([match.id, active, busy(), currentState?.analysis?.round])) {
         showRound(active, false);
       }
     } catch {
@@ -299,7 +313,7 @@ const RecordingView = (() => {
   async function openSelectedMatch() {
     await showMatch();
     if (match?.id !== matchSelect.value) return;
-    const round = match.groups.find((entry) => entry.review) || match.groups.find((r) => r.stage) || match.groups[0];
+    const round = match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }
   byId('zoom-close').addEventListener('click', () => byId('capture-zoom').close());

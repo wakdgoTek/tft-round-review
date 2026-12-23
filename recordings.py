@@ -23,6 +23,21 @@ ANALYSIS_ERRORS = {
 }
 
 
+def analysis_error(error):
+    if error.code == 429:
+        try:
+            body = json.loads(error.read(8192))
+            reason = body.get('error') if isinstance(body, dict) else None
+            code = (reason.get('code') or reason.get('type')) if isinstance(reason, dict) else None
+        except (OSError, ValueError, AttributeError):
+            code = None
+        if code in ('insufficient_quota', 'billing_hard_limit_reached'):
+            return 'OpenAI 프로젝트의 API 사용 한도가 소진되었습니다. 결제 설정과 사용 한도를 확인한 뒤 다시 시도해 주세요.'
+        if code == 'rate_limit_exceeded':
+            return 'OpenAI의 분당 요청 한도에 도달했습니다. 잠시 기다린 뒤 이 라운드를 다시 분석해 주세요.'
+    return ANALYSIS_ERRORS.get(error.code, f'OpenAI가 분석 요청을 처리하지 못했습니다 (HTTP {error.code}).')
+
+
 def read_json(path, fallback):
     try:
         return json.loads(path.read_text(encoding='utf-8'))
@@ -463,7 +478,7 @@ class Recorder:
                 group['error'] = ''
             except (OSError, ValueError, RuntimeError) as error:
                 if isinstance(error, HTTPError):
-                    message = ANALYSIS_ERRORS.get(error.code, 'OpenAI가 분석 요청을 처리하지 못했습니다.')
+                    message = analysis_error(error)
                 elif isinstance(error, (URLError, TimeoutError)):
                     message = 'OpenAI에 연결하지 못했습니다. 다시 시도해 주세요.'
                 else:

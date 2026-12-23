@@ -10,6 +10,7 @@
   const historyStatus = byId('hub-history-status');
   let history;
   let tierData;
+  let deckPage = 0;
   let currentMatch;
   let artRequest;
   let pinnedDeck;
@@ -46,8 +47,8 @@
 
   function lineup(units) {
     const group = element('div', '', 'lineup');
-    artRequest ??= request('/api/armory').then(({portraits, items}) => ({
-      portraits, items: new Map(items.map((item) => [item.id, item])),
+    artRequest ??= request('/api/armory').then(({portraits, costs, items}) => ({
+      portraits, costs, items: new Map(items.map((item) => [item.id, item])),
     })).catch(() => null);
     for (const unit of units) {
       const token = element('span', '', 'lineup-token');
@@ -60,6 +61,12 @@
       artRequest.then((assets) => {
         if (!assets || !token.isConnected) return;
         const portrait = assets.portraits[unit.id];
+        const cost = assets.costs?.[unit.id];
+        if (Number.isFinite(cost)) {
+          frame.dataset.cost = cost;
+          frame.append(element('small', String(cost), 'lineup-cost'));
+          token.title += ' · ' + cost + '코스트';
+        }
         if (portrait) frame.prepend(deckIcon(portrait, ''));
         for (const id of unit.items || []) {
           const item = assets.items.get(id);
@@ -191,7 +198,14 @@
     metaStatus.textContent = [summary, !example && updated, tierData.stale && '저장된 통계',
       example && tierData.sampling && '선택 서버의 랭크 표본을 수집하고 있습니다.'].filter(Boolean).join(' · ');
     if (!decks.length) list.append(element('p', '조건에 맞는 덱이 없습니다.', 'fine tier-empty'));
-    for (const {deck, index} of decks) {
+    const size = 3;
+    const pages = Math.max(1, Math.ceil(decks.length / size));
+    deckPage = Math.min(deckPage, pages - 1);
+    byId('tier-pager').hidden = pages === 1;
+    byId('tier-page').textContent = (deckPage + 1) + ' / ' + pages;
+    byId('tier-prev').disabled = deckPage === 0;
+    byId('tier-next').disabled = deckPage === pages - 1;
+    for (const {deck, index} of decks.slice(deckPage * size, (deckPage + 1) * size)) {
       const card = element('article', '', 'tier-card');
       const header = element('div', '', 'tier-head');
       const tag = element('span', deck.tier, 'badge tier-stamp');
@@ -251,7 +265,9 @@
     tierData = data;
     const patches = Object.keys(data.patches).sort((a, b) => b.localeCompare(a, 'ko-KR', {numeric: true}));
     metaPatch.replaceChildren(...patches.map((value) => new Option(value, value)), new Option(`${data.examples.patch} 연구 예시`, 'example'));
-    metaPatch.value = wasViewingExamples || patches.includes(previous) ? previous : patches[0] || 'example';
+    const season = data.examples.patch.split('.')[0];
+    const activePatch = patches.find(patch => patch.split('.')[0] === season);
+    metaPatch.value = wasViewingExamples || patches.includes(previous) ? previous : activePatch || 'example';
     refreshMetaView();
   }
 
@@ -277,11 +293,19 @@
 
   byId('hub-tab').addEventListener('click', () => { selectAppView('hub'); if (shared || !tierData) overview(); });
   setInterval(() => { if (shared && !byId('hub-view').hidden) overview(); }, 120000);
+  window.addEventListener('hexnote-catalog-change', () => {
+    artRequest = undefined;
+    tierData = null;
+    overview();
+  });
   platform.addEventListener('change', overview);
   matchPatch.addEventListener('change', changeHistoryPatch);
-  metaPatch.addEventListener('change', refreshMetaView);
-  deckQuery.addEventListener('input', refreshMetaView);
-  deckSort.addEventListener('change', refreshMetaView);
+  const resetDeckPage = () => { deckPage = 0; refreshMetaView(); };
+  metaPatch.addEventListener('change', resetDeckPage);
+  deckQuery.addEventListener('input', resetDeckPage);
+  deckSort.addEventListener('change', resetDeckPage);
+  byId('tier-prev').addEventListener('click', () => { deckPage--; refreshMetaView(); });
+  byId('tier-next').addEventListener('click', () => { deckPage++; refreshMetaView(); });
   byId('hub-riot-id').addEventListener('input', () => {
     if (byId('hub-riot-id').value.trim() !== ownedId) byId('hub-own-account').checked = false;
   });

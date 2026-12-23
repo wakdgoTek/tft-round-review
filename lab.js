@@ -9,6 +9,35 @@ const Lab = (() => {
   const lookup = new Map();
   const itemLookup = new Map();
   let portraits = {};
+  let costFilter = '';
+  const pages = {champ: 0, item: 0};
+  function pageOf(entries, key, size) {
+    const count = Math.max(1, Math.ceil(entries.length / size));
+    pages[key] = Math.min(pages[key], count - 1);
+    byId(key + '-prev').disabled = pages[key] === 0;
+    byId(key + '-next').disabled = pages[key] >= count - 1;
+    byId(key + '-page').textContent = (pages[key] + 1) + ' / ' + count;
+    return entries.slice(pages[key] * size, (pages[key] + 1) * size);
+  }
+  function drawCosts() {
+    const costs = [...new Set([...lookup.values()].map(unit => unit.cost).filter(Number.isFinite))].sort((a,b) => a-b);
+    const buttons = ['', ...costs.map(String)].map(cost => {
+      const button = element('button', cost || '전체');
+      button.type = 'button';
+      button.dataset.cost = cost;
+      button.setAttribute('aria-label', cost ? cost + '코스트' : '모든 코스트');
+      button.setAttribute('aria-pressed', String(cost === costFilter));
+      button.addEventListener('click', () => {
+        costFilter = cost;
+        pages.champ = 0;
+        drawCosts();
+        drawOptions(byId('lab-unit').value);
+        byId('cost-filter').querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+      });
+      return button;
+    });
+    byId('cost-filter').replaceChildren(...buttons);
+  }
   let itemVersion;
   let draftItems = [];
   let dragSource;
@@ -87,6 +116,10 @@ const Lab = (() => {
           const text = unit ? [...unit.name].slice(0, 2).join('') : placed ? '?' : '·';
           const tile = element('button', '', `hex-cell lab-cell${unit ? ' occupied' : placed ? ' unknown' : ''}`);
           tile.type = 'button';
+          if (unit) {
+            tile.dataset.cost = unit.cost;
+            tile.append(element('small', String(unit.cost), 'board-cost'));
+          }
           if (unit && portraits[unit.id]) tile.prepend(icon(portraits[unit.id], 'board-portrait'));
           tile.append(element('span', text, 'cell-label'));
           if (unit && placed.items?.length) {
@@ -155,10 +188,11 @@ const Lab = (() => {
 
   function drawPortraits(units) {
     const picker = byId('champion-picker');
-    const scrollTop = picker.scrollTop;
+    const matching = units.filter(unit => !costFilter || String(unit.cost) === costFilter);
     const results = document.createDocumentFragment();
-    if (!units.length) results.append(element('p', '검색 결과가 없습니다.', 'fine'));
-    for (const unit of units) {
+    if (!matching.length) results.append(element('p', '검색 결과가 없습니다.', 'fine'));
+    const columns = Math.max(3, Math.floor((picker.clientWidth - 1) / 83));
+    for (const unit of pageOf(matching, 'champ', columns * 2)) {
       const button = element('button', '', 'champion-tile');
       button.type = 'button';
       button.draggable = true;
@@ -177,7 +211,6 @@ const Lab = (() => {
       results.append(button);
     }
     picker.replaceChildren(results);
-    picker.scrollTop = scrollTop;
   }
 
   function drawUnit() {
@@ -232,28 +265,30 @@ const Lab = (() => {
     const kind = byId('item-kind').value;
     select.replaceChildren(new Option('아이템 선택', ''));
     const picker = byId('item-picker');
-    const scrollTop = picker.scrollTop;
+    const matching = [];
     const tiles = document.createDocumentFragment();
     for (const item of itemLookup.values()) {
       if ((!kind || kind === item.kind) && (!query || `${item.name} ${item.id}`.toLowerCase().includes(query))) {
         select.add(new Option(`${item.name} · ${itemKinds[item.kind]}`, item.id));
-        const tile = element('button', '', 'item-tile');
-        tile.type = 'button';
-        tile.title = item.name;
-        tile.dataset.item = item.id;
-        if (item.icon) tile.append(icon(item.icon, 'item-art'));
-        tile.append(element('span', item.name));
-        tile.addEventListener('click', () => {
-          select.value = item.id;
-          showItem();
-        });
-        tiles.append(tile);
+        matching.push(item);
       }
     }
-    select.value = [...select.options].some((option) => option.value === selectedId && selectedId) ? selectedId : query ? select.options[1]?.value || '' : '';
+    const columns = Math.max(3, Math.floor((picker.clientWidth - 1) / 65));
+    for (const item of pageOf(matching, 'item', columns * 2)) {
+      const tile = element('button', '', 'item-tile');
+      tile.type = 'button';
+      tile.title = item.name;
+      tile.dataset.item = item.id;
+      if (item.icon) tile.append(icon(item.icon, 'item-art'));
+      tile.append(element('span', item.name));
+      tile.addEventListener('click', () => {
+        select.value = item.id;
+        showItem();
+      });
+      tiles.append(tile);
+    }
     if (!tiles.childElementCount) tiles.append(element('p', '표시할 아이템이 없습니다.', 'fine'));
     picker.replaceChildren(tiles);
-    picker.scrollTop = scrollTop;
     const equipped = byId('equipped-items');
     equipped.replaceChildren();
     draftItems.forEach((id, index) => {
@@ -293,13 +328,16 @@ const Lab = (() => {
   }
 
   async function refreshArmory(version) {
-    if (itemVersion === version) return;
+    const set = catalogData.set;
+    const key = set + '/' + version;
+    if (itemVersion === key) return;
     try {
       const response = await fetch('/api/armory');
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (catalogData?.dataVersion !== version) return;
-      itemVersion = data.version;
+      if (catalogData?.dataVersion !== version || catalogData.set !== set) return;
+      if (data.version !== version || data.set !== set) throw new Error();
+      itemVersion = key;
       portraits = data.portraits;
       itemLookup.clear();
       for (const item of data.items) itemLookup.set(item.id, item);
@@ -308,7 +346,7 @@ const Lab = (() => {
       drawOptions(byId('lab-unit').value);
       drawBoards();
     } catch {
-      byId('armory-title').textContent = '아이템 도감을 읽지 못했습니다';
+      if (catalogData?.dataVersion === version && catalogData.set === set) byId('armory-title').textContent = '현재 패치 아이템을 읽지 못했습니다 · 패치 갱신으로 재시도';
     }
   }
 
@@ -321,7 +359,30 @@ const Lab = (() => {
   }
 
   function renderData(data) {
-    if (catalogData?.dataRevision !== data.dataRevision) {
+    const seasonChanged = catalogData && catalogData.set !== data.set;
+    const assetsChanged = catalogData && (seasonChanged || catalogData.dataVersion !== data.dataVersion);
+    if (assetsChanged) {
+      itemVersion = null;
+      portraits = {};
+      itemLookup.clear();
+      window.dispatchEvent(new Event('hexnote-catalog-change'));
+    }
+    if (seasonChanged) {
+      for (const board of boards) {
+        for (const slot of board.values()) {
+          slot.unresolved = slot.unresolved || lookup.get(slot.id)?.label || '이전 세트 기물';
+          slot.id = undefined;
+          slot.items = [];
+        }
+      }
+      draftItems = [];
+      pages.champ = pages.item = 0;
+      costFilter = '';
+      byId('unit-query').value = byId('item-query').value = '';
+      byId('lab-stars').value = '1';
+      byId('lab-import').textContent = '새 시즌으로 전환했습니다. 이전 배치가 남은 칸은 새 기물로 교체해 주세요.';
+    }
+    if (seasonChanged || catalogData?.dataRevision !== data.dataRevision) {
       lookup.clear();
       for (const unit of data.units) lookup.set(unit.id, unit);
       baseline = null;
@@ -329,6 +390,8 @@ const Lab = (() => {
       byId('battle-results').hidden = true;
     }
     catalogData = data;
+    drawCosts();
+    if (assetsChanged) drawItems();
     refreshArmory(data.dataVersion);
     byId('data-version').textContent = `세트 ${data.set} · ${data.complete}/${data.units.length}기물 · Data Dragon ${data.dataVersion}`;
     byId('data-status').textContent = data.updateStatus || '';
@@ -440,6 +503,9 @@ const Lab = (() => {
     updateView(true);
     await ready;
     const match = findUnit(id, name);
+    costFilter = '';
+    pages.champ = 0;
+    drawCosts();
     byId('unit-query').value = match?.name || name;
     drawOptions(match?.id || '');
     byId('unit-query').focus();
@@ -448,12 +514,33 @@ const Lab = (() => {
   byId('review-tab').addEventListener('click', () => updateView(false));
   byId('lab-tab').addEventListener('click', () => updateView(true));
   byId('patch-refresh').addEventListener('click', () => refresh(true));
-  byId('unit-query').addEventListener('input', () => drawOptions(byId('lab-unit').value));
+  function redrawPicker(key) {
+    if (key === 'champ') drawOptions(byId('lab-unit').value);
+    else drawItems();
+  }
+  for (const key of ['champ', 'item']) {
+    for (const [suffix, delta] of [['prev', -1], ['next', 1]]) {
+      byId(key + '-' + suffix).addEventListener('click', () => {
+        pages[key] += delta;
+        redrawPicker(key);
+      });
+    }
+    const picker = byId(key === 'champ' ? 'champion-picker' : 'item-picker');
+    let previousWidth = 0;
+    new ResizeObserver(() => {
+      if (picker.clientWidth && previousWidth !== picker.clientWidth) {
+        previousWidth = picker.clientWidth;
+        redrawPicker(key);
+      }
+    }).observe(picker);
+  }
+  byId('unit-query').addEventListener('input', () => { pages.champ = 0; redrawPicker('champ'); });
   byId('lab-unit').addEventListener('change', () => { drawUnit(); showItem(); });
   byId('lab-stars').addEventListener('change', drawUnit);
   for (const [value, label] of Object.entries(itemKinds)) byId('item-kind').add(new Option(label, value));
-  byId('item-query').addEventListener('input', drawItems);
-  byId('item-kind').addEventListener('change', drawItems);
+  const filterItems = () => { pages.item = 0; drawItems(); };
+  byId('item-query').addEventListener('input', filterItems);
+  byId('item-kind').addEventListener('change', filterItems);
   byId('lab-item').addEventListener('change', showItem);
   byId('item-add').addEventListener('click', () => {
     if (byId('item-add').disabled) return;

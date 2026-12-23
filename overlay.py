@@ -36,7 +36,7 @@ class DeckOverlay:
         self.dock.geometry(f'46x45+{self.position[0]}+{self.position[1]}')
         with Image.open(Path(__file__).with_name('TFT-Round-Review.ico')) as icon:
             self.mark_image = ImageTk.PhotoImage(icon.resize((34, 34), Image.Resampling.LANCZOS), master=self.dock)
-        mark = tk.Label(self.dock, image=self.mark_image, bg='#f3e8fc',
+        mark = tk.Label(self.dock, image=self.mark_image, bg='#282834',
                         relief='solid', borderwidth=1, highlightthickness=1, highlightbackground='#8c6aba',
                         cursor='hand2', takefocus=True)
         mark.pack(expand=True, fill='both')
@@ -130,9 +130,9 @@ class DeckOverlay:
         window.protocol('WM_DELETE_WINDOW', self._close_guide)
         window.bind('<Escape>', lambda _event: self._close_guide())
         styles = ttk.Style(window)
-        styles.configure('Guide.TFrame', background='#fffdfa')
-        styles.configure('Guide.TLabel', background='#fffdfa', foreground='#342748')
-        window.configure(background='#fffdfa')
+        styles.configure('Guide.TFrame', background='#20242e')
+        styles.configure('Guide.TLabel', background='#20242e', foreground='#f0f1f6')
+        window.configure(background='#20242e')
         panel = ttk.Frame(window, padding=13, style='Guide.TFrame')
         panel.grid()
         ttk.Label(panel, text='경기 전 덱 가이드', font=('Malgun Gothic', 11, 'bold'), style='Guide.TLabel').grid(sticky='w')
@@ -144,7 +144,7 @@ class DeckOverlay:
                                 values=[f"{deck['patch']} · {deck['title']}" for deck in guides])
         dropdown.grid(sticky='ew', pady=8)
         dropdown.current(0)
-        board = tk.Frame(panel, background='#f1e9fa', padx=7, pady=6)
+        board = tk.Frame(panel, background='#292d38', padx=7, pady=6)
         board.grid(sticky='ew')
         gear_list = ttk.Label(panel, wraplength=276, justify='left', style='Guide.TLabel')
         gear_list.grid(sticky='w', pady=(7, 0))
@@ -155,13 +155,13 @@ class DeckOverlay:
                 widget.destroy()
             placements = {(unit['row'], unit['column']): unit for unit in deck['units']}
             for row in range(1, 5):
-                tk.Label(board, text=str(row), bg='#f1e9fa', fg='#695580', width=2, font=('Segoe UI', 8)).grid(row=row, column=0)
+                tk.Label(board, text=str(row), bg='#292d38', fg='#c2bad2', width=2, font=('Segoe UI', 8)).grid(row=row, column=0)
                 for column in range(1, 8):
                     unit = placements.get((row, column))
                     item = bool(unit and unit.get('itemNames'))
                     name = unit['name'][:2] if unit else '·'
-                    color = '#f7dfb8' if item else '#d3ecdf' if unit else '#e8dcf6'
-                    tk.Label(board, text=name, width=3, height=1, padx=1, pady=2, bg=color, fg='#392b4f',
+                    color = '#51432c' if item else '#2f4b40' if unit else '#343846'
+                    tk.Label(board, text=name, width=3, height=1, padx=1, pady=2, bg=color, fg='#f3f1fa',
                              font=('Malgun Gothic', 8, 'bold' if unit else 'normal')).grid(row=row, column=column, padx=1, pady=1)
             equipment = [f"{unit['name']} · {' / '.join(unit['itemNames'])}" for unit in deck['units'] if unit.get('itemNames')]
             gear_list.configure(text='\n'.join(equipment))
