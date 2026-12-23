@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 
 MATCH_ID = re.compile(r'[0-9a-f]{32}')
 MAX_GROUPS = 48
-FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'middle', 'last')
+FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'middle', 'last', 'before-bars', 'both-bars', 'combat-sample')
 RECONNECT_GRACE = 20
 ANALYSIS_ERRORS = {
     401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
@@ -64,6 +64,46 @@ def summarize_match(match):
             'autoPending': match.get('autoPending', False), 'analysisError': match.get('analysisError', '')}
 
 
+def opposing_bar_candidate(image):
+    # Pixel cues only select evidence. They cannot establish who is fighting.
+    from PIL import ImageChops
+    width, height = image.size
+    board = image.crop((int(width * .25), int(height * .16), int(width * .76), int(height * .71)))
+    board.thumbnail((800, 350))
+    luma = board.convert('L').tobytes()
+    red, green, blue = board.split()
+    def has_bar(channel, other, top, bottom):
+        contrast = ImageChops.subtract(channel, ImageChops.lighter(other, blue))
+        mask = contrast.point(BAR_THRESHOLD)
+        w, h = mask.size
+        rows = mask.tobytes()
+        for y in range(max(4, int(h * top)), min(h - 4, int(h * bottom)), 2):
+            for match in BAR_RUN.finditer(rows, y * w, (y + 1) * w):
+                x = (match.start() + match.end()) // 2
+                if not rows[x + w] or luma[x] < 60:
+                    continue
+                probes = (match.start() + 2, x, match.end() - 3)
+                if any(all(luma[i - a*w] < 53 and luma[i + b*w] < 53 for i in probes)
+                       for a in (1, 2, 3, 4) for b in (2, 3, 4)):
+                    return True
+        return False
+    return has_bar(red, green, 0, .64) and has_bar(green, red, .33, 1)
+
+
+BAR_THRESHOLD = [0 if value < 58 else 255 for value in range(256)]
+BAR_RUN = re.compile(b'(?<!\xff)\xff{8,48}(?!\xff)')
+
+
+def review_frames(group):
+    # Reserve a planning frame and the outcome, even when there are several similar transition frames.
+    priority = ('both-bars', 'before-bars', 'planning', 'last', 'combat-sample', 'opening',
+                'opening-alt', 'opening-late', 'middle', 'first')
+    chosen = [name for name in priority if name in group['frames']][:5]
+    chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
+    times = group.get('frameTimes', {})
+    return sorted(chosen, key=lambda name: times.get(name, chronological.index(name) if name in chronological else 0))
+
+
 class MatchCapture:
     def __init__(self, root, patch, session=None, previous=None):
         self.id = previous['id'] if previous else uuid.uuid4().hex
@@ -75,6 +115,7 @@ class MatchCapture:
         self.group_started = self.manifest.get('roundStarted', 0.0)
         self.last_known = self.manifest.get('lastKnown', 0.0)
         self.candidate = None
+        self.previous_sample = None
         self.opening_at = None
         self.clock_seen = False
 
@@ -87,6 +128,7 @@ class MatchCapture:
                        'frameTimes': {}, 'review': None, 'error': ''}
             self.groups.append(current)
             self.group_started = stamp
+            self.previous_sample = None
             self.opening_at = None
             self.clock_seen = False
         return current
@@ -142,6 +184,22 @@ class MatchCapture:
                 self.opening_at = min(self.opening_at, stamp)
         opening = self.opening_at if self.clock_seen else self.group_started + 28
         offset = stamp - opening
+        extra_saved = False
+        if group['stage'] and 'both-bars' not in frames and -6 <= offset <= 21:
+            previous = self.previous_sample
+            if opposing_bar_candidate(image):
+                if previous and 0 < stamp - previous[0] <= 3:
+                    self._save(group, 'before-bars', *previous)
+                self._save(group, 'both-bars', stamp, image)
+                self.previous_sample = None
+                extra_saved = True
+            else:
+                self.previous_sample = stamp, image
+        else:
+            self.previous_sample = None
+        if 'combat-sample' not in frames and 10 <= offset <= 21:
+            self._save(group, 'combat-sample', stamp, image)
+            extra_saved = True
         if 'opening' not in frames and -8 <= offset < -0.7:
             if elapsed - frames.get('planning', -5) >= 1.8:
                 self._save(group, 'planning', stamp, image)
@@ -153,9 +211,9 @@ class MatchCapture:
             self._save(group, 'opening-late', stamp, image)
         elif elapsed >= 14 and elapsed < 26 and 'middle' not in frames:
             self._save(group, 'middle', stamp, image)
-        elif elapsed - frames.get('last', -5) >= 3 and (stage or not current or stamp - self.last_known <= 9):
+        elif elapsed - frames.get('last', -3) >= 3 and (stage or not current or stamp - self.last_known <= 9):
             self._save(group, 'last', stamp, image)
-        else:
+        elif not extra_saved:
             return
         self.write()
 
@@ -462,11 +520,7 @@ class Recorder:
         if group and not group['review']:
             try:
                 captures = []
-                names = group['frames']
-                priority = ('planning', 'opening', 'opening-alt', 'opening-late', 'last', 'middle', 'first')
-                chosen = [name for name in priority if name in names][:5]
-                chosen.sort(key=lambda name: group.get('frameTimes', {}).get(name, FRAME_NAMES.index(name)))
-                for name in chosen:
+                for name in review_frames(group):
                     data = self.image(identifier, index, name)
                     if data:
                         captures.append({'phase': '미지정', 'slot': name,
@@ -475,6 +529,7 @@ class Recorder:
                     raise ValueError('저장된 캡처를 읽지 못했습니다.')
                 group['review'] = self.analyze({'captures': captures, 'recorded': True,
                                                'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, api_key)
+                group['reviewFrames'] = [capture['slot'] for capture in captures]
                 group['error'] = ''
             except (OSError, ValueError, RuntimeError) as error:
                 if isinstance(error, HTTPError):

@@ -217,6 +217,15 @@ function renderReport(data, entry = null, example = !entry) {
     metrics.append(metric);
   }
   heading.append(metrics);
+  if (data.analysisModel && Array.isArray(data.perspectives)) {
+    const method = element('details', '', 'context');
+    method.append(element('summary', 'AI 분석 근거 · OpenAI / ' + data.analysisModel),
+      element('p', '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
+    for (const frame of data.perspectives) {
+      method.append(line('캡처 ' + frame.number + ' · ' + frame.view, frame.basis));
+    }
+    heading.append(method);
+  }
   const firstAction = data.adjustments?.[0];
   if (firstAction) {
     const takeaway = element('div', '', 'analysis-notice');

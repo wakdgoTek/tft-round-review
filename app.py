@@ -48,6 +48,9 @@ MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
 RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
 RECORDED_FRAME_HINTS = {
     'first': '구간 시작', 'middle': '구간 중간', 'last': '구간 후반',
+    'before-bars': '두 색의 체력 막대 후보가 감지되기 직전. 관전자 시점 미검증',
+    'both-bars': '두 색의 체력 막대 후보가 보인 장면. 정찰·PvE일 수 있음',
+    'combat-sample': '전환 예상 약 10초 이후 장면. 교전 여부 미검증',
     'planning': '전투 카운트다운 직전 후보', 'opening': '카운트다운 전환 후보',
     'opening-alt': '전환 수초 후 후보', 'opening-late': '전환 다음 후보',
 }
@@ -68,7 +71,7 @@ def items(schema):
 STRING = {'type': 'string'}
 TRADEOFF = obj(benefit=STRING, risk=STRING, when=STRING)
 BOARD = obj(
-    coverage=choices('확인 가능', '일부 확인', '미확인'), source=STRING,
+    coverage=choices('확인 가능', '일부 확인', '미확인'), source=STRING, captureNumber={'type': 'integer'},
     units=items(obj(row={'type': 'integer'}, column={'type': 'integer'}, name=STRING, unitId=STRING,
                     stars={'type': 'integer'}, detail=STRING, itemNames=items(STRING))),
 )
@@ -78,8 +81,9 @@ REPORT = obj(
     summary=STRING,
     state=obj(stage=STRING, health=STRING, gold=STRING, level=STRING),
     boards=obj(own=BOARD, opponent=BOARD),
+    perspectives=items(obj(number={'type': 'integer'}, view=choices('내 준비 화면', '내 실제 교전', '내 결과 화면', '정찰', '판별 불가'), basis=STRING, beforeMovement={'type': 'boolean'})),
     evidence=items(obj(fact=STRING, source=STRING)),
-    factors=items(obj(title=STRING, explanation=STRING, confidence=choices('높음', '보통', '낮음'))),
+    factors=items(obj(captureNumber={'type': 'integer'}, title=STRING, explanation=STRING, confidence=choices('높음', '보통', '낮음'))),
     decks=items(obj(name=STRING, fit=STRING, pivot_cost=STRING, requirements=STRING)),
     economy=obj(best=choices('저축', '리롤', '레벨업', '판단 보류'), reason=STRING,
                 save=TRADEOFF, reroll=TRADEOFF, level=TRADEOFF),
@@ -103,8 +107,15 @@ itemNames에는 해당 기물에 장착된 것이 확실하고 실제 한국어 
 이미 이동한 전투 프레임에서 초기 위치를 역산하지 않는다. 명확한 원본 배치가 없으면 coverage는 미확인, units는 빈 배열이다.
 각 배치의 source에 캡처 번호와 시점을 쓰고, 벤치·소환물·다른 라운드의 기물은 넣지 않는다.
 자동 캡처의 전환 후보는 타이머 기반 추정이다. 여러 후보를 대조해 이동 전의 양쪽 진영이 보이는 프레임을 고른다.
+먼저 모든 캡처 번호별로 perspectives에 시점과 화면에서 읽힌 판별 근거를 한 줄씩 적는다.
+내 실제 교전은 내 플레이어 표식·이름과 맞붙은 상대 표시 등 HUD를 근거로 본인 교전까지 식별할 때만 선택한다.
+이미 기물이 이동·전투 중이면 beforeMovement는 false이며 시작 배치 근거로 사용하지 않는다.
+체력 막대 두 색, 보드 스킨, 남은 시간, 동일 라운드 번호만으로는 내 교전을 확인할 수 없다. 근거가 모자라면 판별 불가다.
+정찰·판별 불가 장면은 승패·운영·배치 판단에서 제외한다. 각 보드 captureNumber에는 이동 전 배치가 확인된 캡처 번호를, 없으면 0을 적는다.
+교육용 조언은 화면에서 관찰한 사실과 검증할 가설을 구분하고, 한 번에 한 가지 바꿀 배치나 운영 선택을 제안한다.
 정찰 화면의 덱을 실제 상대나 내 배치로 간주하지 않는다. PvE·공동 선택 라운드라면 상대 유저 덱은 미확인으로 둔다.
 evidence에는 실제로 보이거나 사용자가 제공한 사실만 최대 5개 적고, 출처(캡처 번호 또는 사용자 입력)와 전투 전후 시점을 명시한다.
+각 factor의 captureNumber는 해당 이유의 근거가 보이는 내 실제 교전 프레임 번호다.
 factors에는 승패에 영향을 줬을 가능성이 있는 원인을 최대 3개 적으며, 각 이유를 관찰 근거에 연결한다.
 정지 화면만 보고 공격 순서, 스킬 타이밍, 어그로, 피해량, 사망 시점을 단정하지 않는다.
 덱은 최대 3개 비교한다. 사용자가 준 후보를 우선하며, 후보가 없으면 확인된 기물/아이템/증강에 맞는 방향을 비교한다.
@@ -242,6 +253,37 @@ def request_structured(api_key, content, name, schema, instructions):
     return review
 
 
+def apply_viewpoint_checks(review, capture_count, details):
+    perspectives = review['perspectives']
+    views = {}
+    positions_visible = set()
+    for frame in perspectives:
+        number = frame['number']
+        if 1 <= number <= capture_count:
+            if frame['beforeMovement']:
+                positions_visible.add(number)
+            views[number] = frame['view'] if number not in views and frame['basis'].strip() else '판별 불가'
+    allowed = {'own': ('내 준비 화면', '내 실제 교전'), 'opponent': ('내 실제 교전',)}
+    for side, board in review['boards'].items():
+        if board['captureNumber'] not in positions_visible or views.get(board['captureNumber']) not in allowed[side]:
+            board.update(coverage='미확인', units=[], source='해당 진영의 시작 배치를 확인할 화면 근거가 부족합니다.')
+    combat = '내 실제 교전' in views.values()
+    review['factors'] = [factor for factor in review['factors'] if views.get(factor['captureNumber']) == '내 실제 교전']
+    if not combat:
+        review['adjustments'] = []
+        review['summary'] = '실제 교전을 확인할 근거가 부족해 승패 원인과 배치 조언을 보류했습니다.'
+        if '내 결과 화면' not in views.values():
+            result = details.get('result')
+            review['verdict'] = result if result in ('승리', '패배') else '판단 보류'
+            review['confidence'] = '낮음'
+    if not any(view in ('내 준비 화면', '내 실제 교전') for view in views.values()):
+        review['decks'] = []
+        review['economy'] = {'best': '판단 보류', 'reason': '내 준비 또는 교전 장면에서 운영 정보를 확인할 수 없습니다.',
+                             **{key: dict.fromkeys(('benefit', 'risk', 'when'), '판단 보류') for key in ('save', 'reroll', 'level')}}
+        review['state'] = {field: details.get(field) or '미확인' for field in review['state']}
+        review['evidence'] = []
+
+
 def request_review(api_key, content):
     return request_structured(api_key, content, 'tft_round_review', REPORT, INSTRUCTIONS)
 
@@ -281,7 +323,9 @@ def analyze_review(payload, api_key, *, recorded=False, tiers=None):
             content.append({'type': 'input_text', 'text': '동일 패치의 저장된 표본 조합 후보. 티어 지표를 추정하는 데 사용하지 않는다. ' +
                             json.dumps(candidates, ensure_ascii=False)})
     result = request_review(api_key, content)
+    apply_viewpoint_checks(result, len(payload['captures']), payload.get('details', {}))
     match_report(result, data)
+    result['analysisModel'] = MODEL
     result['catalogRevision'] = data['dataRevision'] if data else None
     return result
 

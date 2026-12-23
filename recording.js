@@ -9,6 +9,7 @@ const RecordingView = (() => {
   const keyField = byId('recorder-key');
   const matchStates = {recording: '기록 중', interrupted: '중단됨', complete: '완료'};
   const frameLabels = {
+    'before-bars': '양 진영 후보 직전', 'both-bars': '양 진영 후보', 'combat-sample': '전환 후 추가 표본',
     first: '구간 시작', planning: '전투 직전 후보', opening: '전투 전환 후보',
     'opening-alt': '전환 직후', 'opening-late': '전환 다음', middle: '구간 중간', last: '구간 후반',
   };
@@ -92,12 +93,10 @@ const RecordingView = (() => {
     }
   }
 
-  async function loadCaptures(selectedMatch, round) {
+  async function loadCaptures(selectedMatch, round, names) {
     if (byId('submit').disabled) return;
     if (captures.length && !window.confirm('현재 선택한 캡처를 이 구간의 기록으로 바꿀까요?')) return;
     try {
-      const choices = ['planning', 'opening-alt', 'last', 'opening', 'opening-late', 'middle', 'first'];
-      const names = choices.filter((name) => round.frames.includes(name)).slice(0, 3);
       const files = await Promise.all(names.sort((a, b) => frameOrder(round, a, b)).map(async (frame) => {
         const response = await fetch(frameUrl(selectedMatch, round, frame));
         if (!response.ok) throw new Error('기록한 캡처를 읽지 못했습니다.');
@@ -202,8 +201,28 @@ const RecordingView = (() => {
       byId('capture-zoom').showModal();
     });
     const caption = element('strong');
+    const roundKey = selectedMatch.id + '/' + round.index;
+    const previous = report.querySelector('.capture-viewer');
+    const sameRound = previous?.dataset.round === roundKey;
+    const selectedFrames = new Set(sameRound ? (previous.dataset.picks || '').split(',').filter(name => names.includes(name)) : []);
+    viewer.dataset.round = roundKey;
+    const manual = button('선택한 장면으로 수동 복기 (0/3)', () => loadCaptures(selectedMatch, round, [...selectedFrames]));
+    manual.disabled = true;
+    const pick = button('수동 복기에 포함', () => {
+      const name = viewer.dataset.current;
+      if (selectedFrames.has(name)) selectedFrames.delete(name);
+      else if (selectedFrames.size < 3) selectedFrames.add(name);
+      selectFrame(name);
+    });
     const strip = element('div', '', 'capture-strip');
     function selectFrame(name) {
+      viewer.dataset.current = name;
+      viewer.dataset.picks = [...selectedFrames].join(',');
+      pick.disabled = !selectedFrames.has(name) && selectedFrames.size >= 3;
+      pick.textContent = selectedFrames.has(name) ? '선택 해제' : '이 장면을 수동 복기에 포함';
+      pick.setAttribute('aria-pressed', String(selectedFrames.has(name)));
+      manual.disabled = !selectedFrames.size;
+      manual.textContent = '선택한 장면으로 수동 복기 (' + selectedFrames.size + '/3)';
       full.href = hero.src = frameUrl(selectedMatch, round, name);
       hero.alt = label + ' · ' + frameLabels[name];
       full.setAttribute('aria-label', hero.alt + ' 원본 열기');
@@ -217,16 +236,14 @@ const RecordingView = (() => {
       const image = element('img');
       image.alt = '';
       image.src = frameUrl(selectedMatch, round, name);
-      tile.append(image, element('span', frameLabels[name]));
+      const inputNumber = round.reviewFrames?.indexOf(name) ?? -1;
+      tile.append(image, element('span', frameLabels[name] + (inputNumber >= 0 ? ' · AI #' + (inputNumber + 1) : '')));
       strip.append(tile);
     }
     if (names.length) {
-      const previous = report.querySelector('.capture-viewer');
-      const sameRound = previous?.dataset.round === selectedMatch.id + '/' + round.index;
-      const prior = sameRound && previous.querySelector('[aria-pressed="true"]')?.dataset.frame;
-      viewer.dataset.round = selectedMatch.id + '/' + round.index;
-      selectFrame(names.includes(prior) ? prior : names.includes('opening') ? 'opening' : names[0]);
-      viewer.append(full, caption, strip);
+      const prior = sameRound && previous.dataset.current;
+      selectFrame(names.includes(prior) ? prior : ['both-bars', 'opening', 'middle'].find(name => names.includes(name)) || names[0]);
+      viewer.append(full, caption, strip, pick);
       evidence.append(viewer);
     }
     for (const chip of byId('recording-rounds').children) {
@@ -238,7 +255,7 @@ const RecordingView = (() => {
       analyze.disabled = !!busy();
       actions.append(analyze);
     }
-    actions.append(button('수동 분석에 캡처 넣기', () => loadCaptures(selectedMatch, round)));
+    if (names.length) actions.append(manual);
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false);
