@@ -1436,7 +1436,7 @@ const Lab = (() => {
     byId('battle-run').focus();
   };
 
-  function comparisonPanel(result) {
+  function comparisonPanel(result,d) {
     const panel=element('section','','sim-compare');
     const top=element('div','','sim-compare-title');
     panel.append(top);
@@ -1454,7 +1454,6 @@ const Lab = (() => {
       top.append(element('strong','같은 상대와 내 덱의 변경 전후를 비교해 보세요.'),pin);
       return panel;
     }
-    const d=Battle.difference(baseline.result,result);
     if(d.issues.length) {
       top.append(element('strong','비교 보류 · '+d.issues.join(', ')+' 변경','sim-warning'),pin);
       panel.append(element('p','조건을 기준과 맞추거나 현재 전투를 새 기준으로 저장하세요.','fine'));
@@ -1571,11 +1570,11 @@ const Lab = (() => {
     return group;
   }
 
-  function castViewer(result) {
-    const panel=element('details','','sim-explain cast-view');
+  function castViewer(result,drill) {
+    const panel=element('details','',drill?'sim-explain trial-cast':'sim-explain cast-view');
     const actors=result.average.flat();
     const side=i=>i<result.average[0].length?0:1;
-    const heading=element('summary','첫 모의전투 · 스킬 장면 '+result.frames.length+'개');
+    const heading=element('summary',(drill?.label||'첫 모의전투')+' · 스킬 장면 '+result.frames.length+'개');
     const bar=element('div','','cast-bar');
     const filter=element('select');
     filter.setAttribute('aria-label','시전 기물 선택');
@@ -1691,6 +1690,7 @@ const Lab = (() => {
     seek.oninput=draw;
     prev.onclick=()=>{seek.stepDown();draw();};
     next.onclick=()=>{seek.stepUp();draw();};
+    if(drill)filter.value=String(drill.actor);
     panel.ontoggle=()=>{if(panel.open&&!list)filter.onchange();};
     return panel;
   }
@@ -1718,7 +1718,10 @@ const Lab = (() => {
     heading.append(patch);
     if(catalogData.notes.patch!==catalogData.patchAtSync || (result.valid && catalogData.notes.revision!==Set19.notesRevision))
       patch.textContent+=' · 최신 공지와 차이가 있을 수 있음';
-    panel.replaceChildren(heading,comparisonPanel(result),tiles,info,modes);
+    const diff=baseline && Battle.difference(baseline.result,result);
+    const pair=diff && !diff.issues.length && (diff.changes.length||diff.settings.length);
+    panel.replaceChildren(heading,comparisonPanel(result,diff),tiles,info,modes,
+      trialReview(result,pair?baseline.result:null,{castViewer,portraits,icon,teamNames,format,itemLookup}));
     if(result.frames.length)panel.append(castViewer(result));
     panel.append(cases,note);
   }

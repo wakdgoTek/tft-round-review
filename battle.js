@@ -500,6 +500,7 @@ const Battle = (() => {
       a.hp = Math.max(0, a.hp - a.maxHp * 0.22);
       if (a.finishers) watchHealth(a, before, friends, q);
       if (a.hp <= 0) {
+        a.expired = true;
         charmDeath(a, time);
         spread(a, friends, time, q);
       }
@@ -1073,6 +1074,7 @@ const Battle = (() => {
       effective = t.hp;
     }
     t.hp -= effective;
+    if (t.hp <= 0) t.lastAttacker = source;
     t.taken += effective;
     if ((source.bonus.hyperpop || source.bonus.freestyle) && effective > 0) {
       t.contributors ??= new Set();
@@ -1241,6 +1243,7 @@ const Battle = (() => {
     }
     if (t.hp <= 0 && t.skill?.revive && !t.revived) {
       t.revived = true;
+      t.lastAttacker = null;
       t.hp = t.maxHp;
       t.speed += 1;
     }
@@ -1324,7 +1327,7 @@ const Battle = (() => {
     };
   }
 
-  function runTrial(prepared, seed, frames) {
+  function runTrial(prepared, seed, frames, inspect = false) {
     const rng = random(seed);
     const teams = prepared.map((team, i) =>
       team.map(({ slot, skill, bonus, equipment }) => startUnit(slot, i, rng, skill, bonus, equipment)),
@@ -1459,6 +1462,12 @@ const Battle = (() => {
       for (const event of queue) apply(event, teams, time, rng, queue);
       for (const a of carriers) if (a.hp > 0) items.countAura(a, alive[1 - a.team], STEP, distance);
       for (const team of audiences) advanceClassic(team, time, trace);
+      // Observe after simultaneous hits, automatic recasts and any revival.
+      if (inspect)
+        for (const a of actors) {
+          if (a.casts > 0) a.firstCast ??= time;
+          if (a.hp <= 0) a.defeatedAt = time;
+        }
     }
     const live = teams.map((team) => team.some((a) => a.hp > 0));
     const hp = teams.map(
@@ -1603,6 +1612,51 @@ const Battle = (() => {
       counterChanges: counterChanges(base, current),
     };
   }
+  // Trial reports are short-lived. Retain one immutable input snapshot while
+  // its report is on screen or pinned. Never retain all 20 event logs.
+  const replayInputs = new WeakMap();
+  const trialSeed = (index) => 12345 + index * 7919;
+  function replay(report, index) {
+    const saved = replayInputs.get(report);
+    if (!saved) throw new Error('이 전투의 배치가 없습니다. 모의전투를 다시 실행하세요.');
+    if (!Number.isInteger(index) || index < 0 || index >= TRIALS)
+      throw new RangeError('전투 번호가 올바르지 않습니다.');
+    const frames = [];
+    const outcome = runTrial(saved, trialSeed(index), frames, true);
+    if (outcome.result !== report.outcomes[index])
+      throw new Error('다시 계산한 승패가 달라 장면을 표시하지 않았습니다. 다시 실행하세요.');
+    const order = outcome.teams.flat();
+    const teams = outcome.teams.map((team, i) =>
+      team.map((a, j) => {
+        const slot = saved[i][j].slot;
+        return {
+          index: order.indexOf(a),
+          team: i,
+          id: a.id,
+          name: a.name,
+          stars: a.stars,
+          row: slot.row,
+          column: slot.column,
+          items: (slot.equipment || []).map((item) => item.id).filter(Boolean),
+          firstCast: a.firstCast ?? null,
+          defeated: a.hp > 0 ? null : a.defeatedAt,
+          killer: a.hp > 0 || !a.lastAttacker ? null : order.indexOf(a.lastAttacker),
+          expired: !!a.expired,
+          clone: slot.cloneNumber || 0,
+          hp: a.hp,
+          maxHp: a.maxHp,
+          dealt: a.dealt,
+          spellDamage: a.spellDamage,
+          taken: a.taken,
+          healed: a.healed,
+          blocked: a.blocked,
+          casts: a.casts,
+        };
+      }),
+    );
+    return { index, teams, seconds: outcome.time, hp: outcome.hp, result: outcome.result, frames };
+  }
+
   function compare(own, opponent, spells, options = {}) {
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
     const revision = options.revision ?? rules.revision;
@@ -1660,7 +1714,7 @@ const Battle = (() => {
       example,
       exampleSeconds;
     for (let trial = 0; trial < TRIALS; trial++) {
-      const outcome = runTrial(prepared, 12345 + trial * 7919, trial === 0 ? frames : undefined);
+      const outcome = runTrial(prepared, trialSeed(trial), trial === 0 ? frames : undefined);
       totals[outcome.result]++;
       outcomes.push(outcome.result);
       time += outcome.time;
@@ -1717,7 +1771,7 @@ const Battle = (() => {
           })),
         );
     }
-    return {
+    const report = {
       trials: TRIALS,
       choices: profiles.map((p) => p.choices || {}),
       progress: profiles.map((p, i) => rules.summarizeProgress(p, progressRuns[i])),
@@ -1737,7 +1791,9 @@ const Battle = (() => {
       spells: valid && spells,
       traitsEnabled: valid && options.traits !== false,
     };
+    replayInputs.set(report, structuredClone(prepared));
+    return report;
   }
-  return { position, distance, abilityFor, compare, difference, boardOrder };
+  return { position, distance, abilityFor, compare, difference, boardOrder, replay };
 })();
 if (typeof module !== 'undefined') module.exports = Battle;

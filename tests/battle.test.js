@@ -2196,3 +2196,115 @@ test('skill and trait fingerprints independently gate combat even when the visib
   }
   assert.equal(rules.checks(catalog, null).find((row) => row.key === 'gear').ok, null);
 });
+
+test('each seed replays its original winner, duration, actors and damage without retaining all cast logs', () => {
+  const own = [slot('바이', 2), slot('잭스', 3), slot('징크스', 4), slot('라칸', 5)];
+  const enemy = [slot('카밀', 5), slot('스웨인', 4), slot('바루스', 3), slot('베인', 2)];
+  const r = Battle.compare(own, enemy, true, { choices: [{ edmLoss: '20', missiles: '8' }] });
+  assert.equal(r.average[0].length, 6);
+  assert.equal(r.average[1].at(-1).id, rules.idolId);
+  const before = structuredClone(r);
+  const runs = r.outcomes.map((winner, i) => {
+    const run = Battle.replay(r, i);
+    assert.deepEqual(JSON.parse(JSON.stringify(run)), run);
+    assert.equal(run.index, i);
+    assert.equal(run.result, winner);
+    const actors = run.teams.flat();
+    assert.deepEqual(
+      actors.map((a) => a.index),
+      actors.map((_, j) => j),
+    );
+    assert.deepEqual(
+      actors.map((a) => a.id),
+      r.average.flat().map((a) => a.id),
+    );
+    assert.deepEqual(
+      run.teams[0].slice(-2).map((a) => a.clone),
+      [1, 2],
+    );
+    for (const a of actors) {
+      assert.equal(a.hp > 0, a.defeated === null);
+      assert.equal(!a.casts, a.firstCast === null);
+      if (a.firstCast !== null) assert.ok(a.firstCast <= (a.defeated ?? run.seconds));
+      if (a.killer !== null) assert.equal(actors[a.killer].team, 1 - a.team);
+    }
+    return run;
+  });
+  assert.deepEqual(runs[0].frames, r.frames);
+  assert.equal(runs[0].seconds, r.exampleSeconds);
+  assert.deepEqual(r, before);
+  const avg = (fn) => runs.reduce((n, run) => n + fn(run), 0) / runs.length;
+  roughly(
+    avg((run) => run.seconds),
+    r.time,
+  );
+  r.average.forEach((team, i) => {
+    roughly(
+      avg((run) => run.hp[i]),
+      r.hp[i],
+    );
+    team.forEach((a, j) => {
+      for (const k of ['dealt', 'spellDamage', 'healed', 'hp', 'maxHp', 'blocked', 'casts'])
+        roughly(
+          avg((run) => run.teams[i][j][k]),
+          a[k],
+        );
+    });
+  });
+});
+test('replays snapshot mutable loadouts and reject mismatched or unavailable trial selections', () => {
+  const mage = structuredClone(slot('아리', 2, 2, ['DA_InfinityEdge']));
+  const r = Battle.compare([mage], [slot('세트', 4)], true);
+  const first = Battle.replay(r, 12);
+  mage.equipment[0].stats.attackDamage = 300;
+  mage.unit.stats.hp = 1;
+  mage.column = 5;
+  const second = Battle.replay(r, 12);
+  assert.deepEqual(first, second);
+  first.teams[0][0].items.length = 0;
+  first.frames.length = 0;
+  assert.deepEqual(Battle.replay(r, 12), second);
+  for (const i of [-1, 20, NaN, Infinity, 1.5, '4', null])
+    assert.throws(() => Battle.replay(r, i), RangeError);
+  assert.throws(() => Battle.replay(structuredClone(r), 12), /배치/);
+  r.outcomes[12] = (r.outcomes[12] + 1) % 3;
+  assert.throws(() => Battle.replay(r, 12), /승패/);
+});
+test('simultaneous knockouts preserve zero-second casts, zero-second deaths and both killer indices', () => {
+  const attacker = chargedCaster('바루스', 0);
+  attacker.unit.stats.hp = 90;
+  const r = Battle.replay(soloSkills([attacker], [attacker]), 0);
+  assert.equal(r.result, 2);
+  assert.deepEqual(
+    r.teams.flat().map((a) => [a.firstCast, a.defeated, a.killer]),
+    [
+      [0, 0, 1],
+      [0, 0, 0],
+    ],
+  );
+  const passive = Battle.replay(Battle.compare([dummyAt(4)], [dummyAt(5)], false), 19);
+  assert.equal(passive.seconds, 40);
+  assert.equal(passive.result, 2);
+  assert.deepEqual(passive.frames, []);
+  assert.ok(
+    passive.teams.flat().every((a) => a.firstCast === null && a.defeated === null && a.killer === null),
+  );
+});
+test('a final knockout after revival is attributed only to its actual source, including reactive damage', () => {
+  const varus = stationary('바루스', 2, once);
+  const expire = Battle.replay(soloSkills([varus], [stationary('올라프', 3, { hp: 100 })]), 0);
+  const expired = expire.teams[1][0];
+  assert.ok(expired.expired && expired.defeated > 0);
+  assert.equal(expired.killer, null);
+  const fight = Battle.replay(
+    soloSkills([varus, stationary('파이크', 4)], [stationary('올라프', 3, { hp: 250 })]),
+    0,
+  );
+  const target = fight.teams[1][0];
+  assert.equal(target.expired, false);
+  assert.equal(target.killer, 1);
+  assert.equal(target.defeated, 5);
+  assert.equal(fight.teams[0][1].firstCast, 0);
+  assert.equal(fight.teams[0][1].casts, 2);
+  assert.ok(fight.frames.every((f) => f.actor !== 1));
+});
