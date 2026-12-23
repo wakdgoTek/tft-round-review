@@ -230,9 +230,12 @@
       actions.append(study, pin);
       const placement = element('details', '', 'tier-placement');
       placement.append(element('summary', '배치 미리보기'));
-      placement.addEventListener('toggle', () => {
+      placement.addEventListener('toggle', async () => {
         if (placement.open && placement.children.length === 1) {
-          placement.append(renderBoard('연구용 배치', {coverage: '확인 가능', source: '1열이 최전열입니다.', units: deck.units}));
+          const assets = await artRequest;
+          if (!placement.open || !placement.isConnected || placement.children.length > 1) return;
+          const units = deck.units.map(unit => ({...unit, portrait: assets?.portraits[unit.id]}));
+          placement.append(renderBoard('연구용 배치', {coverage: '확인 가능', source: '1열이 최전열입니다.', units}));
         }
       });
       card.append(actions, placement);

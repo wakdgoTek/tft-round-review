@@ -36,35 +36,25 @@ a { color: var(--brand); text-underline-offset: .24em; }
 
 .hero {
   overflow: hidden;
-  background: radial-gradient(ellipse at 80% 45%, #eddbfa 0%, transparent 55%), linear-gradient(120deg, #f7effb 20%, #eee8ff);
-  border-bottom: 1px solid #e6daf2;
+  color: #fbf7ff;
+  background: radial-gradient(ellipse at 83% 70%, #5b456e, transparent 55%), linear-gradient(105deg, #211a32, #382949 80%);
 }
-.hero-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-  align-items: center;
-  min-height: 515px;
-  gap: 24px;
-  padding-block: 56px;
-}
+.hero-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 5%; min-height: 535px; padding-block: 60px; }
 .hero-copy { position: relative; z-index: 1; }
-.platform { margin-bottom: 14px; color: #63498a; font-size: .86rem; font-weight: 750; }
-.hero h1 { font-size: clamp(2.65rem, 5.35vw, 4.5rem); line-height: 1.12; letter-spacing: -.065em; }
-.hero-description { max-width: 420px; margin-top: 22px; color: var(--muted); font-size: clamp(.98rem, 1.55vw, 1.12rem); }
-.hero-art { position: relative; isolation: isolate; }
-.hero-art::before, .hero-art::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
-.hero-art::before {
-  inset: 5% 2% 6%;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 42%, #fff6f8 20%, #f0e3fa 58%, transparent 73%);
-}
-.hero-art::after {
-  inset: 3% 1% 4%;
-  border: 1px solid #b69bc653;
-  border-radius: 50%;
-  transform: rotate(-13deg);
-}
-.hero-art img { position: relative; width: 100%; height: auto; filter: drop-shadow(0 22px 21px #67457835); }
+.platform { display: flex; align-items: center; gap: 10px; margin-bottom: 19px; color: #e9cfff; font-size: .89rem; font-weight: 750; }
+.platform::before { content: ""; width: 26px; height: 2px; background: #daa8f2; }
+.hero h1 { font-size: clamp(2.65rem, 5.35vw, 4.85rem); line-height: 1.12; letter-spacing: -.065em; }
+.hero h1 em { color: #ead3ff; font-style: normal; }
+.hero-description { max-width: 410px; margin-top: 22px; color: #e2dbea; font-size: clamp(.98rem, 1.55vw, 1.12rem); }
+.hero .primary { background: #eed6ff; color: #32203e; }
+.hero .primary:hover { background: #fff0fe; }
+.hero .secondary { color: #fff; background: transparent; border-color: #92819f; }
+.hero .secondary:hover { background: #483755; }
+.hero .download-note { color: #d2c6dc; }
+.hero-art { position: relative; padding: 2% 0 8% 7%; }
+.hero-window { display: block; overflow: hidden; transform: rotate(-3deg); border: 5px solid #bcb0c4; border-radius: 13px; background: #fff; box-shadow: 0 24px 48px #150f2073; }
+.hero-window img { width: 100%; height: auto; }
+.hero-mascot { position: absolute; bottom: -5%; left: -5%; width: 37%; height: auto; pointer-events: none; filter: drop-shadow(0 10px 10px #160b2480); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 17px; border: 1px solid transparent; border-radius: 11px; font-weight: 750; text-decoration: none; }
 .button span { font-size: 1.15em; line-height: 1; }
@@ -98,7 +88,9 @@ a { color: var(--brand); text-underline-offset: .24em; }
 
 .start-guide { padding-bottom: 64px; }
 .guide-steps { list-style: none; counter-reset: step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; }
-.guide-steps li { counter-increment: step; padding: 20px; border: 1px solid var(--line); border-radius: 17px; background: #fff; }
+.guide-steps li { counter-increment: step; padding: 20px; border: 1px solid var(--line); border-radius: 17px; background: #f2ebfa; }
+.guide-steps li:nth-child(2) { background: #fff0e3; }
+.guide-steps li:nth-child(3) { background: #e5f1ed; }
 .guide-steps li::before { content: counter(step); display: grid; place-items: center; width: 31px; height: 31px; margin-bottom: 12px; border-radius: 9px; color: #fff; background: var(--brand); font-weight: 750; }
 .guide-steps h3 { font-size: 1.13rem; }
 .guide-steps p { margin-top: 8px; color: var(--muted); font-size: .94rem; }

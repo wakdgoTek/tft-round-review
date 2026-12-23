@@ -15,6 +15,7 @@ if (previews) {
     image.onload = () => {
       current.src = url;
       current.closest('a').href = url;
+      if (panel.id === 'preview-review') document.getElementById('hero-screen').src = url;
     };
     image.src = url;
   }

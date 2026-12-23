@@ -231,12 +231,29 @@ const Lab = (() => {
     const query = byId('item-query').value.trim().toLowerCase();
     const kind = byId('item-kind').value;
     select.replaceChildren(new Option('아이템 선택', ''));
+    const picker = byId('item-picker');
+    const scrollTop = picker.scrollTop;
+    const tiles = document.createDocumentFragment();
     for (const item of itemLookup.values()) {
       if ((!kind || kind === item.kind) && (!query || `${item.name} ${item.id}`.toLowerCase().includes(query))) {
         select.add(new Option(`${item.name} · ${itemKinds[item.kind]}`, item.id));
+        const tile = element('button', '', 'item-tile');
+        tile.type = 'button';
+        tile.title = item.name;
+        tile.dataset.item = item.id;
+        if (item.icon) tile.append(icon(item.icon, 'item-art'));
+        tile.append(element('span', item.name));
+        tile.addEventListener('click', () => {
+          select.value = item.id;
+          showItem();
+        });
+        tiles.append(tile);
       }
     }
     select.value = [...select.options].some((option) => option.value === selectedId && selectedId) ? selectedId : query ? select.options[1]?.value || '' : '';
+    if (!tiles.childElementCount) tiles.append(element('p', '표시할 아이템이 없습니다.', 'fine'));
+    picker.replaceChildren(tiles);
+    picker.scrollTop = scrollTop;
     const equipped = byId('equipped-items');
     equipped.replaceChildren();
     draftItems.forEach((id, index) => {
@@ -254,6 +271,9 @@ const Lab = (() => {
 
   function showItem() {
     const item = itemLookup.get(byId('lab-item').value);
+    for (const tile of byId('item-picker').querySelectorAll('[data-item]')) {
+      tile.setAttribute('aria-pressed', String(tile.dataset.item === item?.id));
+    }
     const preview = byId('item-preview');
     preview.replaceChildren();
     byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3;

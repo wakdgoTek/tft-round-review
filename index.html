@@ -168,6 +168,9 @@
         <p class="fine">챔피언을 끌어 배치하거나 칸을 눌러 편집하세요. 양쪽 모두 1열이 최전열이에요.</p>
         <div id="lab-boards" class="board-pair"></div>
         <p id="lab-import" class="fine" role="status"></p>
+        <label>기물 검색<input id="unit-query" placeholder="챔피언 이름 검색" autocomplete="off"></label>
+        <p class="fine" id="champion-picker-help">초상화를 보드 칸으로 끌어 놓거나 클릭해 선택한 칸에 배치하세요.</p>
+        <div id="champion-picker" class="champion-picker" aria-label="챔피언 검색 결과" aria-describedby="champion-picker-help"></div>
         <div class="battle-actions">
           <label class="check"><input id="battle-spells" type="checkbox" checked> 단순화한 스킬 포함</label>
           <button id="battle-example" class="secondary" type="button">예시 배치</button>
@@ -177,19 +180,17 @@
       </section>
       <section class="panel unit-editor">
         <h2 id="slot-title">내 덱 · 1열 1칸</h2>
-        <label>기물 검색<input id="unit-query" placeholder="챔피언 이름 검색" autocomplete="off"></label>
-        <p class="fine" id="champion-picker-help">초상화를 보드 칸으로 끌어 놓거나 클릭해 선택한 칸에 배치하세요.</p>
-        <div id="champion-picker" class="champion-picker" aria-label="챔피언 검색 결과" aria-describedby="champion-picker-help"></div>
         <div class="fields two"><label>기물<select id="lab-unit"><option value="">빈 칸</option></select></label><label>별 등급<select id="lab-stars"><option value="1">1성</option><option value="2">2성</option><option value="3">3성</option><option value="4">4성</option></select></label></div>
-        <div id="unit-details"></div>
         <details class="context" id="armory-panel" open>
           <summary id="armory-title">아이템 도감</summary>
           <div class="fields two"><label>아이템 검색<input id="item-query" placeholder="아이템 이름" autocomplete="off"></label><label>분류<select id="item-kind"><option value="">전체</option></select></label></div>
+          <div id="item-picker" class="item-picker" role="group" aria-label="아이템 이미지 선택"></div>
           <label>아이템<select id="lab-item"><option value="">아이템 선택</option></select></label>
           <div id="item-preview" class="item-preview"></div>
           <button id="item-add" class="secondary" type="button" disabled>장착</button>
           <div id="equipped-items" class="equipped-items" aria-label="장착한 아이템"></div>
         </details>
+        <div id="unit-details"></div>
         <div class="battle-actions"><button id="slot-clear" class="secondary" type="button">칸 비우기</button><button id="slot-apply" class="primary" type="button">이 칸에 배치</button></div>
       </section>
     </div>
