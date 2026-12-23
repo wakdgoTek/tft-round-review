@@ -1,12 +1,12 @@
-# 라운드 복기
+# 헥스노트 · HexNote
 
 완료한 TFT 경기의 스크린샷을 라운드별로 분석하고, 기물과 배치를 바꿔 모의전투를 비교하는 윈도우용 로컬 앱입니다.
 
-[공식 웹사이트에서 앱 화면과 다운로드 보기](https://wakdgotek.github.io/tft-round-review/)
+[헥스노트 웹사이트에서 앱 화면과 다운로드 보기](https://hexnote.songbyeonggeun166.workers.dev/)
 
 ## 실행
 
-1. Windows x64에서는 설치 EXE를 한 번 실행합니다. 설치가 끝나면 바탕화면이나 시작 메뉴에서 **TFT 라운드 복기**를 엽니다. [최신 Windows 설치 파일 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review-Setup.exe)
+1. Windows x64에서는 설치 EXE를 한 번 실행합니다. 설치가 끝나면 바탕화면이나 시작 메뉴에서 **헥스노트**를 엽니다. [최신 Windows 설치 파일 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review-Setup.exe)
 2. 앱 창에서 **예시 분석 보기**를 눌러 두 진영의 배치와 결과 화면을 확인할 수 있습니다.
 3. 실제 캡처를 분석하려면 **OpenAI API 설정**에서 API 키를 입력합니다. `OPENAI_API_KEY` 환경 변수를 사용할 수도 있습니다. API 호출에는 별도 API 사용 요금이 적용됩니다.
 4. 같은 라운드의 PNG, JPG, WebP 캡처를 최대 세 장 추가하고 각 캡처 시점을 선택한 뒤 **라운드 분석**을 누릅니다. 가능한 경우 양쪽 기물이 보이는 전투 시작 화면과 결과 화면을 함께 올리세요.
@@ -85,7 +85,9 @@ GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다
 
 ## 공용 전적과 자동 티어덱 서버
 
-[제품 및 심사 페이지](https://wakdgotek.github.io/tft-round-review/)에서 Windows 설치 파일과 예시 실행 방법을 확인할 수 있습니다. Riot 운영 신청의 심사 상태는 [Riot 개발자 포털](https://developer.riotgames.com/app/928224/info)에서 확인할 수 있습니다.
+[제품 웹사이트](https://hexnote.songbyeonggeun166.workers.dev/)에서 Windows 설치 파일과 예시 실행 방법을 확인할 수 있습니다. 기존 신청서에 제출한 [심사용 주소](https://wakdgotek.github.io/tft-round-review/)도 접근할 수 있습니다. Riot 운영 신청의 심사 상태는 [Riot 개발자 포털](https://developer.riotgames.com/app/928224/info)에서 확인할 수 있습니다.
+
+Cloudflare Workers에 웹사이트를 업데이트하려면 `npx wrangler@4 deploy --config website/wrangler.jsonc`를 실행합니다.
 
 Cloudflare Workers Free에서 Riot ID와 서버를 받아 최근 10경기 중 완료된 일반·랭크 전적을 조회합니다. GitHub Actions는 공개 저장소의 표준 Linux 실행기에서 매시간 17분에 랭크 데이터를 수집하고, Cloudflare KV에 게시합니다. 이 구성은 운영자의 PC가 꺼져 있어도 동작합니다. 조회와 저장은 무료 한도를 따르며, 공개 저장소가 60일간 비활성 상태면 GitHub가 예약 실행을 중지할 수 있습니다. [Cloudflare 무료 한도](https://developers.cloudflare.com/workers/platform/pricing/) · [GitHub Actions 요금](https://docs.github.com/en/actions/concepts/billing-and-usage) · [GitHub 예약 실행](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 

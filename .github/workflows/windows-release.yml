@@ -59,11 +59,13 @@ jobs:
           $binary = Join-Path $install 'TFT-Round-Review.exe'
           $shell = New-Object -ComObject WScript.Shell
           $shortcutFolders = @('Desktop', 'Programs')
+          $legacyFixture = Join-Path $env:RUNNER_TEMP 'legacy-tft-review.lnk'
+          $legacyShortcut = $shell.CreateShortcut($legacyFixture)
+          $legacyShortcut.TargetPath = $binary
+          $legacyShortcut.Save()
           foreach ($folder in $shortcutFolders) {
             $legacyLink = Join-Path $shell.SpecialFolders.Item($folder) 'TFT 라운드 복기.lnk'
-            $legacyShortcut = $shell.CreateShortcut($legacyLink)
-            $legacyShortcut.TargetPath = $binary
-            $legacyShortcut.Save()
+            Copy-Item -LiteralPath $legacyFixture -Destination $legacyLink
           }
           $log = Join-Path $env:RUNNER_TEMP 'tft-setup.log'
           $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden

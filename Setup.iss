@@ -3,7 +3,7 @@ AppId=TftRoundReview.Desktop
 AppName=헥스노트
 AppVersion={#AppVersion}
 AppPublisher=wakdgoTek
-AppPublisherURL=https://github.com/wakdgoTek/tft-round-review
+AppPublisherURL=https://hexnote.songbyeonggeun166.workers.dev/
 AppUpdatesURL=https://github.com/wakdgoTek/tft-round-review/releases/latest
 DefaultDirName={localappdata}\Programs\TFT Round Review
 DisableProgramGroupPage=yes
@@ -41,17 +41,20 @@ Filename: "{app}\TFT-Round-Review.exe"; Description: "헥스노트 실행"; Flag
 procedure RemoveOwnedLegacyShortcut(const LinkPath: string);
 var
   Shell, Shortcut: Variant;
+  TempLink: string;
 begin
-  if not FileExists(LinkPath) then
+  TempLink := ExpandConstant('{tmp}\legacy-tft-review.lnk');
+  if not FileCopy(LinkPath, TempLink, False) then
     Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
-    Shortcut := Shell.CreateShortcut(LinkPath);
+    Shortcut := Shell.CreateShortcut(TempLink);
     if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\TFT-Round-Review.exe')) = 0 then
       DeleteFile(LinkPath);
   except
     Log('Could not inspect the old application shortcut.');
   end;
+  DeleteFile(TempLink);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
