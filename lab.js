@@ -218,12 +218,69 @@ const Lab = (() => {
     return strip;
   }
 
-  function traitProgress(card,progress,trials) {
+  function classicPanel(box,heading,p,result,enemy) {
+    const n=value=>format.format(value);
+    const rules=Set19.classic,base=rules.amp[p.tier-1],a=p.avg;
+    heading.append(element('span','클래식 · 매료'),element('strong','평균 누적 '+n(a.seconds)+'초'),
+      element('span','종료 시 피해 증폭 +'+n(base+a.gain)+'%'));
+    box.append(heading,element('p','기본 '+base+'% + 매료 보너스 평균 '+n(a.gain)+'%p · 전투별 보너스 '+n(p.min)+'~'+n(p.max)+'%p'));
+    box.append(element('p','여러 적의 매료 시간을 합산해 '+rules.interval+'초마다 피해 증폭이 '+rules.ampPerStep+'%p씩 오른다고 가정합니다. 같은 적의 겹친 시간은 한 번만 셉니다.'));
+    let explanation='매료된 적의 물리·마법 피해가 '+n(100*rules.penalty)+'% 감소합니다.';
+    if(p.tier>=2)explanation+=' 매료 상태로 평균 '+n(a.kills)+'명 사망 · 장미로 실제 회복한 체력 '+n(a.healing);
+    box.append(element('p',explanation));
+    if(p.tier===3)box.append(element('p','사망 시 '+n(100*rules.recruit)+'%로 대기석 합류 · 평균 '+n(a.expected)+'명 예상 · 모의전투에는 미반영'));
+    const timeline=element('div','','charm-chart');
+    const limit=result.exampleSeconds;
+    const head=element('div','','charm-band');
+    head.append(element('strong','첫 전투 매료 구간'),element('span','0초 → '+n(limit)+'초'),element('span','합계'));
+    timeline.append(head);
+    const hint=element('p','막대에 마우스를 올리거나 Tab 키로 선택하면 매료한 기물과 시간을 볼 수 있습니다.','charm-hint');
+    hint.setAttribute('aria-live','polite');
+    const original=hint.textContent;
+    for(const [i,target] of result.example[enemy].entries()) {
+      if(!target.charmLog?.length)continue;
+      const band=element('div','','charm-band');
+      const unit=result.average[enemy][i];
+      const name=element('span',target.name);
+      name.title=unit.row+'열 '+unit.column+'칸에서 시작';
+      if(portraits[unit.id])name.prepend(icon(portraits[unit.id],'sim-face'));
+      const track=element('div','','charm-track');
+      let total=0;
+      for(const part of target.charmLog){
+        const block=element('span','',part.passive?'passive':'direct');
+        const text=part.source+' → '+target.name+' · '+n(part.from)+'~'+n(part.to)+'초';
+        block.style.left=100*part.from/limit+'%';
+        block.style.width=100*(part.to-part.from)/limit+'%';
+        block.title=text;
+        total+=part.to-part.from;
+        track.append(block);
+      }
+      const text=Array.from(track.children,el=>el.title).join(' / ');
+      track.tabIndex=0;
+      track.setAttribute('role','img');
+      track.setAttribute('aria-label',text);
+      track.onfocus=()=>{hint.textContent=text;};
+      track.onmouseover=event=>{hint.textContent=event.target.title||text;};
+      track.onmouseleave=track.onblur=()=>{hint.textContent=original;};
+      band.append(name,track,element('b',n(total)+'초'));
+      timeline.append(band);
+    }
+    if(timeline.children.length>1)box.append(timeline,hint);
+    else box.append(element('p','첫 전투에 기록된 매료 지속 구간이 없습니다.'));
+    box.append(element('p','분홍색은 직접 매료, 보라색은 블라디미르의 지속 효과입니다. 0.25초마다 생존한 적을 기록해 즉시 처치된 적은 구간이 없을 수 있습니다.','fine'));
+  }
+
+  function traitProgress(card,progress,trials,result,enemy) {
     const number=n=>format.format(Math.round(n*10)/10);
     for(const [key,p] of Object.entries(progress)) {
       const isHype=key==='hype';
       const box=element('details','','sim-progress '+key);
       const heading=element('summary');
+      if(key==='classic'){
+        classicPanel(box,heading,p,result,enemy);
+        card.append(box);
+        continue;
+      }
       if(key==='mix'){
         const {fields,boost,full,shared,budget,left}=p;
         const gold=n=>format.format(Math.round(n*100)/100);
@@ -280,7 +337,7 @@ const Lab = (() => {
       const card=element('section','','sim-card');
       card.append(element('h3',teamNames[i]+' · 20회 평균'));
       if(result.traits[i].length) card.append(traitChips(result.traits[i],true));
-      traitProgress(card,result.progress[i],result.trials);
+      traitProgress(card,result.progress[i],result.trials,result,1-i);
       const labels=element('div','','sim-actor sim-labels');
       for(const label of ['기물','총 피해','스킬 피해','회복','흡수','시전']) labels.append(element('span',label));
       card.append(labels);
@@ -850,6 +907,13 @@ const Lab = (() => {
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
       if(modeled.totalHeal) mode.push(modeled.seconds+'초에 걸쳐 총 회복량 분배');
+      if(modeled.spin)mode.push('자신과 인접한 적을 벤 뒤 대상 적출 · 매료 8초');
+      if(modeled.charmSmaller)mode.push('장판 5초 · 최대 체력이 자신보다 낮은 적 매료');
+      if(modeled.lowerStarCharm)mode.push('독소 2중첩 + 주변 2명에게 1중첩 · 매료 3초, 별 등급이 낮은 적은 6초');
+      if(modeled.critCharm)mode.push('치명타 적중 시 7초 매료');
+      if(modeled.drain)mode.push('6초마다 미매료 최원거리 적을 12초 매료 · 최대 체력 '+modeled.drain[Math.min(3,selectedStars)-1]+' × 주문력 배율 흡수 · 내구력 +15%');
+      if(modeled.violin)mode.push('추가 공속 1% → 공격력 0.8% · 4번째 공격 강화 · 바이올린 4초 매료');
+      if(modeled.ailmentCharm)mode.push('가까운 적 3명에게 3초 매료 · 시전 5회마다 샹들리에 · 해로운 효과 중 매료');
       if(modeled.skate)mode.push('페인트가 묻지 않은 적을 우선해 직선 질주 · 취약 8% · 3회마다 점화');
       if(modeled.veil)mode.push('장막 15초 동안 기본 공격 대상에서 제외 · 다른 아군 3명 이상 생존 시 내구력 +50% · 마법 저항력 35% 무시');
       if(modeled.flow)mode.push('여우불 6~14발 · 흐름 상태에서 하트와 대상 주변 2칸 여우불 분배');
@@ -1222,9 +1286,12 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['charmSeconds','매료 누적','초'],['charmAmp','매료 추가 증폭','%'],['roses','장미 실제 회복',''],
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key.startsWith('charm')&&!baseline.result.progress[0].classic&&!result.progress[0].classic)continue;
+      if(key==='roses'&&!(baseline.result.progress[0].classic?.tier>=2||result.progress[0].classic?.tier>=2))continue;
       if(key.startsWith('idol')&&!d.before.idolHp&&!d.after.idolHp)continue;
       if(key==='mix'&&!baseline.result.progress[0].mix?.fields.mixGold&&!result.progress[0].mix?.fields.mixGold)continue;
       if(key==='bling'&&!baseline.result.progress[0].bling&&!result.progress[0].bling)continue;
@@ -1232,7 +1299,7 @@ const Lab = (() => {
       if((key==='hype'||key==='score') && !baseline.result.progress[0][key] && !result.progress[0][key])continue;
       const tile=element('div');
       const change=d.delta[key];
-      const precision=key==='mix'?100:10;
+      const precision=key==='mix'||key.startsWith('charm')||key==='roses'?100:10;
       const display=n=>format.format(Math.round(n*precision)/precision||0);
       const sign=(direction||0)*Math.round(change*precision);
       const value=element('strong',(Math.round(change*precision)>0?'+':'')+display(change)+(unit==='%'?'%p':unit),sign>0?'gain':sign<0?'loss':'');
@@ -1362,6 +1429,7 @@ const Lab = (() => {
         if(u.index===f.actor)tile.classList.add('casting');
         const parts=[];
         if(u.hits)parts.push(u.hits+'회 적중'+(u.ignited?' · 점화':''));
+        if(u.charmed)parts.push('매료 상태');
         const metrics=[['damage','피해'],['transferred','분담'],['absorbed','흡수'],['heal','회복'],['shield','보호막']];
         for(const [k,text] of metrics) if(u[k]>0)parts.push(text+' '+format.format(Math.round(u[k]*10)/10));
         if(!parts.length)continue;

@@ -707,3 +707,16 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .cast-row:hover,.cast-row:focus-visible {outline:1px solid #bbc5e9;outline-offset:-1px}
 .cast-map .highlight {background:white}
 .cast-map .highlight b {width:69%;height:69%;filter:brightness(1.3)}
+
+.sim-progress.classic {background:#302339}
+.sim-progress.classic strong {color:#ffb9da}
+.charm-chart {margin:3px 8px 7px;padding:5px 8px;border-radius:8px;background:#201c30}
+.charm-band {display:grid;align-items:center;grid-template-columns:minmax(65px,1.2fr) minmax(72px,2.4fr) 45px;gap:6px;min-height:25px;font-variant-numeric:tabular-nums}
+.charm-band>:first-child {display:flex;align-items:center;gap:5px;word-break:keep-all}
+.charm-band>:last-child {text-align:right;color:#f4c6e0}
+.charm-band .sim-face {width:20px;height:20px;flex:none}
+.charm-track {position:relative;background:#39324f;height:14px;border-radius:4px;overflow:hidden;cursor:help}
+.charm-track:hover,.charm-track:focus-visible {outline:1px solid #dbb8fb;outline-offset:2px}
+.charm-track span {position:absolute;inset-block:0;min-width:1px;background:#e789bc;border-right:1px solid #573b69}
+.charm-track .passive {background:#ae98fb}
+.sim-progress p.charm-hint {color:#f8d6ed;max-height:72px;overflow:auto;line-height:1.5}

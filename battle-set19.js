@@ -36,15 +36,23 @@ const Set19 = (() => {
     Yunara: { stackShot: 'p1' },
     Zoe: { hit: 'm1', aim: 'far', projectile: true },
     Ziggs: { onHit: 'm1', hit: 'm2', splash: 'm3', projectile: true },
-    Katarina: { area: 'm1', hit: 'm2', charm: 8 },
+    Katarina: { area: 'm1', hit: 'm2', spin: true, charm: 8 },
     Kennen: { flatReduction: 13, aura: 'm1' },
     Kayn: { area: 'p1', radius: 2, limit: 2 },
     Kobuko: { regen: 'h1', seconds: 8 },
     Taric: { shield: 's1', friendShield: 's1', friends: 1 },
     Gragas: { regen: 'h1', buffShot: 'm1', seconds: 5, kdaBoost: 0.12 },
-    Nasus: { regen: 'h1', allyRegen: 'h2', pulse: 'm1', radius: 2, seconds: 5 },
+    Nasus: {
+      regen: 'h1',
+      allyRegen: 'h2',
+      pulse: 'm1',
+      radius: 2,
+      seconds: 5,
+      charmSmaller: true,
+      uncertain: '장판은 자신 중심 · 매료는 장판 종료까지 가정',
+    },
     Lux: { hit: 'm1', splash: 'm2', limit: 1, killMana: 8 },
-    RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3 },
+    RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3, lowerStarCharm: 6 },
     Renekton: { grow: 'h1', area: 'p1' },
     Lucian: { hit: 'p1', hits: 2, projectile: true },
     Lulu: {
@@ -55,7 +63,7 @@ const Set19 = (() => {
       hasteRatio: [0.45, 0.55, 0.65],
       uncertain: '공격력×공속이 높은 아군 우선 · 공속 선형 감소 · 급성장 종료 시 최대 체력에 맞춰 조정',
     },
-    Samira: { hit: 'p1', hits: 10, projectile: true },
+    Samira: { hit: 'p1', hits: 10, projectile: true, critCharm: 7 },
     Seraphine_Indie: {
       hit: 'm1',
       chorus: 'm2',
@@ -122,7 +130,16 @@ const Set19 = (() => {
       uncertain: '시전 또는 기본 공격 대상으로 지정될 때 발동 · 인접 빈칸으로 한 칸 이동 가정',
     },
     Shyvana: { shield: 's1', transformAt: 0.7, dragonHit: 'm1' },
-    Thresh: { heal: 'h1', drain: 50, limit: 3 },
+    Thresh: {
+      heal: 'h1',
+      drain: [50, 75, 1000],
+      limit: 3,
+      drainGuard: 0.15,
+      drainSeconds: 3,
+      charmPeriod: 6,
+      distantCharm: 12,
+      uncertain: '주변 2칸 흡수 가정 · 각 대상의 최대 체력을 3초간 나눠 이전',
+    },
     Ahri: {
       fox: 'm1',
       heart: 'm2',
@@ -149,7 +166,16 @@ const Set19 = (() => {
       radius: 1,
       uncertain: '2초 뒤 목표 주변에 충돌 · 도약 경로 생략 · 띄우기 0.5초 가정',
     },
-    Jhin: { violin: 'p1', every: 4, replace: 'p2' },
+    Jhin: {
+      violin: 'p1',
+      every: 4,
+      replace: 'p2',
+      violinCharm: 4,
+      speedToAD: 0.8,
+      finalSequence: 4,
+      penetration: 0.4,
+      uncertain: '13회째 공격부터 바이올린 유지 · 관통은 기본 공격만 적용',
+    },
     Jinx: { volley: 'p1', projectile: true, uncertain: '미사일 수 미제공 · 1발 기준' },
     Kayle: { onHit: 'm1', buffAS: 0.8, seconds: 4, finish: 'm2', perAttack: 'm3' },
     Gwen: { onHit: 'm1', cleave: 'm2', area: 'm3', split: 'm4' },
@@ -179,7 +205,15 @@ const Set19 = (() => {
       splash: 'p2',
       radius: 2,
     },
-    Vladimir: { vamp: 0.3, area: 'm1', limit: 3, radius: 8, charm: 3, fifth: 'm2' },
+    Vladimir: {
+      vamp: 0.3,
+      area: 'm1',
+      limit: 3,
+      ailmentCharm: true,
+      charm: 3,
+      fifth: 'm2',
+      uncertain: '샹들리에 중심은 가장 가까운 대상 · 구현된 해로운 효과만 매료',
+    },
     AkaliKDA: {
       skate: 'p1',
       ignite: 'p2',
@@ -388,6 +422,7 @@ const Set19 = (() => {
   }
   const copyRules = { hp: 0.5, damage: 0.3, kinds: new Set(['normal', 'radiant', 'emblem']) };
   const indieForms = { base: '인디 · 0명', rising: '떠오르는 별 · 1~3명', superstar: '슈퍼스타 · 4명 이상' };
+  const classic = { amp: [8, 20, 38], interval: 6, ampPerStep: 1, penalty: 0.1, rose: 0.08, recruit: 0.15 };
   const record = { hp: 25, amp: 5, maxKills: 999 };
   // Only the five variants present in the reviewed roster are eligible.
   const bands = {
@@ -608,7 +643,7 @@ const Set19 = (() => {
     Renegade: '치명타 확률·배율',
     Swiftstriker: '공속 중첩',
     Trickshot: '도탄',
-    Virtuosos: '피해 증폭',
+    Virtuosos: '피해 증폭 · 매료 6초당 +1% · 매료된 적의 피해 감소',
     Encore: '추가 투사체',
     Heartsteel: '멤버별 아군 보너스 · 3명부터 최애 1명 · 5명부터 2명',
     Amumu_UniqueTrait: '단독 배치 방어력·마저',
@@ -936,7 +971,7 @@ const Set19 = (() => {
         damageAmp:
           (contracted ? record.amp : 0) +
           jazz +
-          value('Virtuosos', [8, 20, 38]) +
+          value('Virtuosos', classic.amp) +
           (!front && counts.Choreographer ? [6, 9, 13, 18][counts.Choreographer - 1] * double : 0),
         shield: front && counts.Choreographer ? [150, 225, 375, 550][counts.Choreographer - 1] * double : 0,
         manaRegen: value('Prodigy', [2, 3, 5, 6], 1),
@@ -948,7 +983,7 @@ const Set19 = (() => {
           [28, 35],
           [35, 48],
         ]),
-        classic: counts.Virtuosos && mine.has('Virtuosos'),
+        classic: mine.has('Virtuosos') ? counts.Virtuosos || 0 : 0,
         kda: mine.has('KDA') ? counts.KDA : 0,
         ascend: mine.has('KDA') && counts.KDA === 7 && slots[i].stars < 4,
         trick: value('Trickshot', [0.22, 0.3, 0.3]),
@@ -979,6 +1014,7 @@ const Set19 = (() => {
       choices,
       mix,
       progress: {
+        classicTier: counts.Virtuosos || 0,
         recordTier: counts.TrueDamage || 0,
         hypeTier: counts.GlitterBomb || 0,
         extra: !!counts.Teemo_UniqueTrait,
@@ -994,6 +1030,20 @@ const Set19 = (() => {
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
+    const members = team.filter((a) => a.bonus.classic);
+    if (members.length) {
+      const ensemble = {
+        members,
+        tier: members[0].bonus.classic,
+        seconds: 0,
+        steps: 0,
+        kills: 0,
+        healing: 0,
+        singers: members.filter((a) => a.skill?.ailmentCharm),
+      };
+      for (const a of members) a.ensemble = ensemble;
+      for (const t of enemies) t.audience = ensemble;
+    }
     const idol = team.find((a) => a.bonus.idol);
     if (idol) {
       idol.rockDamage = 0;
@@ -1158,8 +1208,20 @@ const Set19 = (() => {
   // milestone crossings per seed before averaging. Never persist simulated loot.
   function trialProgress(profile, team, enemies) {
     const p = profile.progress;
-    if (!p || !(p.hypeTier || p.extra || p.score || p.recordTier || profile.mix)) return null;
+    if (!p || !(p.hypeTier || p.extra || p.score || p.recordTier || p.classicTier || profile.mix))
+      return null;
     const result = {};
+    if (p.classicTier) {
+      const e = team.find((a) => a.ensemble)?.ensemble;
+      const kills = e?.kills || 0;
+      result.classic = {
+        gain: e?.steps || 0,
+        seconds: e?.seconds || 0,
+        kills,
+        healing: e?.healing || 0,
+        expected: p.classicTier === 3 ? kills * classic.recruit : 0,
+      };
+    }
     if (profile.mix) {
       // Expected gold only, with no reward rolls consuming the combat RNG.
       const { fields, full, shared } = profile.mix;
@@ -1202,7 +1264,7 @@ const Set19 = (() => {
     if (!runs[0]) return {};
     const result = {};
     for (const name of Object.keys(runs[0])) {
-      const start = name === 'mix' ? 0 : profile.choices[name];
+      const start = name === 'mix' || name === 'classic' ? 0 : profile.choices[name];
       const goal = name === 'score' ? nextScore(start) : null;
       const rows = runs.map((run) => run[name]);
       const values = rows.map((row) => row.gain);
@@ -1212,6 +1274,7 @@ const Set19 = (() => {
       result[name] = {
         start,
         ...(name === 'mix' ? profile.mix : {}),
+        ...(name === 'classic' ? { tier: profile.progress.classicTier } : {}),
         ...(name === 'bling'
           ? {
               side: profile.choices.side,
@@ -1235,6 +1298,14 @@ const Set19 = (() => {
   // Trial counters are deliberately separate from the sample combat log.
   function counters(skill, bonus) {
     const fields = {};
+    if (
+      bonus.classic &&
+      (skill?.charm || skill?.charmSmaller || skill?.critCharm || skill?.distantCharm || skill?.violinCharm)
+    )
+      fields.charms = '매료 적용·연장';
+    if (skill?.violin) Object.assign(fields, { violinShots: '바이올린 발사', pierced: '추가 관통' });
+    if (skill?.drain) fields.drainTargets = '흡수 대상 합계';
+    if (skill?.fifth) fields.chandeliers = '샹들리에';
     if (skill?.skate) Object.assign(fields, { paintedTargets: '새로 칠한 적', igniteHits: '점화 적중' });
     if (skill?.veil) Object.assign(fields, { blinks: '후방 진입', veilHits: '장막 내구력 적용 타격' });
     if (skill?.fox) Object.assign(fields, { foxShots: '여우불 발사', flowCasts: '흐름 강화' });
@@ -1261,6 +1332,10 @@ const Set19 = (() => {
   }
   function effects(a) {
     const result = [];
+    if (a.charms) result.push('직접 매료 적용·연장 ' + a.charms + '회');
+    if (a.maxViolins)
+      result.push('바이올린 최대 ' + a.maxViolins + '개 · 추가 관통 ' + (a.pierced || 0) + '회');
+    if (a.drained) result.push('흡수한 최대 체력 ' + Math.round(a.drained));
     if (a.skill?.skate && a.casts)
       result.push('새로 칠한 적 ' + (a.paintedTargets || 0) + '명 · 점화 적중 ' + (a.igniteHits || 0) + '회');
     if (a.skill?.veil)
@@ -1400,6 +1475,7 @@ const Set19 = (() => {
     idolId,
     battleSkill,
     indieForms,
+    classic,
     record,
     onKill,
     notesRevision,

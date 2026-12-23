@@ -275,6 +275,69 @@ const Battle = (() => {
     }
   }
 
+  // A renewed charm extends a single interval. A harmful status can supply
+  // the same interval while Vladimir is alive, without doubling its duration.
+  function isCharmed(t, time) {
+    if (!t.audience) return false;
+    if (t.charm > time) return true;
+    return (
+      (t.burn > time || t.wound > 0 || t.shred > time || t.weaken > time || t.slow > time || inPaint(t)) &&
+      t.audience.singers.some((a) => a.hp > 0)
+    );
+  }
+  function charm(a, t, until) {
+    if (!t.audience || !a.ensemble || !(until > (t.charm || 0))) return;
+    t.charm = until;
+    t.charmer = a.name;
+    a.charms = (a.charms || 0) + 1;
+  }
+  function advanceClassic(team, time, record) {
+    let e;
+    for (const t of team) {
+      if (t.hp <= 0 || !isCharmed(t, time)) continue;
+      e = t.audience;
+      e.seconds += STEP;
+      if (record) {
+        const passive = !(t.charm > time);
+        const source = passive ? '블라디미르 · 해로운 효과' : t.charmer;
+        const events = (t.charmLog ??= []);
+        const last = events.at(-1);
+        if (last?.to === time && last.source === source) last.to = time + STEP;
+        else events.push({ source, passive, from: time, to: time + STEP });
+      }
+    }
+    if (!e) return;
+    const steps = Math.floor(e.seconds / rules.classic.interval);
+    if (steps === e.steps) return;
+    for (const a of e.members) a.amp += ((steps - e.steps) * rules.classic.ampPerStep) / 100;
+    e.steps = steps;
+  }
+  function charmDeath(t, time) {
+    if (t.bonus.clone || t.bonus.idol || !isCharmed(t, time) || t.roseCounted) return;
+    t.roseCounted = true;
+    const e = t.audience;
+    e.kills++;
+    if (e.tier < 2) return;
+    for (const f of e.members) {
+      if (f.hp <= 0) continue;
+      const before = f.hp;
+      heal(f, f, rules.classic.rose * f.maxHp);
+      e.healing += f.hp - before;
+    }
+  }
+  function drainTick(a, time) {
+    const d = a.drainState;
+    if (!d) return;
+    for (const t of d.targets) {
+      if (t.hp <= 0) continue;
+      const n = Math.max(0, Math.min(t.maxHp - 1, d.step));
+      t.maxHp -= n;
+      t.hp = Math.min(t.hp, t.maxHp);
+      grow(a, n);
+      a.drained = (a.drained || 0) + n;
+    }
+    if (time >= d.until) a.drainState = null;
+  }
   function bonusSpeed(a, time) {
     const s = a.skill,
       b = a.bonus;
@@ -344,6 +407,7 @@ const Battle = (() => {
     }
     // A total over a duration is not a per-second heal. Snapshot the pool at cast,
     // then resolve on the caster's own clock, including fractional cast times.
+    if (a.drainState) drainTick(a, time);
     if (a.recovery) {
       const phase = a.recovery;
       heal(a, a, phase.perStep);
@@ -393,7 +457,10 @@ const Battle = (() => {
       const before = a.hp;
       a.hp = Math.max(0, a.hp - a.maxHp * 0.22);
       if (a.finishers) watchHealth(a, before, friends, q);
-      if (a.hp <= 0) spread(a, friends, time, q);
+      if (a.hp <= 0) {
+        charmDeath(a, time);
+        spread(a, friends, time, q);
+      }
     }
     if (a.hp <= 0) return;
     if (b.idol?.tier === 4 && time % rules.rock.period === 0) idolBolts(a, enemies, q);
@@ -415,6 +482,13 @@ const Battle = (() => {
     a.dots = a.dots.filter((d) => d.left > 0);
     a.mr -= a.disks;
     if (!s) return;
+    if (s.charmPeriod && time % s.charmPeriod === 0) {
+      const far = ordered(
+        a,
+        enemies.filter((t) => t.hp > 0 && !isCharmed(t, time)),
+      ).at(-1);
+      if (far) charm(a, far, time + s.distantCharm);
+    }
     if (s.heartRegen && time % 4 === 0) heal(a, a, a.maxHp * s.heartRegen * (1 + a.missing));
     if (s.song && time % 3 === 0) {
       a.mana = Math.min(a.maxMana, a.mana + s.effects[s.songMana]);
@@ -434,7 +508,9 @@ const Battle = (() => {
         for (const f of friends)
           if (f !== a && distance(f, a) <= s.radius) heal(a, f, amount(a, s.allyRegen));
       if (s.pulse)
-        for (const t of enemies.filter((e) => distance(a, e) <= (s.radius || 2))) hit(q, a, t, s.pulse);
+        for (const t of enemies.filter((e) => distance(a, e) <= (s.radius || 2))) {
+          hit(q, a, t, s.pulse, 1, s.charmSmaller && t.maxHp < a.maxHp ? { charmUntil: a.buffEnd } : {});
+        }
       if (s.zone) {
         const zone = enemies.filter((e) => distance(a.zone, e) <= 1);
         for (const t of zone) hit(q, a, t, s.zone, 1 / zone.length);
@@ -716,21 +792,42 @@ const Battle = (() => {
         a.sharedShield = { count: allies.length, amount: each * (1 + (b.supportPower || 0)) };
       for (const f of allies) shield(f, each, time + (s.shieldTime || 4), a);
     }
-    if (s.dot)
-      for (const [i, t] of near.slice(0, s.spread + 1).entries()) {
+    if (s.dot) {
+      const poisoned = (t) => t.dots.some((d) => d.toxin);
+      const others = near
+        .filter((t) => t !== target)
+        .sort((a, b) => Number(poisoned(a)) - Number(poisoned(b)));
+      for (const [i, t] of [target, ...others.slice(0, s.spread)].entries()) {
         t.dots.push({
           actor: a,
+          toxin: true,
           damage: (amount(a, s.dot) * (i ? 1 : s.stacks)) / s.seconds,
           left: s.seconds,
         });
+        charm(a, t, time + (t.stars < a.stars ? s.lowerStarCharm : s.charm));
       }
-    if (s.drain)
-      for (const t of near.slice(0, s.limit)) {
-        const drained = Math.max(0, Math.min(t.maxHp - 1, s.drain));
-        t.maxHp -= drained;
-        t.hp = Math.min(t.hp, t.maxHp);
-        grow(a, drained);
+      return;
+    }
+    if (s.drain) {
+      const targets = ordered(a, enemies)
+        .filter((t) => distance(a, t) <= 2)
+        .slice(0, s.limit);
+      if (targets.length) {
+        a.drainTargets = (a.drainTargets || 0) + targets.length;
+        a.drainState = {
+          targets,
+          step: (s.drain[Math.min(3, a.stars) - 1] * a.ap * STEP) / s.drainSeconds,
+          until: time + s.drainSeconds,
+        };
       }
+      return;
+    }
+    if (s.spin) {
+      for (const t of enemies)
+        if (distance(a, t) === 1) hit(q, a, t, s.area, 1, { charmUntil: time + s.charm });
+      hit(q, a, target, s.hit, 1, { charmUntil: time + s.charm });
+      return;
+    }
     if (s.disk) {
       target.disks++;
       if (target.disks === 5) {
@@ -745,8 +842,15 @@ const Battle = (() => {
       if (a.casts > 1) hit(q, a, target, s.thirdCombo);
     }
     if (s.edm && b.edm) for (const t of near.slice(0, 2)) hit(q, a, t, s.edm);
-    if (s.fifth && a.casts % 5 === 0)
-      for (const t of enemies) hit(q, a, t, s.fifth, Math.max(0.1, 1 - distance(t, target) * 0.1));
+    if (s.fifth) {
+      const closest = ordered(a, enemies).slice(0, s.limit);
+      for (const t of closest) hit(q, a, t, s.area, 1, { charmUntil: time + s.charm });
+      if (a.casts % 5 === 0) {
+        a.chandeliers = (a.chandeliers || 0) + 1;
+        for (const t of enemies) hit(q, a, t, s.fifth, Math.max(0.1, 1 - distance(t, closest[0]) * 0.1));
+      }
+      return;
+    }
     if (s.storm && a.casts === 4)
       for (const t of enemies) t.dots.push({ actor: a, damage: amount(a, s.storm) / 45, left: 45 });
     if (s.ricochet)
@@ -807,12 +911,11 @@ const Battle = (() => {
         hit(q, a, t, ref, (s.bursts || 1) * Math.max(0.25, 1 - loss) * multiplier, aux);
       }
       if (i && s.splash && (!s.limit || i <= s.limit)) hit(q, a, t, s.splash, multiplier, aux);
-      if (i && !(s.area || s.splash || s.split || s.dot)) continue;
+      if (i && !(s.area || s.splash || s.split)) continue;
       if (s.stun && !t.skill?.song) t.stun = Math.max(t.stun, time + s.stun);
       if (s.shred) t.shred = Math.max(t.shred, time + s.shred);
       if (s.slow) t.slow = Math.max(t.slow, time + s.slow);
       if (s.weaken) t.weaken = Math.max(t.weaken, time + s.weaken);
-      if (s.charm) t.charm = time + s.charm;
       if (s.burn) {
         t.burn = time + s.burn;
         t.burner = a;
@@ -851,6 +954,22 @@ const Battle = (() => {
           : special && s.replace
             ? s.replace
             : s.baseAttack;
+    if (s.violin) {
+      const finale = a.attacks > s.every * (s.finalSequence - 1);
+      const base = ref ? amount(a, ref) : a.ad * a.adScale * (0.95 + rng() * 0.1);
+      const victims = finale ? ray(a, t, enemies) : [t];
+      for (const [i, v] of victims.entries()) {
+        if (i && base > 0) a.pierced = (a.pierced || 0) + 1;
+        q.push({ actor: a, target: v, kind: 'armor', spell: false, amount: base * s.penetration ** i });
+      }
+      a.violins = (a.violins || 0) + 1;
+      a.maxViolins = Math.max(a.maxViolins || 0, a.violins);
+      a.violinShots = (a.violinShots || 0) + a.violins;
+      for (let i = 0; i < a.violins; i++) hit(q, a, t, s.violin, 1, { charmUntil: time + s.violinCharm });
+      if (special && !finale) a.violins = 0;
+      if (a.attacks === s.every * (s.finalSequence - 1)) a.range = 12;
+      return;
+    }
     if (s.switchHit) hook(a, t, q);
     if (ref) {
       for (let i = 0; i < (boost ? s.pellets || 1 : 1); i++) hit(q, a, t, ref, 1, options);
@@ -868,7 +987,6 @@ const Battle = (() => {
     if (s.stackShot) hit(q, a, t, s.stackShot, a.casts);
     if (special && s.bonus) for (let i = 0; i < s.pellets; i++) hit(q, a, t, s.bonus);
     if (special && s.stackAS) a.speed += s.stackAS;
-    if (s.violin) hit(q, a, t, s.violin, 1 + ((a.attacks - 1) % 4));
     if (a.large) hit(q, a, t, s.largeHit);
     if (s.weapons) hit(q, a, t, s.weapons, a.weaponCount);
     if (s.defenseHit) hit(q, a, t, s.defenseHit);
@@ -927,6 +1045,8 @@ const Battle = (() => {
     const protectedByVeil =
       veil && time < veil.seconds && teams[t.team].filter((f) => f !== t && f.hp > 0).length >= veil.allies;
     if (protectedByVeil && kind !== 'pure') t.veilHits = (t.veilHits || 0) + 1;
+    if (event.charmUntil > time && !event.bounce) charm(a, t, event.charmUntil);
+    if (a.skill?.critCharm && crit > 1) charm(a, t, time + a.skill.critCharm);
     const curve = b.durabilityCurve;
     const defense =
       t.durability +
@@ -934,9 +1054,11 @@ const Battle = (() => {
       (t.rollUntil > time ? t.rollGuard : 0) +
       (t.slashUntil > time ? t.skill.slash.guard : 0) +
       (t.recovery ? t.skill.chargeGuard || 0 : 0) +
+      (t.drainState ? t.skill.drainGuard : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
-      Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0) - (a.charm > time && t.bonus.classic ? 0.1 : 0)) *
+      Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0)) *
+      (isCharmed(a, time) ? 1 - rules.classic.penalty : 1) *
       (spell ? 1 - (b.spellGuard || 0) : 1) *
       (inPaint(t) ? 1 + t.floorPaint.vulnerability : 1);
     if (event.paintMark && !event.bounce && !t.painted) {
@@ -986,6 +1108,7 @@ const Battle = (() => {
         row.damage = (row.damage || 0) + (effective - redirected);
         row.absorbed = (row.absorbed || 0) + (t.blocked - blockedBefore);
         if (event.ignite) row.ignited = true;
+        if (isCharmed(t, time)) row.charmed = true;
       }
       const linked = event.rows.get(t.soulmate);
       if (linked && (redirected || t.soulmate.blocked > linkBlockedBefore)) {
@@ -1014,10 +1137,12 @@ const Battle = (() => {
         a.ap += event.killPower;
         a.flowerKills = (a.flowerKills || 0) + 1;
       }
+      charmDeath(t, time);
       rules.onKill(a, teams[a.team], grow, t);
       spread(t, teams[t.team], time, queue);
     }
     if (redirected > 0 && t.soulmate.hp <= 0) {
+      charmDeath(t.soulmate, time);
       rules.onKill(a, teams[a.team], grow, t.soulmate);
       spread(t.soulmate, teams[t.team], time, queue);
     }
@@ -1111,6 +1236,7 @@ const Battle = (() => {
       }
     let time = 0,
       untargetableEnd = 0;
+    const audiences = teams.filter((team) => team[0].audience);
     const infiltrators = teams.flat().filter((a) => a.skill?.veil);
     if (infiltrators.length) {
       const occupied = new Set(teams.flat().map(positionKey));
@@ -1147,6 +1273,7 @@ const Battle = (() => {
         const casting =
           s &&
           !a.recovery &&
+          !a.drainState &&
           (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots);
         // During a slash or veil, targeted spells and area damage still connect.
         // Already queued attacks have acquired their target before the dash.
@@ -1172,7 +1299,14 @@ const Battle = (() => {
           a.moveAfter = time + 0.5;
           continue;
         }
-        const speed = 1 + bonusSpeed(a, time);
+        const extraSpeed = bonusSpeed(a, time);
+        if (s?.speedToAD) {
+          // Temporary attack speed must not accumulate as permanent AD.
+          const next = Math.max(0, extraSpeed) * s.speedToAD;
+          a.adScale += next - (a.speedAD || 0);
+          a.speedAD = next;
+        }
+        const speed = 1 + (s?.speedToAD ? Math.min(0, extraSpeed) : extraSpeed);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
         if (casting) {
           const finish = trace && observeCast(trace, a, time, queue);
@@ -1187,6 +1321,7 @@ const Battle = (() => {
         }
       }
       for (const event of queue) apply(event, teams, time, rng, queue);
+      for (const team of audiences) advanceClassic(team, time, trace);
     }
     const live = teams.map((team) => team.some((a) => a.hp > 0));
     const hp = teams.map(
@@ -1297,6 +1432,9 @@ const Battle = (() => {
         idolDamage: idol?.dealt || 0,
         idolHeal: idol?.healed || 0,
         mix: result.progress?.[0]?.mix?.avg.gain || 0,
+        charmAmp: result.progress?.[0]?.classic?.avg.gain || 0,
+        charmSeconds: result.progress?.[0]?.classic?.avg.seconds || 0,
+        roses: result.progress?.[0]?.classic?.avg.healing || 0,
         bling: result.progress?.[0]?.bling?.avg.gain || 0,
         playerHp: result.progress?.[0]?.bling?.avg.playerHp || 0,
         xp: result.progress?.[0]?.bling?.avg.xp || 0,
@@ -1353,7 +1491,8 @@ const Battle = (() => {
     const outcomes = [],
       progressRuns = [[], []];
     let time = 0,
-      example;
+      example,
+      exampleSeconds;
     for (let trial = 0; trial < TRIALS; trial++) {
       const outcome = runTrial(prepared, 12345 + trial * 7919, trial === 0 ? frames : undefined);
       totals[outcome.result]++;
@@ -1373,6 +1512,7 @@ const Battle = (() => {
             average[i][j][k] += a[k] / TRIALS;
         });
       });
+      if (!trial) exampleSeconds = outcome.time;
       if (!trial)
         example = outcome.teams.map((team) =>
           team.map((a) => ({
@@ -1389,6 +1529,7 @@ const Battle = (() => {
             spellDamage: a.spellDamage,
             range: a.range,
             uncertain: a.skill?.uncertain,
+            charmLog: a.charmLog,
             interactions: rules.effects(a),
           })),
         );
@@ -1406,6 +1547,7 @@ const Battle = (() => {
       hp: hp.map((v) => v / TRIALS),
       time: time / TRIALS,
       example,
+      exampleSeconds,
       average,
       traits: profiles.map((p) => p.summary),
       valid,

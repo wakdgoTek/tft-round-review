@@ -1545,3 +1545,179 @@ test('the first-trial skill viewer is a serializable snapshot with distinct posi
   }
   assert.deepEqual(Battle.compare(a, b, false).frames, []);
 });
+
+const classical = (team, enemies) => Battle.compare(team, enemies, true);
+const classicNasus = () => stationary('나서스', 7);
+const classicKat = () => stationary('카타리나', 4, once);
+const classicRenata = () => stationary('레나타 글라스크', 4, once);
+
+test('Katarina spins around the caster before the single hit and the ensemble counts distinct enemy-seconds', () => {
+  const own = [classicKat(), classicNasus()];
+  const enemy = [dummyAt(3), dummyAt(4), dummyAt(5)];
+  const r = classical(own, enemy);
+  const p = r.progress[0].classic;
+  assert.equal(p.tier, 1);
+  assert.equal(p.avg.seconds, 16);
+  assert.equal(p.avg.gain, 2);
+  assert.equal(r.frames[0].units.filter((u) => u.charmed).length, 2);
+  assert.deepEqual(
+    r.example[1].map((t) => t.taken).sort((a, b) => a - b),
+    [0, 180 * 1.08, 540 * 1.08],
+  );
+  assert.equal(statLine(r, 0, 'charms').total, 40);
+  const off = soloSkills(own, enemy);
+  assert.equal(off.progress[0].classic, undefined);
+  assert.equal(off.example[0][0].dealt, 720);
+  assert.equal(off.example[1][0].charmLog, undefined);
+  assert.equal(Battle.compare(own, enemy, false).progress[0].classic.avg.seconds, 0);
+});
+test('charm overlap does not shorten or double-count and times stay on the correct team', () => {
+  const r = classical([classicKat(), classicRenata()], [dummyAt(4)]);
+  assert.deepEqual(r.example[1][0].charmLog, [{ source: '카타리나', from: 0, to: 8, passive: false }]);
+  assert.equal(r.progress[0].classic.avg.seconds, 8);
+  const swapped = classical([dummyAt(4)], [classicRenata(), classicKat()]);
+  assert.equal(swapped.progress[1].classic.avg.gain, 1);
+  assert.equal(swapped.progress[1].classic.avg.seconds, 8);
+  assert.deepEqual(swapped.progress[0], {});
+  assert.ok(!swapped.example[1][0].charmLog);
+});
+test('Renata grants six seconds against lower rank enemies, favors fresh secondary targets and scales future ticks', () => {
+  const own = [classicRenata(), classicNasus()];
+  const targets = [dummyAt(4), dummyAt(5), { ...dummyAt(1), stars: 1 }];
+  const r = classical(own, targets);
+  assert.deepEqual(
+    r.example[1].map((t) => t.charmLog[0].to),
+    [3, 3, 6],
+  );
+  assert.equal(r.progress[0].classic.avg.seconds, 12);
+  // Three enemies reach six seconds together at 2s. The third stays until 6s.
+  assert.ok(Math.abs(r.example[1][0].taken - (520 / 15) * (1.08 + 4 * 1.09 + 10 * 1.1)) < 1e-6);
+  const b = classical([chargedCaster('레나타 글라스크', 1), classicNasus()], [...targets, dummyAt(7)]);
+  assert.ok(b.example[1].every((t) => t.taken > 0));
+  assert.equal(b.example[1][3].charmLog[0].from, 10);
+});
+test('Nasus only charms smaller enemies in the two-hex zone and ends the effect at five seconds', () => {
+  const team = [stationary('나서스', 4, once), stationary('사미라', 7)];
+  const small = (column) => stationary('바루스', column, { hp: 10000 });
+  const r = classical(team, [small(3), dummyAt(4), small(7)]);
+  assert.deepEqual(r.example[1][0].charmLog, [{ source: '나서스', from: 1, to: 5, passive: false }]);
+  assert.equal(r.example[1][1].charmLog, undefined);
+  assert.equal(r.example[1][2].taken, 0);
+  assert.equal(r.progress[0].classic.avg.seconds, 4);
+});
+test('Samira only charms on actual critical hits and damage reduction covers non-classical allies', () => {
+  const samira = stationary('사미라', 4, once);
+  const foe = [dummyAt(4)];
+  assert.equal(classical([samira, classicNasus()], foe).progress[0].classic.avg.seconds, 0);
+  const gear = [{ id: 'DA_InfinityEdge', stats: { critChance: 100 } }];
+  const empowered = classical([{ ...samira, equipment: gear }, classicNasus()], foe);
+  assert.equal(empowered.progress[0].classic.avg.seconds, 7);
+  assert.equal(statLine(empowered, 0, 'charms').total, 20);
+  const ally = dummyAt(4);
+  const r = classical(
+    [ally, { ...classicRenata(), column: 1 }, classicNasus()],
+    [stationary('바루스', 4, once)],
+  );
+  assert.equal(r.example[0][0].taken, 415 * 0.9);
+});
+test('Jhin converts speed only once and starts piercing on the fourth sequence', () => {
+  const actor = stationary('진', 4, { as: 0.4, ad: 40 });
+  const own = [actor, classicNasus()],
+    foes = [dummyAt(4), dummyAt(5, 2)];
+  const r = classical(own, foes);
+  const b = classical([{ ...actor, equipment: [{ stats: { attackSpeed: 50 } }] }, classicNasus()], foes);
+  assert.equal(statLine(r, 0, 'pierced').total, 4 * 20);
+  assert.equal(statLine(r, 0, 'violinShots').total, 40 * 20);
+  assert.deepEqual(r.average[0][0].counters, b.average[0][0].counters);
+  assert.equal(r.example[0][0].range, 12);
+  assert.ok(r.example[1][1].taken > 0);
+  const ratio = b.example[0][0].dealt / r.example[0][0].dealt;
+  assert.ok(ratio > 1.35 && ratio < 1.4);
+  assert.equal(r.progress[0].classic.avg.seconds, 40);
+});
+
+test('Thresh drains star- and AP-scaled max HP only in range, with guard and farthest free charm every 6s', () => {
+  const team = [stationary('쓰레쉬', 4, once), classicNasus()];
+  const r = classical(team, [stationary('바루스', 4, once), dummyAt(7)]);
+  assert.equal(r.example[0][0].taken, 415 * 0.85);
+  assert.equal(r.example[1][0].maxHp, 1800000 - 75);
+  assert.equal(r.example[1][1].maxHp, 1800000);
+  assert.equal(r.example[1][1].charmLog[0].from, 6);
+  assert.equal(r.example[1][0].charmLog[0].from, 12);
+  assert.equal(r.progress[0].classic.avg.seconds, 62);
+  for (const [stars, loss] of [
+    [1, 50],
+    [2, 75],
+    [3, 1000],
+  ]) {
+    const buffed = { ...team[0], stars, equipment: [{ stats: { abilityPower: 50 } }] };
+    const run = soloSkills([buffed], [dummyAt(3), dummyAt(4), dummyAt(5), dummyAt(7)]);
+    assert.equal(statLine(run, 0, 'drainTargets').total, 60);
+    assert.equal(run.example[0][0].maxHp, 1e6 * [1, 1.8, 3.24][stars - 1] + 3 * loss * 1.5);
+  }
+  const interrupted = soloSkills(
+    [stationary('쓰레쉬', 4, { hp: 10, ...once })],
+    [stationary('바루스', 4, once)],
+  );
+  assert.equal(interrupted.example[1][0].maxHp, 1800000);
+});
+test('Vladimir follows debuff windows, targets his three nearest and adds an all-board fifth cast', () => {
+  const v = stationary('블라디미르', 4);
+  const passive = classical([stationary('릴리아', 3, once), v, classicNasus()], [dummyAt(3)]);
+  assert.equal(passive.progress[0].classic.avg.seconds, 5);
+  assert.equal(passive.example[1][0].charmLog[0].passive, true);
+  const paint = classical([stationary(paintAkali, 5, once), v, classicNasus()], [dummyAt(4)]);
+  assert.equal(paint.progress[0].classic.avg.seconds, 40);
+  const foes = [dummyAt(4), dummyAt(3), dummyAt(1), dummyAt(7)];
+  const r = classical([chargedCaster('블라디미르', 1.2), classicNasus()], foes);
+  assert.equal(statLine(r, 0, 'chandeliers').total, 20);
+  assert.equal(r.frames.length, 5);
+  assert.equal(r.frames[0].units.filter((t) => t.hits).length, 3);
+  assert.equal(r.frames[4].units.filter((t) => t.hits).length, 4);
+  assert.equal(r.frames[4].units.filter((t) => t.hits === 2).length, 3);
+});
+test('rose healing counts effective health only, recruitment is an expectation and revival counts once', () => {
+  const team = [
+    chargedCaster('카타리나', 0.4, 4, 0),
+    classicNasus(),
+    stationary('블라디미르', 6),
+    stationary('사미라', 1),
+    stationary('레나타 글라스크', 2),
+    stationary('쓰레쉬', 3),
+  ];
+  const enemy = [stationary('바루스', 4, { hp: 200, ...once })];
+  const run = (n) => classical(team.slice(0, n), enemy);
+  const two = run(2),
+    four = run(4),
+    six = run(6);
+  assert.equal(two.progress[0].classic.avg.healing, 0);
+  assert.equal(four.progress[0].classic.avg.healing, 415);
+  assert.equal(four.progress[0].classic.avg.kills, 1);
+  assert.equal(four.progress[0].classic.avg.expected, 0);
+  assert.ok(Math.abs(six.progress[0].classic.avg.expected - 0.15) < 1e-6);
+  assert.equal(six.lineups[0].length, 6);
+  assert.equal(Battle.difference(two, four).delta.roses, 415);
+  const death = classical(
+    [classicKat(), ...team.slice(1, 4)],
+    [stationary('올라프', 4, { hp: 100 }), dummyAt(7)],
+  );
+  assert.equal(death.example[1][0].taken, 360);
+  assert.equal(death.progress[0].classic.avg.kills, 1);
+});
+test('the comparison reports per-trial charm thresholds and first-seed time bands, never the enemy sum', () => {
+  const team = [classicKat(), classicNasus()];
+  const enemy = [dummyAt(3), dummyAt(4), dummyAt(5)];
+  const a = classical(team, enemy);
+  const b = classical([{ ...team[0], column: 5 }, team[1]], enemy);
+  assert.equal(a.exampleSeconds, 40);
+  const c = classical([{ ...team[0], column: 3 }, team[1]], enemy);
+  assert.equal(Battle.difference(a, b).delta.charmSeconds, 0);
+  assert.equal(Battle.difference(a, c).delta.charmSeconds, -8);
+  assert.equal(Battle.difference(a, c).delta.charmAmp, -1);
+  const mixed = rules.summarizeProgress(rules.lineup(team), [
+    { classic: { gain: 1, seconds: 11 } },
+    { classic: { gain: 2, seconds: 17 } },
+  ]);
+  assert.equal(mixed.classic.avg.gain, 1.5);
+  assert.equal(mixed.classic.avg.seconds, 14);
+});
