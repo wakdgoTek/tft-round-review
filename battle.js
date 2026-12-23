@@ -144,6 +144,7 @@ const Battle = (() => {
       spellDamage: 0,
       beamDamage: 0,
       viHealing: 0,
+      giftHealing: 0,
       healed: 0,
       overheal: 0,
       blocked: 0,
@@ -384,10 +385,33 @@ const Battle = (() => {
       kda +
       (a.shots ? s.shotAS || 0 : 0) +
       (a.linkUntil > time ? (a.linkSpeed * (a.linkUntil - time)) / a.linkDuration : 0) +
-      (a.enraged > time ? 2 : 0) +
+      (a.rageSpeed || 0) +
       (a.buffEnd > time ? s?.buffAS || 0 : 0) +
       (stacks + (b.mosh || 0) * (1 + a.missing)) / 100
     );
+  }
+  // Decay independently of permanent equipment and other buffs. Refreshing
+  // a shield can restart attack speed without adding another health pool.
+  function ragePulse(a, time) {
+    const r = a.skill.rage;
+    if (a.rageStart === undefined) {
+      const lost = a.leader?.hp <= 0;
+      if (!lost && a.hp > r.threshold * a.maxHp) return;
+      a.rageStart = time;
+      a.rageCount = 1;
+      a.rageFrom = lost ? '애니 탈락' : '체력 30% 이하';
+      a.rageSpeedStart = time;
+      a.ragePool = r.hp;
+      grow(a, r.hp);
+    }
+    const remaining = (start) => Math.max(0, 1 - (time - start) / r.seconds);
+    const ratio = remaining(a.rageStart);
+    const next = ratio * r.hp;
+    a.maxHp = Math.max(1, a.maxHp + next - a.ragePool);
+    a.hp = Math.min(a.hp, a.maxHp);
+    a.ragePool = next;
+    a.rageAD = r.ad * ratio;
+    a.rageSpeed = r.speed * remaining(a.rageSpeedStart);
   }
   function pulse(a, friends, enemies, time, q) {
     const s = a.skill,
@@ -423,13 +447,12 @@ const Battle = (() => {
     if (a.restore > time) heal(a, a, (a.maxHp * STEP) / 1.5);
     if (s?.transformAt && !a.dragon && a.hp <= a.maxHp * s.transformAt) {
       a.dragon = true;
-      grow(a, 250);
-      a.speed += 1.5;
+      a.dragonAt = time;
+      grow(a, s.dragonHp);
+      a.speed += s.dragonSpeed;
+      a.dragonAttacks = 0;
     }
-    if (s?.enrage && !a.enraged && a.hp <= s.enrage * a.maxHp) {
-      a.enraged = time + 6;
-      grow(a, 300);
-    }
+    if (s?.rage) ragePulse(a, time);
     if (b.collab && !a.inspired && a.impacts >= 8) {
       a.inspired = true;
       a.adScale += b.collab / 100;
@@ -501,6 +524,7 @@ const Battle = (() => {
       if (a.finishers) watchHealth(a, before, friends, q);
       if (a.hp <= 0) {
         a.expired = true;
+        rules.enemyFell(enemies);
         charmDeath(a, time);
         spread(a, friends, time, q);
       }
@@ -739,6 +763,41 @@ const Battle = (() => {
     }
     if (s.aim === 'far') target = ordered(a, enemies).at(-1);
     if (s.aim === 'damage') target = [...enemies].sort((l, r) => r.dealt - l.dealt)[0];
+    if (s.web) {
+      const aim = target;
+      target = ray(a, aim, enemies)[0] || aim;
+      if (target !== aim) a.webBlocks = (a.webBlocks || 0) + 1;
+    }
+    if (s.blast) {
+      const line = bestRay(a, target, enemies).sort((x, y) => y.hp - x.hp);
+      for (const [i, t] of line.entries()) hit(q, a, t, i < 2 ? s.area : s.secondary);
+      a.blastHits = (a.blastHits || 0) + line.length;
+      return;
+    }
+    if (s.snip) {
+      const line = enemies.filter((t) => t.y === target.y);
+      for (const t of line) {
+        hit(q, a, t, s.area);
+        hit(q, a, t, s.split, 1 / line.length);
+      }
+      a.snipped = (a.snipped || 0) + line.length;
+      if (line.length === 1) {
+        gainMana(a, s.snip);
+        a.refunds = (a.refunds || 0) + 1;
+      }
+      return;
+    }
+    if (s.snack) {
+      target =
+        ordered(
+          a,
+          candidates.filter((t) => distance(a, t) <= s.reach),
+        ).at(-1) || target;
+      if (distance(a, target) > 1) {
+        const cell = ordered(a, neighbors[target.y][target.x]).find((p) => !occupied.has(positionKey(p)));
+        if (relocate(a, cell, occupied)) a.snackJumps = (a.snackJumps || 0) + 1;
+      }
+    }
     const near = ordered(target, enemies);
     const radius = s.explosion && a.casts % 3 === 0 ? 2 : s.radius || 1;
     const surrounding = near.filter((t) => distance(target, t) <= radius);
@@ -814,6 +873,24 @@ const Battle = (() => {
       if (s.zone) a.zone = { x: target.x, y: target.y };
     }
     if (s.shield && !a.mounted) shield(a, amount(a, s.shield), time + (s.shieldTime || 4));
+    if (s.rage && a.rageAD > 0) {
+      a.rageSpeedStart = time;
+      a.rageSpeed = s.rage.speed;
+      a.rageRefresh = (a.rageRefresh || 0) + 1;
+    }
+    if (s.flame) {
+      for (const t of enemies)
+        if (distance(a, t) <= s.flame && inCone(a, target, t)) {
+          hit(q, a, t, s.area);
+          if (t.burn <= time + s.burn) {
+            t.burner = a;
+            t.burn = time + s.burn;
+            t.wound = Math.max(t.wound, s.burn);
+          }
+          a.flames = (a.flames || 0) + 1;
+        }
+      return;
+    }
     if (s.friendShield) {
       const allies = s.shareShield
         ? friends.filter((f) => f.hp > 0)
@@ -953,13 +1030,7 @@ const Battle = (() => {
       if (s.split2) hit(q, a, t, s.split2, 1 / nearby.length);
       if (s.area || (s.thirdArea && third)) {
         const ref =
-          s.thirdArea && third
-            ? s.thirdArea
-            : s.lastHit && i === nearby.length - 1
-              ? s.lastHit
-              : s.weak && i > 1
-                ? s.weak
-                : s.area;
+          s.thirdArea && third ? s.thirdArea : s.lastHit && i === nearby.length - 1 ? s.lastHit : s.area;
         const loss = s.distanceFalloff ? distance(target, t) * s.distanceFalloff : i * (s.falloff || 0);
         if (s.poison) infect(a, t, time);
         hit(q, a, t, ref, (s.bursts || 1) * Math.max(0.25, 1 - loss) * multiplier, aux);
@@ -971,10 +1042,6 @@ const Battle = (() => {
       if (s.slow && !t.bonus.unstoppable && !(t.unstoppableUntil > time))
         t.slow = Math.max(t.slow, time + s.slow);
       if (s.weaken) t.weaken = Math.max(t.weaken, time + s.weaken);
-      if (s.burn) {
-        t.burn = time + s.burn;
-        t.burner = a;
-      }
     }
   }
 
@@ -1000,15 +1067,7 @@ const Battle = (() => {
     if (a.buffEnd > time) a.buffAttacks++;
     const special = s.every && a.attacks % s.every === 0;
     const boost = a.shots > 0;
-    let ref = boost
-      ? s.shot
-      : a.dragon && a.attacks % 3 === 0
-        ? s.dragonHit
-        : s.slam && a.casts
-          ? s.slam
-          : special && s.replace
-            ? s.replace
-            : s.baseAttack;
+    const ref = boost ? s.shot : s.slam && a.casts ? s.slam : special && s.replace ? s.replace : s.baseAttack;
     if (s.violin) {
       const finale = a.attacks > s.every * (s.finalSequence - 1);
       const base = ref ? amount(a, ref) : a.ad * rules.attackScale(a) * (0.95 + rng() * 0.1);
@@ -1029,7 +1088,7 @@ const Battle = (() => {
     if (ref) {
       for (let i = 0; i < (boost ? s.pellets || 1 : 1); i++) hit(q, a, t, ref, 1, options);
     } else if (a.ad > 0) {
-      const value = a.ad * rules.attackScale(a) * (0.95 + rng() * 0.1) * (a.enraged > time ? 2 : 1);
+      const value = a.ad * rules.attackScale(a) * (0.95 + rng() * 0.1);
       q.push({ actor: a, target: t, amount: value, kind: 'armor', spell: false });
     }
     if (boost) {
@@ -1039,7 +1098,11 @@ const Battle = (() => {
     }
     if (s.onHeal) heal(a, a, amount(a, s.onHeal));
     if (s.onHit) hit(q, a, t, s.onHit);
-    if (s.stackShot) hit(q, a, t, s.stackShot, a.casts);
+    if (a.dragon && ++a.dragonAttacks % s.dragonPeriod === 0) {
+      a.breaths = (a.breaths || 0) + 1;
+      for (const victim of enemies) if (distance(t, victim) <= 1) hit(q, a, victim, s.dragonHit);
+    }
+    if (s.stackShot) for (let i = 0; i < a.casts; i++) hit(q, a, t, s.stackShot);
     if (special && s.bonus) for (let i = 0; i < s.pellets; i++) hit(q, a, t, s.bonus);
     if (special && s.stackAS) a.speed += s.stackAS;
     if (a.large) hit(q, a, t, s.largeHit);
@@ -1049,7 +1112,12 @@ const Battle = (() => {
     if (a.linkUntil > time) q.push({ actor: a, target: t, amount: a.linkDamage, kind: 'mr', spell: true });
     if (s.poison) infect(a, t, time);
     const area = (boost && s.cleaveShot) || s.cleave || (a.casts && s.slamSplash);
-    if (area) for (const other of enemies) if (other !== t && distance(t, other) <= 1) hit(q, a, other, area);
+    if (area)
+      for (const other of enemies) {
+        if (other === t) continue;
+        const inside = s.snip ? distance(a, other) <= 2 && inCone(a, t, other) : distance(t, other) <= 1;
+        if (inside) hit(q, a, other, area);
+      }
     if (a.ad > 0) gainMana(a, 10);
   }
 
@@ -1264,7 +1332,6 @@ const Battle = (() => {
       spread(t.soulmate, teams[t.team], time, queue);
     }
     if (event.itemDamage) return;
-    if (t.hp <= 0 && a.skill?.killMana) gainMana(a, a.skill.killMana);
     if (!event.recast && !a.bonus.trick) return;
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
     if (event.recast && t.hp <= 0 && enemies.length) {
@@ -1578,6 +1645,7 @@ const Battle = (() => {
         gearDamage: total('gearDamage'),
         beamDamage: total('beamDamage'),
         viHealing: total('viHealing'),
+        giftHealing: total('giftHealing'),
         sparkTime: total('sparkTime'),
         shroudTime: total('shroudTime'),
         gunHeal: total('gunHeal'),
@@ -1639,6 +1707,8 @@ const Battle = (() => {
           column: slot.column,
           items: (slot.equipment || []).map((item) => item.id).filter(Boolean),
           firstCast: a.firstCast ?? null,
+          rageAt: a.rageStart ?? null,
+          dragonAt: a.dragonAt ?? null,
           defeated: a.hp > 0 ? null : a.defeatedAt,
           killer: a.hp > 0 || !a.lastAttacker ? null : order.indexOf(a.lastAttacker),
           expired: !!a.expired,
@@ -1682,6 +1752,7 @@ const Battle = (() => {
         row: slot.row,
         column: slot.column,
         counters: rules.counters(skill, bonus).concat(items.counters(equipment)),
+        giftStat: bonus.gifts?.stat || null,
         gearMana: 0,
         gearBlocked: 0,
         gearDamage: 0,
@@ -1698,6 +1769,7 @@ const Battle = (() => {
         spellDamage: 0,
         beamDamage: 0,
         viHealing: 0,
+        giftHealing: 0,
         healed: 0,
         overheal: 0,
         hp: 0,
@@ -1733,6 +1805,7 @@ const Battle = (() => {
             'spellDamage',
             'beamDamage',
             'viHealing',
+            'giftHealing',
             'healed',
             'overheal',
             'hp',

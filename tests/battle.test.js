@@ -2308,3 +2308,117 @@ test('a final knockout after revival is attributed only to its actual source, in
   assert.equal(fight.teams[0][1].casts, 2);
   assert.ok(fight.frames.every((f) => f.actor !== 1));
 });
+
+const sparkFive = () => ['애니', '티버', '럭스', '쉬바나', '유나라'].map((n, i) => stationary(n, i + 1));
+test('Ionic Spark counts distinct members, grants living recipients nine pulses and picks stats by role', () => {
+  const team = sparkFive();
+  assert.equal(rules.lineup([team[0], team[1], stationary('애니', 6)]).choices.gifts, undefined);
+  const three = rules.lineup(team.slice(0, 3), { gifts: 'bad' });
+  assert.equal(three.choices.gifts, 'refresh');
+  assert.equal(three.bonuses[0].gifts.stat, null);
+  const r = Battle.compare(team, [dummyAt(4)], false, { choices: [{ gifts: 'stack' }] });
+  assert.deepEqual(
+    r.average[0].map((a) => a.giftStat),
+    ['ap', 'adScale', 'ap', 'ap', 'adScale'],
+  );
+  for (let i = 0; i < 5; i++) {
+    assert.equal(statLine(r, i, 'giftPulses').total, 180);
+    assert.equal(r.average[0][i].maxHp, 1800225);
+    assert.equal(r.average[0][i].giftHealing, 0);
+  }
+  const off = Battle.compare(team, [dummyAt(4)], false, { choices: [{ gifts: 'off' }] });
+  assert.equal(statLine(off, 0, 'giftPulses'), undefined);
+  assert.equal(off.average[0][0].maxHp, 1800225);
+});
+test('gift mode changes stacking only, with actual healing credited separately', () => {
+  for (const [gifts, mult] of [
+    ['refresh', 1],
+    ['stack', 2],
+  ]) {
+    const bonus = rules.lineup(sparkFive(), { gifts }).bonuses[0];
+    const actor = { bonus, speed: 0, adScale: 1, ap: 1, giftHealing: 0, maxHp: 1000 };
+    for (let t = 0; t <= 8; t++) rules.onSecond(actor, t, (_, a, hp) => hp / 2);
+    assert.equal(actor.giftPulses, 2);
+    assert.equal(actor.giftHealing, 20);
+    roughly(actor.speed, 0.07 * mult);
+    roughly(actor.ap, 1 + 0.25 * mult);
+    assert.equal(actor.adScale, 1);
+  }
+});
+test('Tibbers rages when the primary Annie falls and a shield refreshes speed without retaining extra health', () => {
+  const a = stationary('애니', 4, { hp: 100 });
+  const t = chargedCaster('티버', 2, 1, 0);
+  const enemy = [chargedCaster('바루스', 0)];
+  const r = soloSkills([a, t], enemy);
+  const bear = Battle.replay(r, 0).teams[0][1];
+  assert.equal(bear.rageAt, 0.25);
+  assert.equal(statLine(r, 1, 'rageCount').total, 20);
+  assert.equal(statLine(r, 1, 'rageRefresh').total, 20);
+  assert.equal(bear.maxHp, 1800000);
+  const other = stationary('애니', 7);
+  other.stars = 3;
+  assert.equal(Battle.replay(soloSkills([a, t, other], enemy), 0).teams[0][1].rageAt, null);
+});
+test('Shyvana transforms once, adding area damage on every third attack in dragon form', () => {
+  const r = soloSkills([stationary('쉬바나', 4, { hp: 600 })], [chargedCaster('바루스', 0), dummyAt(5)]);
+  const dragon = Battle.replay(r, 0).teams[0][0];
+  assert.equal(dragon.dragonAt, 0.25);
+  assert.equal(dragon.maxHp, 1330);
+  const attacks = statLine(r, 0, 'breaths').total / 20;
+  assert.ok(attacks > 0);
+  for (const target of Battle.replay(r, 0).teams[1]) roughly(target.taken, attacks * 150);
+});
+test('Lux receives mana even if an ally deals the finishing hit, once per final elimination', () => {
+  const lux = stationary('럭스', 1, { maxMana: 10, startMana: 2 });
+  for (const name of ['카밀', '올라프']) {
+    const r = soloSkills([chargedCaster('바루스', 0), lux], [stationary(name, 4, { hp: 100 }), dummyAt(7)]);
+    assert.equal(statLine(r, 1, 'manaEvents').total, 20);
+    const [caster, victim] = Battle.replay(r, 0).teams;
+    assert.ok(caster[1].firstCast >= victim[0].defeated);
+    assert.equal(caster[1].casts, 1);
+  }
+});
+test('Gwen splits only along the target row and refunds only a solo snip', () => {
+  const r = soloSkills([chargedCaster('그웬', 0)], [dummyAt(4), dummyAt(7), dummyAt(3, 2)]);
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((u) => u.damage || 0),
+    [822.5, 822.5, 0],
+  );
+  assert.equal(statLine(r, 0, 'refunds').total, 0);
+  const lone = soloSkills([stationary('그웬', 4, { maxMana: 100, startMana: 100 })], [dummyAt(4)]);
+  assert.equal(statLine(lone, 0, 'refunds').total, 20);
+  assert.equal(lone.frames[0].units[1].damage, 1510);
+});
+test('Aurora assigns stronger hits to the two highest current HP targets along the busiest ray', () => {
+  const line = edmLine();
+  for (const target of line.slice(2)) target.unit.stats.hp += 1000;
+  const r = soloSkills([chargedCaster('오로라', 0)], line);
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((u) => u.damage),
+    [145, 145, 480, 480],
+  );
+});
+test('Elise web toward a damage dealer can be intercepted by the front row', () => {
+  const behind = stationary('바루스', 5, { ad: 100, as: 0.1 });
+  behind.row = 2;
+  const r = soloSkills([chargedCaster('엘리스', 1, 4, 0)], [dummyAt(4), behind]);
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((u) => u.damage || 0),
+    [135, 0],
+  );
+  assert.ok(statLine(r, 0, 'webBlocks').total >= 20);
+});
+test('Annie flame stops at range two and Briar lands beside her target within three hexes', () => {
+  const r = soloSkills([chargedCaster('애니', 0)], edmLine());
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((u) => u.damage || 0),
+    [120, 120, 0, 0],
+  );
+  const b = soloSkills([chargedCaster('브라이어', 0)], edmLine());
+  assert.equal(statLine(b, 0, 'snackJumps').total, 20);
+  assert.equal(b.frames[0].landing, '1/3');
+  assert.deepEqual(
+    b.frames[0].units.slice(1).map((u) => u.damage || 0),
+    [0, 145, 145, 145],
+  );
+});

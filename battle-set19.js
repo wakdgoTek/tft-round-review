@@ -75,7 +75,15 @@ const Set19 = (() => {
     Lillia: { heal: 'h1', area: 'm1', weaken: 5 },
     Varus: { hit: 'p1', splash: 'p2', slow: 4, projectile: true },
     Sett: { heal: 'h1', hit: 'p1', hits: 2, hpBonus: 0.3 },
-    Elise: { transform: 'h1', repeatHeal: 'h2', hit: 'm1', stun: 1.5, aim: 'damage' },
+    Elise: {
+      transform: 'h1',
+      repeatHeal: 'h2',
+      hit: 'm1',
+      stun: 1.5,
+      aim: 'damage',
+      web: true,
+      uncertain: '누적 피해 1위 방향의 첫 대상 · 직선 폭 반 칸 가정',
+    },
     Olaf: { onHeal: 'h1', revive: true },
     Yunara: { stackShot: 'p1' },
     Zoe: { hit: 'm1', aim: 'far', projectile: true },
@@ -95,7 +103,7 @@ const Set19 = (() => {
       charmSmaller: true,
       uncertain: '장판은 자신 중심 · 매료는 장판 종료까지 가정',
     },
-    Lux: { hit: 'm1', splash: 'm2', limit: 1, killMana: 8 },
+    Lux: { hit: 'm1', splash: 'm2', limit: 1, deathMana: 8 },
     RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3, lowerStarCharm: 6 },
     Renekton: { grow: 'h1', area: 'p1' },
     Lucian: { hit: 'p1', hits: 2, projectile: true },
@@ -115,7 +123,7 @@ const Set19 = (() => {
       highNote: 'm3',
       uncertain: '2.5초 음파는 즉시 합산 · 추가 6발은 목표 주변 순서로 분배',
     },
-    Annie: { shield: 's1', area: 'm1', burn: 4 },
+    Annie: { shield: 's1', area: 'm1', flame: 2, burn: 4, uncertain: '불길은 전방 2칸 120도 가정' },
     Ashe: { shots: 6, shot: 'p1', pellets: 3, shotAS: 0.5 },
     Ezreal: { hit: 'p1', splash: 'p2', projectile: true },
     Illaoi: { heal: 'h1', area: 'm1', radius: 2, limit: 2 },
@@ -129,7 +137,17 @@ const Set19 = (() => {
     Malzahar: { hit: 'm1', area: 'm2', bursts: 4, shred: 4 },
     Bard: { area: 'm1', falloff: 0.3, radius: 3, projectile: true },
     Braum: { shield: 's1', area: 'm1', stun: 1 },
-    Briar: { heal: 'h1', area: 'p1', shots: 3, shot: 'p2', shotAS: 2 },
+    Briar: {
+      heal: 'h1',
+      area: 'p1',
+      shots: 3,
+      shot: 'p2',
+      shotAS: 2,
+      snack: true,
+      reach: 3,
+      cleaveShot: 'p2',
+      uncertain: '가장 먼 대상 주변 빈칸으로 도약 · 강화 가르기는 대상 인접 1칸 가정',
+    },
     Viego: { hit: 'p1', hits: 10 },
     Senna: { hit: 'p1', marked: 'p2', projectile: true },
     Swain: { transform: 'h1', repeatHeal: 'h2', persistent: 'm1', pulseGain: 'm2' },
@@ -145,7 +163,11 @@ const Set19 = (() => {
     },
     Kaisa: { every: 3, bonus: 'p1', pellets: 3, speed: 0.15 },
     KSante: { shield: 's1', hit: 'p1', stun: 1.25 },
-    Tibbers: { shield: 's1', enrage: 0.3 },
+    Tibbers: {
+      shield: 's1',
+      rage: { threshold: 0.3, hp: 300, ad: 1, speed: 2, seconds: 6 },
+      uncertain: '분노 1회 · 보너스 선형 감소 · 분노 중 시전하면 공속만 다시 6초',
+    },
     Garen: { heal: 'h1', area: 'p1', radius: 2, weaken: 4 },
     Graves: { shots: 2, shot: 'p1', pellets: 5, shotAS: 1.25 },
     Leona: {
@@ -173,7 +195,14 @@ const Set19 = (() => {
       tumble: { guard: 0.4, seconds: 2, cooldown: 4 },
       uncertain: '시전 또는 기본 공격 대상으로 지정될 때 발동 · 인접 빈칸으로 한 칸 이동 가정',
     },
-    Shyvana: { shield: 's1', transformAt: 0.7, dragonHit: 'm1' },
+    Shyvana: {
+      shield: 's1',
+      transformAt: 0.7,
+      dragonHit: 'm1',
+      dragonHp: 250,
+      dragonSpeed: 1.5,
+      dragonPeriod: 3,
+    },
     Thresh: {
       heal: 'h1',
       drain: [50, 75, 1000],
@@ -196,7 +225,12 @@ const Set19 = (() => {
     Alistar: { heal: 'h1', missingHeal: true, area: 'm1', radius: 3, stun: 1.5 },
     Yasuo: { area: 'p1', third: 'p2', thirdArea: 'p3' },
     Wukong: { heal: 'h1', volley: 'p1', hits: 6, stripMR: 5, stripArmor: 5 },
-    Aurora: { area: 'm1', weak: 'm2', radius: 4 },
+    Aurora: {
+      area: 'm1',
+      secondary: 'm2',
+      blast: true,
+      uncertain: '점멸 생략 · 현재 칸에서 가장 많은 적을 지나는 직선 · 현재 체력순',
+    },
     Yone: { adaptive: true, baseAttack: 'p1', volley: 'p2', hits: 10, hit: 'p3' },
     Yorick: { heal: 'h1', area: 'm2', radius: 2, slow: 4 },
     Yuumi: { hit: 'm1', disk: true, projectile: true },
@@ -228,7 +262,14 @@ const Set19 = (() => {
       uncertain: '미사일 수 미제공 · 보드 아래에서 시전당 발사 수 설정',
     },
     Kayle: { onHit: 'm1', buffAS: 0.8, seconds: 4, finish: 'm2', perAttack: 'm3' },
-    Gwen: { onHit: 'm1', cleave: 'm2', area: 'm3', split: 'm4' },
+    Gwen: {
+      onHit: 'm1',
+      cleave: 'm2',
+      area: 'm3',
+      split: 'm4',
+      snip: 50,
+      uncertain: '가위질은 현재 대상의 가로 한 줄에 즉시 적용 · 돌진 생략 · 평타 원뿔 2칸',
+    },
     Nunu: { manaRegen: 10, roll: 'm1' },
     Nidalee: { form: 'm1', heal: 'h1', hit: 'm2', splash: 'm3' },
     Rell: { shield: 's1', pulse: 'm1', seconds: 4, mounted: 'm2', splitMounted: 'm3' },
@@ -437,7 +478,7 @@ const Set19 = (() => {
     return 1 + (base - 1 + extra * (a.hp > a.maxHp * 0.5 ? 2 : 1)) * (1 + (amp || 0));
   }
   function attackScale(a) {
-    return outputScale(a, a.adScale, a.gear?.adAmp);
+    return outputScale(a, a.adScale + (a.rageAD || 0), a.gear?.adAmp);
   }
   function powerScale(a) {
     return outputScale(a, a.ap + (a.converted || 0), a.gear?.apAmp);
@@ -727,7 +768,7 @@ const Set19 = (() => {
     Hitmaker: '장비 수에 따른 공격력',
     DemonVision: '지옥의 우상 · 락 별 합계와 스테이지로 기본 체력 계산',
     Illbeats: '데시벨을 체력·공격력·주문력·골드에 배분 · 다른 아군은 50%',
-    IonicSpark: '체력',
+    IonicSpark: '체력 · 4초마다 선물 가정 · 전투 밖 보상과 무대 난입 제외',
     Jazz: '활성 특성당 체력·피해 증폭',
     Juggernaut: '잃은 체력에 따른 내구력',
     KDA: '별 합계 · 마나·보호막·공속',
@@ -761,9 +802,20 @@ const Set19 = (() => {
   const emblems = new Map(Object.keys(thresholds).map((k) => [k.toLowerCase(), k]));
   // External board choices are not inferred from an imported screenshot.
   // Resolve the requested settings once, before starting the simulation trials.
+  const giftModes = Object.freeze({
+    refresh: '최근 1회만 유지',
+    stack: '받을 때마다 누적',
+    off: '체력만 적용',
+  });
+  const gifts = Object.freeze({ period: 4, health: 0.02, speed: 0.07, power: 0.25 });
   function resolveChoices(slots, counts, requested, source, reserved) {
     const choices = {};
     const occupied = new Set([...reserved, ...slots.map((s) => s.row + '/' + s.column)]);
+    if (counts.IonicSpark)
+      choices.gifts =
+        typeof requested.gifts === 'string' && Object.hasOwn(giftModes, requested.gifts)
+          ? requested.gifts
+          : 'refresh';
     if (counts.EDM && slots.some((s) => key(s.unit.id) === 'Jax')) {
       const value = requested.edmLoss;
       choices.edmLoss = typeof value === 'string' && Object.hasOwn(edmLosses, value) ? value : '0';
@@ -1087,6 +1139,14 @@ const Set19 = (() => {
         trick: value('Trickshot', [0.22, 0.3, 0.3]),
         bounces: value('Trickshot', [1, 1, 2]),
         encore: value('Encore', [0.25, 0.5]),
+        gifts:
+          mine.has('IonicSpark') && choices.gifts && choices.gifts !== 'off'
+            ? {
+                stack: choices.gifts === 'stack',
+                stat:
+                  counts.IonicSpark >= 2 ? (/^Attack/.test(slots[i].role || '') ? 'adScale' : 'ap') : null,
+              }
+            : null,
         edm: !!counts.EDM,
         edmLoss: Number(choices.edmLoss || 0) / 100,
         trueDamage: side === 'A' ? value('TrueDamage', trueDamage.percent) / 100 : 0,
@@ -1129,6 +1189,18 @@ const Set19 = (() => {
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
+    if (team.some((a) => a.skill?.rage)) {
+      const leader = team
+        .filter((a) => a.skill?.flame)
+        .sort(
+          (a, b) =>
+            b.stars - a.stars ||
+            b.gearCount - a.gearCount ||
+            (a.team === 0 ? a.y - b.y : b.y - a.y) ||
+            a.x - b.x,
+        )[0];
+      for (const a of team) if (a.skill?.rage) a.leader = leader;
+    }
     const members = team.filter((a) => a.bonus.classic);
     if (members.length) {
       const ensemble = {
@@ -1218,6 +1290,14 @@ const Set19 = (() => {
       a.spotlightPulses = (a.spotlightPulses || 0) + 1;
     }
     if (!time) return;
+    if (b.gifts && time % gifts.period === 0) {
+      a.giftPulses = (a.giftPulses || 0) + 1;
+      a.giftHealing += heal(a, a, a.maxHp * gifts.health) || 0;
+      if (a.giftPulses === 1 || b.gifts.stack) {
+        a.speed += gifts.speed;
+        if (b.gifts.stat) a[b.gifts.stat] += gifts.power;
+      }
+    }
     if (a.beachActive && time % 3 === 0) {
       heal(a, a, a.maxHp * 0.02);
       if (b.beachTier) gainMana(a, b.beachTier === 1 ? 5 : 9);
@@ -1271,7 +1351,17 @@ const Set19 = (() => {
     }
   }
 
+  function enemyFell(friends) {
+    for (const f of friends)
+      if (f.hp > 0 && f.skill?.deathMana) {
+        const before = f.mana;
+        gainMana(f, f.skill.deathMana);
+        f.deathMana = (f.deathMana || 0) + (f.mana - before);
+        if (f.mana > before) f.manaEvents = (f.manaEvents || 0) + 1;
+      }
+  }
   function onKill(a, friends, grow, victim) {
+    enemyFell(friends);
     if (a.bonus.mixGold && !a.bonus.clone && !a.bonus.idol && !victim?.bonus?.clone && !victim?.bonus?.idol)
       a.mixKills = (a.mixKills || 0) + 1;
     if (!a.bonus.contracted) return;
@@ -1414,6 +1504,15 @@ const Set19 = (() => {
       (skill?.charm || skill?.charmSmaller || skill?.critCharm || skill?.distantCharm || skill?.violinCharm)
     )
       fields.charms = '매료 적용·연장';
+    if (bonus.gifts) fields.giftPulses = '선물 수령';
+    if (skill?.flame) fields.flames = '원뿔 화염 적중';
+    if (skill?.web) fields.webBlocks = '거미줄 가로막힘';
+    if (skill?.deathMana) fields.manaEvents = '적 탈락 마나 회복';
+    if (skill?.rage) Object.assign(fields, { rageCount: '분노 발동', rageRefresh: '분노 공속 초기화' });
+    if (skill?.dragonHit) fields.breaths = '용 형상 추가 타격';
+    if (skill?.blast) fields.blastHits = '직선 폭발 적중';
+    if (skill?.snack) fields.snackJumps = '간식 돌진';
+    if (skill?.snip) Object.assign(fields, { snipped: '가위질 적중', refunds: '단일 대상 마나 반환' });
     if (bonus.edm && skill?.edm)
       Object.assign(fields, { edmBeams: '광선 발사', edmHits: '광선 적중', edmPierced: '광선 추가 관통' });
     if (skill?.missiles) Object.assign(fields, { launched: '미사일 발사', missileHits: '미사일 적중' });
@@ -1452,6 +1551,27 @@ const Set19 = (() => {
   }
   function effects(a) {
     const result = [];
+    if (a.bonus.gifts) {
+      const g = a.bonus.gifts;
+      const stacks = g.stack ? a.giftPulses || 0 : Math.min(1, a.giftPulses || 0);
+      result.push(
+        '선물 ' +
+          (a.giftPulses || 0) +
+          '회 · 실제 회복 ' +
+          Math.round(a.giftHealing) +
+          ' · 공속 +' +
+          7 * stacks +
+          '%' +
+          (g.stat ? ' · ' + (g.stat === 'adScale' ? '공격력' : '주문력') + ' +' + 25 * stacks + '%' : ''),
+      );
+    }
+    if (a.rageCount)
+      result.push(
+        a.rageStart + '초 · ' + a.rageFrom + '로 분노 · 공속 초기화 ' + (a.rageRefresh || 0) + '회',
+      );
+    if (a.dragon) result.push('용 형상 · 추가 타격 ' + (a.breaths || 0) + '회');
+    if (a.manaEvents) result.push('적 탈락 ' + a.manaEvents + '회로 마나 +' + Math.round(a.deathMana));
+    if (a.snipped) result.push('가위질 ' + a.snipped + '명 적중 · 마나 반환 ' + (a.refunds || 0) + '회');
     if (a.skill?.missiles && a.casts)
       result.push(
         '시전당 ' +
@@ -1633,6 +1753,9 @@ const Set19 = (() => {
     classic,
     record,
     onKill,
+    enemyFell,
+    giftModes,
+    gifts,
     notesRevision,
     revision,
     skill,

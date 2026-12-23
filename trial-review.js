@@ -100,7 +100,7 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
     chart,
     element(
       'p',
-      '← → 키로 전투 선택 · 막대는 생존 시간, 점은 첫 시전입니다. 직접 시전한 기물의 이름을 누르면 장면이 열립니다. 무는 동시 전멸 또는 시간 종료입니다.',
+      '← → 키로 전투 선택 · 막대는 생존 시간, 흰 점은 첫 시전, 금색은 분노·용 변신입니다. 직접 시전한 기물의 이름을 누르면 장면이 열립니다. 무는 동시 전멸 또는 시간 종료입니다.',
       'fine',
     ),
     scene,
@@ -273,6 +273,14 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
           const marker = element('i');
           marker.style.left = scale(a.firstCast);
           track.append(marker);
+        }
+        const trigger = a.rageAt ?? a.dragonAt;
+        if (trigger != null) {
+          const mark = element('em');
+          mark.style.left = scale(trigger);
+          mark.title = (a.rageAt != null ? '분노 ' : '용 형상 ') + seconds(trigger);
+          track.append(mark);
+          who.title += ' · ' + mark.title;
         }
         line.append(who, first, damage, end, track);
         section.append(line);

@@ -459,6 +459,28 @@ const Lab = (() => {
         row.style.setProperty('--amount',a.dealt/peak*100+'%');
         card.append(row);
       }
+      if(result.choices[i].gifts){
+        const mode=result.choices[i].gifts;
+        const box=element('details','','sim-explain gift-log');
+        const n=x=>format.format(Math.round(10*x)/10);
+        const total=team.reduce((sum,a)=>sum+a.giftHealing,0);
+        box.append(element('summary','Ionic Spark · '+Set19.giftModes[mode]+' · 선물 회복 '+n(total)));
+        if(mode!=='off'){
+          for(const a of team){
+            const pulses=a.counters.find(c=>c.key==='giftPulses');
+            if(!pulses)continue;
+            const stacks=(mode==='stack'?pulses.total:pulses.active)/result.trials;
+            const extra=a.giftStat?(a.giftStat==='adScale'?'공격력':'주문력')+' +'+n(100*Set19.gifts.power*stacks)+'%':'';
+            const line=element('div','','gift-line');
+            line.append(actorLabel(a),element('span',n(pulses.total/result.trials)+'회'),element('span','회복 '+n(a.giftHealing)),
+              element('span','공속 +'+n(100*Set19.gifts.speed*stacks)+'%'),element('span',extra));
+            box.append(line);
+          }
+          box.append(element('p','20전 평균 · 4초마다 살아 있는 멤버에게 최대 체력 2% 회복과 공속 7%를 적용하고 5명부터 역할에 따라 공격력 또는 주문력 25%를 더한다고 가정합니다.','fine'));
+        }
+        box.append(element('p','전투 밖 보상과 10명 무대 난입은 제외합니다. 보드 아래에서 선물 중첩 가정을 바꿀 수 있습니다.','fine'));
+        card.append(box);
+      }
       if(result.choices[i].missiles!==undefined){
         const row=element('div','','edm-score');
         const shots=team.flatMap(a=>a.counters).filter(c=>c.key==='missileHits').reduce((sum,c)=>sum+c.total,0);
@@ -529,9 +551,9 @@ const Lab = (() => {
   }
 
   const rockStages={2:'2스테이지',3:'3스테이지',4:'4스테이지',5:'5스테이지',6:'6스테이지 이상'};
-  const choiceLists={missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
+  const choiceLists={gifts:Set19.giftModes,missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
-  const choiceNames={missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
     if(key==='mixMode')return mixNames[value];
@@ -772,6 +794,7 @@ const Lab = (() => {
         byId('lab-boards').children[team].querySelector('[data-choice="'+key+'"]')?.focus({preventScroll:true});
       };
       label.append(select);
+      if(key==='gifts')label.append(element('small','4초마다 생존 멤버 전원 · 중첩 여부 미제공','favorite-effect'));
       if(key==='missiles'){
         label.append(element('small','공속별 발사 수 미제공 · 실험값','favorite-effect'));
       }
@@ -1034,6 +1057,15 @@ const Lab = (() => {
       if(modeled.spin)mode.push('자신과 인접한 적을 벤 뒤 대상 적출 · 매료 8초');
       if(modeled.charmSmaller)mode.push('장판 5초 · 최대 체력이 자신보다 낮은 적 매료');
       if(modeled.lowerStarCharm)mode.push('독소 2중첩 + 주변 2명에게 1중첩 · 매료 3초, 별 등급이 낮은 적은 6초');
+      if(modeled.rage)mode.push('체력 30% 이하 또는 최강 애니 탈락 시 분노 · 체력 +300 · 공격력 +100% · 공속 +200%');
+      if(modeled.web)mode.push('가장 큰 피해를 준 적 방향 · 첫 적중 대상 1.5초 기절');
+      if(modeled.flame)mode.push('4초 보호막과 전방 화상·상처');
+      if(modeled.deathMana)mode.push('적 탈락마다 마나 +8');
+      if(modeled.dragonHit)mode.push('체력 70% 이하에서 변신 · 체력 +250 · 공속 +150% · 변신 후 3회 공격마다 1칸 추가 마법 피해');
+      if(modeled.blast)mode.push('직선상 체력 상위 2명에게 강한 피해');
+      if(modeled.snip)mode.push('같은 가로줄에 추가 피해 분배 · 단일 대상이면 마나 +50');
+      if(modeled.snack)mode.push('3칸 내 가장 먼 적에게 돌진 · 다음 3회 강화 공격');
+      if(modeled.stackShot)mode.push('시전마다 기본 공격에 구체 1개 추가');
       if(modeled.edm)mode.push('강타 피해의 20% 회복 · 시전마다 공속 +15% · EDM 활성 시 가까운 적 최대 2명 방향으로 관통 광선');
       if(modeled.edmHit)mode.push('2초간 자신과 가까운 아군 2명에게 보호막 · 주먹 5회 · EDM 활성 시 6회 및 스킬 피해의 15% 회복');
       if(modeled.critCharm)mode.push('치명타 적중 시 7초 매료');
@@ -1470,13 +1502,14 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
-      ['beamDamage','잭스 광선 피해',''],['viHealing','바이 스킬 회복',''],
+      ['giftHealing','Ionic Spark 선물 회복',''],['beamDamage','잭스 광선 피해',''],['viHealing','바이 스킬 회복',''],
       ['gearDamage','장비 피해',''],['sparkTime','파쇄 범위 누적','초'],['shroudTime','파열 범위 누적','초'],
       ['gearMana','장비 추가 마나',''],['gearBlocked','장비 보호막 흡수',''],['gunHeal','총검 회복',''],
       ['charmSeconds','매료 누적','초'],['charmAmp','매료 추가 증폭','%'],['roses','장미 실제 회복',''],
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key==='giftHealing'&&!baseline.result.choices[0].gifts&&!result.choices[0].gifts)continue;
       if((key==='beamDamage'||key==='viHealing')&&!d.before[key]&&!d.after[key])continue;
       if((key.startsWith('gear')||key==='gunHeal'||key.endsWith('Time'))&&!d.before[key]&&!d.after[key])continue;
       if(key.startsWith('charm')&&!baseline.result.progress[0].classic&&!result.progress[0].classic)continue;
