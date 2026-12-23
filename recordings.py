@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import json
 import os
 import re
@@ -7,12 +8,19 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 
 
 MATCH_ID = re.compile(r'[0-9a-f]{32}')
 MAX_GROUPS = 48
-FRAME_NAMES = ('first', 'middle', 'last')
+FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'middle', 'last')
 RECONNECT_GRACE = 20
+ANALYSIS_ERRORS = {
+    401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
+    403: '이 OpenAI API 키에 모델 사용 권한이 없습니다.',
+    404: '이 OpenAI 프로젝트에서 분석 모델을 사용할 수 없습니다.',
+    429: 'OpenAI API 사용 한도 또는 결제 설정을 확인해 주세요.',
+}
 
 
 def read_json(path, fallback):
@@ -36,43 +44,54 @@ def summarize_match(match):
     groups = match['groups']
     return {'id': match['id'], 'started': match['started'], 'patch': match['patch'], 'rounds': len(groups),
             'captures': sum(len(group['frames']) for group in groups),
-            'analyzed': sum(bool(group['review']) for group in groups)}
+            'analyzed': sum(bool(group['review']) for group in groups),
+            'identified': sum(bool(group['stage']) for group in groups),
+            'autoPending': match.get('autoPending', False), 'analysisError': match.get('analysisError', '')}
 
 
 class MatchCapture:
-    def __init__(self, root, patch):
-        self.id = uuid.uuid4().hex
+    def __init__(self, root, patch, session=None, previous=None):
+        self.id = previous['id'] if previous else uuid.uuid4().hex
         self.directory = root / self.id
-        self.directory.mkdir(parents=True)
-        self.groups = []
-        self.manifest = {'id': self.id, 'started': now_label(), 'ended': None, 'patch': patch, 'groups': self.groups}
-        self.group_started = 0.0
-        self.last_known = 0.0
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.manifest = previous or {'id': self.id, 'started': now_label(), 'ended': None, 'patch': patch,
+                                     'captureSession': session, 'groups': []}
+        self.groups = self.manifest['groups']
+        self.group_started = self.manifest.get('roundStarted', 0.0)
+        self.last_known = self.manifest.get('lastKnown', 0.0)
         self.candidate = None
+        self.opening_at = None
+        self.clock_seen = False
 
     def _group(self, stage, stamp):
         current = self.groups[-1] if self.groups else None
         if not current or current['stage'] != stage or (not stage and stamp - self.group_started >= 42):
             if len(self.groups) >= MAX_GROUPS:
                 return None
-            current = {'index': len(self.groups) + 1, 'stage': stage, 'frames': [], 'review': None, 'error': ''}
+            current = {'index': len(self.groups) + 1, 'stage': stage, 'frames': [],
+                       'frameTimes': {}, 'review': None, 'error': ''}
             self.groups.append(current)
             self.group_started = stamp
+            self.opening_at = None
+            self.clock_seen = False
         return current
 
-    def _save(self, group, name, image):
+    def _save(self, group, name, stamp, image):
         index = group['index']
         path = self.directory / f'{index}-{name}.jpg'
         temporary = path.with_suffix('.tmp')
-        image.save(temporary, 'JPEG', quality=82)
+        image.save(temporary, 'JPEG', quality=88)
         temporary.replace(path)
+        group['frameTimes'][name] = round(stamp - self.group_started, 1)
         if name not in group['frames']:
             group['frames'].append(name)
-            self.write()
 
-    def frame(self, stage, stamp, image):
-        image.thumbnail((1600, 1000))
+    def frame(self, stage, stamp, image, remaining=None):
         current = self.groups[-1]['stage'] if self.groups else None
+        # The round-HUD scroller can show past rounds while the actual game keeps moving.
+        if stage and current and tuple(map(int, stage.split('-'))) < tuple(map(int, current.split('-'))):
+            stage, remaining = None, None
+        image.thumbnail((1920, 1080))
         if stage and stage != current:
             if not self.candidate or self.candidate[0] != stage or stamp - self.candidate[1] > 8:
                 self.candidate = (stage, stamp, image)
@@ -81,40 +100,74 @@ class MatchCapture:
             group = self._group(stage, first_stamp)
             self.last_known = stamp
             if group:
-                self._save(group, 'first', first_image)
+                self._save(group, 'first', first_stamp, first_image)
             self.candidate = None
         else:
             self.candidate = None
             if stage:
                 self.last_known = stamp
-            if not stage and stamp - self.last_known > 55:
+            if not stage and stamp - self.last_known > 65:
                 current = None
             group = self._group(stage or current, stamp)
         if not group:
             return
-        if 'first' not in group['frames']:
-            self._save(group, 'first', image)
-        elif stamp - self.group_started >= 18 and 'middle' not in group['frames']:
-            self._save(group, 'middle', image)
+        frames = group['frameTimes']
+        elapsed = stamp - self.group_started
+        if 'first' not in frames:
+            self._save(group, 'first', stamp, image)
+            self.write()
+            return
+        if 'opening' not in frames and elapsed >= 5 and remaining is not None and 0 <= remaining <= 70:
+            if remaining > 0:
+                estimate = stamp + remaining
+                if not self.clock_seen or abs(self.opening_at - estimate) <= 5:
+                    self.opening_at = estimate
+                    self.clock_seen = True
+            elif self.opening_at is not None and abs(self.opening_at - stamp) < 4:
+                self.opening_at = min(self.opening_at, stamp)
+        opening = self.opening_at if self.clock_seen else self.group_started + 28
+        offset = stamp - opening
+        if 'opening' not in frames and -8 <= offset < -0.7:
+            if elapsed - frames.get('planning', -5) >= 1.8:
+                self._save(group, 'planning', stamp, image)
+        elif offset >= -0.7 and 'opening' not in frames:
+            self._save(group, 'opening', stamp, image)
+        elif 'opening' in frames and elapsed - frames['opening'] >= 2.2 and 'opening-alt' not in frames:
+            self._save(group, 'opening-alt', stamp, image)
+        elif 'opening-alt' in frames and elapsed - frames['opening-alt'] >= 2.2 and 'opening-late' not in frames:
+            self._save(group, 'opening-late', stamp, image)
+        elif elapsed >= 14 and elapsed < 26 and 'middle' not in frames:
+            self._save(group, 'middle', stamp, image)
+        elif elapsed - frames.get('last', -5) >= 3 and (stage or not current or stamp - self.last_known <= 9):
+            self._save(group, 'last', stamp, image)
         else:
-            self._save(group, 'last', image)
+            return
+        self.write()
 
-    def finish(self, complete):
+    def finish(self, complete, auto_analyze=False):
+        if not self.groups and self.candidate:
+            _, stamp, image = self.candidate
+            self._save(self._group(None, stamp), 'first', stamp, image)
+        if not self.groups:
+            return
         self.manifest['ended'] = now_label() if complete else None
+        self.manifest['autoPending'] = complete and auto_analyze and any(group['stage'] for group in self.groups)
         self.write()
 
     def write(self):
+        self.manifest.update(roundStarted=self.group_started, lastKnown=self.last_known)
         write_json(self.directory / 'match.json', self.manifest)
         if self.manifest['ended']:
             write_json(self.directory / 'summary.json', summarize_match(self.manifest))
 
 
 class Recorder:
-    def __init__(self, data_dir, get_patch, analyze):
+    def __init__(self, data_dir, get_patch, analyze, credentials=None):
         self.root = Path(data_dir) / 'recordings'
         self.settings = Path(data_dir) / 'recorder.json'
         self.get_patch = get_patch
         self.analyze = analyze
+        self.credentials = credentials
         self.lock = threading.Lock()
         self.shutdown = threading.Event()
         self.wake = threading.Event()
@@ -122,18 +175,31 @@ class Recorder:
         self.enabled = saved.get('enabled', False) is True
         self.auto_analyze = saved.get('autoAnalyze', False) is True
         self.key = ''
+        self.saved_key = False
         self.message = ''
+        if credentials is not None:
+            try:
+                self.key = credentials.load()
+                self.saved_key = bool(self.key)
+            except (OSError, UnicodeError):
+                self.message = 'Windows에 저장한 OpenAI API 키를 읽지 못했습니다.'
         self.active = False
         self.current_match_id = None
         self.worker = threading.Thread(target=self._run, daemon=True)
+        self.analysis_wake = threading.Event()
+        self.analysis_worker = threading.Thread(target=self._review_queue, daemon=True)
+        self.pending = {}
+        self.processing = None
 
     def start(self):
         if self.worker.ident is None:
             self.worker.start()
+            self.analysis_worker.start()
 
     def stop(self):
         self.shutdown.set()
         self.wake.set()
+        self.analysis_wake.set()
         if self.worker.ident is not None:
             self.worker.join(timeout=4)
 
@@ -143,10 +209,27 @@ class Recorder:
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
-                    'keyReady': bool(self.get_key()), 'message': self.message}
+                    'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
+                    'message': self.message,
+                    'analysis': {'match': self.processing[0], 'round': self.processing[1]} if self.processing else None,
+                    'queued': list(self.pending)}
 
-    def configure(self, enabled, auto_analyze, key):
+    def configure(self, enabled, auto_analyze, key, remember=False, forget=False):
         with self.lock:
+            if remember and not key:
+                raise ValueError('저장할 OpenAI API 키를 입력해 주세요.')
+            if (remember or forget) and self.credentials is None:
+                raise ValueError('Windows 앱에서 API 키 저장을 사용할 수 있습니다.')
+            try:
+                if remember:
+                    self.credentials.save(key)
+                    self.saved_key = True
+                elif forget:
+                    self.credentials.remove()
+                    self.saved_key = False
+                    self.key = ''
+            except OSError as error:
+                raise ValueError('Windows 자격 증명 관리자에서 API 키 설정을 저장하지 못했습니다.') from error
             self.settings.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze})
             self.enabled = enabled
@@ -155,6 +238,7 @@ class Recorder:
                 self.key = key
             self.message = ''
         self.wake.set()
+        self.analysis_wake.set()
         return self.status()
 
     def match(self, identifier):
@@ -175,10 +259,6 @@ class Recorder:
         if self.root.exists():
             for directory in self.root.iterdir():
                 if not MATCH_ID.fullmatch(directory.name):
-                    continue
-                summary = read_json(directory / 'summary.json', {})
-                if summary.get('rounds'):
-                    summaries.append({**summary, 'status': 'complete'})
                     continue
                 match = self.match(directory.name)
                 if match:
@@ -203,7 +283,6 @@ class Recorder:
 
     def _run(self):
         backend = None
-        ignored = None
         while not self.shutdown.is_set():
             if not self.enabled:
                 self._wait(3)
@@ -213,28 +292,27 @@ class Recorder:
                     import capture_windows as backend
                 hwnd = backend.find_tft_window()
                 if hwnd is None:
-                    ignored = None
                     self._wait(3)
                     continue
-                if hwnd == ignored:
-                    self._wait(4)
-                    continue
                 self._capture(backend, hwnd)
-                ignored = hwnd
-            except (ImportError, OSError, RuntimeError, ValueError):
+                self._wait(2)
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError):
                 with self.lock:
                     self.active = False
                     self.message = 'TFT 창을 기록하지 못했습니다. 윈도우 화면 캡처 권한과 게임 창 상태를 확인해 주세요.'
                 self._wait(8)
 
     def _capture(self, backend, hwnd):
-        source = backend.WindowFrames(hwnd)
         stage_reader = None
+        source = None
         match = None
         complete = False
         try:
+            session = backend.window_session(hwnd)
+            source = backend.WindowFrames(hwnd)
             stage_reader = backend.StageReader()
             start = time.monotonic()
+            last_frame = start
             with self.lock:
                 self.active = True
                 self.message = '' if stage_reader.engine else '윈도우 OCR을 사용하지 못해 시간 구간으로 기록합니다.'
@@ -243,60 +321,159 @@ class Recorder:
                 if sample:
                     stamp, frame = sample
                     band = frame.crop((frame.width // 4, frame.height // 4, frame.width * 3 // 4, frame.height * 3 // 4))
-                    if band.getbbox() and stamp - start < 75 * 60:
+                    if band.getbbox():
+                        last_frame = stamp
                         if match is None:
-                            match = MatchCapture(self.root, self.get_patch())
+                            previous = self._unfinished_session(session)
                             with self.lock:
+                                if previous and (previous['id'] in self.pending or
+                                                 (self.processing and self.processing[0] == previous['id'])):
+                                    previous = None
+                                match = MatchCapture(self.root, self.get_patch(), session, previous)
                                 self.current_match_id = match.id
-                        match.frame(stage_reader.read(frame), stamp, frame)
-                if source.closed():
-                    replacement = self._reopen(backend)
-                    if not replacement:
-                        complete = self.enabled and not self.shutdown.is_set()
+                        stage, remaining = stage_reader.read(frame)
+                        match.frame(stage, stamp, frame, remaining)
+                # An invisible standalone window or a stalled capture also needs recovery.
+                if source.closed() or time.monotonic() - last_frame >= 18:
+                    with contextlib.suppress(OSError, RuntimeError):
+                        source.close()
+                    replacement = self._reopen(backend, session)
+                    if replacement is None:
+                        current = backend.find_tft_window()
+                        complete = self.enabled and not self.shutdown.is_set() and (
+                            current is None or bool(session and backend.window_session(current) != session))
                         break
                     source = replacement
+                    last_frame = time.monotonic()
         finally:
             try:
-                source.close()
-                if stage_reader:
-                    stage_reader.close()
-                if match and match.groups:
-                    match.finish(complete)
+                # Persist the ending before releasing capture and OCR handles.
+                if match:
+                    match.finish(complete, self.auto_analyze)
             finally:
+                if source:
+                    with contextlib.suppress(OSError, RuntimeError):
+                        source.close()
+                if stage_reader:
+                    with contextlib.suppress(OSError, RuntimeError):
+                        stage_reader.close()
                 with self.lock:
                     self.active = False
                     self.current_match_id = None
-        if complete and match and match.groups and self.auto_analyze and self.get_key():
-            threading.Thread(target=self._analyze, args=(match, self.get_key()), daemon=True).start()
+                self.analysis_wake.set()
 
-    def _reopen(self, backend):
+    def _unfinished_session(self, session):
+        if session:
+            for summary in self.matches():
+                if summary['status'] == 'interrupted':
+                    match = read_json(self.root / summary['id'] / 'match.json', {})
+                    if match.get('captureSession') == session:
+                        return match
+        return None
+
+    def _reopen(self, backend, session):
         deadline = time.monotonic() + RECONNECT_GRACE
         while self.enabled and not self.shutdown.is_set():
             self._wait(2)
             hwnd = backend.find_tft_window()
             if hwnd:
-                return backend.WindowFrames(hwnd)
+                if session and backend.window_session(hwnd) != session:
+                    return None
+                with contextlib.suppress(OSError, RuntimeError):
+                    return backend.WindowFrames(hwnd)
             if time.monotonic() >= deadline:
                 return None
         return None
 
-    def _analyze(self, match, api_key):
-        for group in match.groups:
-            if self.shutdown.is_set() or not self.auto_analyze:
-                return
-            if not group['stage']:
-                continue
-            captures = []
-            for name in group['frames']:
-                data = self.image(match.id, group['index'], name)
-                if data:
-                    captures.append({'phase': '미지정', 'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
-            if not captures:
+    def queue_review(self, identifier, index, key):
+        if not self.get_key() and not key:
+            raise ValueError('OpenAI API 키를 입력한 뒤 AI 분석을 시작해 주세요.')
+        match = self.match(identifier)
+        if not match or match['status'] == 'recording':
+            raise ValueError('기록이 끝난 경기를 선택해 주세요.')
+        targets = [group['index'] for group in match['groups'] if not group['review'] and
+                   (group['index'] == index if index is not None else group['stage'])]
+        if not targets:
+            raise ValueError('분석할 라운드가 없습니다.')
+        with self.lock:
+            if self.current_match_id == identifier:
+                raise ValueError('기록이 끝난 경기를 선택해 주세요.')
+            queued = self.pending.setdefault(identifier, {})
+            queued.update({target: key for target in targets if self.processing != (identifier, target)})
+            if not queued:
+                self.pending.pop(identifier, None)
+        self.analysis_wake.set()
+
+    def _review_queue(self):
+        while not self.shutdown.is_set():
+            with self.lock:
+                identifier = next(iter(self.pending), None)
+                if identifier:
+                    targets = self.pending[identifier]
+                    index = next(iter(targets))
+                    key = targets.pop(index)
+                    if not targets:
+                        del self.pending[identifier]
+                    self.processing = identifier, index
+            if not identifier and self.auto_analyze and self.get_key():
+                identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending']), None)
+                if identifier:
+                    match = self.match(identifier)
+                    index = next((group['index'] for group in match['groups'] if group['stage'] and not group['review']), None)
+                    key = ''
+                    with self.lock:
+                        self.processing = identifier, index
+            if not identifier:
+                self.analysis_wake.wait(3)
+                self.analysis_wake.clear()
                 continue
             try:
-                group['review'] = self.analyze({'captures': captures, 'details': {'stage': group['stage'], 'patch': match.manifest['patch']}}, api_key)
-            except (OSError, ValueError, RuntimeError):
-                group['error'] = '자동 분석을 완료하지 못했습니다. 캡처를 불러와 다시 시도할 수 있습니다.'
-                match.write()
-                return
-            match.write()
+                self._review_saved(identifier, index, key or self.get_key())
+            except OSError:
+                with self.lock:
+                    self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
+                self.shutdown.wait(3)
+            finally:
+                with self.lock:
+                    self.processing = None
+
+    def _review_saved(self, identifier, index, api_key):
+        directory = self.root / identifier
+        match = read_json(directory / 'match.json', {})
+        group = next((group for group in match.get('groups', []) if group['index'] == index), None)
+        if not match.get('groups'):
+            return
+        match['analysisError'] = ''
+        if group and not group['review']:
+            try:
+                captures = []
+                names = group['frames']
+                priority = ('planning', 'opening', 'opening-alt', 'opening-late', 'last', 'middle', 'first')
+                chosen = [name for name in priority if name in names][:5]
+                chosen.sort(key=lambda name: group.get('frameTimes', {}).get(name, FRAME_NAMES.index(name)))
+                for name in chosen:
+                    data = self.image(identifier, index, name)
+                    if data:
+                        captures.append({'phase': '미지정', 'slot': name,
+                                         'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
+                if not captures:
+                    raise ValueError('저장된 캡처를 읽지 못했습니다.')
+                group['review'] = self.analyze({'captures': captures, 'recorded': True,
+                                               'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, api_key)
+                group['error'] = ''
+            except (OSError, ValueError, RuntimeError) as error:
+                if isinstance(error, HTTPError):
+                    message = ANALYSIS_ERRORS.get(error.code, 'OpenAI가 분석 요청을 처리하지 못했습니다.')
+                elif isinstance(error, (URLError, TimeoutError)):
+                    message = 'OpenAI에 연결하지 못했습니다. 다시 시도해 주세요.'
+                else:
+                    message = str(error) if isinstance(error, (ValueError, RuntimeError)) else '라운드 분석을 저장하지 못했습니다.'
+                group['error'] = match['analysisError'] = message
+                match['autoPending'] = False
+                with self.lock:
+                    self.pending.pop(identifier, None)
+        if not any(round['stage'] and not round['review'] for round in match['groups']):
+            match['autoPending'] = False
+        write_json(directory / 'match.json', match)
+        if match.get('ended'):
+            write_json(directory / 'summary.json', summarize_match(match))

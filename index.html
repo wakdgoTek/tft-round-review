@@ -51,12 +51,19 @@
           <h2 id="recorder-title">자동 경기 기록</h2>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p id="recorder-status" class="fine" role="status"></p>
-          <details class="context"><summary>경기 후 AI 분석 설정</summary>
+          <details id="recorder-settings" class="context"><summary>경기 후 AI 분석 설정</summary>
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
-            <p class="fine">인식된 라운드마다 OpenAI API를 호출합니다. 아래 API 키 또는 환경 변수의 키를 사용하며 API 요금이 적용됩니다.</p>
-            <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
+            <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
+            <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>
+            <p class="fine">분석할 때 캡처가 OpenAI로 전송되며 라운드마다 API 요금이 적용됩니다.</p>
+            <div class="recording-actions">
+              <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
+              <button id="recorder-forget" class="secondary" type="button" hidden>키 삭제</button>
+            </div>
           </details>
           <label>기록한 경기<select id="recording-match"><option value="">저장된 경기 선택</option></select></label>
+          <button id="recorder-analyze-match" class="secondary" type="button" hidden>남은 라운드 AI 분석</button>
+          <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
           <div id="recording-rounds" class="recording-rounds"></div>
         </section>
         <form id="review-form" class="panel input-panel">

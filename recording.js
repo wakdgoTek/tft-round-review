@@ -4,8 +4,19 @@ const RecordingView = (() => {
   const panel = byId('recorder-panel');
   const matchSelect = byId('recording-match');
   const status = byId('recorder-status');
+  const analysisStatus = byId('recording-analysis-status');
+  const analyzeMatch = byId('recorder-analyze-match');
+  const keyField = byId('recorder-key');
   const matchStates = {recording: '기록 중', interrupted: '중단됨', complete: '완료'};
-  let selectedVersion;
+  const frameLabels = {
+    first: '구간 시작', planning: '전투 직전 후보', opening: '전투 전환 후보',
+    'opening-alt': '전환 직후', 'opening-late': '전환 다음', middle: '구간 중간', last: '구간 후반',
+  };
+  let match;
+  let activeIndex;
+  let currentState;
+  let displayVersion = '';
+  let listVersion = '';
   let saving = false;
   let settingsDirty = false;
 
@@ -16,14 +27,18 @@ const RecordingView = (() => {
       if (!response.ok) return;
       const data = await response.json();
       if (!data.available) return;
+      currentState = data;
       panel.hidden = false;
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
+      byId('recorder-forget').hidden = !data.localKey;
+      keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
+      configured = data.keyReady;
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = streaming ? `기록 중 · ${streaming.rounds}구간 · 캡처 ${streaming.captures}장 저장`
         : data.active ? 'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.'
           : data.enabled ? '다음 TFT 경기를 기다리는 중입니다.' : '자동 기록이 꺼져 있습니다.';
-      status.textContent = [captureState, data.message, data.autoAnalyze && !data.keyReady ? '자동 분석에는 API 키가 필요합니다.' : ''].filter(Boolean).join(' ');
+      status.textContent = [captureState, data.message, data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
       const current = matchSelect.value;
       const rows = JSON.stringify(data.matches);
       if (matchSelect.dataset.rows !== rows) {
@@ -34,18 +49,20 @@ const RecordingView = (() => {
           const captureCount = Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
           matchSelect.add(new Option(`${date} · ${matchStates[match.status]} · ${match.rounds}구간${captureCount}`, match.id));
         }
-        matchSelect.value = current && data.matches.some((match) => match.id === current) ? current : data.matches[0]?.id || '';
-        const currentMatch = data.matches.find((match) => match.id === matchSelect.value);
-        if (currentMatch && (matchSelect.value !== current || selectedVersion !== JSON.stringify(currentMatch))) {
-          showMatch(currentMatch);
-        }
+        matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
+      }
+      const summary = data.matches.find((row) => row.id === matchSelect.value);
+      const version = JSON.stringify([summary, data.analysis, data.queued, data.keyReady]);
+      if (version !== listVersion || !match) {
+        await showMatch();
+        listVersion = version;
       }
     } catch {
       if (!panel.hidden) status.textContent = '로컬 자동 기록에 연결하지 못했습니다.';
     }
   }
 
-  async function saveSettings() {
+  async function saveSettings({includeKey = false, forget = false} = {}) {
     saving = true;
     const button = byId('recorder-save');
     button.disabled = true;
@@ -54,11 +71,17 @@ const RecordingView = (() => {
       const response = await fetch('/api/recordings', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
           enabled: byId('recorder-enabled').checked, autoAnalyze: byId('recorder-auto').checked,
-          apiKey: byId('recorder-auto').checked ? byId('api-key').value.trim() : '',
+          apiKey: includeKey ? keyField.value.trim() : '',
+          rememberKey: includeKey && byId('recorder-remember-key').checked,
+          forgetKey: forget,
         }),
       });
       if (!response.ok) throw new Error((await response.json()).error || '설정을 저장하지 못했습니다.');
       settingsDirty = false;
+      if (includeKey || forget) {
+        keyField.value = '';
+        byId('recorder-remember-key').checked = false;
+      }
     } catch (error) {
       failed = error.message;
     } finally {
@@ -69,67 +92,173 @@ const RecordingView = (() => {
     }
   }
 
-  async function loadCaptures(match, round) {
+  async function loadCaptures(selectedMatch, round) {
     if (byId('submit').disabled) return;
     if (captures.length && !window.confirm('현재 선택한 캡처를 이 구간의 기록으로 바꿀까요?')) return;
     try {
-      const files = await Promise.all(round.frames.map(async (frame) => {
-        const response = await fetch(`/api/recordings/${match.id}/${round.index}/${frame}.jpg`);
+      const choices = ['planning', 'opening-alt', 'last', 'opening', 'opening-late', 'middle', 'first'];
+      const names = choices.filter((name) => round.frames.includes(name)).slice(0, 3);
+      const files = await Promise.all(names.sort((a, b) => frameOrder(round, a, b)).map(async (frame) => {
+        const response = await fetch(frameUrl(selectedMatch, round, frame));
         if (!response.ok) throw new Error('기록한 캡처를 읽지 못했습니다.');
-        return new File([await response.blob()], `${round.stage || round.index}-${frame}.jpg`, {type: 'image/jpeg'});
+        return new File([await response.blob()], (round.stage || round.index)+'-'+frame+'.jpg', {type: 'image/jpeg'});
       }));
       for (const capture of captures) URL.revokeObjectURL(capture.url);
       captures = [];
       addFiles(files);
       form.elements.namedItem('stage').value = round.stage || '';
-      form.elements.namedItem('patch').value = match.patch || '';
-      byId('match').value = new Date(match.started).toLocaleString('ko-KR');
+      form.elements.namedItem('patch').value = selectedMatch.patch || '';
+      byId('match').value = new Date(selectedMatch.started).toLocaleString('ko-KR');
       setStatus('자동 기록의 캡처를 불러왔습니다. 필요한 경우 시점을 지정하고 라운드 분석을 누르세요.');
     } catch (error) {
       setStatus(error.message, true);
     }
   }
 
-  async function showMatch(summary) {
+  function frameOrder(round, a, b) {
+    const seconds = round.frameTimes || {};
+    const slots = Object.keys(frameLabels);
+    return (seconds[a] ?? slots.indexOf(a)) - (seconds[b] ?? slots.indexOf(b));
+  }
+
+  function frameUrl(selectedMatch, round, frame) {
+    return '/api/recordings/' + selectedMatch.id + '/' + round.index + '/' + frame + '.jpg';
+  }
+
+  function button(text, action) {
+    const node = element('button', text, 'secondary');
+    node.type = 'button';
+    node.addEventListener('click', action);
+    return node;
+  }
+
+  function busy() {
+    return currentState?.analysis?.match === match?.id || currentState?.queued?.includes(match?.id);
+  }
+
+  async function queueReview(index) {
+    if (!match || busy()) return;
+    const key = keyField.value.trim() || byId('api-key').value.trim();
+    if (!key && !currentState?.keyReady) {
+      byId('recorder-settings').open = true;
+      keyField.focus();
+      analysisStatus.textContent = 'OpenAI API 키를 입력한 뒤 다시 분석해 주세요.';
+      return;
+    }
+    try {
+      analysisStatus.textContent = 'AI 분석 요청 중입니다.';
+      const response = await fetch('/api/recordings/' + match.id + '/review', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({round: index, apiKey: key}),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'AI 분석을 시작하지 못했습니다.');
+      listVersion = '';
+      await refresh();
+    } catch (error) {
+      analysisStatus.textContent = error.message;
+    }
+  }
+
+  function showRound(round, focus = true) {
+    activeIndex = round.index;
+    displayVersion = JSON.stringify([match.id, round, busy()]);
+    const selectedMatch = match;
+    const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
+    const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
+    if (!round.review) {
+      evidence.append(element('p', round.error || '양쪽 배치와 승패 요인은 AI 분석에서 확인할 수 있습니다.', 'fine'));
+    }
+    const gallery = element('div', '', 'recording-frames');
+    for (const name of [...round.frames].sort((a, b) => frameOrder(round, a, b))) {
+      const frame = element('figure');
+      const source = frameUrl(selectedMatch, round, name);
+      const title = frameLabels[name];
+      const open = element('a');
+      open.href = source;
+      open.target = '_blank';
+      open.rel = 'noopener';
+      const image = element('img');
+      image.src = source;
+      image.alt = title;
+      image.loading = 'lazy';
+      open.append(image);
+      const seconds = round.frameTimes?.[name];
+      frame.append(open, element('figcaption', title + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : ''), 'fine'));
+      gallery.append(frame);
+    }
+    evidence.append(gallery);
+    const actions = element('div', '', 'recording-actions');
+    if (!round.review && selectedMatch.status !== 'recording') {
+      const analyze = button(round.error ? 'AI 분석 다시 시도' : '이 라운드 AI 분석', () => queueReview(round.index));
+      analyze.disabled = !!busy();
+      actions.append(analyze);
+    }
+    actions.append(button('수동 분석에 캡처 넣기', () => loadCaptures(selectedMatch, round)));
+    evidence.append(actions);
+    if (round.review) {
+      renderReport(round.review, null, false);
+      report.append(evidence);
+    } else {
+      report.replaceChildren(evidence);
+    }
+    if (focus) report.focus();
+  }
+
+  async function showMatch() {
     const list = byId('recording-rounds');
     const matchId = matchSelect.value;
     if (!matchId) {
       list.replaceChildren();
+      analyzeMatch.hidden = true;
+      match = null;
       return;
     }
     try {
       const response = await fetch(`/api/recordings/${matchId}`);
       if (!response.ok) throw new Error();
-      const match = await response.json();
+      const data = await response.json();
       if (matchId !== matchSelect.value) return;
-      selectedVersion = JSON.stringify(summary || null);
+      if (match?.id !== data.id) activeIndex = null;
+      match = data;
+      const progress = match.groups.filter((round) => round.review).length + '/' + match.groups.length + ' 복기';
+      const pending = currentState?.analysis?.match === match.id ? 'AI 분석 진행 중' :
+        currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
+      const waitingForKey = match.autoPending && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
+      analysisStatus.textContent = [progress, pending, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
+      if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
+      analyzeMatch.hidden = match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);
+      analyzeMatch.disabled = !!busy();
       list.replaceChildren();
       for (const round of match.groups) {
         const row = element('div', '', 'recording-round');
         row.append(element('span', round.stage ? `${round.stage} 라운드` : `시간 구간 ${round.index}`, 'fine'));
-        const button = element('button', round.review ? '복기 열기' : '캡처 불러오기', 'secondary');
-        button.type = 'button';
-        if (round.error) button.title = round.error;
-        if (round.review) {
-          button.addEventListener('click', () => {
-            renderReport(round.review, null, false);
-            report.focus();
-          });
-        } else {
-          button.addEventListener('click', () => loadCaptures(match, round));
-        }
-        row.append(button);
+        const label = round.review ? '복기 열기' : '캡처 보기';
+        row.append(button(label, () => showRound(round)));
         list.append(row);
+      }
+      const active = match.groups.find((round) => round.index === activeIndex);
+      if (active && report.querySelector('.recording-evidence') &&
+          displayVersion !== JSON.stringify([match.id, active, busy()])) {
+        showRound(active, false);
       }
     } catch {
       if (matchId === matchSelect.value) list.replaceChildren(element('p', '기록을 읽지 못했습니다.', 'fine'));
     }
   }
 
-  byId('recorder-enabled').addEventListener('change', saveSettings);
+  byId('recorder-enabled').addEventListener('change', () => saveSettings());
   byId('recorder-auto').addEventListener('change', () => { settingsDirty = true; });
-  byId('recorder-save').addEventListener('click', saveSettings);
-  matchSelect.addEventListener('change', () => showMatch());
+  byId('recorder-save').addEventListener('click', () => saveSettings({includeKey: true}));
+  byId('recorder-forget').addEventListener('click', () => saveSettings({forget: true}));
+  analyzeMatch.addEventListener('click', () => queueReview(null));
+  async function openSelectedMatch() {
+    await showMatch();
+    if (match?.id !== matchSelect.value) return;
+    const round = match.groups.find((entry) => entry.review) || match.groups[0];
+    if (round) showRound(round, false);
+  }
+  matchSelect.addEventListener('change', openSelectedMatch);
   refresh();
   setInterval(refresh, 7000);
 
@@ -138,7 +267,7 @@ const RecordingView = (() => {
     await refresh();
     if (![...matchSelect.options].some((option) => option.value === id)) return;
     matchSelect.value = id;
-    await showMatch();
+    await openSelectedMatch();
     panel.scrollIntoView({block: 'start'});
   }};
 })();

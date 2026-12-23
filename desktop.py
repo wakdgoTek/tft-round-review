@@ -15,6 +15,7 @@ from recordings import Recorder
 from public_data import create_tft_stats
 from overlay import DeckOverlay
 from updater import CHECK_INTERVAL_MS, UpdateError, Updater, apply_update, cleanup_stage, load_manifest
+from windows_credentials import WindowsCredential
 
 
 APP_VERSION = (app.ROOT / 'VERSION').read_text(encoding='ascii').strip()
@@ -68,7 +69,11 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     auto_install = bool(target and is_installed(target))
     updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
                       auto_install_on_start=auto_install)
-    recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], app.analyze_review) if target else None
+    def review_recording(payload, key):
+        return app.analyze_review(payload, key, recorded=True, tiers=server.tft_stats.tiers('KR'))
+
+    recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], review_recording,
+                        WindowsCredential()) if target else None
     try:
         server, url = start_server(port, updater, recorder)
     except OSError:

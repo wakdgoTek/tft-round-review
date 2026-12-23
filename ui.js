@@ -165,6 +165,13 @@ function renderBoard(title, board, opponent = false) {
       const key = unit ? [...unit.name].slice(0, 2).join('') : '';
       const tile = element('span', key, `hex-cell ${color}`);
       if (unit) tile.title = `${unit.name}${unit.detail ? ` · ${unit.detail}` : ''}`;
+      if (unit?.portrait) {
+        const portrait = element('img', '', 'review-portrait');
+        portrait.alt = '';
+        portrait.addEventListener('error', () => { portrait.remove(); tile.textContent = key; }, {once: true});
+        portrait.src = unit.portrait;
+        tile.replaceChildren(portrait);
+      }
       strip.append(tile);
     }
     grid.append(strip);
@@ -183,6 +190,7 @@ function renderBoard(title, board, opponent = false) {
       row.append(document.createTextNode(unit.name));
     }
     if (unit.stars) row.append(document.createTextNode(` ${unit.stars}성`));
+    if (unit.itemNames?.length) row.append(document.createTextNode(` · ${unit.itemNames.join(', ')}`));
     if (unit.detail) row.append(document.createTextNode(` · ${unit.detail}`));
     legend.append(row);
   }
@@ -270,13 +278,22 @@ function renderReport(data, entry = null, example = !entry) {
   }
   economy.append(econGrid);
 
+  const next = section('다음 라운드에서 바꿀 점');
+  for (const advice of data.adjustments || []) {
+    const tile = element('article', '', 'tile');
+    tile.append(element('h3', advice.action), element('p', advice.reason), line('적용 조건', advice.condition));
+    next.append(tile);
+  }
+
   const evidence = section('근거와 확인할 정보');
   const evidenceList = element('ul', '', 'detail-list');
   for (const item of data.evidence) evidenceList.append(element('li', `${item.fact} (${item.source})`));
   for (const item of data.unknowns) evidenceList.append(element('li', `추가 확인 · ${item}`));
   if (!evidenceList.children.length) evidenceList.append(element('li', '확인된 정보가 없습니다.'));
   evidence.append(evidenceList);
-  report.replaceChildren(heading, boards, factors, decks, economy, evidence);
+  report.replaceChildren(heading, boards, factors, decks, economy);
+  if (data.adjustments?.length) report.append(next);
+  report.append(evidence);
 }
 
 function showEmpty() {

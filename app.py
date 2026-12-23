@@ -15,6 +15,7 @@ import catalog
 import armory
 from tft_stats import RiotError
 from public_data import create_tft_stats
+from recordings import FRAME_NAMES, MAX_GROUPS
 
 
 ROOT = Path(__file__).resolve().parent
@@ -42,7 +43,14 @@ ASSETS = {
     '/recording.js': ('recording.js', 'text/javascript; charset=utf-8'),
     '/hub.js': ('hub.js', 'text/javascript; charset=utf-8'),
 }
-MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(first|middle|last)\.jpg)?')
+MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
+                         '|'.join(FRAME_NAMES) + r')\.jpg)?')
+RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
+RECORDED_FRAME_HINTS = {
+    'first': '구간 시작', 'middle': '구간 중간', 'last': '구간 후반',
+    'planning': '전투 카운트다운 직전 후보', 'opening': '카운트다운 전환 후보',
+    'opening-alt': '전환 수초 후 후보', 'opening-late': '전환 다음 후보',
+}
 
 
 def obj(**properties):
@@ -75,6 +83,7 @@ REPORT = obj(
     decks=items(obj(name=STRING, fit=STRING, pivot_cost=STRING, requirements=STRING)),
     economy=obj(best=choices('저축', '리롤', '레벨업', '판단 보류'), reason=STRING,
                 save=TRADEOFF, reroll=TRADEOFF, level=TRADEOFF),
+    adjustments=items(obj(action=STRING, reason=STRING, condition=STRING)),
     unknowns=items(STRING),
 )
 
@@ -93,6 +102,8 @@ boards는 전투 시작 시점 또는 전투 직전의 아군과 상대 배치�
 itemNames에는 해당 기물에 장착된 것이 확실하고 실제 한국어 이름을 확인할 수 있는 아이템만 최대 3개 넣는다.
 이미 이동한 전투 프레임에서 초기 위치를 역산하지 않는다. 명확한 원본 배치가 없으면 coverage는 미확인, units는 빈 배열이다.
 각 배치의 source에 캡처 번호와 시점을 쓰고, 벤치·소환물·다른 라운드의 기물은 넣지 않는다.
+자동 캡처의 전환 후보는 타이머 기반 추정이다. 여러 후보를 대조해 이동 전의 양쪽 진영이 보이는 프레임을 고른다.
+정찰 화면의 덱을 실제 상대나 내 배치로 간주하지 않는다. PvE·공동 선택 라운드라면 상대 유저 덱은 미확인으로 둔다.
 evidence에는 실제로 보이거나 사용자가 제공한 사실만 최대 5개 적고, 출처(캡처 번호 또는 사용자 입력)와 전투 전후 시점을 명시한다.
 factors에는 승패에 영향을 줬을 가능성이 있는 원인을 최대 3개 적으며, 각 이유를 관찰 근거에 연결한다.
 정지 화면만 보고 공격 순서, 스킬 타이밍, 어그로, 피해량, 사망 시점을 단정하지 않는다.
@@ -102,15 +113,16 @@ factors에는 승패에 영향을 줬을 가능성이 있는 원인을 최대 3�
 저축, 리롤, 레벨업 각각의 기대 이득, 위험, 유리했던 조건을 적는다. 체력과 골드뿐 아니라 레벨/경험치, 업그레이드 가능성과 추가 슬롯의 가치도 고려한다.
 이전 라운드의 결정을 평가할 때 결정 이후에 발생한 사실을 당시 알고 있었다고 가정하지 않는다.
 전투 후 수치만 있다면 전투 전 골드·체력으로 간주하지 않는다. 최선의 선택을 가를 자료가 없으면 best는 판단 보류로 하고 조건부로 비교한다.
+adjustments에는 다음 전투 전에 시험할 변경을 우선순위대로 최대 3개 적는다. 실제 배치, 아이템, 골드, 레벨에서 확인한 근거와 적용 조건을 쓰고 근거가 없다면 빈 배열로 둔다.
 unknowns에는 결론을 바꿀 수 있는 빠진 정보나 구체적으로 추가할 캡처를 최대 4개 적는다. 간결하게 쓰고 마크다운을 쓰지 않는다.
 '''.strip()
 
 
-def build_input(payload):
+def build_input(payload, recorded=False):
     if not isinstance(payload, dict):
         raise ValueError('요청 형식이 올바르지 않습니다.')
     captures = payload.get('captures')
-    if not isinstance(captures, list) or not 1 <= len(captures) <= 3:
+    if not isinstance(captures, list) or not 1 <= len(captures) <= (5 if recorded else 3):
         raise ValueError('라운드 캡처를 1~3장 올려 주세요.')
     details = payload.get('details', {})
     if not isinstance(details, dict):
@@ -140,8 +152,9 @@ def build_input(payload):
             raise ValueError('파일 내용이 이미지 형식과 일치하지 않습니다.')
         if len(image) > MAX_IMAGE_BYTES:
             raise ValueError('캡처는 한 장당 5MB까지 올릴 수 있습니다.')
+        hint = RECORDED_FRAME_HINTS.get(capture.get('slot')) if recorded else None
         content.extend([
-            {'type': 'input_text', 'text': f'캡처 {number} / 시점: {phase}'},
+            {'type': 'input_text', 'text': f'캡처 {number} / 시점: {hint or phase}'},
             {'type': 'input_image', 'image_url': capture['data'], 'detail': 'high'},
         ])
     return content
@@ -159,21 +172,37 @@ def catalog_for(payload):
 def match_report(review, data):
     roster = {unit['id']: unit for unit in data['units']} if data else {}
     items_by_name = {}
+    portraits = {}
     if data:
-        for item in armory.load(data['dataVersion'], data['set'])['items']:
+        equipment = armory.load(data['dataVersion'], data['set'])
+        portraits = equipment['portraits']
+        for item in equipment['items']:
             if item['equipable']:
                 items_by_name.setdefault(item['name'], []).append(item['id'])
     for board in review['boards'].values():
+        if board['coverage'] == '미확인':
+            board['units'] = []
+        seen = set()
+        valid = []
         for unit in board['units']:
+            position = unit['row'], unit['column']
+            if not (1 <= position[0] <= 4 and 1 <= position[1] <= 7) or position in seen:
+                continue
+            seen.add(position)
             match = roster.get(unit.get('unitId'))
             if match and unit['name'] in (match['name'], match['label']):
                 unit['name'] = match['label']
+                unit['portrait'] = portraits.get(match['id'], '')
             else:
                 unit['unitId'] = ''
             if unit.get('stars', 0) not in (1, 2, 3, 4):
                 unit['stars'] = 0
             unit['items'] = [items_by_name[name][0] for name in unit.get('itemNames', [])[:3]
                              if len(items_by_name.get(name, [])) == 1]
+            valid.append(unit)
+        board['units'] = valid
+        if not valid:
+            board['coverage'] = '미확인'
 
 
 def request_structured(api_key, content, name, schema, instructions):
@@ -227,12 +256,20 @@ def openai_key(value, required=False):
     return key
 
 
-def analyze_review(payload, api_key):
-    content = build_input(payload)
+def analyze_review(payload, api_key, *, recorded=False, tiers=None):
+    content = build_input(payload, recorded)
     data = catalog_for(payload)
     if data:
-        names = '\n'.join(f"{unit['id']} | {unit['label']} | {unit['cost']}코스트" for unit in data['units'])
+        names = '\n'.join(f"{unit['id']} | {unit['label']} | {unit['cost']}코스트 | {', '.join(unit['traits'])}" for unit in data['units'])
         content.append({'type': 'input_text', 'text': f"대조 전용 기물 목록, 세트 {data['set']} 패치 {data['patchAtSync']}. 입력에 없는 기물을 지어내지 않는다.\n{names}"})
+    patch = payload.get('details', {}).get('patch', '').strip()
+    if patch and tiers:
+        decks = tiers.get('patches', {}).get(patch, {}).get('decks', [])[:10]
+        if decks:
+            candidates = [{'name': deck['title'], 'units': [unit['name'] for unit in deck['units']]}
+                          for deck in decks]
+            content.append({'type': 'input_text', 'text': '동일 패치의 저장된 표본 조합 후보. 티어 지표를 추정하는 데 사용하지 않는다. ' +
+                            json.dumps(candidates, ensure_ascii=False)})
     result = request_review(api_key, content)
     match_report(result, data)
     result['catalogRevision'] = data['dataRevision'] if data else None
@@ -276,7 +313,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {'shared': self.server.tft_stats.shared,
                                         'riotKeyReady': bool(os.environ.get('RIOT_API_KEY', '').strip())})
         if self.path == '/api/config':
-            return self.send_json(200, {'app': APP_ID, 'configured': bool(os.environ.get('OPENAI_API_KEY', '').strip())})
+            recorder = getattr(self.server, 'recorder', None)
+            key_ready = bool(recorder.get_key() if recorder else os.environ.get('OPENAI_API_KEY', '').strip())
+            return self.send_json(200, {'app': APP_ID, 'configured': key_ready})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
         if self.path == '/api/armory':
@@ -309,8 +348,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_bytes(200, content_type, (ROOT / filename).read_bytes())
 
     def do_POST(self):
+        review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
         if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
-                             '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin'):
+                             '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
@@ -341,18 +381,32 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 if self.path == '/api/tft/pin':
                     return self.send_json(200, hub.pin_deck(platform, payload.get('patch'), payload.get('index'),
                                                           payload.get('example'), payload.get('deckId')))
-                api_key = openai_key(payload.get('apiKey', ''))
+                recorder = getattr(self.server, 'recorder', None)
+                api_key = openai_key(payload.get('apiKey', '') or (recorder.get_key() if recorder else ''))
                 return self.send_json(200, hub.match_review(payload.get('reference'), api_key, analyze_match))
-            if self.path == '/api/recordings':
+            if self.path == '/api/recordings' or review_path:
                 recorder = getattr(self.server, 'recorder', None)
                 if not recorder:
                     return self.send_json(409, {'error': '윈도우 EXE에서 자동 기록을 켤 수 있습니다.'})
+                if review_path:
+                    if not isinstance(payload, dict):
+                        raise ValueError('경기 분석 요청을 확인해 주세요.')
+                    index = payload.get('round')
+                    if index is not None and (type(index) is not int or not 1 <= index <= MAX_GROUPS):
+                        raise ValueError('분석할 라운드를 확인해 주세요.')
+                    key = openai_key(payload.get('apiKey', ''))
+                    recorder.queue_review(review_path[1], index, key)
+                    return self.send_json(202, recorder.status())
                 if not isinstance(payload, dict) or type(payload.get('enabled')) is not bool or type(payload.get('autoAnalyze')) is not bool:
                     raise ValueError('자동 기록 설정을 확인해 주세요.')
                 key = payload.get('apiKey', '')
+                remember, forget = payload.get('rememberKey', False), payload.get('forgetKey', False)
+                if type(remember) is not bool or type(forget) is not bool or (remember and forget):
+                    raise ValueError('API 키 저장 설정을 확인해 주세요.')
                 if not isinstance(key, str) or (key and not re.fullmatch(r'[A-Za-z0-9_.-]{1,512}', key)):
                     raise ValueError('OpenAI API 키 형식이 올바르지 않습니다.')
-                return self.send_json(200, recorder.configure(payload['enabled'], payload['autoAnalyze'], key))
+                return self.send_json(200, recorder.configure(payload['enabled'], payload['autoAnalyze'], key,
+                                                              remember=remember, forget=forget))
             if self.path == '/api/app-update':
                 updater = getattr(self.server, 'app_updater', None)
                 action = payload.get('action') if isinstance(payload, dict) else None
@@ -371,7 +425,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     return self.send_json(502, {'error': '업데이트를 확인하지 못했습니다. 저장된 기물 데이터는 사용할 수 있습니다.'})
             if not isinstance(payload, dict):
                 raise ValueError('요청 형식이 올바르지 않습니다.')
-            key = openai_key(payload.get('apiKey', ''), required=True)
+            recorder = getattr(self.server, 'recorder', None)
+            key = openai_key(payload.get('apiKey', '') or (recorder.get_key() if recorder else ''), required=True)
             result = analyze_review(payload, key)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return self.send_json(400, {'error': '요청 내용을 읽을 수 없습니다.'})
