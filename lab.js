@@ -332,6 +332,25 @@ const Lab = (() => {
         }
         card.append(details);
       }
+      const measured=team.filter(a=>a.counters.length);
+      if(measured.length){
+        const panel=element('details','','sim-explain sim-counters');
+        panel.append(element('summary','스킬·특성 발동 통계 · '+measured.length+'기물'));
+        const keys=element('div','','counter-row counter-head');
+        for(const title of ['기물','효과','발동한 전투','평균 횟수'])keys.append(element('span',title));
+        panel.append(keys);
+        for(const actor of measured)for(const c of actor.counters){
+          const row=element('div','','counter-row');
+          const name=actorLabel(actor);
+          name.title=actor.name+' · '+actor.row+'열 '+actor.column+'칸';
+          const count=element('span',c.active+' / '+result.trials,'counter-count');
+          count.style.setProperty('--share',100*c.active/result.trials+'%');
+          row.append(name,element('span',c.label),count,element('strong',format.format(c.total/result.trials)+'회'));
+          panel.append(row);
+        }
+        panel.append(element('p','발동이 없던 전투도 평균에 포함합니다. 적중 횟수는 맞은 적마다 셉니다. 기본 공격에 붙는 효과나 자동 시전은 마나를 쓰지 않아도 발동할 수 있습니다.','fine'));
+        card.append(panel);
+      }
       card.append(health);
       grid.append(card);
     });
@@ -831,6 +850,10 @@ const Lab = (() => {
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
       if(modeled.totalHeal) mode.push(modeled.seconds+'초에 걸쳐 총 회복량 분배');
+      if(modeled.nails)mode.push('4칸 안의 가장 먼 대상까지 이동 · 표식마다 해당 적에게 피해 +15%');
+      if(modeled.tumble)mode.push('구르기 2초간 내구력 40% × 주문력 배율 · 재사용 4초 · 3회 강화 공격');
+      if(modeled.execute)mode.push('체력이 '+format.format(100*modeled.execute[Math.min(3,selectedStars)-1])+'% × 주문력 배율 미만으로 떨어지면 추가 시전 · X 범위 처형');
+      if(modeled.cone)mode.push('대상이 쓰러지면 다음 대상에게 갈고리');
       if(modeled.slash) mode.push('탱커 베기 +50% · 시전 중 내구력 +30% · 기본 공격 대상 지정 불가 · 반경 2칸 폭탄 분배');
       if(modeled.landing) mode.push('충전 중 내구력 +15%');
       if(modeled.largeHit) mode.push('최대 체력 3,000부터 체력 +25% · 기본 공격 강화');
@@ -1237,6 +1260,17 @@ const Lab = (() => {
       const pos=from||to, row=element('div','','sim-change');
       row.append(element('small',pos.row+'열 '+pos.column+'칸'),piece(from),element('span','→'),piece(to));
       explain.append(row);
+    }
+    if(d.counterChanges.length){
+      const triggers=element('details','','sim-explain sim-trigger-delta');
+      triggers.append(element('summary','효과별 평균 횟수 변화 · '+d.counterChanges.length+'개'));
+      for(const c of d.counterChanges){
+        const row=element('div','','counter-delta');
+        row.append(element('b',c.name),element('span',c.label),element('strong',format.format(c.from)+' → '+format.format(c.to)+'회'));
+        triggers.append(row);
+      }
+      triggers.append(element('p','두 배치에 공통으로 있는 효과만 비교합니다. 같은 기물은 합산합니다.','fine'));
+      panel.append(triggers);
     }
     panel.append(metrics,explain,element('p','같은 상대와 같은 난수 시드로 각각 20회 실험했습니다. 체력·피해·회복·흡수·시간은 평균입니다. 실제 승률은 다를 수 있어요.','fine'));
     return panel;

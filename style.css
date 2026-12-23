@@ -643,3 +643,13 @@ button.recognized-tile:hover, .unbound-rack:hover {
 #lab-boards .lab-cell.sim-idol .cell-label {color:#ffe1cc;font-size:clamp(9px,21cqi,13px);line-height:1}
 .sim-idol-detail {display:flex;align-items:center;justify-content:space-between;flex:1 0 100%;gap:4px;flex-wrap:wrap;padding:5px 8px;font-size:11px;border-radius:7px;color:#ffded3;background:#392433}
 .sim-idol-detail strong,.sim-actor .sim-idol-label {color:#ffba88}
+
+.counter-row,.counter-delta {display:grid;align-items:center;gap:6px;min-height:29px;border-bottom:1px solid #343951;font-size:11px;font-variant-numeric:tabular-nums}
+.counter-row {grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(64px,.8fr) minmax(49px,.6fr)}
+.counter-row > :first-child {display:flex;min-width:0;align-items:center;gap:5px;word-break:keep-all}
+.counter-row .sim-face {flex-shrink:0;width:21px;height:21px;border-radius:5px}
+.counter-row > :last-child,.counter-delta strong {justify-self:end;color:#c7c4ff}
+.counter-row.counter-head,.counter-row.counter-head > :last-child {color:#a3aec9}
+.counter-count {text-align:center;background:linear-gradient(to right,#235458 var(--share),#282f43 var(--share));border-radius:4px;color:#c9ffef;padding:3px 1px}
+.counter-delta {grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+.sim-trigger-delta {margin-block:8px}

@@ -386,7 +386,9 @@ const Battle = (() => {
     if (time < a.nextPulse) return;
     a.nextPulse += 1;
     if (a.revived) {
+      const before = a.hp;
       a.hp = Math.max(0, a.hp - a.maxHp * 0.22);
+      if (a.finishers) watchHealth(a, before, friends, q);
       if (a.hp <= 0) spread(a, friends, time, q);
     }
     if (a.hp <= 0) return;
@@ -451,15 +453,102 @@ const Battle = (() => {
         landing = cell;
       }
     }
-    if (!landing) return;
-    occupied.delete(positionKey(a));
-    Object.assign(a, landing);
-    occupied.add(positionKey(a));
+    if (!relocate(a, landing, occupied)) return;
     a.blinks = (a.blinks || 0) + 1;
   }
 
+  function relocate(actor, cell, occupied) {
+    if (!cell || occupied.has(positionKey(cell))) return false;
+    occupied.delete(positionKey(actor));
+    Object.assign(actor, cell);
+    occupied.add(positionKey(actor));
+    return true;
+  }
+  function tumble(actor, threat, enemies, time, occupied) {
+    const effect = actor.skill.tumble;
+    if (actor.nextRoll > time) return;
+    actor.nextRoll = time + effect.cooldown;
+    actor.rollUntil = time + effect.seconds;
+    actor.rollGuard = effect.guard * actor.ap;
+    actor.rolls = (actor.rolls || 0) + 1;
+    // Prefer safe hexes within firing range. The guard can still activate
+    // when surrounded and unable to move.
+    let best = -Infinity,
+      landing;
+    const current = distance(actor, threat);
+    for (const cell of neighbors[actor.y][actor.x]) {
+      if (occupied.has(positionKey(cell))) continue;
+      const gap = distance(cell, threat);
+      if (gap < current || gap > Math.max(current, actor.range)) continue;
+      let nearest = Infinity;
+      for (const other of enemies) if (other.hp > 0) nearest = Math.min(nearest, distance(cell, other));
+      const score = nearest * 16 + gap;
+      if (score > best) {
+        best = score;
+        landing = cell;
+      }
+    }
+    if (relocate(actor, landing, occupied)) actor.rollSteps = (actor.rollSteps || 0) + 1;
+  }
+  function throwNails(a, candidates, enemies, queue, occupied) {
+    const s = a.skill;
+    const target = ordered(
+      a,
+      candidates.filter((t) => distance(a, t) <= s.reach),
+    ).at(-1);
+    if (!target) return;
+    const gap = distance(a, target);
+    a.farthest = Math.max(a.farthest || 0, gap);
+    const path = ray(a, target, enemies).filter((t) => distance(a, t) <= gap);
+    for (let i = 0; i < s.nailCount; i++) for (const t of path) hit(queue, a, t, s.nails, 1, { nail: true });
+    if (gap > 1) {
+      const landing = ordered(a, neighbors[target.y][target.x]).find(
+        (cell) => !occupied.has(positionKey(cell)),
+      );
+      if (relocate(a, landing, occupied)) a.warps = (a.warps || 0) + 1;
+    }
+    hit(queue, a, target, s.hit);
+  }
+  function hook(a, target, queue) {
+    if (!switchTarget(a, target)) return;
+    hit(queue, a, target, a.skill.switchHit);
+    a.hooks = (a.hooks || 0) + 1;
+  }
+  // Four diagonal neighbors form an X; horizontal neighbors are excluded.
+  function cutoff(a) {
+    return Math.min(1, a.skill.execute[Math.min(a.stars, 3) - 1] * a.ap);
+  }
+  function crossStrike(a, target, enemies, queue) {
+    const execute = cutoff(a);
+    hit(queue, a, target, a.skill.hit, 1, { execute });
+    for (const t of enemies)
+      if (t.hp > 0 && t.y !== target.y && distance(target, t) === 1)
+        hit(queue, a, t, a.skill.splash, 1, { execute });
+  }
+  function watchHealth(t, before, enemies, queue) {
+    if (!t.finishers || t.hp <= 0 || t.hp >= before) return;
+    for (const a of t.finishers) {
+      if (a.hp <= 0) continue;
+      const threshold = cutoff(a) * t.maxHp;
+      if (before >= threshold && t.hp < threshold) {
+        a.reactions = (a.reactions || 0) + 1;
+        a.casts++;
+        // A free cast does not consume mana or move the returning caster.
+        crossStrike(a, t, enemies, queue);
+      }
+    }
+  }
+  function inCone(a, target, other) {
+    const x = (t) => t.x + 0.5 * (t.y % 2);
+    const dx = x(target) - x(a),
+      dy = target.y - a.y;
+    const cx = x(other) - x(a),
+      cy = other.y - a.y;
+    const dot = dx * cx + 0.75 * dy * cy;
+    return dot > 0 && 4 * dot * dot >= (dx * dx + 0.75 * dy * dy) * (cx * cx + 0.75 * cy * cy);
+  }
   // Queue hits before resolving them so a simultaneous knockout can draw.
-  function cast(a, target, friends, enemies, time, q, occupied) {
+  function cast(a, target, friends, enemies, time, q, occupied, candidates) {
     const s = a.skill,
       b = a.bonus;
     a.casts++;
@@ -472,6 +561,18 @@ const Battle = (() => {
       for (const [i, t] of targets.entries()) hit(q, a, t, 'm1', rules.rock.decay ** i);
       heal(a, a, amount(a, 'h2'));
       a.beamHits = (a.beamHits || 0) + targets.length;
+      return;
+    }
+    if (s.nails) return throwNails(a, candidates, enemies, q, occupied);
+    if (s.execute) return crossStrike(a, target, enemies, q);
+    if (s.tumble) tumble(a, target, enemies, time, occupied);
+    if (s.cone) {
+      hook(a, target, q);
+      for (const t of enemies) {
+        if (distance(a, t) > s.cone || !inCone(a, target, t)) continue;
+        hit(q, a, t, s.area);
+        a.kickHits = (a.kickHits || 0) + 1;
+      }
       return;
     }
     if (s.aim === 'far') target = ordered(a, enemies).at(-1);
@@ -610,7 +711,6 @@ const Battle = (() => {
         hit(q, a, target, ref, multiplier, {
           ...aux,
           recast: s.recast,
-          execute: s.execute?.[Math.min(2, a.stars - 1)],
         });
     }
     if (s.extraVolley) for (let i = 0; i < 5; i++) hit(q, a, target, s.extraVolley);
@@ -689,7 +789,7 @@ const Battle = (() => {
           : special && s.replace
             ? s.replace
             : s.baseAttack;
-    if (s.switchHit && switchTarget(a, t)) hit(q, a, t, s.switchHit);
+    if (s.switchHit) hook(a, t, q);
     if (ref) {
       for (let i = 0; i < (boost ? s.pellets || 1 : 1); i++) hit(q, a, t, ref, 1, options);
     } else if (a.ad > 0) {
@@ -733,7 +833,10 @@ const Battle = (() => {
       if (!incoming) break;
     }
     let effective = Math.min(t.hp, incoming);
-    if (execute && t.hp - effective <= execute * t.maxHp) effective = t.hp;
+    if (execute && effective < t.hp && t.hp - effective < execute * t.maxHp) {
+      source.executions = (source.executions || 0) + 1;
+      effective = t.hp;
+    }
     t.hp -= effective;
     t.taken += effective;
     if ((source.bonus.hyperpop || source.bonus.freestyle) && effective > 0) {
@@ -757,6 +860,7 @@ const Battle = (() => {
     const curve = b.durabilityCurve;
     const defense =
       t.durability +
+      (t.rollUntil > time ? t.rollGuard : 0) +
       (t.slashUntil > time ? t.skill.slash.guard : 0) +
       (t.recovery ? t.skill.chargeGuard || 0 : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
@@ -764,7 +868,15 @@ const Battle = (() => {
       Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0) - (a.charm > time && t.bonus.classic ? 0.1 : 0)) *
       (spell ? 1 - (b.spellGuard || 0) : 1);
     // Bounces reuse the unscaled event, so each hit receives this factor once.
-    const outgoing = raw * (a.bonus.clone?.damage ?? 1);
+    if (t.rollUntil > time && kind !== 'pure') t.guardedHits = (t.guardedHits || 0) + 1;
+    const marks = a.marks?.get(t) || 0;
+    const outgoing = raw * (a.bonus.clone?.damage ?? 1) * (marks ? 1 + marks * a.skill.mark : 1);
+    if (event.nail && !event.bounce) {
+      a.marks ??= new Map();
+      a.marks.set(t, marks + 1);
+      a.mostMarks = Math.max(a.mostMarks || 0, marks + 1);
+      a.nailHits = (a.nailHits || 0) + 1;
+    }
     const mitigated =
       kind === 'pure'
         ? outgoing
@@ -779,6 +891,7 @@ const Battle = (() => {
     t.mr -= event.stripMR || 0;
     // Split after resistance, before shields. A transfer is not another attack:
     // do not reapply resistance, lifesteal, on-hit procs or a second transfer.
+    const before = t.hp;
     let redirected = 0;
     if (t.soulmate?.hp > 0) {
       const split = incoming * 0.7;
@@ -787,6 +900,9 @@ const Battle = (() => {
       t.redirected = (t.redirected || 0) + redirected;
     }
     const effective = receive(t, incoming, time, a, event.execute) + redirected;
+    if (t.finishers) watchHealth(t, before, teams[t.team], queue);
+    if (redirected && t.soulmate.finishers)
+      watchHealth(t.soulmate, t.soulmate.hp + redirected, teams[t.team], queue);
     rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
     a.dealt += effective;
     if (spell) a.spellDamage += effective;
@@ -809,6 +925,7 @@ const Battle = (() => {
       spread(t.soulmate, teams[t.team], time, queue);
     }
     if (t.hp <= 0 && a.skill?.killMana) a.mana = Math.min(a.maxMana, a.mana + a.skill.killMana);
+    if (!event.recast && !a.bonus.trick) return;
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
     if (event.recast && t.hp <= 0 && enemies.length) {
       queue.push({ ...event, target: ordered(t, enemies)[0], amount: raw * event.recast });
@@ -842,7 +959,11 @@ const Battle = (() => {
     const teams = prepared.map((team, i) =>
       team.map(({ slot, skill, bonus }) => startUnit(slot, i, rng, skill, bonus)),
     );
-    teams.forEach((team, i) => rules.setup(team, teams[1 - i], distance));
+    teams.forEach((team, i) => {
+      rules.setup(team, teams[1 - i], distance);
+      const finishers = team.filter((a) => a.skill?.execute);
+      if (finishers.length) for (const enemy of teams[1 - i]) enemy.finishers = finishers;
+    });
     for (const team of teams)
       for (const a of team) {
         const b = a.bonus;
@@ -883,8 +1004,9 @@ const Battle = (() => {
           casting || time >= slashEnd ? enemies : enemies.filter((t) => !(t.slashUntil > time));
         if (!eligible.length) continue;
         const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
-        const [target, gap] = nearest(a, visible.length ? visible : eligible, rng);
-        if (gap > a.range && !(s?.finish && a.buffEnd > time) && !s?.song) {
+        const candidates = visible.length ? visible : eligible;
+        const [target, gap] = nearest(a, candidates, rng);
+        if (gap > (casting && s.reach ? s.reach : a.range) && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
           const options = neighbors[a.y][a.x].filter(
             (c) => !occupied.has(positionKey(c)) && distance(c, target) < gap,
@@ -901,10 +1023,11 @@ const Battle = (() => {
         const speed = 1 + bonusSpeed(a, time);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
         if (casting) {
-          cast(a, target, alive[a.team], enemies, time, queue, occupied);
+          cast(a, target, alive[a.team], enemies, time, queue, occupied, candidates);
           if (s.slash) slashEnd = Math.max(slashEnd, a.slashUntil);
           a.nextAction = time + (s.landing ? s.seconds : (s.slash?.seconds ?? 0.5));
         } else if (!s?.song) {
+          if (target.skill?.tumble) tumble(target, a, alive[a.team], time, occupied);
           basic(a, target, enemies, time, queue, rng);
           a.nextAction = Math.max(time + STEP, Math.max(time - STEP, a.nextAction) + cooldown);
         }
@@ -945,6 +1068,34 @@ const Battle = (() => {
       const from = left.get(coordinate),
         to = right.get(coordinate);
       if (JSON.stringify(from) !== JSON.stringify(to)) changes.push({ from, to });
+    }
+    return changes;
+  }
+  // Sum duplicate champions by ability for comparisons. Per-slot activation
+  // frequencies remain separate in the results, including zero-event trials.
+  function counterChanges(base, current) {
+    function totals(result) {
+      const groups = new Map();
+      for (const a of result.average[0])
+        for (const c of a.counters || []) {
+          const key = a.id + '/' + c.key;
+          if (!groups.has(key)) groups.set(key, { name: a.name, label: c.label, total: 0 });
+          groups.get(key).total += c.total;
+        }
+      return groups;
+    }
+    const prev = totals(base),
+      next = totals(current),
+      changes = [];
+    for (const [k, a] of prev) {
+      const b = next.get(k);
+      if (!b || b.total === a.total) continue;
+      changes.push({
+        name: a.name,
+        label: a.label,
+        from: a.total / base.trials,
+        to: b.total / current.trials,
+      });
     }
     return changes;
   }
@@ -1000,7 +1151,17 @@ const Battle = (() => {
     const before = metrics(base),
       after = metrics(current);
     const delta = Object.fromEntries(Object.keys(before).map((k) => [k, after[k] - before[k]]));
-    return { issues, changes, settings, gained, lost, before, after, delta };
+    return {
+      issues,
+      changes,
+      settings,
+      gained,
+      lost,
+      before,
+      after,
+      delta,
+      counterChanges: counterChanges(base, current),
+    };
   }
   function compare(own, opponent, spells, options = {}) {
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
@@ -1016,9 +1177,12 @@ const Battle = (() => {
     const prepared = prepare(slots, profiles, spells, revision);
     const totals = [0, 0, 0],
       hp = [0, 0];
-    const average = slots.map((team) =>
-      team.map((slot) => ({
+    const average = prepared.map((team) =>
+      team.map(({ slot, skill, bonus }) => ({
         name: slotName(slot),
+        row: slot.row,
+        column: slot.column,
+        counters: rules.counters(skill, bonus),
         id: slot.unit.id,
         dealt: 0,
         spellDamage: 0,
@@ -1045,6 +1209,11 @@ const Battle = (() => {
         progressRuns[i].push(rules.trialProgress(profiles[i], team, outcome.teams[1 - i]));
         team.forEach((a, j) => {
           if (a.hp > 0) average[i][j].survived++;
+          for (const c of average[i][j].counters) {
+            const n = a[c.key] || 0;
+            c.total += n;
+            if (n > 0) c.active++;
+          }
           for (const k of ['dealt', 'spellDamage', 'healed', 'overheal', 'hp', 'maxHp', 'blocked', 'casts'])
             average[i][j][k] += a[k] / TRIALS;
         });

@@ -1230,3 +1230,173 @@ test('the Idol stays separate from board slots, comparison settings, stale rules
   assert.equal(mirror(4).example[1].at(-1).name, '지옥의 우상');
   assert.deepEqual(original, team);
 });
+
+const once = { startMana: 10000, maxMana: 10000 };
+const statLine = (report, i, key, side = 0) => report.average[side][i].counters.find((c) => c.key === key);
+test('Locke pierces a four-hex path, stacks three marks per target and blinks without hitting a distant unit', () => {
+  const actor = stationary('로크', 3, once);
+  actor.unit.ability = structuredClone(actor.unit.ability);
+  actor.unit.ability.effects[0].values = [0, 0, 0]; // Isolate the cast from passive on-hit damage.
+  const line = [
+    stationary('카밀', 3),
+    { ...stationary('카밀', 3), row: 4 },
+    { ...stationary('카밀', 7), row: 4 },
+  ];
+  const original = structuredClone([actor, line]);
+  const r = Battle.compare([actor], line, true, { traits: false });
+  const nails = 22 * (1 + 1.15 + 1.3);
+  assert.ok(Math.abs(r.example[1][0].taken - nails) < 1e-5);
+  assert.ok(Math.abs(r.example[1][1].taken - (nails + 185 * 1.45)) < 1e-5);
+  assert.equal(r.example[1][2].taken, 0);
+  assert.equal(statLine(r, 0, 'warps').active, 20);
+  assert.equal(statLine(r, 0, 'nailHits').total, 120);
+  assert.match(r.example[0][0].interactions.join(), /표식 최대 3개 · 가장 먼 대상 4칸/);
+  assert.deepEqual([actor, line], original);
+});
+test('Locke marks amplify only that caster and are trial-local including on-hit magic damage', () => {
+  const actor = stationary('로크', 3, once),
+    copy = stationary('로크', 4);
+  const target = [stationary('카밀', 3)];
+  const run = (team) => Battle.compare(team, target, true, { traits: false });
+  const normal = run([copy]);
+  const together = run([actor, copy]);
+  assert.equal(together.example[0][1].spellDamage, normal.example[0][0].spellDamage);
+  const after = run([actor]);
+  assert.deepEqual(after, run([actor]));
+  assert.equal(statLine(together, 1, 'nailHits').active, 0);
+  assert.equal(statLine(after, 0, 'warps').active, 0);
+  const onHit = (after.example[0][0].spellDamage - 22 * 3.45 - 185 * 1.45) / (75 * 1.45);
+  assert.ok(onHit > 0 && Math.abs(onHit - Math.round(onHit)) < 1e-6);
+});
+test('Vayne tumbles on attacks, shares one cooldown with casting and scales her brief guard with ability power', () => {
+  const actor = stationary('베인', 3, { ...once, range: 5 });
+  const foe = stationary('카밀', 3, { ad: 100, as: 0.25 });
+  const run = (spells, extra = 0) =>
+    Battle.compare(
+      [{ ...actor, equipment: [{ id: 'test', stats: { abilityPower: extra } }] }],
+      [foe],
+      spells,
+      { traits: false },
+    );
+  // Keep movement and attack rolls identical. A synthetic zero-AP item
+  // suppresses the guard amount without changing the attack RNG stream.
+  const plain = run(true, -100),
+    guard = run(true),
+    boosted = run(true, 50);
+  assert.equal(statLine(guard, 0, 'rolls').total, 10 * 20);
+  assert.equal(statLine(guard, 0, 'guardedHits').total, 10 * 20);
+  assert.equal(statLine(guard, 0, 'rolls').active, 20);
+  assert.ok(Math.abs(guard.example[0][0].taken - plain.example[0][0].taken * 0.6) < 1e-6);
+  assert.ok(Math.abs(boosted.example[0][0].taken - plain.example[0][0].taken * 0.4) < 1e-6);
+  const fast = Battle.compare(
+    [actor],
+    [{ ...foe, unit: { ...foe.unit, stats: { ...foe.unit.stats, as: 0.5 } } }],
+    true,
+    { traits: false },
+  );
+  assert.equal(statLine(fast, 0, 'guardedHits').total, 10 * 20);
+  assert.equal(statLine(run(false), 0, 'rolls'), undefined);
+  assert.equal(guard.example[0][0].casts, 1);
+});
+test('Pyke reacts once when ally damage crosses his AP-scaled threshold and skips outright kills', () => {
+  const attacker = stationary('바루스', 2, once);
+  const run = (hp, ap = 0) =>
+    Battle.compare(
+      [attacker, { ...stationary('파이크', 4), equipment: [{ id: 'test', stats: { abilityPower: ap } }] }],
+      [stationary('카밀', 3, { hp })],
+      true,
+      { traits: false },
+    );
+  const low = run(250),
+    high = run(260),
+    boosted = run(260, 50),
+    lethal = run(200);
+  assert.equal(low.example[0][1].casts, 1);
+  assert.equal(low.example[0][1].spellDamage, 35);
+  assert.equal(statLine(low, 1, 'reactions').total, 20);
+  assert.equal(statLine(high, 1, 'reactions').total, 0);
+  assert.equal(statLine(boosted, 1, 'reactions').active, 20);
+  assert.equal(statLine(lethal, 1, 'reactions').total, 0);
+  assert.equal(low.totals[0], 20);
+});
+test('Pyke executes below the cutoff on the main target and diagonal splash, not on a horizontal neighbor', () => {
+  const actor = stationary('파이크', 3, once);
+  const center = stationary('카밀', 3, { hp: 280 });
+  const diagonal = { ...stationary('카밀', 3, { hp: 80 }), row: 2 };
+  const horizontal = stationary('카밀', 4, { hp: 80 });
+  const result = Battle.compare([actor], [center, diagonal, horizontal], true, { traits: false });
+  assert.deepEqual(
+    result.example[1].map((t) => t.hp),
+    [0, 0, 144],
+  );
+  assert.equal(statLine(result, 0, 'executions').total, 40);
+  assert.equal(statLine(result, 0, 'reactions').total, 0);
+  assert.equal(result.example[0][0].spellDamage, 648);
+  const pct = actor.unit.ability.effects.filter((e) => e.percent).map((e) => e.values[0] / 100);
+  assert.deepEqual(rules.skill(actor.unit, 3).execute, [pct[0], pct[0], pct[1]]);
+});
+test('Camille kicks in a forward cone, then fires one hook after switching from a defeated target', () => {
+  const actor = stationary('카밀', 4, once);
+  const enemy = [
+    stationary('바루스', 3, { hp: 200 }),
+    { ...stationary('바루스', 4), row: 2 },
+    stationary('바루스', 7),
+  ];
+  const a = Battle.compare([actor], enemy, true, { traits: false });
+  assert.equal(statLine(a, 0, 'kickHits').total, 40);
+  assert.equal(statLine(a, 0, 'hooks').total, 20);
+  assert.deepEqual(
+    a.example[1].map((t) => t.taken),
+    [360, 515, 0],
+  );
+  const b = Battle.compare(
+    [actor],
+    enemy.map((t) => ({ ...t, unit: { ...t.unit, stats: { ...t.unit.stats, hp: 10000 } } })),
+    true,
+    { traits: false },
+  );
+  assert.equal(statLine(b, 0, 'hooks').active, 0);
+});
+
+test('counter comparisons include zero-trigger fights, group duplicates and refuse mismatched rules', () => {
+  const camille = stationary('카밀', 4, once);
+  const targets = [stationary('바루스', 3, { hp: 200 }), stationary('바루스', 4)];
+  const a = Battle.compare([camille], targets, true, { traits: false });
+  const hooks = statLine(a, 0, 'hooks');
+  assert.ok(hooks.active > 0 && hooks.active < a.trials);
+  assert.equal(hooks.total, hooks.active);
+  const b = Battle.compare([camille, { ...camille, column: 1 }], targets, true, { traits: false });
+  const c = Battle.difference(a, b);
+  const from = hooks.total / 20,
+    to = (statLine(b, 0, 'hooks').total + statLine(b, 1, 'hooks').total) / 20;
+  assert.notEqual(from, to);
+  assert.deepEqual(
+    c.counterChanges.filter((t) => t.label === '갈고리'),
+    [{ name: '카밀', label: '갈고리', from, to }],
+  );
+  assert.deepEqual(Battle.difference(a, a).counterChanges, []);
+  const other = Battle.compare([camille], targets, true, { traits: false, revision: 'future' });
+  assert.deepEqual(other.average[0][0].counters, []);
+  assert.ok(Battle.difference(a, other).issues.includes('패치 또는 실험 조건'));
+});
+test('Pyke can react to a new crossing after revival and still use a regular cast', () => {
+  const teammate = stationary('바루스', 2, once);
+  const pyke = stationary('파이크', 4);
+  const run = (foe) => Battle.compare([teammate, pyke], [foe], true, { traits: false });
+  const target = stationary('올라프', 3, { hp: 250 });
+  const report = run(target);
+  // First life loses 415 to Varus, leaving 35. After revival Olaf heals
+  // 82 and loses 5 * 99 to decay, crossing 10% again with 37 HP.
+  assert.equal(report.example[1][0].healed, 82);
+  assert.equal(report.example[0][1].casts, 2);
+  assert.equal(statLine(report, 1, 'reactions').total, 40);
+  assert.equal(report.example[0][1].spellDamage, 35 + 37);
+  const fresh = Battle.compare(
+    [teammate, { ...pyke, unit: { ...pyke.unit, stats: { ...pyke.unit.stats, ...once } } }],
+    [stationary('카밀', 3, { hp: 250 })],
+    true,
+    { traits: false },
+  );
+  assert.equal(fresh.example[0][1].casts, 2);
+  assert.equal(statLine(fresh, 1, 'reactions').total, 20);
+});

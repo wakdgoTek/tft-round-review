@@ -68,7 +68,7 @@ const Set19 = (() => {
     Ezreal: { hit: 'p1', splash: 'p2', projectile: true },
     Illaoi: { heal: 'h1', area: 'm1', radius: 2, limit: 2 },
     Jax: { hit: 'm1', spellLeech: 0.2, speed: 0.15, edm: 'm2' },
-    Camille: { area: 'p2', switchHit: 'p1' },
+    Camille: { area: 'p2', switchHit: 'p1', cone: 2, uncertain: '발차기는 전방 120도 · 최대 2칸 가정' },
     Karthus: { hit: 'm1', recast: 0.7 },
     Qiyana: { hit: 'p1', splash: 'p2', radius: 2 },
     Tristana: { area: 'p1', lastHit: 'p2', limit: 3, radius: 4, projectile: true },
@@ -91,9 +91,23 @@ const Set19 = (() => {
     Garen: { heal: 'h1', area: 'p1', radius: 2, weaken: 4 },
     Graves: { shots: 2, shot: 'p1', pellets: 5, shotAS: 1.25 },
     Leona: { volley: 'm1', hits: 7, stripMR: 4, shield: 's1' },
-    Locke: { onHit: 'm1', hit: 'm3', area: 'm2', bursts: 3, aim: 'far' },
+    Locke: {
+      onHit: 'm1',
+      hit: 'm3',
+      nails: 'm2',
+      nailCount: 3,
+      mark: 0.15,
+      reach: 4,
+      uncertain: '대못은 같은 직선으로 3회 관통 · 매 적중 후 해당 로크의 표식 누적 가정',
+    },
     Mel: { volley: 'm1', hits: 30, limit: 3, projectile: true },
-    Vayne: { shot: 'p1', shots: 3, trueHealth: 0.015 },
+    Vayne: {
+      shot: 'p1',
+      shots: 3,
+      trueHealth: 0.015,
+      tumble: { guard: 0.4, seconds: 2, cooldown: 4 },
+      uncertain: '시전 또는 기본 공격 대상으로 지정될 때 발동 · 인접 빈칸으로 한 칸 이동 가정',
+    },
     Shyvana: { shield: 's1', transformAt: 0.7, dragonHit: 'm1' },
     Thresh: { heal: 'h1', drain: 50, limit: 3 },
     Ahri: { fox: 'm1', heart: 'm2', projectile: true },
@@ -178,7 +192,12 @@ const Set19 = (() => {
       projectile: true,
       uncertain: '입소문 지속 시간 갱신 · 좀비 이동 시간 생략',
     },
-    Pyke: { hit: 'p1', splash: 'p2', execute: [0.1, 0.1, 0.93] },
+    Pyke: {
+      hit: 'p1',
+      splash: 'p2',
+      execute: [0.1, 0.1, 0.93],
+      uncertain: 'X 범위는 대각선 인접 4칸 가정 · 자동 시전 후 복귀 시간 생략',
+    },
     BaronNashor: { split: 'p1', split2: 'm1', radius: 12, stun: 1 },
     Rakan: {
       feathers: 'm1',
@@ -1187,8 +1206,37 @@ const Set19 = (() => {
   function haste(a) {
     return a.skill.hasteBase + a.skill.hasteRatio[Math.min(3, a.stars) - 1] * a.ap;
   }
+  // Trial counters are deliberately separate from the sample combat log.
+  function counters(skill, bonus) {
+    const fields = {};
+    if (skill?.nails) Object.assign(fields, { nailHits: '대못 적중', warps: '순간이동' });
+    if (skill?.tumble) Object.assign(fields, { rolls: '구르기', guardedHits: '내구력 적용 타격' });
+    if (skill?.execute) Object.assign(fields, { reactions: '자동 시전', executions: '처형' });
+    if (skill?.cone) Object.assign(fields, { hooks: '갈고리', kickHits: '발차기 적중' });
+    if (skill?.slash) Object.assign(fields, { tankSlashes: '탱커 베기', blinks: '대상 뒤 이동' });
+    if (skill?.poison) fields.spreads = '입소문 전파';
+    if (skill?.landing) fields.landings = '충돌';
+    if (skill?.alternateBuff) fields.wildTicks = '급성장 피해';
+    if (skill?.idol) {
+      fields.slams = '강타';
+      if (bonus.idol.tier >= 3) fields.beamHits = '광선 적중';
+    }
+    if (bonus.idol?.tier === 4) fields.bolts = '탄환 발사';
+    if (bonus.contracted) fields.recordKills = '계약 처치';
+    if (bonus.tornado) fields.tornadoHits = '회오리 적중';
+    if (bonus.spotlight) fields.spotlightPulses = '스포트라이트 중첩';
+    if (bonus.beachTier === 3) fields.seaWind = '바닷바람';
+    return Object.entries(fields).map(([key, label]) => ({ key, label, total: 0, active: 0 }));
+  }
   function effects(a) {
     const result = [];
+    if (a.skill?.nails && a.casts)
+      result.push('표식 최대 ' + (a.mostMarks || 0) + '개 · 가장 먼 대상 ' + (a.farthest || 0) + '칸');
+    if (a.rolls) result.push('구르기 ' + a.rolls + '회 · 빈칸 이동 ' + (a.rollSteps || 0) + '회');
+    if (a.skill?.execute)
+      result.push('자동 시전 ' + (a.reactions || 0) + '회 · 처형 ' + (a.executions || 0) + '회');
+    if (a.kickHits || a.hooks)
+      result.push('발차기 적중 ' + (a.kickHits || 0) + '회 · 갈고리 ' + (a.hooks || 0) + '회');
     if (a.skill?.slash && a.casts)
       result.push(
         '도미노처럼 쓰러뜨려 · 탱커 베기 ' +
@@ -1322,6 +1370,7 @@ const Set19 = (() => {
     onSecond,
     onCast,
     onDamage,
+    counters,
     effects,
   };
 })();
