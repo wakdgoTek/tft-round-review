@@ -288,8 +288,16 @@ const RecordingView = (() => {
     if (names.length) actions.append(manual);
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
-      renderReport(round.review, null, false);
-      if (['local', 'cloud'].includes(round.review.analysisProvider)) report.firstElementChild.after(evidence);
+      renderReport(round.review, null, false, {
+        key: selectedMatch.id + '.' + round.index,
+        read: async () => {
+          const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
+          if (!res.ok) throw new Error();
+          return res.json();
+        },
+        image: n => frameUrl(selectedMatch, round, round.reviewFrames?.[n-1])
+      });
+      if (['local', 'cloud'].includes(round.review.analysisProvider)) (report.querySelector('.gear-review') || report.firstElementChild).after(evidence);
       else report.append(evidence);
     } else {
       report.replaceChildren(evidence);

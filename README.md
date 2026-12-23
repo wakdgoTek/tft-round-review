@@ -13,7 +13,7 @@
 
 1. Windows x64에서는 설치 EXE를 한 번 실행합니다. 설치가 끝나면 바탕화면이나 시작 메뉴에서 **헥스노트**를 엽니다. [최신 Windows 설치 파일 다운로드](https://github.com/wakdgoTek/tft-round-review/releases/latest/download/TFT-Round-Review-Setup.exe)
 2. 앱 창에서 **예시 분석 보기**를 눌러 두 진영의 배치와 결과 화면을 확인할 수 있습니다.
-3. **라운드 복기 → 무료 자동 복기 켜기**를 한 번 누르면 게임 창을 자동 기록합니다. 경기가 끝나면 체력 막대 위치와 연속 기록 등 숫자만 Cloudflare Workers AI에 한 번에 전송합니다. 캡처·닉네임·메모·키는 전송하지 않습니다. 요청 제한에는 접속 IP를 사용합니다. 공용 AI가 배치 연습을 고르고, 여러 교전이 있으면 먼저 볼 라운드를 추천합니다. 연승과 승패는 화면에서 추정하고 골드 운용은 조건별로 비교합니다. [무료 한도](https://developers.cloudflare.com/workers-ai/platform/pricing/)가 소진되면 캡처를 보존합니다. 유료 API나 로컬 AI로 자동 전환하지 않습니다.
+3. **라운드 복기 → 무료 자동 복기 켜기**를 한 번 누르면 게임 창을 자동 기록합니다. 경기가 끝나면 체력 막대 위치와 연속 기록, 장비 유형별 개수 등 숫자만 Cloudflare Workers AI에 한 번에 전송합니다. 캡처·닉네임·메모·키는 전송하지 않습니다. 요청 제한에는 접속 IP를 사용합니다. 공용 AI가 배치 연습을 고르고, 여러 교전이 있으면 먼저 볼 라운드를 추천합니다. 연승과 승패는 화면에서 추정하고 골드 운용은 조건별로 비교합니다. [무료 한도](https://developers.cloudflare.com/workers-ai/platform/pricing/)가 소진되면 캡처를 보존합니다. 유료 API나 로컬 AI로 자동 전환하지 않습니다.
 4. 설치형 앱에서 **경기 후 AI 분석 설정 → 이 PC에서 분석 → 분석 설정 저장**을 선택하면 API 키 없이 복기합니다. 먼저 Ollama를 실행하고 `ollama pull qwen3-vl:4b-instruct`로 모델을 한 번 받으세요. 별도 설치가 필요하며 모델은 약 3.3GB입니다. 표준 서버는 127.0.0.1의 11434 포트, 별도 휴대용 설치는 11566 포트를 사용합니다. 로컬 분석 오류 시 OpenAI로 재시도하지 않습니다.
 5. OpenAI 방식으로 실제 캡처를 분석하려면 **OpenAI API 설정**에서 API 키를 입력합니다. `OPENAI_API_KEY` 환경 변수를 사용할 수도 있습니다. API 호출에는 별도 API 사용 요금이 적용됩니다.
 6. 같은 라운드의 PNG, JPG, WebP 캡처를 최대 세 장 추가하고 각 캡처 시점을 선택한 뒤 **라운드 분석**을 누릅니다. 가능한 경우 양쪽 기물이 보이는 전투 시작 화면과 결과 화면을 함께 올리세요.
@@ -118,3 +118,9 @@ python -m pip install -r requirements-service.txt
 python -m unittest discover -s tests_service
 node --test free_service/worker.test.mjs
 ```
+
+### 아이템 코치
+
+무료 공용 AI와 로컬 복기에서 전투 캡처의 체력 막대 아래 아이콘을 PC에서 대조합니다. 공용 AI는 숫자 요약에서 점검 우선순위를 고르고, 앱은 장비 효과와 역할별 규칙으로 대안을 설명합니다. 교전 중 이동, 가림, 해상도에 따라 위치와 아이콘이 다르게 읽힐 수 있습니다. 기물 행을 열어 잘못 읽은 장비를 제외하고 기물 이름을 선택하세요. 녹화 복기에서 바꾼 값은 이 기기의 브라우저 저장소에 남습니다. 덱 연구실에서도 기물 선택 후 아이템 코치를 펼쳐 비교할 수 있습니다.
+
+배포용 시즌 자료를 교체할 때 armory.json과 catalog.json을 동기화하고 `python item_signatures.py`로 아이콘 대조 자료를 재생성하세요. 원본 패치와 비교 데이터가 다른 경우 판단을 보류합니다.

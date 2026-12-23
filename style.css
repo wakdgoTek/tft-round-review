@@ -456,3 +456,33 @@ textarea { resize: vertical; }
   .flip-board { margin-left:auto; }
 }
 #item-picker { grid-auto-rows:auto; }
+
+/* Post-game evidence and the lab's contextual item coach */
+#lab-advice { margin-top: 10px; }
+.advice-title, .advice-icons, .advice-chip, .advice-effect, .advice-edit,
+.advice-entry summary, .advice-drawer summary { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.advice-title { justify-content:space-between; margin-bottom:10px; }
+.advice-title h2 { margin:0; }
+.advice-title small, .advice-icons small, .advice-entry small { color:var(--muted); }
+.advice-entry, .advice-drawer { border:1px solid var(--line); border-radius:10px; background:#191d27; }
+.advice-entry summary, .advice-drawer summary { padding:10px 12px; cursor:pointer; font-size:.85rem; }
+.advice-entry summary:hover, .advice-drawer summary:hover { background:#bba4ff0c; }
+.advice-drawer summary strong { color:var(--own); }
+.advice-drawer summary::after { content:'＋'; color:var(--accent); margin-left:auto; }
+.advice-drawer[open] summary::after { content:'−'; }
+.advice-plan { background:linear-gradient(110deg,#36304c,#262b3c); border-left:3px solid var(--accent); border-radius:8px; padding:12px 16px; font-size:.91rem; }
+.advice-plan strong { color:#e1d6ff; }
+.advice-plan p, .advice-effect p { margin:4px 0 0; line-height:1.52; word-break:keep-all; }
+.advice-entries { display:grid; gap:6px; margin:10px 0; }
+.advice-entry small { margin-left:auto; }
+.advice-entry[open], .advice-drawer[open] { border-color:#625886; }
+.advice-entry[open] summary small { color:var(--accent); }
+.advice-chip { gap:5px; border-radius:6px; padding:3px 7px 3px 3px; background:#303647; font-size:.8rem; }
+.advice-art { width:23px; height:23px; border-radius:4px; }
+.advice-unit, .advice-drawer > :is(.advice-plan,p), .advice-edit { margin:10px 12px; }
+.advice-edit { padding:10px; background:var(--panel); border-radius:8px; font-size:.82rem; }
+.advice-edit select { width:auto; max-width:100%; }
+.advice-effect { font-size:.85rem; padding:6px 0; border-top:1px solid var(--line); }
+.advice-effect > div { flex:1 1 210px; }
+.advice-unit .advice-icons { margin-top:8px; }
+.holder-crop { background-size:auto 354px; background-repeat:no-repeat; width:44px; height:48px; border-radius:7px; flex:none; }

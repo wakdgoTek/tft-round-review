@@ -2,8 +2,8 @@
 const model = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
 const reply = (status, body) => Response.json(body, {status, headers: {'Cache-Control': 'no-store'}});
 const validNumber = (n, low, high) => Number.isInteger(n) && n >= low && n <= high;
-function validRow(row) {
-  return Array.isArray(row) && row.length === 9 &&
+function validRow(row, extended) {
+  return Array.isArray(row) && (row.length === 9 || (extended && row.length === 15 && row.slice(9).some(Boolean) && row.slice(9).every(x=>validNumber(x,0,45)))) &&
     validNumber(row[0], 0, 99) && validNumber(row[1], -9, 9) && validNumber(row[2], -1, 1) &&
     row.slice(3, 7).every(x => validNumber(x, -1, 100)) &&
     validNumber(row[7], 0, 15) && validNumber(row[8], 0, 3);
@@ -19,24 +19,42 @@ D: guard the exposed flank when enemy is near the backline's side.
 Extra drills: 0 none, 1 C, 2 D, 3 both. Choose focus as the most instructive row, especially a lost winning streak.
 Never infer the cause of a win or loss. Each choice must be a single allowed letter.`;
 
+const equipment = ` Rows of length 15 also contain detected completed items on own front, own back, possible role mismatches,
+loose components, enemy attack-oriented items, enemy magic-oriented items. These are partial detections.
+For these rows return TWO letters: drill then best item review priority. Prefer M to check a mismatch,
+C to consider a component recipe, B to check backline damage if investment is front-heavy,
+R for resistance against a clear enemy damage bias, F to check tank durability.
+Use the allowed pairs for each row. Rows with only 9 fields still need ONE letter.`;
+
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== '/v1/review' || request.method !== 'POST') return reply(404, {});
+    const extended = new URL(request.url).pathname === '/v2/review';
+    if ((!extended && new URL(request.url).pathname !== '/v1/review') || request.method !== 'POST') return reply(404, {});
     if (!request.headers.get('content-type')?.startsWith('application/json') ||
         !validNumber(Number(request.headers.get('content-length')), 2, 4096)) return reply(400, {});
     let rows;
     try { rows = await request.json(); } catch { return reply(400, {}); }
-    if (!Array.isArray(rows) || !rows.length || rows.length > 48 || !rows.every(validRow)) return reply(400, {});
+    if (!Array.isArray(rows) || !rows.length || rows.length > 48 || !rows.every(row => validRow(row, extended))) return reply(400, {});
     const {success} = await env.LIMIT.limit({key: request.headers.get('CF-Connecting-IP') || 'unknown'});
     if (!success) return reply(429, {error: 'rate'});
     const names = rows.map((_, i) => 'r' + i);
     const properties = {focus: {type: 'string', enum: names}};
     rows.forEach((row, i) => {
-      properties[names[i]] = {type: 'string', enum: [...['AB','ABC','ABD','ABCD'][row[8]]]};
+      const choices = [...['AB','ABC','ABD','ABCD'][row[8]]];
+      if (row.length === 15) {
+        const [front, back, misplaced, components, physical, magic] = row.slice(9);
+        const checks = [];
+        if (front) checks.push('F');
+        if (back || front >= 2) checks.push('B');
+        if (components) checks.push('C');
+        if (misplaced) checks.push('M');
+        if (physical || magic) checks.push('R');
+        properties[names[i]] = {type:'string',enum:choices.flatMap(c=>checks.map(check=>c+check))};
+      } else properties[names[i]] = {type:'string',enum:choices};
     });
     try {
       const output = await env.AI.run(model, {
-        messages: [{role:'system', content:instructions}, {role:'user', content:rows.map((r,i)=>names[i]+' '+r.join(',')).join('\n')}],
+        messages: [{role:'system', content:instructions + (extended ? equipment : '')}, {role:'user', content:rows.map((r,i)=>names[i]+' '+r.join(',')).join('\n')}],
         temperature: 0, max_tokens: 1024,
         response_format: {type:'json_schema', json_schema: {type:'object', properties, required:Object.keys(properties), additionalProperties:false}}
       });

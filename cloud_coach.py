@@ -14,11 +14,12 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def predict(rows):
-    if not rows or len(rows) > 48 or any(len(row) != 9 or any(
+    if not rows or len(rows) > 48 or any(len(row) not in (9, 15) or any(
             type(n) is not int or not -9 <= n <= 100 for n in row) for row in rows):
         raise ValueError('복기용 숫자 정보를 확인할 수 없습니다.')
-    request = Request(URL, data=json.dumps(rows, separators=(',', ':')).encode(),
-                      headers={'Content-Type': 'application/json', 'User-Agent': 'HexNote/0.9 (+https://app.hexnote.workers.dev/)'})
+    url = URL.replace('/v1/', '/v2/') if any(len(r) == 15 for r in rows) else URL
+    request = Request(url, data=json.dumps(rows, separators=(',', ':')).encode(),
+                      headers={'Content-Type': 'application/json', 'User-Agent': 'HexNote/0.10 (+https://app.hexnote.workers.dev/)'})
     try:
         with build_opener(NoRedirect()).open(request, timeout=45) as response:
             data = json.loads(response.read(4096))
@@ -27,7 +28,11 @@ def predict(rows):
                 or not 0 <= data['focus'] < len(rows)):
             raise ValueError()
         for pick, row in zip(data['picks'], rows):
-            if not isinstance(pick, str) or pick not in DRILLS or pick not in ('AB', 'ABC', 'ABD', 'ABCD')[row[8]]:
+            if not isinstance(pick, str) or not pick or pick[0] not in ('AB', 'ABC', 'ABD', 'ABCD')[row[8]]:
+                raise ValueError()
+            if len(row) == 9 and len(pick) != 1:
+                raise ValueError()
+            if len(row) == 15 and (len(pick) != 2 or pick[1] not in 'FBCMR'):
                 raise ValueError()
         return data['picks'], data['focus']
     except HTTPError as error:
@@ -56,7 +61,9 @@ def complete(reports):
         return
     picks, focus = predict([info[0] for _, info in pending])
     for i, ((report, (_, options, risks, number)), pick) in enumerate(zip(pending, picks)):
-        name = DRILLS[pick]
+        name = DRILLS[pick[0]]
+        if len(pick) == 2:
+            report['gear']['priority'] = pick[1]
         action, check = options[name]
         report['factors'] = [dict(captureNumber=number, title=name, explanation=check, confidence='낮음')]
         report['adjustments'] = [dict(action=action, reason='확인할 위험 · ' + risks[name], condition=check)]

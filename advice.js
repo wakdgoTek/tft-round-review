@@ -1,0 +1,396 @@
+'use strict';
+
+// All holder decisions stay on the device. A cloud priority is a question to check,
+// never a claim that an item caused the outcome.
+const GearAdvice = (() => {
+  const code = item => item.id.replace(/^DA_/, '');
+  const inSet = (id, list) => list.split(' ').includes(id);
+  const classOf = r => r?.role || '';
+  const roleName = role => {
+    const type = role.startsWith('Attack') ? '물리' : role.startsWith('Magic') ? '마법' : '혼합';
+    for (const [key, name] of Object.entries({Tank:'탱커', Marksman:'원거리 딜러', Fighter:'전사', Caster:'스킬 딜러', Assassin:'암살자', Specialist:'전문가'})) {
+      if (role.includes(key)) return type + ' ' + name;
+    }
+    return '역할 미확인';
+  };
+  function purpose(item) {
+    const k = code(item);
+    if (inSet(k, 'LastWhisper Evenshroud')) return '파열';
+    if (inSet(k, 'VoidStaff IonicSpark')) return '파쇄';
+    if (inSet(k, 'RedBuff SunfireCape Morellonomicon')) return '상처';
+    if (inSet(k, 'BlueBuff SpearOfShojin NashorsTooth')) return '마나';
+    if (inSet(k, 'Bloodthirster HandOfJustice HextechGunblade')) return '회복';
+    if (inSet(k, 'InfinityEdge JeweledGauntlet')) return '스킬 치명타';
+    return '';
+  }
+
+  function assess(item, holder) {
+    const role = classOf(holder.profile);
+    if (!role || item.kind !== 'normal') return null;
+    const id = code(item), tank = role.includes('Tank'), melee = /Fighter|Assassin/.test(role);
+    const magic = role.startsWith('Magic'), attack = role.startsWith('Attack');
+    const mana = holder.unit.stats.maxMana;
+    const rate = (value, why) => ({value, why});
+    if (id === 'ThiefsGloves') return null;
+    if (purpose(item) === '마나') {
+      if (role.includes('Specialist')) return null;
+      if (role.includes('Manaless') || mana === 0) return rate(-3,'마나를 쓰지 않아 마나 회복 효과를 활용하기 어렵습니다.');
+      if (!mana || mana <= 10) return null;
+      if (role.includes('Caster')) return rate(3, '스킬이 핵심입니다. 첫 시전 뒤 다음 시전까지 마나를 얼마나 빨리 다시 채우는지 보세요.');
+      if (tank) return rate(0,'첫 시전이 늦다면 도움이 되지만, 방어 아이템 한 자리를 포기합니다.');
+      return rate(1,'마나 회복과 기본 공격 피해 중 어느 쪽이 부족한지 비교하세요.');
+    }
+    if (inSet(id, 'Evenshroud IonicSpark SunfireCape')) {
+      return holder.unit.stats.range > 2 && !tank ? rate(-2,'적과 거리가 벌어지면 근접 범위 효과가 닿지 않습니다.') :
+        rate(3,'적과 붙어 있을 때 범위 효과가 오래 유지됩니다. 상대 주 탱커와 맞닿는 쪽에 두세요.');
+    }
+    if (inSet(id,'WarmogsArmor BrambleVest DragonsClaw GargoyleStoneplate SteadfastHeart ProtectorsVow SpiritVisage')) {
+      if (tank) return rate(3,'첫 공격을 버티는 시간을 늘려 후열이 공격할 시간을 확보합니다.');
+      return melee ? rate(1,'근접 생존에는 유리하지만 공격력이나 회복을 얻을 자리가 줄어듭니다.') :
+        rate(-2,'후열이 직접 공격받지 않는 교전이라면 방어 능력치보다 딜러의 공격 기회가 더 중요합니다.');
+    }
+    if (inSet(id, 'TitansResolve SteraksGage Bloodthirster HandOfJustice')) {
+      if (melee) return rate(3, id === 'TitansResolve' ? '직접 공격하고 맞는 전사는 중첩을 쌓기 좋습니다.' : '근접 교전에서 공격과 생존을 함께 챙길 수 있습니다.');
+      if (tank && !inSet(id, 'TitansResolve SteraksGage')) return rate(0,'피해 기반 회복은 실제 피해량이 낮을수록 효율이 떨어집니다.');
+    }
+    if (id === 'GuinsoosRageblade') return role.includes('Marksman') ? rate(3,'긴 교전에서 강화된 기본 공격을 반복하기 좋습니다.') :
+      tank ? rate(-2,'주 탱커가 버티지 못한다면 공격 속도 중첩을 활용하기 어렵습니다.') : rate(1,'공격 속도가 누적되기 전에 끝나는 교전에서는 즉시 효과와 비교하세요.');
+    if (id === 'Morellonomicon' || id === 'RedBuff') return rate(1,'여러 적에게 피해를 주는 기물일수록 상처를 넓게 적용할 수 있습니다.');
+    if (id === 'AdaptiveHelm') return rate(tank || melee || role.includes('Caster') ? 2 : 1,'역할에 따라 얻는 추가 효과와 필요한 마나를 함께 보세요.');
+    if (tank && inSet(id,'RabadonsDeathcap ArchangelsStaff Deathblade InfinityEdge JeweledGauntlet GiantSlayer')) {
+      if (magic && holder.profile.scaling?.includes('AP') && id === 'RabadonsDeathcap') return rate(1,'주문력 계수가 있습니다. 생존 스킬도 강해지는지 확인하세요.');
+      return rate(-1,'주 탱커라면 첫 시전 전에 버틸 방어 능력치를 먼저 확보하세요.');
+    }
+    const classes = item.classes || [];
+    const single = classes.length === 1 && classes[0];
+    if (single === 'Attack' && magic && inSet(id, 'InfinityEdge Deathblade LastWhisper KrakensFury')) {
+      return rate(-2,'공격력 위주 장비입니다. 마법 중심 기물은 스킬 계수와 아군 물리 딜러의 유무를 같이 보세요.');
+    }
+    if (single === 'Magic' && attack && inSet(id, 'JeweledGauntlet RabadonsDeathcap ArchangelsStaff VoidStaff')) {
+      return rate(-2,'주문력 위주 장비입니다. 물리 스킬의 공격력 계수를 우선 비교하세요.');
+    }
+    if (attack && single === 'Attack' && !tank) return rate(3,'물리 중심 역할과 맞습니다. 적 방어력이 높을 때는 파열 적용도 확인하세요.');
+    if (magic && single === 'Magic' && !tank) return rate(3,'마법 중심 역할과 맞습니다. 시전 횟수가 부족하면 마나 장비를 먼저 비교하세요.');
+    if (tank && single === 'Tank') return rate(2,'전열에서 공격을 받으며 버티는 역할과 맞습니다.');
+    return null;
+  }
+
+  function holderTitle(h) {
+    return h.unit ? h.unit.label + (h.stars ? ' ' + h.stars + '성' : '') : h.location;
+  }
+
+  function buildPlan(holders, catalog, priority) {
+    const ours = holders.filter(h => !h.team), enemies = holders.filter(h => h.team);
+    const pairs = ours.flatMap(h => h.items.map(item => ({h,item})));
+    const worn = pairs.map(p => p.item);
+    const count = back => pairs.filter(p => p.h.back === back && p.item.kind === 'normal').length;
+    const front = count(false), back = count(true);
+    const options = [];
+    const add = (key, title, proof, advice, test) => options.push({key, title, proof, advice, test});
+    for (const {item,h} of pairs) {
+      const fit = assess(item,h);
+      if (!fit || fit.value >= 1) continue;
+      const other = ours.filter(b => b !== h && b.items.length < 3 && !b.items.some(i=>code(i)==='ThiefsGloves'))
+        .map(b => ({b, fit:assess(item,b)})).filter(x=>x.fit && x.fit.value>=2)
+        .sort((a,b)=>b.fit.value-a.fit.value || (b.b.stars||0)-(a.b.stars||0))[0];
+      const move = other ? holderTitle(other.b) + '에 넘기는 안을 비교하세요. ' + other.fit.why :
+        '같은 장비를 더 잘 활용하는 기물이 있거나, 다른 재료를 쓸 수 있었는지 비교하세요.';
+      add('M',item.name + ' · ' + holderTitle(h) + (other ? ' → ' + holderTitle(other.b) : ''),
+        roleName(classOf(h.profile)) + ' · ' + h.unit.ability.name + ' · ' + fit.why,
+        move,'실제로 옮길 수 있는 경우에만 적용하세요. 장비를 뺀 기물의 생존 시간도 함께 비교하세요.');
+    }
+    for (const {h,item} of pairs) {
+      if (h.unit || item.kind!=='normal') continue;
+      if (h.back && item.classes?.length===1 && item.classes[0]==='Tank') {
+        add('M',holderTitle(h)+' · '+item.name+'의 착용자 확인',item.passive,
+          '후열에서 공격받지 않은 기물이라면 먼저 공격받는 탱커에게 주는 안과 비교해 보세요.',
+          '교전 중 밀려난 전열이거나 상대가 후열부터 노렸다면 유지할 이유가 있습니다. 기물 이름을 지정해 다시 확인하세요.');
+      }
+    }
+    for (const tag of ['파열','파쇄','상처']) {
+      const sources = pairs.filter(p => purpose(p.item) === tag);
+      if (sources.length < 2) continue;
+      add('D',tag + ' 적용 대상 비교', sources.map(p=>holderTitle(p.h)+' · '+p.item.name).join(' / '),
+        '같은 적을 계속 맞힌다면 효과 범위가 겹칠 수 있습니다. 한쪽을 다른 대상에 닿도록 배치하거나 다른 장비와 비교하세요.',
+        '서로 다른 적에게 적용한다면 두 장비를 모두 유지할 이유가 있습니다.');
+    }
+    for (const kind of ['Attack','Magic']) {
+      const tag = kind === 'Attack' ? '파열' : '파쇄';
+      const carry = ours.find(h => classOf(h.profile).startsWith(kind) && !classOf(h.profile).includes('Tank') && h.items.length);
+      if (!carry || worn.some(i => purpose(i) === tag)) continue;
+      const picks = (kind === 'Attack' ? ['LastWhisper','Evenshroud'] : ['VoidStaff','IonicSpark']).map(k=>catalog.get('DA_'+k));
+      if (picks.some(p=>!p)) continue;
+      add('B',holderTitle(carry)+' · '+tag+' 공급원 확인',
+        roleName(carry.profile.role)+' 중심이라면 '+tag+'가 중요합니다. 확인한 아군 장비에서는 찾지 못했습니다.',
+        '원거리에서 '+picks[0].name+'로 직접 적용하거나, 전열이 붙어서 '+picks[1].name+'로 적용하는 안을 비교하세요.',
+        '이미 특성이나 스킬로 충분히 적용 중이라면 중복보다 다른 장비를 우선하세요.');
+    }
+    for (const h of ours) {
+      const find = name => h.items.find(i=>code(i)===name);
+      const titan = find('TitansResolve'), hand = find('HandOfJustice');
+      const helm = find('AdaptiveHelm');
+      if (titan && hand) {
+        const proof = titan.name+' · '+titan.passive;
+        const role = classOf(h.profile);
+        const condition = role.includes('Tank') ? '탱커라면 첫 스킬 전에 쓰러지는지 확인하세요. 피해량이 낮으면 흡혈 효율도 낮아집니다.' :
+          '직접 맞으면서 피해를 넣는 전사라면 두 장비를 유지할 이유가 있습니다. 정의의 손길은 피해를 줘야 회복하므로 집중 공격에 먼저 쓰러지면 효율이 떨어집니다.';
+        let alternative = '앞줄에서 혼자 공격받았다면 옆 탱커를 한 칸 앞으로 보내세요. 중첩이 늦어지는 대신 첫 스킬까지 버티는지 비교하세요.';
+        if (find('Component_NegatronCloak') && catalog.get('DA_AdaptiveHelm')?.recipe?.includes('DA_Component_NegatronCloak')
+          && catalog.get('DA_AdaptiveHelm').recipe.includes('DA_Component_TearOfTheGoddess')) {
+          alternative = '눈물이 더 있었다면 망토와 합쳐 적응형 투구를 비교하세요. 탱커·전사라면 양쪽 저항력을 얻지만, 후열 마나 장비에 쓸 눈물을 포기합니다.';
+        }
+        if (helm) alternative = helm.name+' · '+helm.passive+' 첫 시전 전에 쓰러졌다면 옆 탱커가 먼저 공격받는 배치와 비교하세요.';
+        add('F',holderTitle(h)+' · 거인의 결의와 정의의 손길',proof,condition,alternative);
+      }
+      const tear=find('Component_TearOfTheGoddess');
+      if (tear && find('Morellonomicon')) {
+        const mana=catalog.get('DA_SpearOfShojin'), shred=catalog.get('DA_VoidStaff');
+        if (mana?.recipe.includes(tear.id) && shred?.recipe.includes(tear.id)) {
+          add('C',holderTitle(h)+' · 상처를 더 넓게 걸려면',
+            '모렐로노미콘 · '+find('Morellonomicon').passive,
+            '여신의 눈물에 대검을 더해 쇼진의 창을 만들면 마나를 쓰는 광역 딜러가 스킬로 더 많은 대상에게 상처를 걸 기회를 늘립니다.',
+            '이미 시전이 충분하고 마법 저항력 감소가 부족하다면 곡궁과 조합해 공허의 지팡이도 비교하세요. 다른 기물의 파쇄가 같은 대상에 닿는지 먼저 확인하세요.');
+        }
+      }
+    }
+    const their = enemies.flatMap(h=>h.items).filter(i=>i.kind==='normal' && i.classes?.length===1);
+    const ad = their.filter(i=>i.classes[0]==='Attack'), ap = their.filter(i=>i.classes[0]==='Magic');
+    if (Math.max(ad.length,ap.length)>=2 && ad.length!==ap.length) {
+      const phys = ad.length>ap.length;
+      const answer = catalog.get(phys?'DA_BrambleVest':'DA_DragonsClaw');
+      const stat = phys ? '방어력' : '마법 저항력';
+      if (answer) add('R', '상대 '+(phys?'물리':'마법')+' 피해에 대비', '상대 공격형 장비 중 물리 계열 '+ad.length+'개 · 마법 계열 '+ap.length+'개. '+(phys?ad:ap).map(i=>i.name).join(', '),
+        '실제 주력 피해도 같은 유형이면 첫 공격을 받는 탱커에 '+answer.name+'처럼 '+stat+'을 올리는 장비를 비교하세요.',
+        '아이템 종류만으로 피해 비율은 알 수 없습니다. 실제 딜러의 스킬 피해 유형이 다르면 판단을 바꾸세요.');
+    }
+    const component = worn.find(i=>i.kind==='basic');
+    if (component) {
+      const combos=[...catalog.values()].filter(i=>i.kind==='normal' && i.recipe?.includes(component.id));
+      const byType = ['Tank','Attack','Magic'].map(k=>combos.find(i=>i.classes?.length===1 && i.classes[0]===k) || combos.find(i=>i.classes?.includes(k)));
+      const examples=[...new Set(byType.filter(Boolean))].map(i=>{
+        const needed=[...i.recipe]; needed.splice(needed.indexOf(component.id),1);
+        const extra=catalog.get(needed[0]);
+        return extra ? extra.name+' → '+i.name : '';
+      }).filter(Boolean);
+      if (examples.length) add('C',component.name+' · 다음 조합 선택',holderTitle(pairs.find(p=>p.item===component).h)+'에서 재료를 확인했습니다. 추가 재료가 있을 때의 후보입니다.',
+        examples.join('  /  '),'먼저 무너진 쪽이 전열이면 생존, 전열이 버텨도 적이 남았다면 주 딜러의 피해나 마나를 보강하세요.');
+    }
+    if (front>=2 && front>back) add('B','다음 완성템은 후열도 비교', '확인된 일반 완성템은 전열 '+front+'개, 후열 '+back+'개입니다.',
+      '전열이 충분히 버티는데 적 탱커가 남았다면 다음 재료를 주 딜러에 투자하세요. 물리 딜러는 공격력과 파열, 마법 딜러는 시전 주기와 파쇄를 확인하세요.',
+      '근접 딜러 중심 조합이거나 후열 아이콘이 가려졌다면 개수만으로 배분을 바꾸지 마세요.');
+    if (front && !options.some(p=>p.key==='F')) {
+      const h=ours.filter(h=>h.back===false && h.items.length).sort((a,b)=>b.items.length-a.items.length)[0];
+      const titan = h.items.some(i=>code(i)==='TitansResolve');
+      add('F',holderTitle(h)+' · '+(titan?'중첩을 쌓을 시간':'첫 스킬까지 생존'), h.items.map(i=>i.name).join(' · '),
+        titan?'거인의 결의는 공격하거나 피해를 받을 때 중첩됩니다. 너무 늦게 맞으면 중첩이 느리고, 혼자 집중 공격을 받으면 효과를 보기 전에 쓰러질 수 있습니다.':'이 기물이 실제로 첫 타깃이 되는지 보세요. 다른 기물이 먼저 무너진다면 탱커를 상대 전열과 마주 보게 옮겨 보세요.',
+        '배치 한 칸만 바꾸고, 첫 스킬 시점과 후열이 공격받기 시작하는 순서를 비교하세요.');
+    }
+    if (back && !front) add('B','후열의 공격 시간 확인','후열 일반 완성템 '+back+'개를 확인했고 전열 완성템은 미확인입니다.',
+      '후열이 두 번째 스킬을 쓰기 전에 전열이 무너진다면 다음 장비는 탱커의 생존에 투자하는 안을 비교하세요.',
+      '후열에 바로 진입하는 적이 문제라면 전열에 더 투자하기 전에 측면 보호부터 실험하세요.');
+    const order = key => key==='M' ? 0 : key==='D' ? 1 : key===priority ? 2 : key==='F' && options.some(p=>p.title.includes('정의의 손길')) ? 3 : 4;
+    return options.sort((a,b)=>order(a.key)-order(b.key));
+  }
+  function picks(h, catalog) {
+    const role=classOf(h.profile);
+    if (!role) return [];
+    const magic=role.startsWith('Magic');
+    let ids;
+    if (role.includes('Tank')) ids='GargoyleStoneplate WarmogsArmor SpiritVisage BrambleVest DragonsClaw';
+    else if (/Fighter|Assassin/.test(role)) ids=magic ? 'HandOfJustice TitansResolve JeweledGauntlet' : 'Bloodthirster TitansResolve SteraksGage';
+    else if (role.includes('Marksman')) ids=magic ? 'GuinsoosRageblade NashorsTooth JeweledGauntlet' : 'GuinsoosRageblade LastWhisper Deathblade';
+    else if (role.includes('Caster')) ids=magic ? 'SpearOfShojin JeweledGauntlet RabadonsDeathcap' : 'SpearOfShojin InfinityEdge Deathblade';
+    else return [];
+    return ids.split(' ').map(k=>catalog.get('DA_'+k)).filter(i=>i && !h.items.some(t=>t.id===i.id) &&
+      !(purpose(i)==='마나' && (h.unit.stats.maxMana<=10 || role.includes('Manaless')))).slice(0,3);
+  }
+
+  function art(url, name) {
+    const img=element('img','','advice-art');
+    img.alt=name;
+    img.title=name;
+    img.src=url;
+    img.onerror=()=>{img.hidden=true;};
+    return img;
+  }
+
+  function chip(item) {
+    const badge=element('span','','advice-chip');
+    if (item.icon) badge.append(art(item.icon,item.name));
+    badge.append(element('span',item.name));
+    badge.title=item.passive || item.name;
+    return badge;
+  }
+
+  function planCard(plan, priority) {
+    const card=element('article','','advice-plan');
+    card.append(element('strong',(priority && plan.key===priority?'AI가 고른 점검 항목 · ':'')+plan.title),
+      element('p',plan.proof,'fine'),element('p',plan.advice),element('p',plan.test,'fine'));
+    return card;
+  }
+  function unitDetail(h, catalog) {
+    const area=element('div','','advice-unit');
+    if (h.unit) {
+      const s=h.unit.stats, mana=s.maxMana>0?' · 시작 마나 '+s.startMana+'/'+s.maxMana:'';
+      const evidence=h.unit.ability.effects?.find(e=>e.label.includes('피해') && e.values?.[h.stars-1]!=null);
+      area.append(element('strong',holderTitle(h)+' · '+roleName(classOf(h.profile))),
+        element('p',h.unit.ability.name+' · 사거리 '+s.range+mana+(evidence?' · '+evidence.label+' 표기값 '+evidence.values[h.stars-1]+(evidence.percent?'%':''):''),'fine'));
+    }
+    for (const item of h.items) {
+      const row=element('div','','advice-effect');
+      row.append(chip(item));
+      const reason=assess(item,h)?.why;
+      const copy=element('div');
+      if (reason) copy.append(element('p',reason));
+      const labels={armor:'방어력',magicResist:'마법 저항력',health:'체력',abilityPower:'주문력',attackDamage:'공격력',attackSpeed:'공격 속도',manaRegen:'마나 재생',critChance:'치명타 확률'};
+      const stats=Object.entries(item.stats||{}).filter(([k])=>labels[k]).map(([k,v])=>labels[k]+' +'+v+(['attackDamage','attackSpeed','critChance'].includes(k)?'%':''));
+      copy.append(element('p',item.passive || stats.join(' · ') || '효과 정보 미확인','fine'));
+      row.append(copy);
+      area.append(row);
+    }
+    const ideas=picks(h,catalog);
+    if (ideas.length) {
+      const list=element('div','','advice-icons');
+      list.append(element('small', h.items.length>=3?'교체 비교 후보':'역할별 비교 후보'));
+      for (const item of ideas) {
+        const c=chip(item);
+        const recipe=item.recipe?.map(id=>catalog.get(id)?.name).filter(Boolean).join(' + ');
+        if (recipe) c.title=recipe+' · '+c.title;
+        list.append(c);
+      }
+      area.append(list);
+    }
+    return area;
+  }
+
+  function drawTeam(root, teams, units, items, profiles, selected) {
+    root.replaceChildren();
+    const holders=teams.flatMap((team,index)=>team.map(slot=>({
+      team:index, unit:units.get(slot.id), profile:profiles[slot.id], stars:slot.stars,
+      back:slot.row ? slot.row>2 : undefined, location:slot.row+'열 '+slot.column+'칸',
+      items:(slot.items||[]).map(k=>items.get(k)).filter(Boolean),slot
+    }))).filter(h=>h.unit);
+    const current=holders.find(h=>h.slot===selected) || holders.find(h=>!h.team && h.items.length) || holders[0];
+    root.hidden=!current;
+    if (!current) return;
+    const plans=buildPlan(holders,items);
+    const details=element('details','','advice-drawer');
+    const head=element('summary');
+    head.append(element('strong','아이템 코치'),element('span',plans[0]?.title || holderTitle(current)+' · '+roleName(classOf(current.profile))));
+    details.append(head);
+    if (plans[0]) details.append(planCard(plans[0]));
+    details.append(unitDetail(current,items));
+    if (plans[1]) details.append(planCard(plans[1]));
+    if (plans.length>2) {
+      const more=element('details','','advice-drawer');
+      more.append(element('summary','추가 점검 항목 · '+(plans.length-2)));
+      for (const p of plans.slice(2)) more.append(planCard(p));
+      details.append(more);
+    }
+    details.append(element('p','역할·스킬과 장비 효과를 대조한 연습 제안입니다. 특성·증강과 실제 스킬 대상은 직접 확인하세요.','fine'));
+    details.open=root.dataset.expanded==='1';
+    details.ontoggle=()=>{if (root.contains(details)) root.dataset.expanded=details.open?'1':'0';};
+    root.append(details);
+  }
+
+  let request;
+  function data() {
+    return request ??= Promise.all(['/api/catalog','/api/armory'].map(url=>fetch(url).then(r=>r.json()))).then(([roster,gear])=>{
+      if (roster.set!==gear.set || roster.dataVersion!==gear.version) throw new Error();
+      return {roster,gear,units:new Map(roster.units.map(u=>[u.id,u])),items:new Map(gear.items.map(i=>[i.id,i]))};
+    }).catch(error=>{request=null;throw error;});
+  }
+  if (typeof window!=='undefined') window.addEventListener('hexnote-catalog-change',()=>{request=null;});
+
+  async function historyPanel(root,game) {
+    try {
+      const {roster,gear,units,items}=await data();
+      if (game.patch!==roster.patchAtSync) return;
+      const team=game.units.map(u=>({...u,row:null,column:null}));
+      drawTeam(root,[team],units,items,gear.profiles||{});
+    } catch {root.hidden=true;}
+  }
+
+  async function review(root,review,source) {
+    root.textContent='아이템 근거 확인 중…';
+    try {
+      const observed=review.gear || await source?.read();
+      if (!observed?.holders?.some(h=>h.team===0)) {
+        root.textContent='아군 아이템을 식별할 근거가 부족해 배분 판단을 보류했습니다.';
+        return;
+      }
+      const {units,items,gear,roster}=await data();
+      if (observed.version!==gear.version || observed.patch!==roster.patchAtSync) {
+        root.textContent='기록 당시와 현재 장비 패치가 달라 아이템 비교를 보류했습니다.';
+        return;
+      }
+      const key=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.'+observed.capture;
+      let changes={};
+      try {if(key) changes=JSON.parse(localStorage.getItem(key))||{};} catch {}
+      const store=()=>{try {if (key) localStorage.setItem(key,JSON.stringify(changes));} catch {}};
+      function draw() {
+        root.replaceChildren();
+        const holders=observed.holders.map((h,i)=>{
+          const unit=units.get(changes[i]);
+          const location=(h.team?'상대':h.back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
+          return {...h,unit,profile:gear.profiles?.[unit?.id],location,
+            items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
+        });
+        const priority=Object.keys(changes).length?null:observed.priority;
+        const plans=buildPlan(holders,items,priority);
+        const title=element('div','','advice-title');
+        title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
+        root.append(title);
+        if (plans.length) root.append(planCard(plans[0],priority));
+        else root.append(element('p','현재 확인된 장비만으로는 배분 변경을 권할 근거가 부족합니다. 기물 행을 열어 역할과 조합 후보를 확인하세요.','fine'));
+        const entries=element('div','','advice-entries');
+        holders.forEach((h,i)=>{
+          const box=element('details','','advice-entry');
+          box.open=active===i;
+          const head=element('summary');
+          if (source?.image && observed.aspect) {
+            const crop=element('span','','holder-crop');
+            const x=h.x*observed.aspect*354, y=h.y*354;
+            crop.style.backgroundImage='url("'+source.image(observed.capture)+'")';
+            crop.style.backgroundPosition=(22-x)+'px '+(-y+1)+'px';
+            head.append(crop);
+          }
+          head.append(element('strong',h.unit?h.unit.label:h.location));
+          const badges=element('span','','advice-icons');
+          for (const item of h.items) badges.append(chip(item));
+          head.append(badges,element('small','확인 ›'));
+          box.append(head);
+          const edit=element('div','','advice-edit');
+          const select=element('select');
+          select.setAttribute('aria-label',h.location+' 기물 지정');
+          select.add(new Option('기물 직접 지정 · '+h.location,''));
+          for (const u of [...units.values()].sort((a,b)=>a.label.localeCompare(b.label,'ko'))) select.add(new Option(u.label,u.id));
+          select.value=changes[i]||'';
+          select.onchange=()=>{active=i; if(select.value) changes[i]=select.value;else delete changes[i];store();draw();};
+          edit.append(select);
+          observed.holders[i].items.forEach((match,j)=>{
+            const k=i+'-'+j, label=element('label','','check'), check=element('input');
+            check.type='checkbox'; check.checked=!changes[k];
+            check.onchange=()=>{active=i; if (check.checked) delete changes[k];else changes[k]=true;store();draw();};
+            label.append(check,document.createTextNode((items.get(match.id)?.name||'알 수 없음')+' · 유사도 '+match.similarity.toFixed(2)));
+            edit.append(label);
+          });
+          box.append(edit,unitDetail(h,items));
+          entries.append(box);
+        });
+        root.append(entries);
+        if (plans.length>1) {
+          const more=element('details','','advice-drawer');
+          more.append(element('summary','다른 배분과 조건 비교 · '+(plans.length-1)));
+          for (const plan of plans.slice(1)) more.append(planCard(plan,priority));
+          root.append(more);
+        }
+        root.append(element('p','기물 행을 열어 이름을 지정하거나 잘못 읽은 아이템을 제외하세요. 유사도는 정답 확률이 아닙니다. 위치는 이동 후일 수 있고, 가려진 장비는 누락될 수 있습니다.','fine'));
+      }
+      let active=-1;
+      draw();
+    } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
+  }
+  return {drawTeam,review,historyPanel,assess,buildPlan,picks};
+})();
+if (typeof module!=='undefined') module.exports=GearAdvice;

@@ -15,6 +15,7 @@ import catalog
 import armory
 import local_ai
 import cloud_coach
+import gear_evidence
 from tft_stats import RiotError
 from public_data import create_tft_stats
 from recordings import FRAME_NAMES, MAX_GROUPS, analysis_error
@@ -40,6 +41,7 @@ ASSETS = {
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
+    '/advice.js': ('advice.js', 'text/javascript; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
     '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
     '/recording.js': ('recording.js', 'text/javascript; charset=utf-8'),
@@ -47,6 +49,7 @@ ASSETS = {
 }
 MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
                          '|'.join(FRAME_NAMES) + r')\.jpg)?')
+GEAR_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/([1-9][0-9]?)/gear')
 RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
 RECORDED_FRAME_HINTS = {
     'first': '구간 시작', 'middle': '구간 중간', 'last': '구간 후반',
@@ -383,8 +386,14 @@ def board_review(payload, content, recorded, cloud=False):
                 unknowns=['기물 이름, 실제 공격 대상, 체력 변화는 원본에서 확인하세요.'],
                 analysisProvider='cloud' if cloud else 'local',
                 analysisModel=('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
-    if cloud and candidate:
-        report['_coach'] = pending
+    if candidate:
+        gear = gear_evidence.inspect(image, catalog_for(payload), number)
+        if gear:
+            report['gear'] = gear
+            if cloud and any(gear['counts']):
+                pending[0].extend(gear['counts'])
+        if cloud:
+            report['_coach'] = pending
     return report
 
 
@@ -494,6 +503,35 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == '/api/recordings':
             recorder = getattr(self.server, 'recorder', None)
             return self.send_json(200, {'available': False} if not recorder else {**recorder.status(), 'matches': recorder.matches()})
+        gear_path = GEAR_ROUTE.fullmatch(self.path)
+        if gear_path:
+            recorder = getattr(self.server, 'recorder', None)
+            identifier, index = gear_path.groups()
+            match = recorder.match(identifier) if recorder else None
+            if not match or match['status'] == 'recording' or recorder.active:
+                return self.send_json(409, {'error': '경기가 끝난 뒤 아이템을 확인하세요.'})
+            group = next((g for g in match['groups'] if g['index'] == int(index)), None)
+            review = (group or {}).get('review') or {}
+            if review.get('gear'):
+                return self.send_json(200, review['gear'])
+            factors = review.get('factors') or []
+            number = factors[0].get('captureNumber') if factors else 0
+            slots = (group or {}).get('reviewFrames', [])
+            if not number or not 1 <= number <= len(slots) or slots[number-1] in group.get('compactShopFrames', []):
+                return self.send_json(200, {})
+            data = catalog_for({'details': {'patch': match.get('patch', '')}})
+            raw = recorder.image(identifier, int(index), slots[number-1])
+            if not data or not raw:
+                return self.send_json(200, {})
+            from io import BytesIO
+            from PIL import Image
+            from recordings import compact_shop_button
+            try:
+                with Image.open(BytesIO(raw)) as image:
+                    result = None if compact_shop_button(image) else gear_evidence.inspect(image, data, number)
+                    return self.send_json(200, result or {})
+            except (OSError, ValueError):
+                return self.send_json(200, {})
         recording_path = MATCH_ROUTE.fullmatch(self.path)
         if recording_path:
             recorder = getattr(self.server, 'recorder', None)

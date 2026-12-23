@@ -155,8 +155,11 @@
     const ai = element('section', '', 'hub-panel');
     ai.setAttribute('aria-live', 'polite');
     ai.append(element('h3', 'AI 복기'), element('p', '경기 자료로 복기를 불러오고 있습니다…', 'subtle'));
+    const equipment = element('section', '', 'hub-panel');
+    equipment.hidden = true;
+    GearAdvice.historyPanel(equipment, game);
     report.replaceChildren(element('h2', `${history.name}#${history.tag} · 경기 복기`), element('p', `${game.patch} · ${dateFor(game)}`, 'fine'),
-      metrics, roster, actions, ai);
+      metrics, roster, actions, equipment, ai);
     report.focus();
     try {
       const data = await request('/api/tft/review', {reference: game.reviewRef, apiKey: byId('hub-ai-key').value || byId('api-key').value});

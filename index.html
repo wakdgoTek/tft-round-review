@@ -7,6 +7,7 @@
   <link rel="icon" href="/app.ico?v=0.6.3" sizes="any">
   <link rel="stylesheet" href="/style.css">
   <script src="/battle.js" defer></script>
+  <script src="/advice.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/lab.js" defer></script>
   <script src="/app-update.js" defer></script>
@@ -57,7 +58,7 @@
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>
             <button type="button" class="secondary" id="enable-cloud">무료 자동 복기 켜기</button>
-            <p class="fine">게임 창을 자동 기록하고 종료 후 위치·연승 등 숫자만 공용 AI에 보냅니다. 캡처는 이 PC에 남습니다.</p>
+            <p class="fine">게임 창을 자동 기록하고 종료 후 위치·연승·장비 개수 등 숫자만 공용 AI에 보냅니다. 캡처는 이 PC에 남습니다.</p>
           </div>
           <details id="recorder-settings" class="context"><summary>경기 후 AI 분석 설정</summary>
             <label>분석 방식<select id="ai-provider">
@@ -65,7 +66,7 @@
               <option value="local">이 PC에서 분석 · API 요금 없음</option>
               <option value="openai">OpenAI · API 사용료 별도</option>
             </select></label>
-            <p id="cloud-ai-help" class="fine" hidden>Cloudflare에 라운드·연승·승패·체력 막대 위치 등 숫자만 보내 배치 연습을 고릅니다. 원본 이미지·닉네임·메모는 보내지 않습니다. 하루 무료 한도가 끝나면 기록은 보존되고 나중에 다시 시도할 수 있습니다.</p>
+            <p id="cloud-ai-help" class="fine" hidden>Cloudflare에 라운드·연승·승패·체력 막대 위치·장비 유형별 개수 등 숫자만 보내 배치 연습과 장비 점검 항목을 고릅니다. 원본 이미지·닉네임·메모는 보내지 않습니다. 하루 무료 한도가 끝나면 기록은 보존되고 나중에 다시 시도할 수 있습니다.</p>
             <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
             <div id="openai-settings">
@@ -187,6 +188,7 @@
         </div>
         <p class="fine">아이템을 기물 위로 끌어 장착 · 장비를 끌어 이동 · 우클릭 해제 · 숫자 1~4로 성급 변경</p>
         <div id="lab-boards" class="board-pair"></div>
+        <section id="lab-advice" hidden></section>
         <p id="lab-import" class="fine" role="status"></p>
         <div class="picker-toolbar"><label>기물 검색<input id="unit-query" placeholder="챔피언 이름" autocomplete="off"></label>
           <div id="cost-filter" class="cost-filter" role="group" aria-label="코스트별 챔피언"></div>

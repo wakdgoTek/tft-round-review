@@ -9,6 +9,7 @@ const Lab = (() => {
   const lookup = new Map();
   const itemLookup = new Map();
   let portraits = {};
+  let profiles = {};
   let costFilter = '';
   const pages = {champ: 0, item: 0};
   function pageOf(entries, key, size) {
@@ -285,6 +286,9 @@ const Lab = (() => {
       side.append(hex);
       area.append(side);
     });
+    const advice = byId('lab-advice');
+    if (itemLookup.size) GearAdvice.drawTeam(advice, boards.map(b => [...b.values()]), lookup, itemLookup, profiles, pieceAt(selected));
+    else advice.hidden = true;
   }
 
   function selectSlot(slot, keepSearch = false) {
@@ -486,6 +490,7 @@ const Lab = (() => {
       if (data.version !== version || data.set !== set) throw new Error();
       itemVersion = key;
       portraits = data.portraits;
+      profiles = data.profiles || {};
       itemLookup.clear();
       for (const item of data.items) itemLookup.set(item.id, item);
       byId('armory-title').textContent = `아이템 도감 · ${itemLookup.size}개`;
@@ -513,6 +518,7 @@ const Lab = (() => {
       updateHistory();
       itemVersion = null;
       portraits = {};
+      profiles = {};
       itemLookup.clear();
       window.dispatchEvent(new Event('hexnote-catalog-change'));
     }

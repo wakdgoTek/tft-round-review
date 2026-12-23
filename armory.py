@@ -20,6 +20,24 @@ def icon_url(version, folder, name):
     return ''
 
 
+def profiles(set_number, units, identifiers):
+    aliases = catalog.SEASONS.get(set_number, {}).get('aliases', {})
+    result = {}
+    for key in identifiers:
+        raw = units.get(key, units.get(aliases.get(key), {}))
+        ability = raw.get('ability', {}).get('description', '') or ''
+        result[key] = {'role': (raw.get('role') or '').removeprefix('DA_Role_'),
+                       'scaling': sorted(set(re.findall(r'%i:scale(AD|AP|Health)%', ability, re.I)))}
+    return result
+
+
+def item_context(raw):
+    description = re.sub(r'<br\s*/?>', ' ', raw.get('description') or '', flags=re.I)
+    description = re.sub(r'<[^>]+>|%i:[^%]+%', '', description)
+    return {'classes': [tag.split('.')[-1] for tag in raw.get('tags', []) if tag.startswith('Item.Equippable.Category.')],
+            'recipe': raw.get('buildsFrom', []), 'passive': ' '.join(description.split())[:450]}
+
+
 def normalize(champions, official_items, item_stats):
     version = champions['version']
     if version != official_items['version'] or len(official_items['data']) < 20:
@@ -53,7 +71,7 @@ def item_entry(identifier, name, raw, icon):
     tags = raw.get('tags', [])
     equipable = kind not in ('consumable', 'spatula') and (kind != 'misc' or any(
         tag.startswith('Item.Equippable.Item.Set') for tag in tags))
-    return {'id': identifier, 'name': name, 'kind': kind, 'icon': icon, 'equipable': equipable,
+    return {**item_context(raw), 'id': identifier, 'name': name, 'kind': kind, 'icon': icon, 'equipable': equipable,
             'stats': {key: amount for key, amount in raw.get('stats', {}).items()
                       if type(amount) in (int, float)}}
 
@@ -69,7 +87,7 @@ def load(version, set_number):
         for path in (cache, CACHE):
             try:
                 local = json.loads(path.read_bytes())
-                if local['version'] == version and local.get('set', 19) == set_number:
+                if local['version'] == version and local.get('set', 19) == set_number and local.get('profiles'):
                     return local
             except (OSError, ValueError, KeyError):
                 continue
@@ -82,6 +100,8 @@ def load(version, set_number):
                 raise ValueError('현재 시즌의 기물·아이템 데이터가 비어 있습니다.')
             normalized = normalize(roster, official, stats)
             normalized['set'] = set_number
+            units = json.loads(catalog.get_url(f'{catalog.STATS_HOST}/set{set_number}/ko_kr/units')[0])
+            normalized['profiles'] = profiles(set_number, units, normalized['portraits'])
             CACHE.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=CACHE.parent, delete=False) as handle:
                 temporary = Path(handle.name)

@@ -63,7 +63,7 @@ def transition(start, end):
     return None
 
 
-def markers(image):
+def markers(image, equipment=False):
     """Find red/green horizontal runs enclosed by dark health bar borders."""
     w, h = image.size
     left = max(0, int(w/2 - h*.45))
@@ -82,10 +82,12 @@ def markers(image):
                 x = (start+end)//2
                 if not mask[y+1, x]:
                     continue
-                probes = [start+4, x, end-5]
-                if not any(all(dark[k, probes]) for k in range(y-7, y)):
+                inset = (end-start)//4 if equipment else 4
+                probes = [start+inset, x, end-1-inset]
+                required = 2 if equipment else 3
+                if not any(sum(dark[k, probes]) >= required for k in range(y-7, y)):
                     continue
-                if not any(all(dark[k, probes]) for k in range(y+2, min(len(mask), y+9))):
+                if not any(sum(dark[k, probes]) >= required for k in range(y+2, min(len(mask), y+9))):
                     continue
                 if any(abs(px-x-left) < h*.04 and abs(py-y) < h*.012 for px, py in points):
                     continue

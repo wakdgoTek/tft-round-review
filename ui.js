@@ -204,7 +204,7 @@ function roundLabel(data) {
   return stage && stage !== '미확인' ? `${stage} 라운드` : '라운드 미확인';
 }
 
-function renderReport(data, entry = null, example = !entry) {
+function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const cloud = data.analysisProvider === 'cloud';
   const compact = cloud || data.analysisProvider === 'local';
   const verdictTone = {승리: 'win', 패배: 'loss'}[data.verdict] || '';
@@ -231,6 +231,9 @@ function renderReport(data, entry = null, example = !entry) {
     method.append(element('summary', 'AI 분석 근거 · ' + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
       element('p', cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
         '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
+    if (compact) method.append(element('p',
+      (data.gear?.priority ? '공용 AI가 장비 유형별 개수로 점검 항목을 골랐습니다. ' : '') +
+      '장비 배분은 이 PC에서 아이콘을 대조하고 패치별 효과와 역할 규칙으로 비교합니다. 시뮬레이션으로 승패를 검증한 결과는 아닙니다.', 'fine'));
     for (const frame of data.perspectives) {
       method.append(line('캡처 ' + frame.number + ' · ' + frame.view, frame.basis));
     }
@@ -325,6 +328,11 @@ function renderReport(data, entry = null, example = !entry) {
     }
     if (!metrics.children.length) metrics.remove();
     report.replaceChildren(heading, factors, economy, evidence);
+    if (data.gear || (gearSource && data.factors?.length)) {
+      const gearPanel = element('section', '', 'panel gear-review');
+      heading.after(gearPanel);
+      GearAdvice.review(gearPanel, data, gearSource);
+    }
     return;
   }
   for (const [name, target] of [['배치', boards], ['승패 요인', factors], ['덱 전환', decks], ['골드 운용', economy]]) {
