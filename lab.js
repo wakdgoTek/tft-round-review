@@ -71,10 +71,99 @@ const Lab = (() => {
     return image;
   }
 
+  const history = [], redo = [];
+  const pieceAt = slot => boards[slot.team].get(slotId(slot.row, slot.column));
+  function snapshot() {
+    return {boards: structuredClone(boards), selected: {...selected}};
+  }
+  function updateHistory() {
+    byId('lab-undo').disabled = !history.length;
+    byId('lab-redo').disabled = !redo.length;
+    byId('battle-results').hidden = true;
+  }
+  function checkpoint() {
+    history.push(snapshot());
+    if (history.length > 40) history.shift();
+    redo.length = 0;
+    updateHistory();
+  }
+  function restore(from, to) {
+    if (!from.length) return;
+    to.push(snapshot());
+    const state = from.pop();
+    boards.splice(0, 2, ...state.boards);
+    selectSlot(state.selected, true);
+    updateHistory();
+    byId('lab-import').textContent = from === history ? '변경을 취소했습니다.' : '변경을 다시 적용했습니다.';
+  }
+  function equip(source, destination) {
+    const item = itemLookup.get(source.item);
+    const target = pieceAt(destination);
+    const origin = source.team === undefined ? null : pieceAt(source);
+    const message = byId('lab-import');
+    if (!item?.equipable) { message.textContent = '도감에서만 볼 수 있는 아이템입니다.'; return; }
+    if (!target?.id) { message.textContent = '배치된 챔피언 위에 아이템을 놓아 주세요.'; return; }
+    if (origin === target || (source.team !== undefined && origin?.items?.[source.index] !== source.item)) return;
+    if (target.items?.length >= 3) { message.textContent = '장착 칸이 가득 찼습니다. 아이템을 우클릭해 해제하세요.'; return; }
+    checkpoint();
+    if (origin) origin.items.splice(source.index, 1);
+    target.items = [...(target.items || []), source.item];
+    selectSlot(destination, true);
+    message.textContent = lookup.get(target.id).label + ' · ' + item.name + (origin ? ' 이동' : ' 장착');
+  }
+  function bindItem(node, item, slot, index) {
+    node.draggable = Boolean(item?.equipable);
+    if (!node.draggable) return;
+    node.addEventListener('dragstart', event => {
+      event.stopPropagation();
+      beginDrag(event, {item: item.id, ...slot, index});
+    });
+    node.addEventListener('dragend', endDrag);
+  }
+  function endDrag() {
+    dragSource = null;
+    byId('lab-boards').classList.remove('equipping');
+    for (const cell of byId('lab-boards').querySelectorAll('.drag-target')) cell.classList.remove('drag-target');
+  }
+  function changeStars(value) {
+    byId('lab-stars').value = String(value);
+    const unit = pieceAt(selected);
+    if (unit?.id && unit.id === byId('lab-unit').value && unit.stars !== value) {
+      checkpoint();
+      unit.stars = value;
+      drawBoards();
+      byId('lab-import').textContent = lookup.get(unit.id).label + ' · ' + value + '성 적용';
+    }
+    drawUnit();
+  }
+  byId('lab-undo').onclick = () => restore(history, redo);
+  byId('lab-redo').onclick = () => restore(redo, history);
+  document.addEventListener('keydown', event => {
+    if (byId('lab-view').hidden || event.target.closest('input,textarea,select,[contenteditable]') || event.altKey) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        byId(event.shiftKey || event.key.toLowerCase() === 'y' ? 'lab-redo' : 'lab-undo').click();
+      }
+    } else if (pieceAt(selected)?.id) {
+      if (/^[1-4]$/.test(event.key)) changeStars(Number(event.key));
+      if (event.key === 'Delete') byId('slot-clear').click();
+    }
+  });
+  for (let level = 1; level <= 4; level++) {
+    const rank = element('button', '★'.repeat(level));
+    rank.type = 'button';
+    rank.title = level + '성 적용 · 숫자 ' + level;
+    rank.setAttribute('aria-label', level + '성');
+    rank.onclick = () => changeStars(level);
+    byId('rank-picker').append(rank);
+  }
+
   function beginDrag(event, source) {
     dragSource = source;
+    if (source.item) byId('lab-boards').classList.add('equipping');
     event.dataTransfer.effectAllowed = source.team === undefined ? 'copy' : 'move';
-    event.dataTransfer.setData('text/plain', 'tft-lab-champion');
+    event.dataTransfer.setData('text/plain', source.item ? 'tft-lab-item' : 'tft-lab-champion');
   }
 
   function placeUnit(source, destination) {
@@ -83,12 +172,14 @@ const Lab = (() => {
     if (source.team === undefined) {
       const {id, stars, items} = source;
       if (source.picker && to.get(toKey)?.id === id) return;
-      to.set(toKey, {id, stars, items, row: destination.row, column: destination.column});
+      checkpoint();
+      to.set(toKey, {id, stars, items: [...items], row: destination.row, column: destination.column});
     } else {
       const from = boards[source.team];
       const fromKey = slotId(source.row, source.column);
       const unit = from.get(fromKey);
       if (!unit || (from === to && fromKey === toKey)) return;
+      checkpoint();
       const displaced = to.get(toKey);
       from.delete(fromKey);
       if (displaced) from.set(fromKey, {...displaced, row: source.row, column: source.column});
@@ -105,7 +196,22 @@ const Lab = (() => {
     area.replaceChildren();
     boards.forEach((board, team) => {
       const side = element('section', '', team ? 'board opponent' : 'board');
-      side.append(element('h3', teamNames[team]));
+      const heading = element('h3', teamNames[team]);
+      const slots = [...board.values()].filter(unit => unit.id);
+      heading.append(element('small', slots.length + '기물 · 아이템 ' + slots.reduce((n,u) => n + (u.items?.length || 0), 0)));
+      const flip = element('button', '↔ 좌우 반전', 'flip-board');
+      flip.type = 'button';
+      flip.disabled = !board.size;
+      flip.setAttribute('aria-label', teamNames[team] + ' 좌우 반전');
+      flip.onclick = () => {
+        checkpoint();
+        boards[team] = new Map([...board.values()].map(unit =>
+          [slotId(unit.row, 8 - unit.column), {...unit, column: 8 - unit.column}]));
+        selectSlot(selected.team === team ? {...selected, column: 8 - selected.column} : selected, true);
+        byId('lab-import').textContent = teamNames[team] + ' 배치를 좌우로 뒤집었습니다.';
+      };
+      heading.append(flip);
+      side.append(heading);
       const hex = element('div', '', 'hex-board');
       for (let row = 1; row <= 4; row++) {
         const strip = element('div', '', 'hex-row');
@@ -122,13 +228,32 @@ const Lab = (() => {
           }
           if (unit && portraits[unit.id]) tile.prepend(icon(portraits[unit.id], 'board-portrait'));
           tile.append(element('span', text, 'cell-label'));
-          if (unit && placed.items?.length) {
-            const badge = element('span', String(placed.items.length), 'board-item-count');
-            tile.append(badge);
+          const coord = {team, row, column};
+          if (unit) {
+            tile.dataset.rank = placed.stars || 0;
+            tile.append(element('span', placed.stars ? '★'.repeat(placed.stars) : '?', 'board-rank'));
+            const gear = element('span', '', 'board-gear');
+            (placed.items || []).forEach((id, index) => {
+              const item = itemLookup.get(id);
+              const marker = element('span', (item?.name || id).slice(0, 1), 'gear-icon');
+              if (item?.icon) marker.append(icon(item.icon, 'gear-image'));
+              marker.title = (item?.name || id) + ' · 드래그로 이동 · 우클릭 해제';
+              bindItem(marker, item, coord, index);
+              marker.addEventListener('contextmenu', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                checkpoint();
+                placed.items.splice(index, 1);
+                selectSlot(coord, true);
+                byId('lab-import').textContent = (item?.name || id) + ' 해제';
+              });
+              gear.append(marker);
+            });
+            tile.append(gear);
           }
           tile.draggable = Boolean(unit);
           if (unit) tile.addEventListener('dragstart', (event) => beginDrag(event, {team, row, column}));
-          tile.addEventListener('dragend', () => { dragSource = null; });
+          tile.addEventListener('dragend', endDrag);
           tile.addEventListener('dragover', (event) => {
             if (!dragSource) return;
             event.preventDefault();
@@ -141,10 +266,12 @@ const Lab = (() => {
             event.preventDefault();
             tile.classList.remove('drag-target');
             const source = dragSource;
-            dragSource = null;
-            placeUnit(source, {team, row, column});
+            endDrag();
+            if (source.item) equip(source, coord);
+            else placeUnit(source, coord);
           });
           tile.title = `${row}열 ${column}칸 · ${unit ? `${unit.label} ${placed.stars || '?'}성` : placed?.unresolved || '빈 칸'}`;
+          if (unit && placed.items?.length) tile.title += ' · ' + placed.items.map(id => itemLookup.get(id)?.name || id).join(', ');
           tile.setAttribute('aria-label', `${teamNames[team]} ${tile.title}`);
           tile.setAttribute('aria-pressed', String(team === selected.team && row === selected.row && column === selected.column));
           tile.addEventListener('click', () => {
@@ -178,6 +305,7 @@ const Lab = (() => {
     select.replaceChildren(new Option('기물 선택', ''));
     const matches = [...lookup.values()].filter(unit =>
       !term || unit.label.toLowerCase().includes(term) || unit.id.toLowerCase().includes(term));
+    if (value && lookup.has(value) && !matches.includes(lookup.get(value))) select.add(new Option(lookup.get(value).label, value));
     for (const unit of matches) select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
     const stillAvailable = value && [...select.options].some((option) => option.value === value);
     select.value = stillAvailable ? value : term ? select.options[1]?.value || '' : '';
@@ -203,7 +331,7 @@ const Lab = (() => {
       button.append(element('span', unit.label), element('small', String(unit.cost), 'picker-cost'));
       const piece = {id: unit.id, stars: 1, items: [], picker: true};
       button.addEventListener('dragstart', event => beginDrag(event, piece));
-      button.addEventListener('dragend', () => { dragSource = null; });
+      button.addEventListener('dragend', endDrag);
       button.addEventListener('click', () => {
         placeUnit(piece, selected);
         byId('lab-boards').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
@@ -214,6 +342,8 @@ const Lab = (() => {
   }
 
   function drawUnit() {
+    [...byId('rank-picker').children].forEach((button, i) =>
+      button.setAttribute('aria-pressed', String(i + 1 === Number(byId('lab-stars').value))));
     const unit = lookup.get(byId('lab-unit').value);
     const details = byId('unit-details');
     details.replaceChildren();
@@ -230,7 +360,7 @@ const Lab = (() => {
     identity.title = '보드의 칸으로 끌어 배치';
     identity.addEventListener('dragstart', (event) => beginDrag(event, {id: unit.id,
       stars: Number(byId('lab-stars').value), items: [...draftItems]}));
-    identity.addEventListener('dragend', () => { dragSource = null; });
+    identity.addEventListener('dragend', endDrag);
     details.append(identity);
     const stats = element('dl', '', 'unit-stats');
     for (const [key, label] of Object.entries(statNames)) {
@@ -273,12 +403,19 @@ const Lab = (() => {
         matching.push(item);
       }
     }
-    const columns = Math.max(3, Math.floor((picker.clientWidth - 1) / 65));
-    for (const item of pageOf(matching, 'item', columns * 2)) {
+    const columns = Math.max(3, Math.floor((picker.clientWidth + 5) / 45));
+    picker.style.gridTemplateColumns = 'repeat(' + columns + ',minmax(0,1fr))';
+    for (const b of byId('gear-filters').children) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
+    for (const item of pageOf(matching, 'item', columns * 3)) {
       const tile = element('button', '', 'item-tile');
       tile.type = 'button';
-      tile.title = item.name;
+      tile.title = item.name + (item.equipable ? ' · 드래그 장착 / 더블클릭 장착' : ' · 도감 조회');
+      bindItem(tile, item);
+      tile.addEventListener('dblclick', () => equip({item: item.id}, selected));
       tile.dataset.item = item.id;
+      tile.setAttribute('aria-label', item.name);
+      tile.addEventListener('mouseenter', () => { if (!dragSource) previewItem(item); });
+      tile.addEventListener('mouseleave', () => previewItem(itemLookup.get(select.value)));
       if (item.icon) tile.append(icon(item.icon, 'item-art'));
       tile.append(element('span', item.name));
       tile.addEventListener('click', () => {
@@ -287,6 +424,7 @@ const Lab = (() => {
       });
       tiles.append(tile);
     }
+    if ([...select.options].some(o => o.value === selectedId)) select.value = selectedId;
     if (!tiles.childElementCount) tiles.append(element('p', '표시할 아이템이 없습니다.', 'fine'));
     picker.replaceChildren(tiles);
     const equipped = byId('equipped-items');
@@ -297,6 +435,7 @@ const Lab = (() => {
       badge.type = 'button';
       if (item?.icon) badge.append(icon(item.icon, 'small-item-icon'));
       badge.append(element('span', `${item?.name || id} ×`));
+      if (pieceAt(selected)?.id === byId('lab-unit').value && pieceAt(selected)?.items?.[index] === id) bindItem(badge, item, selected, index);
       badge.setAttribute('aria-label', `${item?.name || id} 장착 해제`);
       badge.addEventListener('click', () => { draftItems.splice(index, 1); applyItems(); });
       equipped.append(badge);
@@ -309,10 +448,17 @@ const Lab = (() => {
     for (const tile of byId('item-picker').querySelectorAll('[data-item]')) {
       tile.setAttribute('aria-pressed', String(tile.dataset.item === item?.id));
     }
+    byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3;
+    previewItem(item);
+  }
+
+  function previewItem(item) {
     const preview = byId('item-preview');
     preview.replaceChildren();
-    byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3;
-    if (!item) return;
+    if (!item) {
+      preview.append(element('p', '아이템을 끌어 놓거나 더블클릭으로 장착하세요.', 'fine'));
+      return;
+    }
     if (item.icon) preview.append(icon(item.icon, 'item-icon'));
     const stats = Object.entries(item.stats).map(([key, amount]) => `${itemStats[key] || key} ${format.format(amount)}`);
     preview.append(element('p', [item.name, ...stats, ...(item.equipable ? [] : ['도감 조회'])].join(' · '), 'fine'));
@@ -321,6 +467,7 @@ const Lab = (() => {
   function applyItems() {
     const slot = boards[selected.team].get(slotId(selected.row, selected.column));
     if (slot?.id === byId('lab-unit').value) {
+      checkpoint();
       slot.items = [...draftItems];
       drawBoards();
     }
@@ -362,6 +509,8 @@ const Lab = (() => {
     const seasonChanged = catalogData && catalogData.set !== data.set;
     const assetsChanged = catalogData && (seasonChanged || catalogData.dataVersion !== data.dataVersion);
     if (assetsChanged) {
+      history.length = redo.length = 0;
+      updateHistory();
       itemVersion = null;
       portraits = {};
       itemLookup.clear();
@@ -443,6 +592,7 @@ const Lab = (() => {
   async function importReview(review) {
     updateView(true);
     await ready;
+    checkpoint();
     let unknown = 0;
     let missingBoards = 0;
     const sameRevision = review.catalogRevision && review.catalogRevision === catalogData?.dataRevision;
@@ -535,10 +685,23 @@ const Lab = (() => {
     }).observe(picker);
   }
   byId('unit-query').addEventListener('input', () => { pages.champ = 0; redrawPicker('champ'); });
-  byId('lab-unit').addEventListener('change', () => { drawUnit(); showItem(); });
-  byId('lab-stars').addEventListener('change', drawUnit);
+  byId('lab-unit').addEventListener('change', () => {
+    const unit = pieceAt(selected);
+    draftItems = unit?.id === byId('lab-unit').value ? [...(unit.items || [])] : [];
+    byId('lab-stars').value = String(unit?.id === byId('lab-unit').value ? unit.stars || 1 : 1);
+    drawUnit();
+    drawItems();
+  });
+  byId('lab-stars').addEventListener('change', event => changeStars(Number(event.target.value)));
   for (const [value, label] of Object.entries(itemKinds)) byId('item-kind').add(new Option(label, value));
   const filterItems = () => { pages.item = 0; drawItems(); };
+  for (const kind of ['', 'normal', 'basic', 'radiant', 'artifact']) {
+    const chip = element('button', itemKinds[kind] || '전체');
+    chip.dataset.kind = kind;
+    chip.type = 'button';
+    chip.onclick = () => { byId('item-kind').value = kind; filterItems(); };
+    byId('gear-filters').append(chip);
+  }
   byId('item-query').addEventListener('input', filterItems);
   byId('item-kind').addEventListener('change', filterItems);
   byId('lab-item').addEventListener('change', showItem);
@@ -551,11 +714,14 @@ const Lab = (() => {
     const id = byId('lab-unit').value;
     if (!id) return;
     const {team, row, column} = selected;
+    checkpoint();
     boards[team].set(slotId(row, column), {id, row, column, stars: Number(byId('lab-stars').value), items: [...draftItems]});
     drawBoards();
     byId('lab-import').textContent = `${teamNames[team]} ${row}열 ${column}칸에 ${lookup.get(id).label} 배치`;
   });
   byId('slot-clear').addEventListener('click', () => {
+    if (!pieceAt(selected)) return;
+    checkpoint();
     boards[selected.team].delete(slotId(selected.row, selected.column));
     selectSlot(selected);
   });
@@ -567,6 +733,7 @@ const Lab = (() => {
     const backs = candidates.filter((unit) => unit.stats.range >= 3);
     if (fronts.length < 4 || backs.length < 4) return;
     const example = [[fronts[0], fronts[2], backs[0], backs[2]], [fronts[1], fronts[3], backs[1], backs[3]]];
+    checkpoint();
     example.forEach((team, index) => {
       boards[index].clear();
       team.forEach((unit, i) => {
@@ -603,6 +770,7 @@ const Lab = (() => {
   async function loadDeck(deck) {
     updateView(true);
     await ready;
+    checkpoint();
     boards[0].clear();
     let missing = 0;
     for (const entry of deck.units || []) {

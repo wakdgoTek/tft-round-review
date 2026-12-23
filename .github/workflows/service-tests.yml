@@ -12,6 +12,8 @@ on:
       - docs/**
       - requirements-service.txt
       - free_service/**
+      - coach_service/**
+      - cloud_coach.py
       - tests_service/**
       - .github/workflows/free-tier-refresh.yml
       - .github/workflows/service-tests.yml
@@ -38,7 +40,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - run: node --test free_service/worker.test.mjs
+      - run: node --test free_service/worker.test.mjs coach_service/worker.test.mjs
       - run: npx --yes wrangler@4 deploy --dry-run --config free_service/wrangler.jsonc --outdir "$RUNNER_TEMP/worker-bundle"
       - name: Start the deployment image
         shell: bash

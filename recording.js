@@ -24,7 +24,8 @@ const RecordingView = (() => {
 
   function showProvider() {
     const local = provider.value === 'local';
-    byId('openai-settings').hidden = local;
+    byId('openai-settings').hidden = provider.value !== 'openai';
+    byId('cloud-ai-help').hidden = provider.value !== 'cloud';
     byId('local-ai-help').hidden = !local;
   }
   provider.addEventListener('change', () => {
@@ -45,17 +46,18 @@ const RecordingView = (() => {
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
       if (!settingsDirty) provider.value = data.provider || 'openai';
       showProvider();
-      const local = data.provider === 'local';
-      byId('api-settings').hidden = local;
-      byId('hub-openai-settings').hidden = local;
-      byId('recorder-forget').hidden = local || !data.localKey;
+      const keyless = data.provider !== 'openai';
+      byId('cloud-offer').hidden = data.provider === 'cloud' && data.enabled && data.autoAnalyze;
+      byId('api-settings').hidden = keyless;
+      byId('hub-openai-settings').hidden = keyless;
+      byId('recorder-forget').hidden = keyless || !data.localKey;
       keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
-      configured = local || data.keyReady;
+      configured = keyless || data.keyReady;
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = streaming ? `기록 중 · ${streaming.rounds}구간 · 캡처 ${streaming.captures}장 저장`
         : data.active ? 'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.'
           : data.enabled ? '다음 TFT 경기를 기다리는 중입니다.' : '자동 기록이 꺼져 있습니다.';
-      status.textContent = [captureState, data.message, local ? '로컬 AI · API 요금 없음' :
+      status.textContent = [captureState, data.message, data.provider === 'cloud' ? (data.autoAnalyze && data.enabled ? '무료 AI 자동 복기 켜짐' : '공용 AI · 무료') : keyless ? '로컬 AI · API 요금 없음' :
         data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
       const current = matchSelect.value;
       const rows = JSON.stringify(data.matches);
@@ -88,7 +90,7 @@ const RecordingView = (() => {
     try {
       const response = await fetch('/api/recordings', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
-          enabled: byId('recorder-enabled').checked, autoAnalyze: byId('recorder-auto').checked,
+          enabled: byId('recorder-enabled').checked, autoAnalyze: includeKey ? byId('recorder-auto').checked : currentState.autoAnalyze,
           provider: includeKey ? provider.value : currentState.provider,
           apiKey: includeKey && provider.value === 'openai' ? keyField.value.trim() : '',
           rememberKey: includeKey && provider.value === 'openai' && byId('recorder-remember-key').checked,
@@ -160,9 +162,9 @@ const RecordingView = (() => {
       analysisStatus.textContent = '분석 설정을 먼저 저장해 주세요.';
       return;
     }
-    const local = currentState?.provider === 'local';
-    const key = local ? '' : keyField.value.trim() || byId('api-key').value.trim();
-    if (!local && !key && !currentState?.keyReady) {
+    const keyless = currentState?.provider !== 'openai';
+    const key = keyless ? '' : keyField.value.trim() || byId('api-key').value.trim();
+    if (!keyless && !key && !currentState?.keyReady) {
       byId('recorder-settings').open = true;
       keyField.focus();
       analysisStatus.textContent = 'OpenAI API 키를 입력한 뒤 다시 분석해 주세요.';
@@ -267,7 +269,7 @@ const RecordingView = (() => {
     }
     if (names.length) {
       const source = round.review?.factors?.[0]?.captureNumber;
-      const preferred = round.review?.analysisProvider === 'local' && round.reviewFrames?.[source - 1];
+      const preferred = ['local', 'cloud'].includes(round.review?.analysisProvider) && round.reviewFrames?.[source - 1];
       const prior = (sameRound && previous.dataset.analyzed && previous.dataset.current) || preferred || (sameRound && previous.dataset.current);
       if (round.review) viewer.dataset.analyzed = '1';
       selectFrame(names.includes(prior) ? prior : ['both-bars', 'opening', 'middle'].find(name => names.includes(name)) || names[0]);
@@ -287,7 +289,7 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false);
-      if (round.review.analysisProvider === 'local') report.firstElementChild.after(evidence);
+      if (['local', 'cloud'].includes(round.review.analysisProvider)) report.firstElementChild.after(evidence);
       else report.append(evidence);
     } else {
       report.replaceChildren(evidence);
@@ -298,6 +300,7 @@ const RecordingView = (() => {
   async function showMatch() {
     const list = byId('recording-rounds');
     const matchId = matchSelect.value;
+    byId('coach-focus').hidden = true;
     if (!matchId) {
       list.replaceChildren();
       analyzeMatch.hidden = true;
@@ -312,10 +315,18 @@ const RecordingView = (() => {
       if (matchId !== matchSelect.value) return;
       if (match?.id !== data.id) activeIndex = null;
       match = data;
-      const progress = match.groups.filter((round) => round.review).length + '/' + match.groups.length + ' 복기';
+      const highlight = match.groups.find(r => r.review?.coachFocus);
+      const focus = byId('coach-focus');
+      focus.hidden = !highlight;
+      if (highlight) {
+        focus.textContent = '✦ AI 추천 복기 · ' + highlight.stage + ' 열기';
+        focus.onclick = () => showRound(highlight);
+      }
+      const labeled = match.groups.filter(r => r.stage);
+      const progress = labeled.filter(r => r.review).length + '/' + labeled.length + ' 구간 확인';
       const pending = currentState?.analysis?.match === match.id ? 'AI 분석 진행 중' :
         currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
-      const waitingForKey = match.autoPending && currentState?.provider !== 'local' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
+      const waitingForKey = match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       analysisStatus.textContent = [progress, pending, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
@@ -345,7 +356,7 @@ const RecordingView = (() => {
         list.append(chip);
       }
       if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
-        const initial = match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
+        const initial = highlight || match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);
       }
       const active = match.groups.find((round) => round.index === activeIndex);
@@ -358,6 +369,13 @@ const RecordingView = (() => {
     }
   }
 
+  byId('enable-cloud').addEventListener('click', async () => {
+    if (saving) return;
+    provider.value = 'cloud';
+    byId('recorder-enabled').checked = byId('recorder-auto').checked = true;
+    showProvider();
+    await saveSettings({includeKey: true});
+  });
   byId('recorder-enabled').addEventListener('change', () => saveSettings());
   byId('recorder-auto').addEventListener('change', () => { settingsDirty = true; });
   byId('recorder-save').addEventListener('click', () => saveSettings({includeKey: true}));
@@ -366,7 +384,7 @@ const RecordingView = (() => {
   async function openSelectedMatch() {
     await showMatch();
     if (match?.id !== matchSelect.value) return;
-    const round = match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
+    const round = match.groups.find(r => r.review?.coachFocus) || match.groups.find(r => r.review?.factors?.length) || match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }
   byId('zoom-close').addEventListener('click', () => byId('capture-zoom').close());

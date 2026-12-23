@@ -55,11 +55,17 @@
           <h2 id="recorder-title">자동 경기 기록</h2>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p id="recorder-status" class="fine" role="status"></p>
+          <div id="cloud-offer" class="cloud-offer" hidden>
+            <button type="button" class="secondary" id="enable-cloud">무료 자동 복기 켜기</button>
+            <p class="fine">게임 창을 자동 기록하고 종료 후 위치·연승 등 숫자만 공용 AI에 보냅니다. 캡처는 이 PC에 남습니다.</p>
+          </div>
           <details id="recorder-settings" class="context"><summary>경기 후 AI 분석 설정</summary>
             <label>분석 방식<select id="ai-provider">
+              <option value="cloud">공용 AI · 무료 · 설치 불필요</option>
               <option value="local">이 PC에서 분석 · API 요금 없음</option>
               <option value="openai">OpenAI · API 사용료 별도</option>
             </select></label>
+            <p id="cloud-ai-help" class="fine" hidden>Cloudflare에 라운드·연승·승패·체력 막대 위치 등 숫자만 보내 배치 연습을 고릅니다. 원본 이미지·닉네임·메모는 보내지 않습니다. 하루 무료 한도가 끝나면 기록은 보존되고 나중에 다시 시도할 수 있습니다.</p>
             <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
             <div id="openai-settings">
@@ -75,6 +81,7 @@
           <label>기록한 경기<select id="recording-match"><option value="">저장된 경기 선택</option></select></label>
           <button id="recorder-analyze-match" class="secondary" type="button" hidden>남은 라운드 AI 분석</button>
           <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
+          <button id="coach-focus" class="secondary" type="button" hidden></button>
           <div id="recording-rounds" class="recording-rounds"></div>
         </section>
         <details id="manual-entry" class="panel manual-entry">
@@ -174,8 +181,11 @@
     </section>
     <div class="lab-layout">
       <section class="panel lab-board-panel">
-        <h2>시작 배치</h2>
-        <p class="fine">챔피언을 끌어 배치하거나 칸을 눌러 편집하세요. 양쪽 모두 1열이 최전열이에요.</p>
+        <div class="lab-tools"><h2>시작 배치</h2>
+          <button class="secondary" id="lab-undo" type="button" title="Ctrl+Z" disabled>↶ 실행 취소</button>
+          <button class="secondary" id="lab-redo" type="button" title="Ctrl+Y" disabled>↷ 다시 실행</button>
+        </div>
+        <p class="fine">아이템을 기물 위로 끌어 장착 · 장비를 끌어 이동 · 우클릭 해제 · 숫자 1~4로 성급 변경</p>
         <div id="lab-boards" class="board-pair"></div>
         <p id="lab-import" class="fine" role="status"></p>
         <div class="picker-toolbar"><label>기물 검색<input id="unit-query" placeholder="챔피언 이름" autocomplete="off"></label>
@@ -192,15 +202,16 @@
       </section>
       <section class="panel unit-editor">
         <h2 id="slot-title">내 덱 · 1열 1칸</h2>
-        <div class="fields two"><label>기물<select id="lab-unit"><option value="">빈 칸</option></select></label><label>별 등급<select id="lab-stars"><option value="1">1성</option><option value="2">2성</option><option value="3">3성</option><option value="4">4성</option></select></label></div>
-        <details class="context" id="armory-panel" open>
+        <div class="fields two"><label>기물<select id="lab-unit"><option value="">빈 칸</option></select></label><label hidden>별 등급<select id="lab-stars"><option value="1">1성</option><option value="2">2성</option><option value="3">3성</option><option value="4">4성</option></select></label><div class="rank-field">성급<div id="rank-picker" role="group" aria-label="성급 변경"></div></div></div>
+        <details class="context" id="armory-panel"  open>
           <summary id="armory-title">아이템 도감</summary>
           <div class="fields two"><label>아이템 검색<input id="item-query" placeholder="아이템 이름" autocomplete="off"></label><label>분류<select id="item-kind"><option value="">전체</option></select></label></div>
+          <div id="gear-filters" role="group" aria-label="자주 쓰는 아이템 분류"></div>
           <div id="item-picker" class="item-picker" role="group" aria-label="아이템 이미지 선택"></div>
           <div class="pager"><button id="item-prev" type="button" aria-label="이전 아이템 목록">‹</button><output id="item-page"></output><button id="item-next" type="button" aria-label="다음 아이템 목록">›</button></div>
-          <label>아이템<select id="lab-item"><option value="">아이템 선택</option></select></label>
-          <div id="item-preview" class="item-preview"></div>
-          <button id="item-add" class="secondary" type="button" disabled>장착</button>
+          <label hidden>아이템<select id="lab-item"><option value="">아이템 선택</option></select></label>
+          <div class="gear-action"><div id="item-preview" class="item-preview"></div>
+            <button id="item-add" class="secondary" type="button" disabled>장착</button></div>
           <div id="equipped-items" class="equipped-items" aria-label="장착한 아이템"></div>
         </details>
         <details class="context"><summary>기본 능력치와 스킬</summary><div id="unit-details"></div></details>

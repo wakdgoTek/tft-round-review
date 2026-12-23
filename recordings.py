@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+import cloud_coach
 from game_lifecycle import MatchLifecycle
 
 
@@ -305,8 +306,8 @@ class Recorder:
         self.wake = threading.Event()
         saved = read_json(self.settings, {})
         self.enabled = saved.get('enabled', False) is True
-        self.auto_analyze = saved.get('autoAnalyze', False) is True
-        self.local_ai = saved.get('provider') == 'local'
+        self.provider = saved.get('provider', 'openai' if saved else 'cloud')
+        self.auto_analyze = saved.get('autoAnalyze', not saved) is True
         self.key = ''
         self.saved_key = False
         self.message = ''
@@ -337,13 +338,17 @@ class Recorder:
         if self.worker.ident is not None:
             self.worker.join(timeout=4)
 
+    @property
+    def local_ai(self):
+        return self.provider == 'local'
+
     def get_key(self):
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
 
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
-                    'provider': 'local' if self.local_ai else 'openai',
+                    'provider': self.provider,
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message,
                     'analysis': {'match': self.processing[0], 'round': self.processing[1]} if self.processing else None,
@@ -351,10 +356,10 @@ class Recorder:
 
     def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None):
         with self.lock:
-            if provider not in (None, 'local', 'openai'):
+            if provider not in (None, 'local', 'openai', 'cloud'):
                 raise ValueError('분석 방식을 다시 선택해 주세요.')
-            use_local = self.local_ai if provider is None else provider == 'local'
-            if self.local_ai != use_local and (self.processing or self.pending):
+            provider = provider or ('openai' if key else self.provider)
+            if self.provider != provider and (self.processing or self.pending):
                 raise ValueError('진행 중인 분석이 끝난 뒤 방식을 변경해 주세요.')
             if remember and not key:
                 raise ValueError('저장할 OpenAI API 키를 입력해 주세요.')
@@ -372,8 +377,8 @@ class Recorder:
                 raise ValueError('Windows 자격 증명 관리자에서 API 키 설정을 저장하지 못했습니다.') from error
             self.settings.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze,
-                                       'provider': 'local' if use_local else 'openai'})
-            self.local_ai = use_local
+                                       'provider': provider})
+            self.provider = provider
             self.enabled = enabled
             self.auto_analyze = auto_analyze
             if key:
@@ -539,7 +544,7 @@ class Recorder:
         return None
 
     def queue_review(self, identifier, index, key):
-        if not self.local_ai and not self.get_key() and not key:
+        if self.provider == 'openai' and not self.get_key() and not key:
             raise ValueError('OpenAI API 키를 입력한 뒤 AI 분석을 시작해 주세요.')
         match = self.match(identifier)
         if not match or match['status'] == 'recording':
@@ -559,7 +564,7 @@ class Recorder:
 
     def _review_queue(self):
         while not self.shutdown.is_set():
-            if self.local_ai and self.active:
+            if self.provider != 'openai' and self.active:
                 self.analysis_wake.wait(3)
                 self.analysis_wake.clear()
                 continue
@@ -568,15 +573,21 @@ class Recorder:
                 if identifier:
                     targets = self.pending[identifier]
                     index = next(iter(targets))
-                    key = targets.pop(index)
+                    if self.provider == 'cloud':
+                        batch = list(targets)
+                        targets.clear()
+                        key = ''
+                    else:
+                        key = targets.pop(index)
                     if not targets:
                         del self.pending[identifier]
                     self.processing = identifier, index
-            if not identifier and self.auto_analyze and (self.local_ai or self.get_key()):
+            if not identifier and self.auto_analyze and (self.provider != 'openai' or self.get_key()):
                 identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending']), None)
                 if identifier:
                     match = self.match(identifier)
-                    index = next((group['index'] for group in match['groups'] if group['stage'] and not group['review']), None)
+                    batch = [g['index'] for g in match['groups'] if g['stage'] and not g['review']]
+                    index = batch[0] if batch else None
                     key = ''
                     with self.lock:
                         self.processing = identifier, index
@@ -585,7 +596,10 @@ class Recorder:
                 self.analysis_wake.clear()
                 continue
             try:
-                self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
+                if self.provider == 'cloud':
+                    self._cloud_batch(identifier, batch)
+                else:
+                    self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
             except OSError:
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
@@ -593,6 +607,66 @@ class Recorder:
             finally:
                 with self.lock:
                     self.processing = None
+
+    def _prepare_group(self, identifier, match, group, key):
+        directory = self.root / identifier
+        captures = []
+        if 'compactShopFrames' not in group:
+            group['compactShopFrames'] = saved_compact_views(directory, group)
+        for name in review_frames(group):
+            if name not in FRAME_NAMES:
+                continue
+            try:
+                data = (directory / f"{group['index']}-{name}.jpg").read_bytes()
+            except OSError:
+                continue
+            captures.append({'phase': '미지정', 'slot': name, 'compactShop': name in group['compactShopFrames'],
+                             'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
+        if not captures:
+            raise ValueError('저장된 캡처를 읽지 못했습니다.')
+        result = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
+                               'cloud': self.provider == 'cloud',
+                               'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, key)
+        return result, [capture['slot'] for capture in captures]
+
+    def _cloud_batch(self, identifier, targets):
+        directory = self.root / identifier
+        match = read_json(directory / 'match.json', {})
+        groups = [g for g in match.get('groups', []) if not g['review'] and g['index'] in targets]
+        if not groups:
+            if match.get('autoPending') and not any(g['stage'] and not g['review'] for g in match['groups']):
+                match['autoPending'] = False
+                write_json(directory / 'match.json', match)
+                write_json(directory / 'summary.json', summarize_match(match))
+            return
+        prepared = []
+        match['analysisError'] = ''
+        try:
+            for group in groups:
+                if self.shutdown.is_set():
+                    return
+                if self.active:
+                    with self.lock:
+                        self.pending.setdefault(identifier, {}).update(dict.fromkeys(targets, ''))
+                    return
+                with self.lock:
+                    self.processing = identifier, group['index']
+                try:
+                    report, names = self._prepare_group(identifier, match, group, '')
+                    prepared.append((group, report, names))
+                except (OSError, ValueError, RuntimeError):
+                    group['error'] = match['analysisError'] = '캡처를 읽지 못했습니다. 해당 라운드를 확인하세요.'
+            cloud_coach.complete([report for _, report, _ in prepared])
+            for group, report, names in prepared:
+                group.update(review=report, reviewFrames=names, error='')
+        except (ValueError, RuntimeError) as error:
+            match['analysisError'] = str(error)
+            for group, _, _ in prepared:
+                group['error'] = str(error)
+        if match['analysisError'] or not any(g['stage'] and not g['review'] for g in match['groups']):
+            match['autoPending'] = False
+        write_json(directory / 'match.json', match)
+        write_json(directory / 'summary.json', summarize_match(match))
 
     def _review_saved(self, identifier, index, api_key):
         directory = self.root / identifier
@@ -603,19 +677,7 @@ class Recorder:
         match['analysisError'] = ''
         if group and not group['review']:
             try:
-                captures = []
-                if 'compactShopFrames' not in group:
-                    group['compactShopFrames'] = saved_compact_views(directory, group)
-                for name in review_frames(group):
-                    data = self.image(identifier, index, name)
-                    if data:
-                        captures.append({'phase': '미지정', 'slot': name, 'compactShop': name in group['compactShopFrames'],
-                                         'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
-                if not captures:
-                    raise ValueError('저장된 캡처를 읽지 못했습니다.')
-                group['review'] = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
-                                               'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, api_key)
-                group['reviewFrames'] = [capture['slot'] for capture in captures]
+                group['review'], group['reviewFrames'] = self._prepare_group(identifier, match, group, api_key)
                 group['error'] = ''
             except (OSError, ValueError, RuntimeError) as error:
                 if isinstance(error, HTTPError):

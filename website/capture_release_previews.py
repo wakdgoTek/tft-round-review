@@ -47,6 +47,12 @@ def capture(output):
                 page.locator('#lab-tab').click()
                 page.locator('#battle-example').click()
                 page.locator('#lab-boards .occupied').first.click()
+                gear = page.locator('#item-picker .item-tile[draggable="true"]')
+                if gear.count() >= 3:
+                    for index in range(3):
+                        gear.nth(index).drag_to(page.locator('#lab-boards .occupied').first)
+                    page.locator('#rank-picker button').nth(2).click()
+                    page.mouse.move(0, 0)
                 save_preview(page, output / 'hexnote-lab.png')
 
                 page.locator('#hub-tab').click()

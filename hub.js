@@ -162,6 +162,12 @@
       const data = await request('/api/tft/review', {reference: game.reviewRef, apiKey: byId('hub-ai-key').value || byId('api-key').value});
       if (currentMatch !== game) return;
       if (data.linked) actions.append(button(`연결된 자동 기록${data.roundCount ? ` · 라운드 복기 ${data.roundCount}개` : ''}`, () => RecordingView.open(data.linked)));
+      if (data.cloud) {
+        ai.replaceChildren(element('h3', '공용 AI 복기'), element('p', data.linked ?
+          '연결된 자동 기록을 열면 라운드별 배치와 연승·연패를 볼 수 있어요.' :
+          '공용 AI는 앱이 직접 기록한 경기에서 사용할 수 있어요. 전적 정보만으로는 라운드 배치를 복원할 수 없습니다.', 'subtle'));
+        return;
+      }
       if (!data.analysis) {
         ai.replaceChildren(element('h3', 'AI 복기'), element('p', 'OpenAI API 키를 설정하면 이 경기의 AI 복기를 볼 수 있습니다.', 'subtle'),
           button('API 키 입력', () => { byId('hub-keys').open = true; byId('hub-ai-key').focus(); }),

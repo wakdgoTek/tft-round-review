@@ -205,6 +205,8 @@ function roundLabel(data) {
 }
 
 function renderReport(data, entry = null, example = !entry) {
+  const cloud = data.analysisProvider === 'cloud';
+  const compact = cloud || data.analysisProvider === 'local';
   const verdictTone = {승리: 'win', 패배: 'loss'}[data.verdict] || '';
   const heading = section(example ? `예시 · ${roundLabel(data)}` : roundLabel(data));
   const header = element('div', '', 'report-head');
@@ -226,8 +228,8 @@ function renderReport(data, entry = null, example = !entry) {
   if (data.analysisModel && Array.isArray(data.perspectives)) {
     const method = element('details', '', 'context');
     const local = data.analysisProvider === 'local';
-    method.append(element('summary', 'AI 분석 근거 · ' + (local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
-      element('p', local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
+    method.append(element('summary', 'AI 분석 근거 · ' + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
+      element('p', cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
         '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
     for (const frame of data.perspectives) {
       method.append(line('캡처 ' + frame.number + ' · ' + frame.view, frame.basis));
@@ -270,7 +272,7 @@ function renderReport(data, entry = null, example = !entry) {
     boards.append(labActions);
   }
 
-  const factors = section(data.analysisProvider === 'local' ? '배치 실험 · 확인할 점' : '승패 요인');
+  const factors = section(compact ? '배치 실험 · 확인할 점' : '승패 요인');
   const factorGrid = element('div', '', 'result-grid');
   for (const factor of data.factors) {
     const tile = element('article', '', 'tile');
@@ -317,7 +319,7 @@ function renderReport(data, entry = null, example = !entry) {
   evidence.append(evidenceList);
   const shortcuts = element('nav', '', 'report-jumps');
   shortcuts.setAttribute('aria-label', '분석 항목으로 이동');
-  if (data.analysisProvider === 'local') {
+  if (compact) {
     for (const metric of [...metrics.children]) {
       if (metric.lastChild.textContent === '미확인') metric.remove();
     }
@@ -391,7 +393,7 @@ byId('demo').addEventListener('click', async () => {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!captures.length) return setStatus('라운드 캡처를 한 장 이상 올려 주세요.', true);
-  const apiKey = byId('api-key').value.trim();
+  const apiKey = byId('api-settings').hidden ? '' : byId('api-key').value.trim();
   if (!apiKey && !configured) {
     byId('api-settings').open = true;
     byId('api-key').focus();

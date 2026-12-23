@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import catalog
 import armory
 import local_ai
+import cloud_coach
 from tft_stats import RiotError
 from public_data import create_tft_stats
 from recordings import FRAME_NAMES, MAX_GROUPS, analysis_error
@@ -298,7 +299,7 @@ def request_review(api_key, content):
     return request_structured(api_key, content, 'tft_round_review', REPORT, INSTRUCTIONS)
 
 
-def local_round_review(payload, content, recorded):
+def board_review(payload, content, recorded, cloud=False):
     import board_cues
     details = payload.get('details', {})
     stage = details.get('stage', '').strip()
@@ -346,10 +347,13 @@ def local_round_review(payload, content, recorded):
         area = image.crop((max(0, int(w/2-h*.49)), int(h*.06), min(w, int(w/2+h*.49)), int(h*.66)))
         risks = {'후열 분산': '후열 동시 피격', '측면 보호': '측면 돌파', '전열 조정': '주 탱커가 아닌 기물에 공격 집중',
                  '첫 타깃 확인': '전열이 갈라지면서 후열 노출'}
-        raw = local_ai.generate(prompt, obj(drill=choices(*options)), [area])
-        action, check = options[raw['drill']]
-        factors.append(dict(captureNumber=number, title=raw['drill'], explanation=check, confidence='낮음'))
-        actions.append(dict(action=action, reason='확인할 위험 · ' + risks[raw['drill']], condition=check))
+        if cloud:
+            pending = cloud_coach.prepare(stage, start, outcome, front, back, rivals, options, risks, number)
+        else:
+            raw = local_ai.generate(prompt, obj(drill=choices(*options)), [area])
+            action, check = options[raw['drill']]
+            factors.append(dict(captureNumber=number, title=raw['drill'], explanation=check, confidence='낮음'))
+            actions.append(dict(action=action, reason='확인할 위험 · ' + risks[raw['drill']], condition=check))
         evidence.append(dict(fact=frames[number-1]['basis'], source=f'캡처 {number} · 이동 후일 수 있음'))
     if start:
         text = '교전 전 ' + board_cues.label(start)
@@ -371,13 +375,17 @@ def local_round_review(payload, content, recorded):
     }
     board = dict(coverage='미확인', units=[], captureNumber=0, source='원본에서 배치를 확인하세요.')
     supplied = details.get('result')
-    return dict(verdict=supplied if supplied in ('승리', '패배') else outcome or '판단 보류',
+    report = dict(verdict=supplied if supplied in ('승리', '패배') else outcome or '판단 보류',
                 confidence='낮음', summary=summary, streak=board_cues.label(start), endStreak=board_cues.label(end) if outcome else '',
                 state={k: details.get(k) or '미확인' for k in ('stage', 'health', 'gold', 'level')},
                 boards={'own': board.copy(), 'opponent': board.copy()}, perspectives=frames,
                 evidence=evidence, factors=factors, decks=[], economy=economy, adjustments=actions,
                 unknowns=['기물 이름, 실제 공격 대상, 체력 변화는 원본에서 확인하세요.'],
-                analysisProvider='local', analysisModel=local_ai.MODEL if candidate else '화면 확인만 수행')
+                analysisProvider='cloud' if cloud else 'local',
+                analysisModel=('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
+    if cloud and candidate:
+        report['_coach'] = pending
+    return report
 
 
 def analyze_match(api_key, context, *, local=False):
@@ -402,10 +410,12 @@ def openai_key(value, required=False):
     return key
 
 
-def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False):
+def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False, cloud=False):
     content = build_input(payload, recorded)
-    if local:
-        result = local_round_review(payload, content, recorded)
+    if local or cloud:
+        result = board_review(payload, content, recorded, cloud)
+        if cloud and not recorded:
+            cloud_coach.complete([result])
         apply_viewpoint_checks(result, len(payload['captures']), payload.get('details', {}))
         if not result['factors']:
             result['adjustments'] = []
@@ -470,7 +480,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == '/api/config':
             recorder = getattr(self.server, 'recorder', None)
             key_ready = bool(recorder.get_key() if recorder else os.environ.get('OPENAI_API_KEY', '').strip())
-            return self.send_json(200, {'app': APP_ID, 'configured': key_ready or bool(recorder and recorder.local_ai)})
+            return self.send_json(200, {'app': APP_ID, 'configured': key_ready or bool(recorder and recorder.provider != 'openai')})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
         if self.path == '/api/armory':
@@ -539,9 +549,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     return self.send_json(200, hub.pin_deck(platform, payload.get('patch'), payload.get('index'),
                                                           payload.get('example'), payload.get('deckId')))
                 recorder = getattr(self.server, 'recorder', None)
+                if recorder and recorder.provider == 'cloud':
+                    return self.send_json(200, hub.match_review(payload.get('reference'), '', None, cloud=True))
                 if recorder and recorder.local_ai:
                     if recorder.active:
-                        raise ValueError('게임이 끝난 뒤 로컬 복기를 시작해 주세요.')
+                        raise ValueError('게임이 끝난 뒤 복기를 시작해 주세요.')
                     return self.send_json(200, hub.match_review(payload.get('reference'), '',
                                           lambda _, context: analyze_match('', context, local=True), local=True))
                 api_key = openai_key(payload.get('apiKey', '') or (recorder.get_key() if recorder else ''))
@@ -556,7 +568,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     index = payload.get('round')
                     if index is not None and (type(index) is not int or not 1 <= index <= MAX_GROUPS):
                         raise ValueError('분석할 라운드를 확인해 주세요.')
-                    key = openai_key(payload.get('apiKey', ''))
+                    key = openai_key(payload.get('apiKey', '')) if recorder.provider == 'openai' else ''
                     recorder.queue_review(review_path[1], index, key)
                     return self.send_json(202, recorder.status())
                 if not isinstance(payload, dict) or type(payload.get('enabled')) is not bool or type(payload.get('autoAnalyze')) is not bool:
@@ -588,10 +600,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError('요청 형식이 올바르지 않습니다.')
             recorder = getattr(self.server, 'recorder', None)
-            if recorder and recorder.local_ai:
+            if recorder and recorder.provider != 'openai':
                 if recorder.active:
-                    raise ValueError('게임이 끝난 뒤 로컬 복기를 시작해 주세요.')
-                result = analyze_review(payload, '', local=True)
+                    raise ValueError('게임이 끝난 뒤 복기를 시작해 주세요.')
+                result = analyze_review(payload, '', local=recorder.local_ai, cloud=recorder.provider == 'cloud')
             else:
                 key = openai_key(payload.get('apiKey', '') or (recorder.get_key() if recorder else ''), required=True)
                 result = analyze_review(payload, key)

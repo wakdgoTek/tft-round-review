@@ -75,8 +75,9 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
                       auto_install_on_start=auto_install)
     def review_recording(payload, key):
-        return app.analyze_review(payload, key, recorded=True, tiers=None if payload.get('local') else server.tft_stats.tiers('KR'),
-                                  local=payload.get('local', False))
+        local, cloud = payload.get('local', False), payload.get('cloud', False)
+        tiers = None if local or cloud else server.tft_stats.tiers('KR')
+        return app.analyze_review(payload, key, recorded=True, tiers=tiers, local=local, cloud=cloud)
 
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], review_recording,
                         WindowsCredential()) if target else None
