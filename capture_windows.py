@@ -135,6 +135,22 @@ def countdown_text(value):
     return next(iter(times)) if len(times) == 1 else None
 
 
+def round_strip(image):
+    # The HUD is centered and scales with viewport height. Its stage-1 strip
+    # is shorter. Compose both digit locations into one small OCR request.
+    width, height = image.size
+    strip = Image.new('L', (625, 54))
+    for offset, half_width, left in ((-.164, .021, 8), (-.113, .021, 108),
+                                    (.175, .042, 225), (.120, .038, 410)):
+        center = width / 2 + height * offset
+        part = image.crop((round(center - height * half_width), round(height * .003),
+                           round(center + height * half_width), round(height * .031)))
+        part = ImageOps.autocontrast(part.convert('L'))
+        strip.paste(part.resize((round(100 * half_width / .028), 50),
+                                Image.Resampling.BICUBIC), (left, 2))
+    return strip
+
+
 class StageReader:
     def __init__(self):
         try:
@@ -149,6 +165,11 @@ class StageReader:
     def read(self, image):
         if not self.engine:
             return None, None
+        compact = self._region_text(round_strip(image))
+        # A small horizontal dash can be returned as a centered dot.
+        stage = stage_text(compact.replace('•', '-').replace('·', '-'))
+        if stage:
+            return stage, countdown_text(compact)
         width, height = image.size
         region = image.crop((int(width * 0.26), 0, int(width * 0.74), int(height * 0.115)))
         text = self._region_text(region)

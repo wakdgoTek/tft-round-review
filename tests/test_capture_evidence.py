@@ -35,6 +35,25 @@ class CaptureEvidenceTests(unittest.TestCase):
         group = {'frames': ['first', 'last', 'middle']}
         self.assertEqual(review_frames(group), ['first', 'middle', 'last'])
 
+    def test_review_includes_board_after_travel_even_with_duplicate_slots(self):
+        times = {'before-bars': 27.2, 'planning': 27.2, 'both-bars': 28.7, 'opening': 28.7,
+                 'opening-alt': 31.8, 'opening-late': 34.8, 'combat-sample': 39.3, 'last': 75.6}
+        chosen = review_frames({'frames': list(times), 'frameTimes': times})
+        self.assertIn('opening-alt', chosen)
+        self.assertEqual(len({times[slot] for slot in chosen}), 5)
+
+    def test_next_round_capture_cannot_explain_previous_fight(self):
+        report = json.loads((app.ROOT / 'demo.json').read_bytes())
+        report['perspectives'] = [dict(number=1, view='내 실제 교전', beforeMovement=True,
+                                       basis='교전 표시', visibleStage='2-1')]
+        for board in report['boards'].values():
+            board['captureNumber'] = 1
+        report['factors'] = [{'captureNumber': 1}]
+        app.apply_viewpoint_checks(report, 1, {'stage': '1-4'})
+        self.assertEqual(report['perspectives'][0]['view'], '판별 불가')
+        self.assertEqual(report['boards']['opponent']['coverage'], '미확인')
+        self.assertFalse(report['factors'])
+
     def test_scouting_and_moving_units_are_not_starting_positions(self):
         report = json.loads((app.ROOT / 'demo.json').read_bytes())
         report['perspectives'] = [

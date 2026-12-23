@@ -48,6 +48,11 @@ def smoke_test():
         assert data['complete'] and len(data['units']) >= data['complete']
         armory = json.loads(read_route(url, 'api/armory'))
         assert armory['items'] and armory['portraits']
+        from PIL import Image
+        with Image.open(app.ROOT / 'overlay-portraits.png') as portraits:
+            assert portraits.info['set'] == str(data['set'])
+            assert set(json.loads(portraits.info['roster'])) == {key for key, url in armory['portraits'].items() if url}
+            portraits.verify()
         assert json.loads(read_route(url, 'api/recordings')) == {'available': False}
         assert json.loads(read_route(url, 'api/tft/overview?platform=KR'))['examples']['decks']
         if getattr(sys, 'frozen', False):

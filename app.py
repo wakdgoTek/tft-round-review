@@ -81,7 +81,7 @@ REPORT = obj(
     summary=STRING,
     state=obj(stage=STRING, health=STRING, gold=STRING, level=STRING),
     boards=obj(own=BOARD, opponent=BOARD),
-    perspectives=items(obj(number={'type': 'integer'}, view=choices('내 준비 화면', '내 실제 교전', '내 결과 화면', '정찰', '판별 불가'), basis=STRING, beforeMovement={'type': 'boolean'})),
+    perspectives=items(obj(number={'type': 'integer'}, view=choices('내 준비 화면', '내 실제 교전', '내 결과 화면', '정찰', '판별 불가'), basis=STRING, beforeMovement={'type': 'boolean'}, visibleStage=STRING)),
     evidence=items(obj(fact=STRING, source=STRING)),
     factors=items(obj(captureNumber={'type': 'integer'}, title=STRING, explanation=STRING, confidence=choices('높음', '보통', '낮음'))),
     decks=items(obj(name=STRING, fit=STRING, pivot_cost=STRING, requirements=STRING)),
@@ -108,6 +108,8 @@ itemNames에는 해당 기물에 장착된 것이 확실하고 실제 한국어 
 각 배치의 source에 캡처 번호와 시점을 쓰고, 벤치·소환물·다른 라운드의 기물은 넣지 않는다.
 자동 캡처의 전환 후보는 타이머 기반 추정이다. 여러 후보를 대조해 이동 전의 양쪽 진영이 보이는 프레임을 고른다.
 먼저 모든 캡처 번호별로 perspectives에 시점과 화면에서 읽힌 판별 근거를 한 줄씩 적는다.
+visibleStage에는 그 장면 상단에서 직접 읽은 라운드 번호(예: 2-1)를 쓴다. 가려지거나 읽을 수 없으면 빈 문자열을 쓴다.
+대상 라운드와 다른 장면이나 다른 앱이 보드를 가린 장면은 판별 불가로 분류하고 조언의 근거에서 제외한다.
 내 실제 교전은 내 플레이어 표식·이름과 맞붙은 상대 표시 등 HUD를 근거로 본인 교전까지 식별할 때만 선택한다.
 이미 기물이 이동·전투 중이면 beforeMovement는 false이며 시작 배치 근거로 사용하지 않는다.
 체력 막대 두 색, 보드 스킨, 남은 시간, 동일 라운드 번호만으로는 내 교전을 확인할 수 없다. 근거가 모자라면 판별 불가다.
@@ -257,9 +259,14 @@ def apply_viewpoint_checks(review, capture_count, details):
     perspectives = review['perspectives']
     views = {}
     positions_visible = set()
+    expected = details.get('stage', '').strip()
     for frame in perspectives:
         number = frame['number']
         if 1 <= number <= capture_count:
+            observed = frame.get('visibleStage', '').strip()
+            if re.fullmatch(r'[1-9]-[1-9]', expected) and re.fullmatch(r'[1-9]-[1-9]', observed) and expected != observed:
+                frame.update(view='판별 불가', beforeMovement=False,
+                             basis=f'화면에 {observed} 라운드가 표시되어 {expected} 복기에서 제외했습니다.')
             if frame['beforeMovement']:
                 positions_visible.add(number)
             views[number] = frame['view'] if number not in views and frame['basis'].strip() else '판별 불가'

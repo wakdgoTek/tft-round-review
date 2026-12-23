@@ -2,8 +2,8 @@
 
 헥스노트는 팬 제작 TFT 복기 도구로 Riot Games의 승인이나 후원을 받은 공식 제품이 아닙니다. Riot Games와 Teamfight Tactics 및 관련 기물 이름은 해당 권리자의 소유입니다.
 
-- 이름, 공식 기물 ID, 코스트, 챔피언과 아이템 아이콘 주소는 [Riot Data Dragon](https://developer.riotgames.com/docs/tft)에서 가져옵니다. 아이콘 이미지는 실행 중 Riot CDN에서 불러옵니다.
-- 수치와 스킬 효과 항목은 [Blitz의 기물 데이터](https://utils.iesdev.com/static/json/tftTest/set19/ko_kr/units)에서 추출한 데이터입니다. 전체 스킬 설명이나 게임 이미지 파일은 포함하지 않습니다.
+- 이름, 공식 기물 ID, 코스트, 챔피언과 아이템 아이콘은 [Riot Data Dragon](https://developer.riotgames.com/docs/tft)에서 가져옵니다. 오버레이용 작은 챔피언 초상화는 설치 파일에 포함되며, 다른 아이콘은 실행 중 Riot CDN에서 불러옵니다.
+- 수치와 스킬 효과 항목은 [Blitz의 기물 데이터](https://utils.iesdev.com/static/json/tftTest/set19/ko_kr/units)에서 추출한 데이터입니다.
 - 패치 정보는 [Riot 공식 패치 노트](https://teamfighttactics.leagueoflegends.com/ko-kr/news/tags/patch-notes/)에 연결합니다.
 - 복기 화면의 요정 일러스트는 Google Gemini에서 생성했습니다.
 - 앱 아이콘은 제공받은 프리즘 크라운 이미지를 다듬어 사용했습니다.

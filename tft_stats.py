@@ -412,7 +412,8 @@ class TftStats:
     def overlay_guides(self):
         cached = self.tiers('KR')
         pinned = read_json(self.root / 'overlay-deck.json', None)
-        season = str(catalog.load()['set'])
+        current = catalog.load()
+        season = str(current['set'])
         current_patches = [value for value in cached['patches'] if value.split('.')[0] == season]
         if current_patches:
             patch = max(current_patches, key=lambda value: tuple(int(part) for part in value.split('.')))
@@ -423,4 +424,6 @@ class TftStats:
         results = [{**guide, 'patch': patch} for guide in guides]
         if pinned and pinned.get('patch', '').split('.')[0] == season:
             results = [pinned, *(guide for guide in results if (guide['title'], guide['patch']) != (pinned['title'], pinned['patch']))]
-        return results
+        costs = {unit['id']: unit['cost'] for unit in current['units']}
+        return [{**deck, 'set': current['set'], 'units': [
+            {**unit, 'cost': costs.get(unit['id'])} for unit in deck['units']]} for deck in results]

@@ -95,12 +95,24 @@ BAR_RUN = re.compile(b'(?<!\xff)\xff{8,48}(?!\xff)')
 
 
 def review_frames(group):
-    # Reserve a planning frame and the outcome, even when there are several similar transition frames.
-    priority = ('both-bars', 'before-bars', 'planning', 'last', 'combat-sample', 'opening',
-                'opening-alt', 'opening-late', 'middle', 'first')
-    chosen = [name for name in priority if name in group['frames']][:5]
     chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
     times = group.get('frameTimes', {})
+    prep = 'planning'
+    if 'before-bars' in times and ('planning' not in times or 0 <= times['planning'] - times['before-bars'] <= 6):
+        prep = 'before-bars'
+    # A player can travel to the other arena a few seconds after the first bar
+    # cue. Keep that transition even when several slot names hold the same image.
+    priority = (prep, 'both-bars', 'opening-alt', 'combat-sample', 'last',
+                'opening-late', 'planning', 'opening', 'before-bars', 'middle', 'first')
+    chosen = []
+    used = set()
+    for name in priority:
+        sample = times.get(name, name)
+        if name in group['frames'] and sample not in used:
+            chosen.append(name)
+            used.add(sample)
+            if len(chosen) == 5:
+                break
     return sorted(chosen, key=lambda name: times.get(name, chronological.index(name) if name in chronological else 0))
 
 

@@ -1,13 +1,47 @@
+import json
 import threading
 import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from app import APP_NAME
 from recordings import read_json, write_json
+
+
+KEY = '#ff00ff'
+PANEL = '#191d2a'
+WELL = '#131723'
+EDGE = '#353a4d'
+INK = '#f3f2fa'
+MUTED = '#b4b6c9'
+ACCENT = '#dfc295'
+COST_COLORS = {1: '#b7bdcb', 2: '#83c7aa', 3: '#83b8ef', 4: '#c39ae8', 5: '#edc27b', 7: '#eda999'}
+FONT = 'Malgun Gothic'
+
+
+def crown_image(icon, size):
+    # Clip the supplied artwork to the six edges of its prism.
+    source = icon.convert('RGBA').resize((256, 256), Image.Resampling.LANCZOS)
+    mask = Image.new('L', source.size)
+    ImageDraw.Draw(mask).polygon([(128, 46), (198, 86), (198, 166), (128, 207),
+                                  (57, 166), (57, 86)], fill=255)
+    source.putalpha(mask)
+    mark = source.crop(mask.getbbox()).resize((round(size * 142 / 162), size), Image.Resampling.LANCZOS)
+    mark.putalpha(mark.getchannel('A').point(lambda alpha: 255 if alpha >= 128 else 0))
+    return mark
+
+
+def guide_button(parent, text, command, label_color=MUTED):
+    button = tk.Button(parent, text=text, command=command, fg=label_color, bg=PANEL,
+                       activeforeground=INK, activebackground=EDGE, font=(FONT, -14, 'bold'),
+                       relief='flat', bd=0, padx=6, pady=2, cursor='hand2', takefocus=True,
+                       highlightthickness=1, highlightbackground=PANEL, highlightcolor=ACCENT)
+    button.bind('<Enter>', lambda _: button.configure(bg=EDGE))
+    button.bind('<Leave>', lambda _: button.configure(bg=PANEL))
+    return button
 
 
 class DeckOverlay:
@@ -23,6 +57,10 @@ class DeckOverlay:
             self.position = (root.winfo_screenwidth() - 66, 155)
         self.playing = False
         self.guides = []
+        self.guide_key = None
+        self.portrait_sheet = None
+        self.portrait_slots = {}
+        self.portrait_set = None
         self.guide_window = None
         self.closed = threading.Event()
         self.find_game = find_game
@@ -33,11 +71,13 @@ class DeckOverlay:
         self.dock.withdraw()
         self.dock.overrideredirect(True)
         self.dock.attributes('-topmost', True)
-        self.dock.geometry(f'46x45+{self.position[0]}+{self.position[1]}')
+        self.dock.configure(bg=KEY)
+        self.dock.attributes('-transparentcolor', KEY)
+        self.dock.geometry(f'40x40+{self.position[0]}+{self.position[1]}')
         with Image.open(Path(__file__).with_name('TFT-Round-Review.ico')) as icon:
-            self.mark_image = ImageTk.PhotoImage(icon.resize((34, 34), Image.Resampling.LANCZOS), master=self.dock)
-        mark = tk.Label(self.dock, image=self.mark_image, bg='#282834',
-                        relief='solid', borderwidth=1, highlightthickness=1, highlightbackground='#8c6aba',
+            self.mark_image = ImageTk.PhotoImage(crown_image(icon, 36), master=self.dock)
+        mark = tk.Label(self.dock, image=self.mark_image, bg=KEY,
+                        relief='flat', borderwidth=0, highlightthickness=0,
                         cursor='hand2', takefocus=True)
         mark.pack(expand=True, fill='both')
         mark.bind('<ButtonPress-1>', self._drag_start)
@@ -96,6 +136,8 @@ class DeckOverlay:
         self.drag = event.x_root, event.y_root, *self.position
 
     def _drag_move(self, event):
+        if self.drag is None:
+            return
         x, y, dock_x, dock_y = self.drag
         delta_x, delta_y = event.x_root - x, event.y_root - y
         if max(abs(delta_x), abs(delta_y)) >= 5:
@@ -103,11 +145,15 @@ class DeckOverlay:
             self.dock.geometry(f'+{self.position[0]}+{self.position[1]}')
 
     def _drag_end(self, event):
+        if self.drag is None:
+            return
         x, y, _, _ = self.drag
         self.drag = None
         if max(abs(event.x_root - x), abs(event.y_root - y)) < 5:
             self.open_guide()
         else:
+            if self.guide_window is not None:
+                self._position_guide(self.guide_window)
             self._save()
 
     def _close_guide(self):
@@ -115,62 +161,139 @@ class DeckOverlay:
             self.guide_window.destroy()
             self.guide_window = None
 
+    def _portrait(self, unit_id, season, window):
+        if self.portrait_sheet is None:
+            with Image.open(Path(__file__).with_name('overlay-portraits.png')) as sheet:
+                self.portrait_set = sheet.info['set']
+                self.portrait_slots = {key: i for i, key in enumerate(json.loads(sheet.info['roster']))}
+                self.portrait_sheet = sheet.convert('RGB')
+        index = self.portrait_slots.get(unit_id)
+        if str(season) != self.portrait_set or index is None:
+            return None
+        x, y = index % 12 * 40, index // 12 * 40
+        tile = self.portrait_sheet.crop((x + 2, y + 3, x + 38, y + 29))
+        return ImageTk.PhotoImage(tile, master=window)
+
+    def _position_guide(self, window):
+        window.update_idletasks()
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        x, y = self.position
+        x = x - width - 8 if x >= width + 8 else x + 48
+        x = max(0, min(x, self.root.winfo_screenwidth() - width))
+        y = max(0, min(y, self.root.winfo_screenheight() - height))
+        window.geometry(f'+{x}+{y}')
+
     def open_guide(self):
         if self.guide_window is not None:
             self._close_guide()
             return
         window = tk.Toplevel(self.root)
         self.guide_window = window
+        window.withdraw()
         window.title(f'{APP_NAME} · 덱 가이드')
+        window.overrideredirect(True)
         window.attributes('-topmost', True)
-        window.attributes('-toolwindow', True)
-        window.resizable(False, False)
-        x, y = self.position
-        window.geometry(f'+{max(0, x - 324)}+{y}')
-        window.protocol('WM_DELETE_WINDOW', self._close_guide)
-        window.bind('<Escape>', lambda _event: self._close_guide())
-        styles = ttk.Style(window)
-        styles.configure('Guide.TFrame', background='#20242e')
-        styles.configure('Guide.TLabel', background='#20242e', foreground='#f0f1f6')
-        window.configure(background='#20242e')
-        panel = ttk.Frame(window, padding=13, style='Guide.TFrame')
-        panel.grid()
-        ttk.Label(panel, text='경기 전 덱 가이드', font=('Malgun Gothic', 11, 'bold'), style='Guide.TLabel').grid(sticky='w')
+        window.configure(bg=EDGE, padx=1, pady=1)
+        window.bind('<Escape>', lambda _: self._close_guide())
+        panel = tk.Frame(window, bg=PANEL, padx=12, pady=9)
+        panel.pack()
+        header = tk.Frame(panel, bg=PANEL)
+        header.pack(fill='x')
+        tk.Label(header, image=self.mark_image, bg=PANEL).pack(side='left')
+        tk.Label(header, text='덱 가이드', font=(FONT, -15, 'bold'),
+                 fg=INK, bg=PANEL, padx=6).pack(side='left')
+        guide_button(header, '×', self._close_guide).pack(side='right')
+        patch = tk.Label(header, font=('Segoe UI', -12), fg=MUTED, bg=PANEL)
+        patch.pack(side='right', padx=4)
         guides = tuple(self.guides)
         if not guides:
-            ttk.Label(panel, text='저장된 덱을 준비하고 있습니다.', style='Guide.TLabel').grid(sticky='w', pady=(8, 0))
-            return
-        dropdown = ttk.Combobox(panel, state='readonly', width=33,
-                                values=[f"{deck['patch']} · {deck['title']}" for deck in guides])
-        dropdown.grid(sticky='ew', pady=8)
-        dropdown.current(0)
-        board = tk.Frame(panel, background='#292d38', padx=7, pady=6)
-        board.grid(sticky='ew')
-        gear_list = ttk.Label(panel, wraplength=276, justify='left', style='Guide.TLabel')
-        gear_list.grid(sticky='w', pady=(7, 0))
-
-        def render(_event=None):
-            deck = guides[dropdown.current()]
-            for widget in board.winfo_children():
-                widget.destroy()
-            placements = {(unit['row'], unit['column']): unit for unit in deck['units']}
-            for row in range(1, 5):
-                tk.Label(board, text=str(row), bg='#292d38', fg='#c2bad2', width=2, font=('Segoe UI', 8)).grid(row=row, column=0)
-                for column in range(1, 8):
-                    unit = placements.get((row, column))
-                    item = bool(unit and unit.get('itemNames'))
-                    name = unit['name'][:2] if unit else '·'
-                    color = '#51432c' if item else '#2f4b40' if unit else '#343846'
-                    tk.Label(board, text=name, width=3, height=1, padx=1, pady=2, bg=color, fg='#f3f1fa',
-                             font=('Malgun Gothic', 8, 'bold' if unit else 'normal')).grid(row=row, column=column, padx=1, pady=1)
-            equipment = [f"{unit['name']} · {' / '.join(unit['itemNames'])}" for unit in deck['units'] if unit.get('itemNames')]
-            gear_list.configure(text='\n'.join(equipment))
-
-        render()
-        dropdown.bind('<<ComboboxSelected>>', render)
-        ttk.Label(panel, text='연구용 배치 · 1열이 최전열', style='Guide.TLabel').grid(sticky='w', pady=(6, 0))
+            tk.Label(panel, text='표시할 덱이 없습니다.', width=27, bg=PANEL, fg=MUTED,
+                     font=(FONT, -13), pady=12).pack()
+        else:
+            self._deck_pages(panel, window, patch, guides)
         if not self.playing:
-            ttk.Button(panel, text='앱 열기', command=self.open_app).grid(sticky='e', pady=(6, 0))
+            guide_button(panel, '헥스노트 열기', self.open_app).pack(anchor='e')
+        self._position_guide(window)
+        window.deiconify()
+
+    def _deck_pages(self, panel, window, patch, guides):
+        page = next((i for i, deck in enumerate(guides)
+                     if (deck['patch'], deck['title']) == self.guide_key), 0)
+        nav = tk.Frame(panel, bg=PANEL, pady=5)
+        nav.pack(fill='x')
+        title = tk.Label(nav, fg=INK, bg=PANEL, font=(FONT, -16, 'bold'), anchor='w')
+        title.pack(side='left', fill='x', expand=True)
+        next_page = guide_button(nav, '›', lambda: move(1))
+        next_page.pack(side='right')
+        count = tk.Label(nav, bg=PANEL, fg=MUTED, font=('Segoe UI', -12))
+        count.pack(side='right')
+        prev_page = guide_button(nav, '‹', lambda: move(-1))
+        prev_page.pack(side='right')
+        board = tk.Canvas(panel, width=348, height=198, bg=WELL, bd=0, highlightthickness=0)
+        board.pack()
+        detail = tk.Label(panel, font=(FONT, -12), bg=PANEL, fg=INK, justify='left',
+                          anchor='w', wraplength=344, pady=6)
+        detail.pack(fill='x')
+        art = {}
+
+        def move(step):
+            nonlocal page
+            page = (page + step) % len(guides)
+            render()
+            self._position_guide(window)
+
+        def describe(unit):
+            items = ' · '.join(unit.get('itemNames') or [])
+            prefix = f"{unit['name']}  {unit['cost']}코스트" if unit.get('cost') else unit['name']
+            detail.configure(text=prefix + ('  |  ' + items if items else ''))
+
+        def render():
+            deck = guides[page]
+            self.guide_key = deck['patch'], deck['title']
+            patch.configure(text='패치 ' + deck['patch'])
+            title.configure(text=deck['title'], wraplength=242)
+            count.configure(text=f'{page + 1} / {len(guides)}')
+            prev_page.configure(state='normal' if len(guides) > 1 else 'disabled')
+            next_page.configure(state='normal' if len(guides) > 1 else 'disabled')
+            placements = {(unit['row'], unit['column']): unit for unit in deck['units']}
+            board.delete('all')
+            art.clear()
+            board.create_text(9, 9, anchor='w', text='연구 배치  ·  1열 최전방', fill=MUTED, font=(FONT, -10))
+            for row in range(1, 5):
+                for col in range(1, 8):
+                    x = 26 + (col - 1) * 45 + ((row - 1) % 2) * 21
+                    y = 44 + (row - 1) * 43
+                    unit = placements.get((row, col))
+                    cost = unit.get('cost') if unit else None
+                    color = COST_COLORS.get(cost, MUTED) if unit else '#303748'
+                    tag = f'cell-{row}-{col}'
+                    board.create_polygon(x-21, y-12, x, y-22, x+21, y-12, x+21, y+12,
+                                         x, y+22, x-21, y+12, fill='#292e40' if unit else '#1a1f2d',
+                                         outline=color, tags=tag)
+                    if not unit:
+                        continue
+                    portrait = self._portrait(unit['id'], deck.get('set'), board)
+                    if portrait:
+                        art[tag] = portrait
+                        board.create_image(x, y-3, image=portrait, tags=tag)
+                    name = unit['name']
+                    board.create_rectangle(x-20, y+4, x+20, y+17, fill='#222637', outline='', tags=tag)
+                    label = name if len(name) <= 4 else name[:3] + '…'
+                    board.create_text(x, y+10, text=label, fill=INK, font=(FONT, -10, 'bold'), tags=tag)
+                    if cost:
+                        board.create_rectangle(x+9, y-17, x+20, y-5, fill=color, outline='', tags=tag)
+                        board.create_text(x+14, y-11, text=cost, fill=WELL, font=('Segoe UI', -9, 'bold'), tags=tag)
+                    board.tag_bind(tag, '<Button-1>', lambda _, selected=unit: describe(selected))
+                    board.tag_bind(tag, '<Enter>', lambda _: board.configure(cursor='hand2'))
+                    board.tag_bind(tag, '<Leave>', lambda _: board.configure(cursor=''))
+            first = next((unit for unit in deck['units'] if unit.get('itemNames')), None)
+            if first:
+                describe(first)
+            else:
+                detail.configure(text='기물을 누르면 이름과 장비를 볼 수 있어요.')
+        render()
+        window.bind('<Left>', lambda _: move(-1))
+        window.bind('<Right>', lambda _: move(1))
 
     def stop(self):
         self.closed.set()
