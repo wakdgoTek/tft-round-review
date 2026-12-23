@@ -208,7 +208,7 @@ test('all 47 displayed traits report the reviewed coverage for this patch', () =
   const summary = rules.lineup(slots).summary;
   assert.equal(summary.length, 47);
   assert.equal(summary.filter((t) => t.postcombat).length, 3);
-  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 1);
+  assert.equal(summary.filter((t) => t.effect === '단계만 계산').length, 0);
 });
 
 test('a matching unit fingerprint does not authorize a different set, patch or item version', () => {
@@ -1104,4 +1104,129 @@ test('Illbeats gold expectation uses credited kills, excludes clones and does no
   assert.deepEqual(early.average, late.average);
   const mirror = (mixStage) => Battle.compare(foe, own, true, { choices: [{}, { ...settings, mixStage }] });
   assert.deepEqual(Battle.difference(mirror(2), mirror(5)).issues, ['상대 특성 설정']);
+});
+
+const rockBand = ['바루스', '올라프', '카밀', '스웨인', '로크', '베인', '파이크'].map((name, i) => ({
+  ...stationary(name, i + 1),
+  row: 3,
+}));
+test('Infernal Idol uses only the strongest stars per Rock member and the selected stage', () => {
+  const weak = rockBand.slice(0, 2);
+  assert.equal(rules.lineup(weak).idol, null);
+  const emblem = slot('세트', 1, 3, ['DA_DemonVision19_Emblem']);
+  const duplicate = { ...rockBand[0], stars: 3, row: 2 };
+  const p = rules.lineup([...weak, duplicate, emblem], { rockStage: 3 });
+  assert.equal(p.idol.idol.stars, 8);
+  assert.equal(p.idol.idol.tier, 1);
+  assert.equal(p.idol.unit.stats.hp, 1453);
+  assert.equal(p.bonuses.at(-1).attackDamage, 80);
+  assert.equal(p.bonuses.at(-1).abilityPower, 80);
+  assert.equal(p.bonuses.at(-1).health, 75); // Sett shares his HEARTSTEEL health.
+  assert.equal(p.summary.find((t) => t.name === '락').count, 3);
+  assert.equal(p.bonuses.at(-1).clone, null);
+  assert.deepEqual(p.idol.equipment, []);
+  assert.equal(rules.lineup(rockBand, { rockStage: 4 }).idol.unit.stats.hp, 3378);
+  assert.equal(rules.lineup(rockBand, { rockStage: 6 }).idol.unit.stats.hp, 4690);
+  assert.equal(rules.lineup(rockBand, { rockStage: 'bad' }).choices.rockStage, 4);
+});
+test('the Idol cannot overlap champions, beach instruments, clones or other reserved cells', () => {
+  const team = [
+    ...rockBand.slice(0, 3),
+    { ...slot('라칸', 4), row: 2 },
+    slot('애쉬', 2),
+    slot('그레이브즈', 6),
+    slot('자크', 7),
+  ];
+  const forced = rules.lineup(team, { beach1: '1/4', clone1: '1/3', clone2: '1/5', idol: '1/4' });
+  assert.equal(forced.choices.beach1, '1/4');
+  assert.equal(forced.copies.length, 2);
+  assert.equal(forced.summons.length, 3);
+  assert.equal(
+    new Set([...team, ...forced.summons].map((s) => s.row + '/' + s.column)).size,
+    team.length + 3,
+  );
+  assert.notEqual(forced.choices.idol, '1/4');
+  assert.equal(rules.lineup(team, { idol: '4/7' }).choices.idol, '4/7');
+  const blocked = Array.from({ length: 28 }, (_, i) => 1 + Math.floor(i / 7) + '/' + (1 + (i % 7)));
+  assert.equal(rules.lineup(team, {}, blocked).idol, null);
+  assert.equal(rules.lineup(team, { idol: '' }).idol, null);
+  assert.equal(rules.lineup(team, { idol: '2/8' }).idol.row, 1);
+});
+test('Rock healing only uses effective Rock damage while the Idol is alive and stays isolated per trial', () => {
+  for (const n of [3, 4, 7]) {
+    const p = rules.lineup([...rockBand.slice(0, n), slot('직스')]);
+    const make = () => p.bonuses.map((bonus) => ({ bonus, hp: 1000 }));
+    const friends = make(),
+      other = make();
+    rules.setup(friends, [], Battle.distance);
+    rules.setup(other, [], Battle.distance);
+    const idol = friends.at(-1);
+    const healing = [];
+    const damage = (src) =>
+      rules.onDamage(src, { hp: 100 }, 400, false, false, friends, 1, (a, t, hp) => healing.push(hp));
+    damage(friends.at(-2));
+    damage(idol);
+    assert.deepEqual(healing, []);
+    damage(friends[0]);
+    assert.equal(idol.rockDamage, n >= 4 ? 400 : 0);
+    idol.hp = 0;
+    damage(friends[0]);
+    assert.deepEqual(healing, n >= 4 ? [40] : []);
+    assert.equal(other.at(-1).rockDamage, 0);
+    assert.equal(p.bonuses.at(-1).rockDamage, undefined);
+  }
+});
+test('a 5 Rock beam chooses a line and attenuates it in order, while 3 and 4 Rock use only slams', () => {
+  const targets = [
+    stationary('그라가스', 3),
+    { ...stationary('그라가스', 3), row: 2 },
+    { ...stationary('그라가스', 2), row: 3 },
+  ];
+  const run = (n) =>
+    Battle.compare(rockBand.slice(0, n), targets, true, { choices: [{ idol: '1/4' }] }).example[0].at(-1);
+  for (const n of [3, 4]) {
+    const t = run(n);
+    assert.equal(t.name, '지옥의 우상');
+    assert.equal(t.casts, 0);
+    assert.match(t.interactions.join(), /강타 [1-9]/);
+  }
+  const beam = run(5);
+  assert.ok(beam.casts > 0);
+  assert.ok(Math.abs(beam.spellDamage - beam.casts * 450 * 2 * (1 + 0.6 + 0.36)) < 1e-6);
+});
+test('7 Rock repeats only the last three seconds of effective damage, split across two bolts without recursion', () => {
+  const solo = rockBand.map((slot, i) =>
+    i ? slot : { ...slot, unit: { ...slot.unit, stats: { ...slot.unit.stats, ad: 100, as: 0.001 } } },
+  );
+  for (const targets of [
+    [stationary('그라가스', 4)],
+    [stationary('그라가스', 4), stationary('그라가스', 5)],
+  ]) {
+    const run = Battle.compare(solo, targets, false);
+    const a = run.example[0];
+    assert.ok(a[0].dealt > 0);
+    assert.ok(Math.abs(a.at(-1).spellDamage - a[0].dealt * 0.18) < 1e-6);
+    assert.match(a.at(-1).interactions.join(), /탄환 발사 8발/);
+    assert.equal(a.at(-1).casts, 0);
+  }
+});
+test('the Idol stays separate from board slots, comparison settings, stale rules and equipment', () => {
+  const team = rockBand.slice(0, 5),
+    enemy = [stationary('그라가스')];
+  const original = structuredClone(team);
+  const run = (opts = {}) => Battle.compare(team, enemy, true, opts);
+  const early = run({ choices: [{ rockStage: 2 }] });
+  const late = run({ choices: [{ rockStage: 6 }] });
+  assert.equal(early.lineups[0].length, 5);
+  assert.equal(early.average[0].length, 6);
+  const delta = Battle.difference(early, late);
+  assert.equal(delta.changes.length, 0);
+  assert.equal(delta.settings[0].key, 'rockStage');
+  assert.ok(delta.delta.idolHp > 0);
+  for (const options of [{ traits: false }, { revision: 'future' }, { choices: [{ idol: '' }] }])
+    assert.equal(run(options).average[0].length, 5);
+  const mirror = (stage) => Battle.compare(enemy, team, true, { choices: [{}, { rockStage: stage }] });
+  assert.deepEqual(Battle.difference(mirror(2), mirror(4)).issues, ['상대 특성 설정']);
+  assert.equal(mirror(4).example[1].at(-1).name, '지옥의 우상');
+  assert.deepEqual(original, team);
 });

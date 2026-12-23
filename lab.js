@@ -286,6 +286,7 @@ const Lab = (() => {
       card.append(labels);
       function actorLabel(a) {
         const name=element('span',a.name);
+        if(a.id===Set19.idolId)name.classList.add('sim-idol-label');
         if(portraits[a.id] && result.valid) {
           const face=GearAdvice.face({portraits},lookup.get(a.id));
           face.classList.add('sim-face');
@@ -337,9 +338,10 @@ const Lab = (() => {
     return grid;
   }
 
-  const choiceLists={band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
+  const rockStages={2:'2스테이지',3:'3스테이지',4:'4스테이지',5:'5스테이지',6:'6스테이지 이상'};
+  const choiceLists={rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
-  const choiceNames={mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
     if(key==='mixMode')return mixNames[value];
@@ -351,7 +353,7 @@ const Lab = (() => {
     if(key==='recordKills') return value+'회 · 체력 +'+format.format(value*Set19.record.hp);
     if(choiceLists[key]) return choiceLists[key][value];
     if(key.startsWith('favorite'))return value ? lookup.get(value)?.label||value : '미지정';
-    if(key.startsWith('clone')&&!value) return '배치 안 함';
+    if((key.startsWith('clone')||key==='idol')&&!value) return '배치 안 함';
     if(key==='instruments') return value+'개';
     return value ? value.replace('/','열 ')+'칸' : '미지정';
   }
@@ -359,7 +361,7 @@ const Lab = (() => {
     const pos=slotId(coord.row,coord.column);
     const choices=modifiers[coord.team];
     if(source.team!==coord.team || pieceAt(coord) || Object.values(choices).includes(pos)) {
-      byId('lab-import').textContent='분신은 같은 팀의 비어 있는 칸으로 옮겨 주세요.';
+      byId('lab-import').textContent='소환물은 같은 팀의 비어 있는 칸으로 옮겨 주세요.';
       return;
     }
     checkpoint();
@@ -497,7 +499,7 @@ const Lab = (() => {
     display(initial);
     controls.append(box);
   }
-  function traitControls(side,team,board,{choices,copies,artists,mix}) {
+  function traitControls(side,team,board,{choices,copies,artists,mix,idol}) {
     const controls=element('div','','sim-controls');
     if(mix)mixerControls(controls,team,mix);
     for(const [key,value] of Object.entries(choices)) {
@@ -551,7 +553,14 @@ const Lab = (() => {
           cell.classList.add('stage-effect');
           cell.setAttribute('aria-label',cell.getAttribute('aria-label')+' · '+choiceNames[key]);
           cell.title+=' · '+choiceNames[key];
-          if(key.startsWith('clone')) {
+          if(key==='idol') {
+            cell.classList.add('sim-idol');
+            cell.querySelector('.cell-label').textContent='우상';
+            cell.title='지옥의 우상 · 락 별 합계 '+idol.idol.stars+' · 기본 체력 '+format.format(idol.unit.stats.hp)+' · 빈칸으로 드래그';
+            cell.setAttribute('aria-label',teamNames[team]+' '+choiceLabel(key,value)+' '+cell.title);
+            cell.draggable=true;
+            cell.addEventListener('dragstart',event=>beginDrag(event,{team,summon:key}));
+          } else if(key.startsWith('clone')) {
             const copy=copies.find(s=>s.cloneNumber===Number(key.at(-1)));
             const image=portraits[copy.unit.id];
             if(image) cell.prepend(icon(image,'board-portrait'));
@@ -568,7 +577,7 @@ const Lab = (() => {
       select.value=String(value);
       select.onchange=()=>{
         checkpoint();
-        modifiers[team][key]=key==='instruments'?Number(select.value):select.value;
+        modifiers[team][key]=(key==='instruments'||key==='rockStage')?Number(select.value):select.value;
         drawBoards();
         byId('lab-boards').children[team].querySelector('[data-choice="'+key+'"]')?.focus({preventScroll:true});
       };
@@ -581,6 +590,17 @@ const Lab = (() => {
         label.classList.add('has-favorite');
       }
       controls.append(label);
+    }
+    if(choices.idol!==undefined){
+      const detail=element('div','','sim-idol-detail');
+      if(idol){
+        const {tier,stars}=idol.idol;
+        const tooltip='별은 같은 기물 중 가장 높은 등급만 셉니다. 처음에는 4스테이지로 가정합니다.';
+        const text=element('strong','락 ★'+stars+' · 기본 체력 '+format.format(idol.unit.stats.hp));
+        text.title=tooltip;
+        detail.append(text,element('span',['세 번째 공격에 강타','피해 비례 회복','회복 · 관통 광선','회복 · 광선 · 탄환'][tier-1]));
+      }else detail.append(element('span','우상이 빠졌습니다. 소환하려면 빈칸을 선택하세요.'));
+      controls.append(detail);
     }
     if(controls.childElementCount)side.append(controls);
   }
@@ -599,7 +619,7 @@ const Lab = (() => {
       flip.setAttribute('aria-label', teamNames[team] + ' 좌우 반전');
       flip.onclick = () => {
         checkpoint();
-        for(const key of ['spotlight','beach1','beach2','clone1','clone2']) {
+        for(const key of ['spotlight','beach1','beach2','clone1','clone2','idol']) {
           const pos=modifiers[team][key];
           if(pos) modifiers[team][key]=pos[0]+'/'+(8-Number(pos[2]));
         }
@@ -1174,8 +1194,10 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key.startsWith('idol')&&!d.before.idolHp&&!d.after.idolHp)continue;
       if(key==='mix'&&!baseline.result.progress[0].mix?.fields.mixGold&&!result.progress[0].mix?.fields.mixGold)continue;
       if(key==='bling'&&!baseline.result.progress[0].bling&&!result.progress[0].bling)continue;
       if((key==='playerHp'||key==='xp')&&!d.before[key]&&!d.after[key])continue;

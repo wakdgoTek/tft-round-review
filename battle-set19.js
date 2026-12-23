@@ -416,6 +416,81 @@ const Set19 = (() => {
     }
     return { channels, limit, presets, resolve, adjust };
   })();
+  // Infernal Idol uses its own stage and Rock star scaling. Keep it out
+  // of the champion catalog, unit cap, trait count and ordinary star multipliers.
+  const idolId = 'HexNote_InfernalIdol';
+  const rock = {
+    hpByStage: [
+      [0.75, 1.35, 2.4, 3.05, 3.75],
+      [1, 1.45, 2.6, 3.85, 5.25],
+      [0.8, 1.7, 3.3, 5, 6.5],
+      [1.2, 3.25, 4.75, 7.5, 8.5],
+    ],
+    ad: [40, 60, 110, 175],
+    slam: [50, 75, 115, 175],
+    restore: [30, 50, 85, 120],
+    beam: [0, 0, 450, 650],
+    heal: [0, 0, 200, 275],
+    guardSeconds: 1,
+    sustain: 0.1,
+    repeat: 0.18,
+    period: 3,
+    targets: 2,
+    decay: 0.6,
+  };
+
+  function makeIdol(tier, stars, stage, cell) {
+    const index = tier - 1;
+    // Integer hundredths keep half-HP breakpoints stable across platforms.
+    const hp = Math.round((350 * (35 * stars + Math.round(100 * rock.hpByStage[index][stage - 2]))) / 100);
+    const stats = {
+      hp,
+      ad: rock.ad[index],
+      as: 0.7,
+      armor: 60,
+      mr: 60,
+      range: 1,
+      startMana: tier >= 3 ? 30 : 0,
+      maxMana: tier >= 3 ? 80 : 0,
+    };
+    const skill = {
+      idol: true,
+      effects: { p1: rock.slam[index], h1: rock.restore[index], m1: rock.beam[index], h2: rock.heal[index] },
+      uncertain:
+        '강타는 칸 중심 기준' +
+        (tier >= 3 ? ' · 광선은 관통 시 피해 40%씩 감소 가정' : '') +
+        (tier === 4 ? ' · 탄환은 총 18% 분배' : ''),
+    };
+    const [row, column] = cell.split('/').map(Number);
+    return {
+      row,
+      column,
+      stars: 1,
+      equipment: [],
+      role: 'HybridTank',
+      unit: { id: idolId, label: '지옥의 우상', stats, traits: [] },
+      idol: { tier, stars, stage, skill },
+    };
+  }
+  function placeIdol(choices, requested, occupied, taken) {
+    const stage = requested.rockStage;
+    choices.rockStage = Number.isInteger(stage) && stage >= 2 && stage <= 6 ? stage : 4;
+    const available = (cell) => !occupied.has(cell) && !taken.has(cell);
+    const pos = requested.idol;
+    if (pos === '' || (typeof pos === 'string' && /^[1-4]\/[1-7]$/.test(pos) && available(pos))) {
+      choices.idol = pos;
+      return;
+    }
+    for (let r = 1; r <= 4; r++)
+      for (const c of [4, 3, 5, 2, 6, 1, 7]) {
+        const cell = r + '/' + c;
+        if (available(cell)) {
+          choices.idol = cell;
+          return;
+        }
+      }
+    choices.idol = '';
+  }
   const trueDamage = {
     percent: [18, 30],
     perKill: [2, 4],
@@ -476,6 +551,7 @@ const Set19 = (() => {
     Frontman: '체력·첫 시전 강화',
     GlitterBomb: '체력·공속 · 별 등급과 처치 관여로 전투 후 열광 추정',
     Hitmaker: '장비 수에 따른 공격력',
+    DemonVision: '지옥의 우상 · 락 별 합계와 스테이지로 기본 체력 계산',
     Illbeats: '데시벨을 체력·공격력·주문력·골드에 배분 · 다른 아군은 50%',
     IonicSpark: '체력',
     Jazz: '활성 특성당 체력·피해 증폭',
@@ -577,6 +653,7 @@ const Set19 = (() => {
           taken.add(choices[k]);
         }
     }
+    if (counts.DemonVision) placeIdol(choices, requested, occupied, taken);
     return choices;
   }
   function lineup(slots, requested = {}, reserved = []) {
@@ -601,6 +678,7 @@ const Set19 = (() => {
         heart.add(key(unit.id));
     }
     const summary = [];
+    let rockStars = 0;
     for (const [k, [name, steps]] of Object.entries(thresholds)) {
       // Duplicate units grant their strongest star value once per trait.
       const unique = new Map();
@@ -609,6 +687,7 @@ const Set19 = (() => {
       });
       if (!unique.size) continue;
       const count = k === 'KDA' ? [...unique.values()].reduce((a, b) => a + b, 0) : unique.size;
+      if (k === 'DemonVision') rockStars = [...unique.values()].reduce((a, b) => a + b, 0);
       const tier = steps.filter((n) => count >= n).length;
       if (tier) ids.add(k);
       counts[k] = tier;
@@ -704,7 +783,25 @@ const Set19 = (() => {
       });
       members.push(members[sourceIndex]);
     }
-    slots = slots.concat(copies);
+    const summons = [...copies];
+    const idol = choices.idol
+      ? makeIdol(counts.DemonVision, rockStars, choices.rockStage, choices.idol)
+      : null;
+    if (counts.DemonVision) {
+      const info = summary.find((t) => t.name === thresholds.DemonVision[0]);
+      if (idol) {
+        members.push(new Set());
+        summons.push(idol);
+        info.effect = '지옥의 우상 · 락 별 합계 ' + rockStars + ' · 기본 체력 ' + idol.unit.stats.hp;
+        if (counts.DemonVision >= 2) info.effect += ' · 락 피해의 10% 회복';
+        if (counts.DemonVision >= 3) info.effect += ' · 관통 광선';
+        if (counts.DemonVision === 4) info.effect += ' · 3초마다 탄환';
+      } else {
+        info.inactiveReason = '우상 미배치';
+        info.effect = '우상을 넣으려면 빈칸을 선택하세요.';
+      }
+    }
+    slots = slots.concat(summons);
     const bonuses = members.map((mine, i) => {
       const value = (k, tiers, team = 0) => (counts[k] ? (mine.has(k) ? tiers[counts[k] - 1] : team) : 0);
       const first = strongest.get(slots[i].unit.id) === i;
@@ -743,19 +840,28 @@ const Set19 = (() => {
         contracted,
         kdaStars,
         recordHp: mogul ? choices.recordKills * record.hp : 0,
-        clone: i >= boardSize ? { source: sourceIndex, damage: copyRules.damage } : null,
+        idol: slots[i].idol,
+        rockMember: !!idol && i < boardSize && mine.has('DemonVision'),
+        clone: slots[i].cloneNumber ? { source: sourceIndex, damage: copyRules.damage } : null,
         indie: mine.has('Seraphine_IndieTrait') ? choices.indie : null,
         guard: mine.has('Bodyguard'),
         body,
         frontGrowth: value('Frontman', [10, 18, 25]),
         mixMember: !!mix && mixMember,
         mixGold: mixStats?.mixGold || 0,
-        attackDamage: (mixStats?.mixAd || 0) + penta + heaven + hit + gift('Kayn', 7),
+        attackDamage:
+          (slots[i].idol ? rockStars * 10 : 0) +
+          (mixStats?.mixAd || 0) +
+          penta +
+          heaven +
+          hit +
+          gift('Kayn', 7),
         composer,
         spotlight: choices.spotlight === slots[i].row + '/' + slots[i].column ? counts.Manager : 0,
         beachCells: beachCells.length ? beachCells : null,
         beachTier: mine.has('OceanSong') ? counts.OceanSong : 0,
         abilityPower:
+          (slots[i].idol ? rockStars * 10 : 0) +
           (mixStats?.mixAp || 0) +
           composer +
           penta +
@@ -835,12 +941,19 @@ const Set19 = (() => {
       },
       artists: [...artists.values()],
       copies,
+      summons,
+      idol,
       bonuses,
       summary: summary.sort((a, b) => b.tier - a.tier),
     };
   }
   // These hooks mutate trial actors only. Bonus profiles are shared by 20 trials.
   function setup(team, enemies, distance) {
+    const idol = team.find((a) => a.bonus.idol);
+    if (idol) {
+      idol.rockDamage = 0;
+      if (idol.bonus.idol.tier >= 2) for (const a of team) if (a.bonus.rockMember) a.rockTarget = idol;
+    }
     for (const a of team) {
       if (!a.bonus.clone) continue;
       const source = team[a.bonus.clone.source];
@@ -930,6 +1043,11 @@ const Set19 = (() => {
 
   function onDamage(a, t, damage, spell, burn, friends, time, heal) {
     if (damage <= 0) return;
+    const idol = a.rockTarget;
+    if (idol?.hp > 0) {
+      idol.rockDamage += damage;
+      heal(idol, idol, damage * rock.sustain);
+    }
     if (a.bonus.bat && !a.stolen && t.ad > 0) {
       a.stolen = t.ad * t.adScale * 0.08;
       t.adScale *= 0.92;
@@ -948,7 +1066,8 @@ const Set19 = (() => {
   }
 
   function onKill(a, friends, grow, victim) {
-    if (a.bonus.mixGold && !a.bonus.clone && !victim?.bonus?.clone) a.mixKills = (a.mixKills || 0) + 1;
+    if (a.bonus.mixGold && !a.bonus.clone && !a.bonus.idol && !victim?.bonus?.clone && !victim?.bonus?.idol)
+      a.mixKills = (a.mixKills || 0) + 1;
     if (!a.bonus.contracted) return;
     a.recordKills = (a.recordKills || 0) + 1;
     const mogul = friends.find((f) => f.bonus.mogul);
@@ -966,7 +1085,7 @@ const Set19 = (() => {
     const draw = alive === enemies.some((t) => t.hp > 0);
     const win = !draw && alive;
     const loss = !draw && !alive;
-    const defeated = enemies.filter((t) => t.hp <= 0 && !t.bonus?.clone);
+    const defeated = enemies.filter((t) => t.hp <= 0 && !t.bonus?.clone && !t.bonus?.idol);
     const aSide = side === 'A';
     const kills = aSide ? defeated.length : 0;
     const killGain = kills * trueDamage.perKill[tier];
@@ -1020,7 +1139,7 @@ const Set19 = (() => {
         if (!a.bonus.hyperpop) continue;
         if (p.hypeTier) {
           stars += [3, 6, 12, 40][a.stars - 1];
-          assists += enemies.filter((t) => t.hp <= 0 && t.contributors?.has(a)).length;
+          assists += enemies.filter((t) => t.hp <= 0 && !t.bonus?.idol && t.contributors?.has(a)).length;
         }
         if (p.extra) extra += Math.floor(a.dealt / 2500) + Math.floor(a.taken / 2500);
       }
@@ -1122,6 +1241,20 @@ const Set19 = (() => {
       );
     if (a.skill?.landing && a.casts) result.push('2초 충전 · 내구력 +15% · 충돌 ' + (a.landings || 0) + '회');
     if (a.bonus.ascend) result.push('K/DA 별 21개 · 4성 승천 · 스킬 계수는 3성 기준');
+    if (a.bonus.idol) {
+      const tier = a.bonus.idol.tier;
+      result.push(
+        '락 별 합계 ' +
+          a.bonus.idol.stars +
+          ' · 시작 체력 ' +
+          Math.round(a.startHp) +
+          ' · 강타 ' +
+          (a.slams || 0) +
+          '회',
+      );
+      if (tier >= 3) result.push('광선 적중 ' + (a.beamHits || 0) + '명');
+      if (tier === 4) result.push('탄환 발사 ' + (a.bolts || 0) + '발');
+    }
     if (a.bonus.clone) result.push('분신 · 체력 50% · 피해 30% · 장비 ' + a.gearCount + '개 복제');
     if (a.bonus.indie && a.skill)
       result.push(
@@ -1172,6 +1305,8 @@ const Set19 = (() => {
     recordSides,
     trueDamage,
     mixer,
+    rock,
+    idolId,
     battleSkill,
     indieForms,
     record,

@@ -80,7 +80,7 @@ const Battle = (() => {
       name: slotName(slot),
       gearCount: slot.equipment?.length || 0,
       id: unit.id,
-      tank: /^(Magic|Attack)Tank(?:_|$)/.test(slot.role || ''),
+      tank: /^(Magic|Attack|Hybrid)Tank(?:_|$)/.test(slot.role || ''),
       y: team === 0 ? 3 + row : 4 - row,
       x: column - 1,
       stars,
@@ -179,6 +179,51 @@ const Battle = (() => {
     return [...units].sort((a, b) => distance(center, a) - distance(center, b));
   }
 
+  // Project hex centers onto the ray from attacker through aim. Accept a
+  // half-hex on either side, and resolve penetration in near-to-far order.
+  function ray(actor, aim, enemies) {
+    const col = (u) => u.x + (u.y % 2) * 0.5;
+    const dx = col(aim) - col(actor),
+      dy = aim.y - actor.y;
+    const length2 = dx * dx + 0.75 * dy * dy;
+    return ordered(
+      actor,
+      enemies.filter((t) => {
+        const x = col(t) - col(actor),
+          y = t.y - actor.y;
+        return t.hp > 0 && x * dx + 0.75 * y * dy > 0 && 0.75 * (x * dy - y * dx) ** 2 <= 0.25 * length2;
+      }),
+    );
+  }
+  function bestRay(actor, target, enemies) {
+    let best = ray(actor, target, enemies);
+    for (const aim of enemies) {
+      if (aim === target || aim.hp <= 0) continue;
+      const other = ray(actor, aim, enemies);
+      if (other.length > best.length) best = other;
+    }
+    return best;
+  }
+  function idolBolts(actor, enemies, queue) {
+    const nearby = ordered(
+      actor,
+      enemies.filter((t) => t.hp > 0),
+    ).slice(0, rules.rock.targets);
+    const damage = actor.rockDamage * rules.rock.repeat;
+    actor.rockDamage = 0;
+    if (!nearby.length || damage <= 0) return;
+    for (let i = 0; i < rules.rock.targets; i++) {
+      queue.push({
+        actor,
+        target: nearby[i % nearby.length],
+        amount: damage / rules.rock.targets,
+        kind: 'mr',
+        spell: true,
+        periodic: true,
+      });
+      actor.bolts = (actor.bolts || 0) + 1;
+    }
+  }
   const amount = rules.amount;
 
   function hit(q, a, t, ref, factor = 1, opts = {}) {
@@ -345,6 +390,7 @@ const Battle = (() => {
       if (a.hp <= 0) spread(a, friends, time, q);
     }
     if (a.hp <= 0) return;
+    if (b.idol?.tier === 4 && time % rules.rock.period === 0) idolBolts(a, enemies, q);
     if (b.regen) heal(a, a, b.regen * a.maxHp);
     if (a.burn >= time)
       q.push({
@@ -421,6 +467,13 @@ const Battle = (() => {
     a.mana = 0;
     if (s.timer) a.timer = time + s.timer;
     if (a.casts === 1 && b.frontGrowth) grow(a, (a.rawHp * b.frontGrowth) / 100);
+    if (s.idol) {
+      const targets = bestRay(a, target, enemies);
+      for (const [i, t] of targets.entries()) hit(q, a, t, 'm1', rules.rock.decay ** i);
+      heal(a, a, amount(a, 'h2'));
+      a.beamHits = (a.beamHits || 0) + targets.length;
+      return;
+    }
     if (s.aim === 'far') target = ordered(a, enemies).at(-1);
     if (s.aim === 'damage') target = [...enemies].sort((l, r) => r.dealt - l.dealt)[0];
     const near = ordered(target, enemies);
@@ -609,6 +662,13 @@ const Battle = (() => {
     const s = a.skill || {};
     const options = { spell: false };
     a.attacks++;
+    if (s.idol && a.attacks % 3 === 0) {
+      for (const victim of ray(a, t, enemies)) hit(q, a, victim, 'p1', 1, { spell: false });
+      heal(a, a, amount(a, 'h1'));
+      a.slams = (a.slams || 0) + 1;
+      a.mana = Math.min(a.maxMana, a.mana + 10);
+      return;
+    }
     if (s.weapons) {
       a.weaponCount = Math.min(15, (s.startWeapons || 0) + Math.floor(a.attacks / 4));
       if (a.weaponCount === 15 && !a.armed) {
@@ -688,7 +748,7 @@ const Battle = (() => {
 
   function apply(event, teams, time, rng, queue) {
     const { actor: a, target: t, amount: raw, kind, spell } = event;
-    if (t.hp <= 0 || !(raw > 0)) return;
+    if (t.hp <= 0 || !(raw > 0) || (t.bonus.idol && time < rules.rock.guardSeconds)) return;
     const b = t.bonus;
     const body = b.body && teams[t.team].some((f) => f.hp > 0 && f.bonus.guard) ? b.body : 0;
     const resistance =
@@ -769,7 +829,9 @@ const Battle = (() => {
       team.map((original, j) => {
         const bonus = profiles[i].bonuses[j] || {};
         const slot = bonus.ascend ? { ...original, stars: 4 } : original;
-        const skill = spells ? rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus) : null;
+        const skill = spells
+          ? bonus.idol?.skill || rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus)
+          : null;
         return { slot, bonus, skill };
       }),
     );
@@ -914,6 +976,7 @@ const Battle = (() => {
       if (winner !== 0 && base.outcomes[i] === 0) lost++;
     });
     const metrics = (result) => {
+      const idol = result.average[0].find((a) => a.id === rules.idolId);
       const total = (key) => result.average[0].reduce((sum, a) => sum + a[key], 0);
       return {
         wins: result.totals[0],
@@ -925,6 +988,9 @@ const Battle = (() => {
         seconds: result.time,
         hype: result.progress?.[0]?.hype?.avg.gain || 0,
         score: result.progress?.[0]?.score?.avg.gain || 0,
+        idolHp: idol?.maxHp || 0,
+        idolDamage: idol?.dealt || 0,
+        idolHeal: idol?.healed || 0,
         mix: result.progress?.[0]?.mix?.avg.gain || 0,
         bling: result.progress?.[0]?.bling?.avg.gain || 0,
         playerHp: result.progress?.[0]?.bling?.avg.playerHp || 0,
@@ -946,7 +1012,7 @@ const Battle = (() => {
         ? rules.lineup(team, options.choices?.[i])
         : { bonuses: [], summary: [] },
     );
-    const slots = boards.map((team, i) => team.concat(profiles[i].copies || []));
+    const slots = boards.map((team, i) => team.concat(profiles[i].summons || []));
     const prepared = prepare(slots, profiles, spells, revision);
     const totals = [0, 0, 0],
       hp = [0, 0];
