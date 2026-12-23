@@ -19,8 +19,6 @@ jobs:
     timeout-minutes: 12
     env:
       TFT_SHARED_TIERS_APPROVED: '1'
-      TFT_SERVICE_DATA_DIR: ${{ runner.temp }}/tft-service
-      TFT_REVIEW_CATALOG_CACHE: ${{ runner.temp }}/tft-catalog.json
       TFT_TIER_PLATFORMS: ${{ vars.TFT_TIER_PLATFORMS || 'KR,NA1,EUW1' }}
     steps:
       - uses: actions/checkout@v6
@@ -31,6 +29,8 @@ jobs:
           python-version: '3.12'
       - run: python -m free_service.collect
         env:
+          TFT_SERVICE_DATA_DIR: ${{ runner.temp }}/tft-service
+          TFT_REVIEW_CATALOG_CACHE: ${{ runner.temp }}/tft-catalog.json
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           TFT_META_NAMESPACE_ID: ${{ vars.TFT_META_NAMESPACE_ID }}
           CLOUDFLARE_KV_TOKEN: ${{ secrets.CLOUDFLARE_KV_TOKEN }}
