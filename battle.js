@@ -191,7 +191,11 @@ const Battle = (() => {
       enemies.filter((t) => {
         const x = col(t) - col(actor),
           y = t.y - actor.y;
-        return t.hp > 0 && x * dx + 0.75 * y * dy > 0 && 0.75 * (x * dy - y * dx) ** 2 <= 0.25 * length2;
+        return (
+          (t.hp === undefined || t.hp > 0) &&
+          x * dx + 0.75 * y * dy > 0 &&
+          0.75 * (x * dy - y * dx) ** 2 <= 0.25 * length2
+        );
       }),
     );
   }
@@ -509,6 +513,52 @@ const Battle = (() => {
     }
     hit(queue, a, target, s.hit);
   }
+  // A team shares its paint, but opposing teams and different trials never share a floor.
+  // Direct marks travel with the unit. Tile effects are read at the unit's current position.
+  function inPaint(t) {
+    return t.painted || t.floorPaint?.cells.has(positionKey(t));
+  }
+  const boardCells = neighbors.flatMap((row, y) => row.map((_, x) => ({ x, y })));
+  function skate(a, target, candidates, enemies, q, occupied) {
+    const s = a.skill;
+    let best,
+      aim,
+      score = -1;
+    for (const candidate of [target, ...candidates.filter((t) => t !== target)]) {
+      const line = ray(a, candidate, enemies);
+      const fresh = line.filter((t) => !t.painted).length;
+      const value = fresh * (enemies.length + 1) + line.length;
+      if (value > score) {
+        best = line;
+        aim = candidate;
+        score = value;
+      }
+    }
+    const path = ray(a, aim, boardCells);
+    const cells = new Set([positionKey(a), ...path.map(positionKey)]);
+    for (const t of best) hit(q, a, t, s.skate, 1, { paintMark: true });
+    // Resolve after the original hits so earlier queued attacks never benefit retroactively.
+    q.push({ paintFloor: target.floorPaint, cells });
+    if (a.casts % 3 === 0)
+      for (const t of enemies)
+        if (inPaint(t) || cells.has(positionKey(t))) hit(q, a, t, s.ignite, 1, { ignite: true });
+    relocate(
+      a,
+      path.reverse().find((c) => !occupied.has(positionKey(c))),
+      occupied,
+    );
+  }
+  function castFoxFire(a, target, nearby, q, multiplier) {
+    const { flow, fox, heart } = a.skill;
+    const count = Math.min(flow.max, flow.start + flow.gain * (a.casts - 1));
+    const enhanced = a.casts % 2 === 0;
+    if (enhanced) {
+      a.flowCasts = (a.flowCasts || 0) + 1;
+      hit(q, a, target, heart, multiplier);
+    }
+    for (let i = 0; i < count; i++) hit(q, a, enhanced ? nearby[i % nearby.length] : target, fox, multiplier);
+    a.foxShots = (a.foxShots || 0) + count;
+  }
   function hook(a, target, queue) {
     if (!switchTarget(a, target)) return;
     hit(queue, a, target, a.skill.switchHit);
@@ -538,13 +588,14 @@ const Battle = (() => {
       }
     }
   }
-  function inCone(a, target, other) {
+  function inCone(a, target, other, semicircle = false) {
     const x = (t) => t.x + 0.5 * (t.y % 2);
     const dx = x(target) - x(a),
       dy = target.y - a.y;
     const cx = x(other) - x(a),
       cy = other.y - a.y;
     const dot = dx * cx + 0.75 * dy * cy;
+    if (semicircle) return dot >= 0;
     return dot > 0 && 4 * dot * dot >= (dx * dx + 0.75 * dy * dy) * (cx * cx + 0.75 * cy * cy);
   }
   // Queue hits before resolving them so a simultaneous knockout can draw.
@@ -563,6 +614,7 @@ const Battle = (() => {
       a.beamHits = (a.beamHits || 0) + targets.length;
       return;
     }
+    if (s.skate) return skate(a, target, candidates, enemies, q, occupied);
     if (s.nails) return throwNails(a, candidates, enemies, q, occupied);
     if (s.execute) return crossStrike(a, target, enemies, q);
     if (s.tumble) tumble(a, target, enemies, time, occupied);
@@ -588,6 +640,12 @@ const Battle = (() => {
       stripMR: s.stripMR,
       leech: s.spellLeech || 0,
     };
+    if (s.veil) {
+      hit(q, a, target, s.hit, 1, aux);
+      for (const t of enemies)
+        if (t !== target && distance(a, t) <= 2 && inCone(a, target, t, true)) hit(q, a, t, s.splash, 1, aux);
+      return;
+    }
     if (s.slash) {
       a.slashUntil = time + s.slash.seconds;
       if (target.tank) a.tankSlashes = (a.tankSlashes || 0) + 1;
@@ -680,8 +738,7 @@ const Battle = (() => {
         target.disks = 0;
       }
     }
-    if (s.fox)
-      hit(q, a, target, a.casts % 2 ? s.fox : s.heart, a.casts % 2 ? Math.min(14, 6 + 2 * (a.casts - 1)) : 1);
+    if (s.fox) castFoxFire(a, target, nearby, q, multiplier);
     if (s.second) {
       hit(q, a, target, s.second);
       target.stun = Math.max(target.stun, time + 1);
@@ -695,7 +752,11 @@ const Battle = (() => {
     if (s.ricochet)
       for (let i = 0; i < s.hits; i++) hit(q, a, near[i % near.length], s.ricochet, Math.max(0.2, 0.7 ** i));
     if (s.volley) {
-      const list = near.slice(0, s.limit || 3);
+      const list = s.beamRange
+        ? ordered(a, enemies).filter((t) => distance(a, t) <= s.beamRange)
+        : near.slice(0, s.limit || 3);
+      if (!list.length) return;
+      if (s.beamRange) a.beamTargets = (a.beamTargets || 0) + Math.min(s.hits, list.length);
       for (let i = 0; i < (s.hits || 1); i++) hit(q, a, list[i % list.length], s.volley, multiplier, aux);
     }
     const third = a.casts % 3 === 0;
@@ -711,6 +772,7 @@ const Battle = (() => {
         hit(q, a, target, ref, multiplier, {
           ...aux,
           recast: s.recast,
+          killPower: s.killPower,
         });
     }
     if (s.extraVolley) for (let i = 0; i < 5; i++) hit(q, a, target, s.extraVolley);
@@ -804,7 +866,7 @@ const Battle = (() => {
     if (s.onHeal) heal(a, a, amount(a, s.onHeal));
     if (s.onHit) hit(q, a, t, s.onHit);
     if (s.stackShot) hit(q, a, t, s.stackShot, a.casts);
-    if (special && s.bonus) hit(q, a, t, s.bonus, s.pellets);
+    if (special && s.bonus) for (let i = 0; i < s.pellets; i++) hit(q, a, t, s.bonus);
     if (special && s.stackAS) a.speed += s.stackAS;
     if (s.violin) hit(q, a, t, s.violin, 1 + ((a.attacks - 1) % 4));
     if (a.large) hit(q, a, t, s.largeHit);
@@ -850,6 +912,10 @@ const Battle = (() => {
   }
 
   function apply(event, teams, time, rng, queue) {
+    if (event.paintFloor) {
+      for (const key of event.cells) event.paintFloor.cells.add(key);
+      return;
+    }
     const { actor: a, target: t, amount: raw, kind, spell } = event;
     if (t.hp <= 0 || !(raw > 0) || (t.bonus.idol && time < rules.rock.guardSeconds)) return;
     const b = t.bonus;
@@ -857,16 +923,27 @@ const Battle = (() => {
     const resistance =
       ((t[kind] || 0) + body) * (kind === 'mr' && t.shred > time ? 0.7 : 1) * (1 - (event.pierce || 0));
     const crit = (!spell || a.critSpell) && kind !== 'pure' && rng() < a.crit ? a.critPower : 1;
+    const veil = t.skill?.veil;
+    const protectedByVeil =
+      veil && time < veil.seconds && teams[t.team].filter((f) => f !== t && f.hp > 0).length >= veil.allies;
+    if (protectedByVeil && kind !== 'pure') t.veilHits = (t.veilHits || 0) + 1;
     const curve = b.durabilityCurve;
     const defense =
       t.durability +
+      (protectedByVeil ? veil.guard : 0) +
       (t.rollUntil > time ? t.rollGuard : 0) +
       (t.slashUntil > time ? t.skill.slash.guard : 0) +
       (t.recovery ? t.skill.chargeGuard || 0 : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
       Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0) - (a.charm > time && t.bonus.classic ? 0.1 : 0)) *
-      (spell ? 1 - (b.spellGuard || 0) : 1);
+      (spell ? 1 - (b.spellGuard || 0) : 1) *
+      (inPaint(t) ? 1 + t.floorPaint.vulnerability : 1);
+    if (event.paintMark && !event.bounce && !t.painted) {
+      t.painted = true;
+      a.paintedTargets = (a.paintedTargets || 0) + 1;
+    }
+    if (event.ignite && !event.bounce) a.igniteHits = (a.igniteHits || 0) + 1;
     // Bounces reuse the unscaled event, so each hit receives this factor once.
     if (t.rollUntil > time && kind !== 'pure') t.guardedHits = (t.guardedHits || 0) + 1;
     const marks = a.marks?.get(t) || 0;
@@ -892,6 +969,8 @@ const Battle = (() => {
     // Split after resistance, before shields. A transfer is not another attack:
     // do not reapply resistance, lifesteal, on-hit procs or a second transfer.
     const before = t.hp;
+    const blockedBefore = t.blocked,
+      linkBlockedBefore = t.soulmate?.blocked;
     let redirected = 0;
     if (t.soulmate?.hp > 0) {
       const split = incoming * 0.7;
@@ -900,6 +979,20 @@ const Battle = (() => {
       t.redirected = (t.redirected || 0) + redirected;
     }
     const effective = receive(t, incoming, time, a, event.execute) + redirected;
+    if (event.rows) {
+      const row = event.rows.get(t);
+      if (row) {
+        row.hits = (row.hits || 0) + 1;
+        row.damage = (row.damage || 0) + (effective - redirected);
+        row.absorbed = (row.absorbed || 0) + (t.blocked - blockedBefore);
+        if (event.ignite) row.ignited = true;
+      }
+      const linked = event.rows.get(t.soulmate);
+      if (linked && (redirected || t.soulmate.blocked > linkBlockedBefore)) {
+        linked.transferred = (linked.transferred || 0) + redirected;
+        linked.absorbed = (linked.absorbed || 0) + (t.soulmate.blocked - linkBlockedBefore);
+      }
+    }
     if (t.finishers) watchHealth(t, before, teams[t.team], queue);
     if (redirected && t.soulmate.finishers)
       watchHealth(t.soulmate, t.soulmate.hp + redirected, teams[t.team], queue);
@@ -917,6 +1010,10 @@ const Battle = (() => {
     // Do not credit the first life of a reviving unit. Redirected lethal damage
     // can defeat the partner independently of the original target.
     if (t.hp <= 0) {
+      if (event.killPower && !event.bounce) {
+        a.ap += event.killPower;
+        a.flowerKills = (a.flowerKills || 0) + 1;
+      }
       rules.onKill(a, teams[a.team], grow, t);
       spread(t, teams[t.team], time, queue);
     }
@@ -954,13 +1051,51 @@ const Battle = (() => {
     );
   }
 
-  function runTrial(prepared, seed) {
+  // Record just the first seed. Keep references to live actors only on pending
+  // events, never in the report or in a saved comparison baseline.
+  function observeCast(trace, a, time, queue) {
+    const rows = new Map();
+    const frame = { time, actor: trace.actors.indexOf(a), units: [] };
+    trace.actors.forEach((unit, index) => {
+      if (unit.hp <= 0) return;
+      const row = { index, x: unit.x, y: unit.y };
+      frame.units.push(row);
+      rows.set(unit, row);
+      if (unit.team === a.team) {
+        row.heal = unit.received || 0;
+        row.shield = unit.shield;
+      }
+    });
+    const first = queue.length;
+    return () => {
+      for (const [unit, row] of rows) {
+        if (unit.team !== a.team) continue;
+        row.heal = Math.max(0, (unit.received || 0) - row.heal);
+        row.shield = Math.max(0, unit.shield - row.shield);
+      }
+      if (positionKey(a) !== positionKey(rows.get(a))) frame.landing = positionKey(a);
+      for (let i = first; i < queue.length; i++) {
+        const event = queue[i];
+        if (event.paintFloor) frame.paint = [...event.cells];
+        else if (event.actor === a) event.rows = rows;
+      }
+      trace.frames.push(frame);
+    };
+  }
+
+  function runTrial(prepared, seed, frames) {
     const rng = random(seed);
     const teams = prepared.map((team, i) =>
       team.map(({ slot, skill, bonus }) => startUnit(slot, i, rng, skill, bonus)),
     );
+    const trace = frames && { frames, actors: teams.flat() };
     teams.forEach((team, i) => {
       rules.setup(team, teams[1 - i], distance);
+      const painter = team.find((a) => a.skill?.skate);
+      if (painter) {
+        const paint = { cells: new Set(), vulnerability: painter.skill.vulnerability };
+        for (const enemy of teams[1 - i]) enemy.floorPaint = paint;
+      }
       const finishers = team.filter((a) => a.skill?.execute);
       if (finishers.length) for (const enemy of teams[1 - i]) enemy.finishers = finishers;
     });
@@ -975,7 +1110,22 @@ const Battle = (() => {
         }
       }
     let time = 0,
-      slashEnd = 0;
+      untargetableEnd = 0;
+    const infiltrators = teams.flat().filter((a) => a.skill?.veil);
+    if (infiltrators.length) {
+      const occupied = new Set(teams.flat().map(positionKey));
+      // Both sides choose their initial targets before anyone moves.
+      const openings = infiltrators.map((a) => {
+        const opposition = teams[1 - a.team],
+          visible = opposition.filter((t) => !t.bonus.mist);
+        return [a, nearest(a, visible.length ? visible : opposition, rng)[0]];
+      });
+      for (const [a, target] of openings) {
+        blinkPast(a, target, occupied);
+        a.untargetableUntil = a.skill.veil.seconds;
+        untargetableEnd = Math.max(untargetableEnd, a.untargetableUntil);
+      }
+    }
     for (; time < MAX_TIME; time += STEP) {
       const alive = teams.map((team) => team.filter((a) => a.hp > 0));
       if (alive.some((t) => !t.length)) break;
@@ -998,10 +1148,12 @@ const Battle = (() => {
           s &&
           !a.recovery &&
           (s.timer ? time >= a.timer : a.maxMana >= 10 && a.mana >= a.maxMana && !a.shots);
-        // During a slash, targeted spells and area damage still connect.
+        // During a slash or veil, targeted spells and area damage still connect.
         // Already queued attacks have acquired their target before the dash.
         const eligible =
-          casting || time >= slashEnd ? enemies : enemies.filter((t) => !(t.slashUntil > time));
+          casting || time >= untargetableEnd
+            ? enemies
+            : enemies.filter((t) => !(t.slashUntil > time || t.untargetableUntil > time));
         if (!eligible.length) continue;
         const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
         const candidates = visible.length ? visible : eligible;
@@ -1023,8 +1175,10 @@ const Battle = (() => {
         const speed = 1 + bonusSpeed(a, time);
         const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
         if (casting) {
+          const finish = trace && observeCast(trace, a, time, queue);
           cast(a, target, alive[a.team], enemies, time, queue, occupied, candidates);
-          if (s.slash) slashEnd = Math.max(slashEnd, a.slashUntil);
+          finish?.();
+          if (s.slash) untargetableEnd = Math.max(untargetableEnd, a.slashUntil);
           a.nextAction = time + (s.landing ? s.seconds : (s.slash?.seconds ?? 0.5));
         } else if (!s?.song) {
           if (target.skill?.tumble) tumble(target, a, alive[a.team], time, occupied);
@@ -1195,12 +1349,13 @@ const Battle = (() => {
         casts: 0,
       })),
     );
+    const frames = [];
     const outcomes = [],
       progressRuns = [[], []];
     let time = 0,
       example;
     for (let trial = 0; trial < TRIALS; trial++) {
-      const outcome = runTrial(prepared, 12345 + trial * 7919);
+      const outcome = runTrial(prepared, 12345 + trial * 7919, trial === 0 ? frames : undefined);
       totals[outcome.result]++;
       outcomes.push(outcome.result);
       time += outcome.time;
@@ -1245,6 +1400,7 @@ const Battle = (() => {
       revision,
       context: options.context,
       outcomes,
+      frames,
       lineups: boards.map((board, i) => describeBoard(board, profiles[i].bonuses)),
       totals,
       hp: hp.map((v) => v / TRIALS),

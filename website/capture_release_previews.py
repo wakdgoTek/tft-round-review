@@ -29,6 +29,20 @@ def check_lab_comparison(page):
     # Run against the public example only, after its unmodified preview has been saved.
     loc = page.locator
     loc('#battle-run').click()
+    viewer = loc('.cast-view')
+    viewer.locator('summary').click()
+    viewer.locator('.cast-hex.casting').wait_for()
+    if viewer.locator('.cast-hex').count() != 56:
+        raise RuntimeError('The first trial must show a complete 8 by 7 board')
+    seek = viewer.locator('input[type="range"]')
+    if seek.is_enabled():
+        viewer.locator('button').last.click()
+        if seek.input_value() != '1':
+            raise RuntimeError('Failed to navigate to the next cast')
+    viewer.locator('select').select_option(index=1)
+    if seek.input_value() != '0' or viewer.locator('.cast-hex.casting').count() != 1:
+        raise RuntimeError('Filtering should focus the first cast of the selected actor')
+    viewer.locator('summary').click()
     loc('#reference-save').click()
     # Keep the test useful when the demo roster changes between sets.
     hype = loc('#lab-boards .board').first.locator('input[data-choice="hype"]')

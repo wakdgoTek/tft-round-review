@@ -27,7 +27,7 @@ const Set19 = (() => {
   }
   const plans = {
     Gnar: { every: 3, replace: 'p1', stackAS: 0.09 },
-    Neeko: { hit: 'm1', hits: 3 },
+    Neeko: { hit: 'm1', hits: 3, killPower: 0.01, uncertain: '이전 전투 누적 주문력 제외' },
     Lillia: { heal: 'h1', area: 'm1', weaken: 5 },
     Varus: { hit: 'p1', splash: 'p2', slow: 4, projectile: true },
     Sett: { heal: 'h1', hit: 'p1', hits: 2, hpBonus: 0.3 },
@@ -84,13 +84,26 @@ const Set19 = (() => {
     Syndra: { hit: 'm1', splash: 'm2', limit: 1, radius: 8, projectile: true },
     Amumu: { heal: 'h1', area: 'm1', radius: 12, limit: 4, stun: 1.25 },
     Ekko: { heal: 'h1', recover: 0.35, hit: 'm1' },
-    Evelynn: { hit: 'm1', splash: 'm2', pierce: 0.35 },
+    Evelynn: {
+      hit: 'm1',
+      splash: 'm2',
+      pierce: 0.35,
+      veil: { seconds: 15, allies: 3, guard: 0.5 },
+      uncertain: '시작 시 대상 뒤 빈칸으로 이동 · 반원은 전방 2칸 가정',
+    },
     Kaisa: { every: 3, bonus: 'p1', pellets: 3, speed: 0.15 },
     KSante: { shield: 's1', hit: 'p1', stun: 1.25 },
     Tibbers: { shield: 's1', enrage: 0.3 },
     Garen: { heal: 'h1', area: 'p1', radius: 2, weaken: 4 },
     Graves: { shots: 2, shot: 'p1', pellets: 5, shotAS: 1.25 },
-    Leona: { volley: 'm1', hits: 7, stripMR: 4, shield: 's1' },
+    Leona: {
+      volley: 'm1',
+      hits: 7,
+      stripMR: 4,
+      shield: 's1',
+      beamRange: 2,
+      uncertain: '주변 2칸에 빛줄기 순차 분배 가정',
+    },
     Locke: {
       onHit: 'm1',
       hit: 'm3',
@@ -110,7 +123,14 @@ const Set19 = (() => {
     },
     Shyvana: { shield: 's1', transformAt: 0.7, dragonHit: 'm1' },
     Thresh: { heal: 'h1', drain: 50, limit: 3 },
-    Ahri: { fox: 'm1', heart: 'm2', projectile: true },
+    Ahri: {
+      fox: 'm1',
+      heart: 'm2',
+      projectile: true,
+      radius: 2,
+      flow: { start: 6, gain: 2, max: 14 },
+      uncertain: '시전 후 여우불 증가 · 짝수 번째 강화 · 이동 가속 생략',
+    },
     Alune: { hit: 'm1', split: 'm2', radius: 2 },
     Alistar: { heal: 'h1', missingHeal: true, area: 'm1', radius: 3, stun: 1.5 },
     Yasuo: { area: 'p1', third: 'p2', thirdArea: 'p3' },
@@ -160,7 +180,13 @@ const Set19 = (() => {
       radius: 2,
     },
     Vladimir: { vamp: 0.3, area: 'm1', limit: 3, radius: 8, charm: 3, fifth: 'm2' },
-    AkaliKDA: { area: 'p1', radius: 2, thirdArea: 'p2' },
+    AkaliKDA: {
+      skate: 'p1',
+      ignite: 'p2',
+      vulnerability: 0.08,
+      reach: 12,
+      uncertain: '직선 끝까지 질주 가정 · 점화 후에도 페인트 유지',
+    },
     Akali_TrueDamage: {
       hit: 'm1',
       split: 'm2',
@@ -1209,6 +1235,11 @@ const Set19 = (() => {
   // Trial counters are deliberately separate from the sample combat log.
   function counters(skill, bonus) {
     const fields = {};
+    if (skill?.skate) Object.assign(fields, { paintedTargets: '새로 칠한 적', igniteHits: '점화 적중' });
+    if (skill?.veil) Object.assign(fields, { blinks: '후방 진입', veilHits: '장막 내구력 적용 타격' });
+    if (skill?.fox) Object.assign(fields, { foxShots: '여우불 발사', flowCasts: '흐름 강화' });
+    if (skill?.killPower) fields.flowerKills = '꽃가루 처치';
+    if (skill?.beamRange) fields.beamTargets = '빛줄기 대상 합계';
     if (skill?.nails) Object.assign(fields, { nailHits: '대못 적중', warps: '순간이동' });
     if (skill?.tumble) Object.assign(fields, { rolls: '구르기', guardedHits: '내구력 적용 타격' });
     if (skill?.execute) Object.assign(fields, { reactions: '자동 시전', executions: '처형' });
@@ -1230,6 +1261,18 @@ const Set19 = (() => {
   }
   function effects(a) {
     const result = [];
+    if (a.skill?.skate && a.casts)
+      result.push('새로 칠한 적 ' + (a.paintedTargets || 0) + '명 · 점화 적중 ' + (a.igniteHits || 0) + '회');
+    if (a.skill?.veil)
+      result.push(
+        '장막 15초 · ' +
+          (a.blinks ? '후방 진입' : '후방 빈칸 없음') +
+          ' · 내구력 적용 ' +
+          (a.veilHits || 0) +
+          '회',
+      );
+    if (a.foxShots) result.push('여우불 ' + a.foxShots + '발 · 흐름 강화 ' + (a.flowCasts || 0) + '회');
+    if (a.flowerKills) result.push('꽃가루 처치 ' + a.flowerKills + '회 · 주문력 +' + a.flowerKills + '%');
     if (a.skill?.nails && a.casts)
       result.push('표식 최대 ' + (a.mostMarks || 0) + '개 · 가장 먼 대상 ' + (a.farthest || 0) + '칸');
     if (a.rolls) result.push('구르기 ' + a.rolls + '회 · 빈칸 이동 ' + (a.rollSteps || 0) + '회');

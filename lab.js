@@ -850,6 +850,11 @@ const Lab = (() => {
       if(modeled.chorus) mode.push('떠오르는 별 +'+modeled.effects.m2+' × 6발 · 슈퍼스타 +'+modeled.effects.m3+' 전체');
       if(modeled.shield||modeled.friendShield) mode.push(modeled.shareShield?'생존 아군 전체에 보호막 분배':'보호막');
       if(modeled.totalHeal) mode.push(modeled.seconds+'초에 걸쳐 총 회복량 분배');
+      if(modeled.skate)mode.push('페인트가 묻지 않은 적을 우선해 직선 질주 · 취약 8% · 3회마다 점화');
+      if(modeled.veil)mode.push('장막 15초 동안 기본 공격 대상에서 제외 · 다른 아군 3명 이상 생존 시 내구력 +50% · 마법 저항력 35% 무시');
+      if(modeled.flow)mode.push('여우불 6~14발 · 흐름 상태에서 하트와 대상 주변 2칸 여우불 분배');
+      if(modeled.killPower)mode.push('꽃가루 처치당 이번 전투 주문력 +1%');
+      if(modeled.beamRange)mode.push('빛줄기 7회 · 적중마다 마법 저항력 4 감소');
       if(modeled.nails)mode.push('4칸 안의 가장 먼 대상까지 이동 · 표식마다 해당 적에게 피해 +15%');
       if(modeled.tumble)mode.push('구르기 2초간 내구력 40% × 주문력 배율 · 재사용 4초 · 3회 강화 공격');
       if(modeled.execute)mode.push('체력이 '+format.format(100*modeled.execute[Math.min(3,selectedStars)-1])+'% × 주문력 배율 미만으로 떨어지면 추가 시전 · X 범위 처형');
@@ -1276,6 +1281,122 @@ const Lab = (() => {
     return panel;
   }
 
+  function castViewer(result) {
+    const panel=element('details','','sim-explain cast-view');
+    const actors=result.average.flat();
+    const side=i=>i<result.average[0].length?0:1;
+    const heading=element('summary','첫 모의전투 · 스킬 장면 '+result.frames.length+'개');
+    const bar=element('div','','cast-bar');
+    const filter=element('select');
+    filter.setAttribute('aria-label','시전 기물 선택');
+    filter.add(new Option('모든 기물',''));
+    const used=new Set(result.frames.map(f=>f.actor));
+    actors.forEach((a,i)=>{
+      if(used.has(i))filter.add(new Option(teamNames[side(i)]+' · '+a.name+' ('+a.row+'열 '+a.column+'칸)',String(i)));
+    });
+    const prev=element('button','‹','secondary'),next=element('button','›','secondary');
+    prev.type=next.type='button';
+    prev.setAttribute('aria-label','이전 시전');
+    next.setAttribute('aria-label','다음 시전');
+    const seek=element('input');
+    seek.type='range';
+    seek.min='0';
+    seek.setAttribute('aria-label','스킬 장면 탐색');
+    const count=element('b');
+    bar.append(filter,prev,seek,next,count);
+    const body=element('div','','cast-body');
+    const board=element('div','','cast-map');
+    board.setAttribute('role','img');
+    const info=element('div','','cast-info');
+    info.setAttribute('aria-live','polite');
+    body.append(board,info);
+    const legend=element('p','상대는 위쪽, 내 덱은 아래쪽에서 시작합니다. 시전 직전 위치와 즉시 효과를 표시합니다. 막대는 대상별 수치 합계이며 지속 피해·지연 효과·자동 추가 시전은 제외합니다.','fine');
+    panel.append(heading,bar,body,legend);
+    let list;
+    function draw() {
+      const i=Number(seek.value),f=list[i],a=actors[f.actor];
+      prev.disabled=i===0;
+      next.disabled=i===list.length-1;
+      count.textContent=(i+1)+' / '+list.length;
+      const title=element('div','','cast-title');
+      title.append(element('strong',format.format(f.time)+'초'),element('b',teamNames[side(f.actor)]+' · '+a.name),
+        element('span',lookup.get(a.id)?.ability?.name||'스킬'));
+      const keys=element('div','','cast-keys');
+      for(const [text,cls] of [['시전','casting'],['적중','struck'],['지원','support'],['이동','landing'],['페인트','paint']]){
+        if((cls==='landing'&&!f.landing)||(cls==='paint'&&!f.paint))continue;
+        keys.append(element('span',text,cls));
+      }
+      const log=element('div','','cast-log');
+      info.replaceChildren(title,keys,log);
+      const cells=new Map();
+      board.replaceChildren();
+      for(let y=0;y<8;y++){
+        const row=element('div');
+        for(let x=0;x<7;x++){
+          const key=y+'/'+x;
+          const tile=element('span','','cast-hex');
+          if(f.paint?.includes(key))tile.classList.add('paint');
+          if(f.landing===key){
+            tile.classList.add('landing');
+            tile.textContent='◎';
+            tile.title='이동한 칸';
+          }
+          row.append(tile);
+          cells.set(key,tile);
+        }
+        board.append(row);
+      }
+      const description=[];
+      const peak=Math.max(1,...f.units.map(u=>(u.damage||0)+(u.transferred||0)+(u.absorbed||0)+(u.heal||0)+(u.shield||0)));
+      for(const u of f.units){
+        const unit=actors[u.index],tile=cells.get(u.y+'/'+u.x);
+        const name=teamNames[side(u.index)]+' · '+unit.name;
+        description.push(name+' '+(u.y+1)+'행 '+(u.x+1)+'칸');
+        tile.classList.add(side(u.index)?'foe':'ally');
+        const label=element('b',unit.name.slice(0,2));
+        if(portraits[unit.id])label.append(icon(portraits[unit.id],'cast-face'));
+        tile.append(label);
+        tile.title=name;
+        if(u.hits||u.transferred)tile.classList.add('struck');
+        if(u.heal||u.shield)tile.classList.add('support');
+        if(u.index===f.actor)tile.classList.add('casting');
+        const parts=[];
+        if(u.hits)parts.push(u.hits+'회 적중'+(u.ignited?' · 점화':''));
+        const metrics=[['damage','피해'],['transferred','분담'],['absorbed','흡수'],['heal','회복'],['shield','보호막']];
+        for(const [k,text] of metrics) if(u[k]>0)parts.push(text+' '+format.format(Math.round(u[k]*10)/10));
+        if(!parts.length)continue;
+        const line=element('div','','cast-row');
+        const who=element('span',unit.name);
+        const total=(u.damage||0)+(u.transferred||0)+(u.absorbed||0)+(u.heal||0)+(u.shield||0);
+        line.style.setProperty('--value',100*total/peak+'%');
+        line.classList.add(u.heal||u.shield?'boon':'attack');
+        line.tabIndex=0;
+        line.onmouseenter=line.onfocus=()=>tile.classList.add('highlight');
+        line.onmouseleave=line.onblur=()=>tile.classList.remove('highlight');
+        if(portraits[unit.id])who.prepend(icon(portraits[unit.id],'sim-face'));
+        const value=element('strong',parts.join(' · '));
+        line.append(who,value);
+        line.title=name+' · 위에서 '+(u.y+1)+'행 '+(u.x+1)+'칸';
+        log.append(line);
+        tile.title+=' · '+parts.join(' · ');
+      }
+      board.setAttribute('aria-label','시전 직전 배치 · '+description.join(', '));
+      if(!log.children.length)log.append(element('p','이 시점에 집계된 직접 타격이나 즉시 회복·보호막이 없습니다.','fine'));
+    }
+    filter.onchange=()=>{
+      list=result.frames.filter(f=>filter.value===''||f.actor===Number(filter.value));
+      seek.max=String(list.length-1);
+      seek.value='0';
+      seek.disabled=list.length===1;
+      draw();
+    };
+    seek.oninput=draw;
+    prev.onclick=()=>{seek.stepDown();draw();};
+    next.onclick=()=>{seek.stepUp();draw();};
+    panel.ontoggle=()=>{if(panel.open&&!list)filter.onchange();};
+    return panel;
+  }
+
   function renderBattle() {
     const panel = byId('battle-results');
     panel.hidden = false;
@@ -1299,7 +1420,9 @@ const Lab = (() => {
     heading.append(patch);
     if(catalogData.notes.patch!==catalogData.patchAtSync || (result.valid && catalogData.notes.revision!==Set19.notesRevision))
       patch.textContent+=' · 최신 공지와 차이가 있을 수 있음';
-    panel.replaceChildren(heading,comparisonPanel(result),tiles,info,modes,cases,note);
+    panel.replaceChildren(heading,comparisonPanel(result),tiles,info,modes);
+    if(result.frames.length)panel.append(castViewer(result));
+    panel.append(cases,note);
   }
 
   async function openUnit(name, id) {

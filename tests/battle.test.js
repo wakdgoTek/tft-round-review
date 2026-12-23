@@ -1400,3 +1400,148 @@ test('Pyke can react to a new crossing after revival and still use a regular cas
   assert.equal(fresh.example[0][1].casts, 2);
   assert.equal(statLine(fresh, 1, 'reactions').total, 20);
 });
+
+const paintAkali = '아칼리 (K/DA)';
+const dummyAt = (column, row = 1) => ({ ...stationary('바루스', column), row });
+const kdaFoes = () => [dummyAt(4), dummyAt(5, 2), dummyAt(1), dummyAt(4, 4)];
+const soloSkills = (own, opponents) => Battle.compare(own, opponents, true, { traits: false });
+function chargedCaster(name, regen, column = 4, startMana = 10) {
+  return {
+    ...stationary(name, column, { maxMana: 10, startMana }),
+    equipment: [{ stats: { manaRegen: regen } }],
+  };
+}
+test('K/DA Akali paints new lines before repeating, then ignites the union once per target', () => {
+  const report = soloSkills([chargedCaster(paintAkali, 0.6)], kdaFoes());
+  const [first, second, third] = report.frames;
+  assert.equal(report.frames.length, 3);
+  assert.deepEqual(
+    first.units.filter((u) => u.hits).map((u) => u.index),
+    [1, 2],
+  );
+  assert.equal(first.landing, '0/5');
+  assert.deepEqual(
+    second.units.filter((u) => u.hits).map((u) => u.index),
+    [4],
+  );
+  assert.deepEqual(
+    third.units.filter((u) => u.ignited).map((u) => u.index),
+    [1, 2, 3, 4],
+  );
+  assert.equal(third.units[3].hits, 2);
+  for (const t of report.example[1]) assert.equal(t.taken, 120 + 390 * 1.08);
+  assert.equal(statLine(report, 0, 'paintedTargets').total, 80);
+  assert.equal(statLine(report, 0, 'igniteHits').total, 80);
+});
+test('paint helps later allied casts only, never stacks twice and resets with every trial', () => {
+  const painter = stationary(paintAkali, 4, once),
+    archer = stationary('바루스', 3, once);
+  const before = soloSkills([archer, painter], [dummyAt(4)]);
+  const after = soloSkills([painter, { ...painter, column: 5 }, archer], [dummyAt(4)]);
+  assert.equal(before.example[0][0].dealt, 415);
+  assert.equal(after.example[0][0].dealt, 120);
+  assert.equal(after.example[0][1].dealt, 120 * 1.08);
+  assert.equal(after.example[0][2].dealt, 415 * 1.08);
+  assert.equal(statLine(after, 1, 'paintedTargets').total, 0);
+  assert.equal(after.average[0][0].spellDamage, 120);
+  const future = Battle.compare([painter], [dummyAt(4)], true, { revision: 'future' });
+  assert.deepEqual(future.frames, []);
+  assert.deepEqual(future.average[0][0].counters, []);
+});
+test('a unit walking onto a painted tile takes increased damage even without a direct mark', () => {
+  const painter = stationary(paintAkali, 4, once),
+    archer = chargedCaster('바루스', 0.4, 5, 0);
+  const report = soloSkills([painter, archer], [dummyAt(4), stationary('바루스', 1, { range: 1 })]);
+  const [first, late] = report.frames;
+  assert.ok(!first.units[3].hits);
+  const moved = late.units[3];
+  assert.ok(first.paint.includes(moved.y + '/' + moved.x));
+  assert.equal(moved.damage, 415 * 1.08);
+});
+test('Ahri keeps her fox fires on the enhanced cast and divides them only inside two hexes', () => {
+  const report = soloSkills([chargedCaster('아리', 0.4)], kdaFoes());
+  assert.equal(report.frames.length, 2);
+  assert.equal(report.frames[0].units[1].hits, 6);
+  assert.deepEqual(
+    report.frames[1].units.slice(1).map((u) => u.damage || 0),
+    [350 + 4 * 40, 4 * 40, 0, 0],
+  );
+  assert.equal(statLine(report, 0, 'foxShots').total, 14 * 20);
+  assert.equal(statLine(report, 0, 'flowCasts').active, 20);
+  const longer = soloSkills([chargedCaster('아리', 2)], [dummyAt(4)]);
+  assert.deepEqual(
+    longer.frames.slice(0, 6).map((f) => f.units[1].hits),
+    [6, 9, 10, 13, 14, 15],
+  );
+});
+test('Evelynn opens behind the target and guards spells only while three other allies survive', () => {
+  const actor = stationary('이블린', 4);
+  const guarded = (n) =>
+    soloSkills([actor, ...[dummyAt(7), dummyAt(6), dummyAt(1)].slice(0, n)], [stationary('바루스', 4, once)]);
+  const three = guarded(3),
+    two = guarded(2);
+  assert.equal(statLine(three, 0, 'blinks').total, 20);
+  assert.equal(three.frames[0].units[0].y, 2);
+  assert.equal(three.example[0][0].taken, 415 * 0.5);
+  assert.equal(two.example[0][0].taken, 415);
+  assert.equal(statLine(two, 0, 'veilHits').active, 0);
+  const delayed = soloSkills(
+    [actor, dummyAt(7), dummyAt(1), dummyAt(6)],
+    [chargedCaster('바루스', 0.4, 4, 0)],
+  );
+  assert.equal(delayed.example[0][0].taken, 415);
+});
+test('Evelynn can be hit by spells but cannot be acquired for a basic attack in her first 15s', () => {
+  const fast = stationary('바루스', 4, { ad: 20, as: 1, maxMana: 10 });
+  const report = soloSkills([stationary('이블린', 4)], [fast]);
+  assert.ok(report.frames[0].time >= 15 && report.frames[0].time <= 16);
+  const hits = soloSkills([stationary('이블린', 4, once)], [dummyAt(4), dummyAt(4, 4), dummyAt(5, 2)]);
+  assert.deepEqual(
+    hits.example[1].map((t) => t.taken),
+    [345, 0, 135],
+  );
+});
+
+test('Neeko grows on a kill by her flowers and the next cast uses her new spell power', () => {
+  const report = soloSkills([chargedCaster('니코', 0.4)], [stationary('바루스', 4, { hp: 150 }), dummyAt(1)]);
+  assert.equal(statLine(report, 0, 'flowerKills').total, 20);
+  assert.equal(report.frames[0].units[1].damage, 270);
+  assert.ok(Math.abs(report.frames[1].units[1].damage - 333.3) < 1e-6);
+  assert.equal(report.frames[1].units[1].index, 2);
+  const reset = soloSkills([stationary('니코', 4, once)], [dummyAt(4)]);
+  assert.equal(reset.example[0][0].dealt, 330);
+});
+test('Leona distributes seven beams to nearby foes, stripping MR separately and showing shield absorption', () => {
+  const leona = stationary('레오나', 4, once);
+  const report = soloSkills([leona], kdaFoes());
+  assert.deepEqual(
+    report.frames[0].units.slice(1).map((u) => u.hits || 0),
+    [4, 3, 0, 0],
+  );
+  assert.equal(statLine(report, 0, 'beamTargets').total, 40);
+  assert.ok(report.example[1][1].taken > 3 * 75);
+  const clash = soloSkills([leona], [stationary('바루스', 4, once)]);
+  assert.equal(clash.frames[0].units[0].shield, 775);
+  assert.equal(clash.frames[1].units[0].absorbed, 415);
+  assert.equal(clash.frames[1].units[0].damage, 0);
+});
+test('the first-trial skill viewer is a serializable snapshot with distinct positions and stable actor indices', () => {
+  const a = [slot(paintAkali, 2), slot('아리', 4), slot('이블린', 3), slot('레오나', 1)];
+  const b = [slot('카밀', 4), slot('로크', 3), slot('베인', 1), slot('파이크', 2)];
+  const r = Battle.compare(a, b, true);
+  assert.ok(r.frames.length > 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(r.frames)), r.frames);
+  const count = r.average.flat().length;
+  let prev = -1;
+  for (const frame of r.frames) {
+    assert.ok(frame.time >= prev);
+    prev = frame.time;
+    assert.ok(frame.units.some((u) => u.index === frame.actor));
+    const cells = new Set(frame.units.map((u) => u.y + '/' + u.x));
+    assert.equal(cells.size, frame.units.length);
+    if (frame.landing) assert.ok(!cells.has(frame.landing));
+    for (const u of frame.units)
+      assert.ok(u.index >= 0 && u.index < count && u.x >= 0 && u.x < 7 && u.y >= 0 && u.y < 8);
+  }
+  assert.deepEqual(Battle.compare(a, b, false).frames, []);
+});
