@@ -4,7 +4,7 @@
 // up by effect type and occurrence (m2 = second flat magic-damage value).
 const Set19 = (() => {
   const revision = '4d2133ad3abc5e9c';
-  const combatRevision = '72eec2a001754aea';
+  const combatRevision = '7241145fe49aebf7';
   const notesRevision = 'dda8ebcd93a118e2';
   // A unit fingerprint alone cannot detect an item-only patch or a season switch.
   function supports(data) {
@@ -1077,7 +1077,12 @@ const Set19 = (() => {
         // hitting the caster's column plus half-offset cells on either side.
         const lane = (u) => u.x + (u.y % 2) / 2;
         for (const t of enemies) {
-          if (!t.bonus.unstoppable && !t.skill?.song && Math.abs(lane(a) - lane(t)) <= 0.5) {
+          if (
+            !t.bonus.unstoppable &&
+            !t.unstoppableUntil &&
+            !t.skill?.song &&
+            Math.abs(lane(a) - lane(t)) <= 0.5
+          ) {
             t.stun = Math.max(t.stun, b.tornado);
             a.tornadoHits = (a.tornadoHits || 0) + 1;
           }
@@ -1098,22 +1103,29 @@ const Set19 = (() => {
     }
   }
 
+  // Record only mana that actually fits, with the unmodified gain as baseline.
+  function gainMana(a, amount, fromItem = false) {
+    if (!(amount > 0) || a.mana >= a.maxMana) return;
+    const baseline = fromItem ? a.mana : Math.min(a.maxMana, a.mana + amount);
+    a.mana = Math.min(a.maxMana, a.mana + amount * (1 + (a.gear?.mana || 0)));
+    if (a.mana > baseline) a.gearMana = (a.gearMana || 0) + (a.mana - baseline);
+  }
   function onSecond(a, time, heal) {
     const b = a.bonus;
     if (b.spotlight && time % 5 === 0) {
       a.ap += 0.06;
       a.adScale += 0.06;
-      if (b.spotlight >= 2) a.mana = Math.min(a.maxMana, a.mana + 8);
+      if (b.spotlight >= 2) gainMana(a, 8);
       a.spotlightPulses = (a.spotlightPulses || 0) + 1;
     }
     if (!time) return;
     if (a.beachActive && time % 3 === 0) {
       heal(a, a, a.maxHp * 0.02);
-      if (b.beachTier) a.mana = Math.min(a.maxMana, a.mana + (b.beachTier === 1 ? 5 : 9));
+      if (b.beachTier) gainMana(a, b.beachTier === 1 ? 5 : 9);
     }
     if (b.beachTier === 3 && time % 10 === 0) {
       heal(a, a, a.maxHp * 0.2);
-      a.mana = Math.min(a.maxMana, a.mana + 30);
+      gainMana(a, 30);
       a.seaWind = (a.seaWind || 0) + 1;
     }
   }
@@ -1486,6 +1498,7 @@ const Set19 = (() => {
     plans,
     thresholds,
     setup,
+    gainMana,
     onSecond,
     onCast,
     onDamage,

@@ -1721,3 +1721,174 @@ test('the comparison reports per-trial charm thresholds and first-seed time band
   assert.equal(mixed.classic.avg.gain, 1.5);
   assert.equal(mixed.classic.avg.seconds, 14);
 });
+
+// Strip tooltip base stats when isolating the passive from a particular item.
+const gear19 = require('../battle-items19.js');
+function passiveOnly(actor, ...names) {
+  const gear = names.map((name) => ({ id: 'DA_' + name, stats: {} }));
+  return { ...actor, equipment: [...actor.equipment, ...gear] };
+}
+function roughly(actual, expected) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, actual + ' vs ' + expected);
+}
+test('each supported normal and radiant passive resolves to an equipable item in the verified armory', () => {
+  for (const name of Object.keys(gear19.effects)) {
+    const pair = armory.items.filter(
+      (t) => t.id === 'DA_' + name || t.id === 'DA_' + name + 'Radiant' || t.id === 'DA_' + name + '_Radiant',
+    );
+    assert.equal(pair.length, 2, name);
+    for (const item of pair) {
+      assert.ok(item.equipable && item.passive);
+      assert.equal(gear19.describe(item, true).status, 'active');
+      assert.equal(gear19.describe(item, false).status, 'base');
+      const own = slot('아리', 4, 2, [item.id]);
+      const report = Battle.compare([own], [slot('세트')], true);
+      assert.equal(report.average[0][0].items[0].status, 'active');
+      const stale = Battle.compare([own], [slot('세트')], true, { revision: 'other' });
+      assert.equal(stale.average[0][0].items[0].status, 'base');
+      assert.equal(stale.average[0][0].gearMana, 0);
+      for (const a of report.average.flat())
+        for (const field of ['hp', 'gearMana', 'gearBlocked', 'gunHeal', 'spellDamage'])
+          assert.ok(Number.isFinite(a[field]) && a[field] >= 0, name);
+    }
+  }
+});
+test('Warmog and Claw use the combined flat health pool, with no special effects on an unknown patch', () => {
+  const actor = slot('아리', 4, 2, ['DA_WarmogsArmor', 'DA_DragonsClaw']);
+  const hp = actor.unit.stats.hp * 1.8 + 550;
+  const normal = Battle.compare([actor], [dummyAt(4)], false);
+  roughly(normal.example[0][0].maxHp, hp * 1.27);
+  const fallback = Battle.compare([actor], [dummyAt(4)], false, { revision: 'unreviewed' });
+  roughly(fallback.example[0][0].maxHp, hp);
+  assert.equal(gear19.plan(passiveOnly(actor, 'WarmogsArmorRadiant'), false), null);
+});
+test('Shojin, Nashor and Blue Buff grant usable mana once per attack or start without counting overflow', () => {
+  const caster = stationary('바루스', 4, { ad: 10, as: 1, maxMana: 30 });
+  const run = (actor, ...names) => soloSkills([passiveOnly(actor, ...names)], [dummyAt(4)]);
+  const base = run(caster);
+  assert.equal(base.frames[0].time, 3);
+  const spear = run(caster, 'SpearOfShojin');
+  assert.equal(spear.frames[0].time, 2);
+  assert.equal(spear.average[0][0].gearMana, 160);
+  assert.equal(Battle.difference(base, spear).delta.gearMana, 160);
+  const blue = run(caster, 'BlueBuffRadiant', 'BlueBuffRadiant');
+  assert.equal(blue.frames[0].time, 0);
+  assert.equal(blue.average[0][0].gearMana, 30);
+  const slow = stationary('바루스', 4, { ad: 10, as: 0.1, maxMana: 5000 });
+  for (const [chance, gain] of [
+    [-25, 2],
+    [100, 4],
+  ]) {
+    const actor = { ...slow, equipment: [{ stats: { critChance: chance } }] };
+    roughly(run(actor, 'NashorsTooth').average[0][0].gearMana, 4 * gain);
+    roughly(run(actor, 'NashorsToothRadiant').average[0][0].gearMana, 4 * (gain + 2));
+  }
+});
+test('Adaptive Helm distinguishes tanks, fighters and back line and multiplies mana gains', () => {
+  const actor = passiveOnly(stationary('바루스', 4, { maxMana: 1000 }), 'AdaptiveHelm', 'BlueBuff');
+  for (const role of ['MagicTank_Manaless', 'AttackFighter', 'HybridTank']) {
+    const held = gear19.plan({ ...actor, role }, true);
+    assert.equal(held.resists, 35);
+    assert.equal(held.power, undefined);
+  }
+  assert.equal(gear19.plan({ ...actor, role: 'AttackCaster' }, true).power, 10);
+  roughly(soloSkills([actor], [dummyAt(3)]).average[0][0].gearMana, 11.5);
+});
+test('Crown and once-per-battle shields count only actual absorption and never rescue a lethal hit', () => {
+  const actor = stationary('바루스', 4, { hp: 350, maxMana: 500 });
+  const enemies = [stationary('바루스', 4, once), stationary('바루스', 3, once)];
+  for (const [name, blocked, mana] of [
+    ['Crownguard', 151.2, 0],
+    ['ProtectorsVow', 126, 35],
+    ['Bloodthirster', 157.5, 0],
+  ]) {
+    const r = soloSkills([passiveOnly(actor, name)], enemies);
+    roughly(r.average[0][0].gearBlocked, blocked);
+    roughly(r.average[0][0].gearMana, mana);
+    roughly(r.example[0][0].blocked, blocked);
+  }
+  const lethal = soloSkills([passiveOnly(stationary('바루스', 4, { hp: 100 }), 'Bloodthirster')], enemies);
+  assert.equal(statLine(lethal, 0, 'bloodUsed').active, 0);
+});
+test('Giant Slayer evaluates role and Steadfast Heart changes reduction on subsequent hits', () => {
+  const strike = stationary('바루스', 4, once);
+  const power = passiveOnly(strike, 'GiantSlayer');
+  roughly(soloSkills([power], [stationary('브라움', 4)]).example[0][0].dealt, 415 * 1.15);
+  roughly(soloSkills([power], [dummyAt(4)]).example[0][0].dealt, 415);
+  const body = passiveOnly(stationary('바루스', 4, { hp: 380 }), 'SteadfastHeart');
+  const r = soloSkills([body], [strike, stationary('니코', 6, once)]);
+  roughly(r.frames[0].units[0].damage, 415 * 0.85);
+  roughly(r.frames[1].units[0].damage, 330 * 0.95);
+});
+
+test('Whisper and Void Staff reduce subsequent hits, never stack and activate Vladimir', () => {
+  const foe = stationary('바루스', 4, { armor: 100, mr: 100 });
+  const physical = passiveOnly(stationary('사미라', 4, once), 'LastWhisper', 'LastWhisperRadiant');
+  const magical = passiveOnly(classicKat(), 'VoidStaff', 'VoidStaffRadiant');
+  roughly(soloSkills([physical], [foe]).example[0][0].dealt, 53 / 2 + (9 * 53) / 1.7);
+  roughly(soloSkills([magical], [foe]).example[0][0].dealt, 180 / 2 + 360 / 1.7);
+  const r = classical(
+    [passiveOnly(stationary('니코', 4, once), 'LastWhisper'), stationary('블라디미르', 2), classicNasus()],
+    [foe],
+  );
+  assert.equal(r.progress[0].classic.avg.seconds, 3);
+});
+test('Guinsoo and Archangel ramp over time while Kraken and Titan respect stack caps', () => {
+  const actor = stationary('바루스', 4, { ad: 10, as: 1, maxMana: 30 });
+  const run = (names) => soloSkills([passiveOnly(actor, ...names)], [dummyAt(4)]);
+  assert.ok(run(['GuinsoosRageblade']).example[0][0].casts > run([]).example[0][0].casts);
+  const tank = run(['TitansResolve', 'KrakensFury']);
+  assert.equal(statLine(tank, 0, 'titanStacks').total, 500);
+  assert.equal(statLine(tank, 0, 'krakenStacks').total, 300);
+  assert.equal(tank.example[0][0].maxHp, 2070000);
+  const ramp = soloSkills([passiveOnly(chargedCaster('니코', 1), 'ArchangelsStaff')], [dummyAt(4)]);
+  assert.equal(statLine(ramp, 0, 'angelTicks').total, 7 * 20);
+  roughly(ramp.frames[0].units[1].damage, 330);
+  roughly(ramp.frames[1].units[1].damage, 330 * 1.4);
+});
+test('Gunblade credits actual allied healing and defensive regeneration never exceeds missing health', () => {
+  const ally = stationary('바루스', 4, { hp: 350 });
+  const gun = passiveOnly(chargedCaster('바루스', 0.4, 7, 0), 'HextechGunblade');
+  const enemy = stationary('바루스', 4, once);
+  const run = soloSkills([gun, ally], [enemy]);
+  roughly(run.average[0][0].gunHeal, 415 * 0.2);
+  roughly(run.example[0][0].healed, 415 * 0.2);
+  assert.equal(soloSkills([gun], [enemy]).average[0][0].gunHeal, 0);
+  for (const name of ['DragonsClaw', 'SpiritVisage']) {
+    const actor = soloSkills([passiveOnly(ally, name)], [enemy]).example[0][0];
+    assert.ok(actor.healed > 0 && actor.healed <= 415 + 1e-6);
+  }
+});
+test('extra precision increases crit damage, Flail caps at four and ability hits stay separate', () => {
+  const caster = stationary('사미라', 4, once);
+  caster.equipment.push({ stats: { critChance: 100 } });
+  const run = (...gear) => soloSkills([passiveOnly(caster, ...gear)], [dummyAt(4)]);
+  roughly(run('InfinityEdge').example[0][0].dealt, 530 * 1.4);
+  roughly(run('InfinityEdge', 'JeweledGauntlet').example[0][0].dealt, 530 * 1.5);
+  const flail = run('JeweledGauntlet', 'StrikersFlail');
+  assert.equal(statLine(flail, 0, 'flailPeak').total, 80);
+  roughly(flail.example[0][0].dealt, 53 * 1.4 * (10 + 0.05 * (1 + 2 + 3 + 4 * 6)));
+});
+test('glove rolls do not become permanent items or extra traits and input slots stay intact', () => {
+  for (const glove of ['DA_ThiefsGloves', 'DA_ThiefsGlovesRadiant']) {
+    const rolled = slot('아리', 4, 2, [glove, 'DA_WarmogsArmor', 'DA_Arcanist19_Emblem']);
+    const expected = slot('아리', 4, 2, [glove]);
+    const original = structuredClone(rolled);
+    const a = classical([rolled], [dummyAt(4)]),
+      b = classical([expected], [dummyAt(4)]);
+    assert.deepEqual(a.example, b.example);
+    assert.deepEqual(a.traits, b.traits);
+    assert.equal(a.average[0][0].ignoredItems, 2);
+    assert.equal(a.average[0][0].items[0].status, 'base');
+    assert.ok(gear19.conflicts([glove], 'DA_WarmogsArmor'));
+    assert.ok(gear19.conflicts(['DA_WarmogsArmor'], glove));
+    assert.deepEqual(rolled, original);
+  }
+});
+
+test('Quicksilver rejects the slow that would otherwise feed Vladimir charm', () => {
+  const enemy = dummyAt(4);
+  const team = [stationary('바루스', 4, once), stationary('블라디미르', 2), classicNasus()];
+  assert.equal(classical(team, [enemy]).progress[0].classic.avg.seconds, 4);
+  assert.equal(classical(team, [passiveOnly(enemy, 'Quicksilver')]).progress[0].classic.avg.seconds, 0);
+});

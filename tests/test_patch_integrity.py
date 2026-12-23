@@ -40,6 +40,16 @@ class PatchIntegrityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             catalog.validate(damaged)
 
+    def test_combat_revision_covers_normal_and_radiant_passives(self):
+        for kind in ('normal', 'radiant'):
+            gear = self.gear
+            item = next(i for i in gear['items'] if i['kind'] == kind)
+            before = armory.combat_revision(gear)
+            item['passive'] = '  ' + item['passive'] + '  '
+            self.assertEqual(armory.combat_revision(gear), before)
+            item['passive'] += ' 99%'
+            self.assertNotEqual(armory.combat_revision(gear), before)
+
     def test_armory_revision_ignores_presentation_but_covers_inputs(self):
         gear = self.gear
         script = catalog.BUNDLED.with_name('battle-set19.js').read_text(encoding='utf8')

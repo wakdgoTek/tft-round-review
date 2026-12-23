@@ -107,6 +107,7 @@ const Lab = (() => {
     if (!item?.equipable) { message.textContent = '도감에서만 볼 수 있는 아이템입니다.'; return; }
     if (!target?.id) { message.textContent = '배치된 챔피언 위에 아이템을 놓아 주세요.'; return; }
     if (origin === target || (source.team !== undefined && origin?.items?.[source.index] !== source.item)) return;
+    if(Gear19.conflicts(target.items||[],source.item)) {message.textContent='도적의 장갑은 혼자 3칸을 사용합니다. 기존 장비를 먼저 해제하세요.';return;}
     if (target.items?.length >= 3) { message.textContent = '장착 칸이 가득 찼습니다. 아이템을 우클릭해 해제하세요.'; return; }
     checkpoint();
     if (origin) origin.items.splice(source.index, 1);
@@ -330,6 +331,41 @@ const Lab = (() => {
     }
   }
 
+  function equipmentReport(team,actorLabel) {
+    const panel=element('details','','sim-explain gear-report');
+    const all=team.flatMap(a=>a.items);
+    const skipped=all.filter(i=>i.status==='base').length;
+    const used=all.filter(i=>i.status==='active'||i.status==='trait').length;
+    const title=element('summary','장비 효과 · 고유 효과·특성 반영 '+used+'개');
+    if(skipped)title.append(element('b','일부 제외 '+skipped+'개'));
+    panel.append(title);
+    for(const a of team) {
+      if(!a.items.length)continue;
+      const row=element('div','','gear-actor');
+      const head=element('div','','gear-owner');
+      head.append(actorLabel(a),element('small',a.row+'열 '+a.column+'칸'));
+      row.append(head);
+      const list=element('div');
+      for(const info of a.items) {
+        const item=itemLookup.get(info.id);
+        const line=element('div','','gear-entry '+info.status);
+        if(item?.icon)line.append(icon(item.icon,'sim-gear'));
+        line.append(element('span',item?.name||info.id),element('b',info.text));
+        line.title=item?.passive||info.text;
+        list.append(line);
+      }
+      if(a.ignoredItems)list.append(element('b','장갑과 함께 읽힌 장비 '+a.ignoredItems+'개는 임시 장비로 보고 제외했습니다.','sim-warning'));
+      const measured=[];
+      for(const [k,label] of [['gearMana','추가 마나'],['gearBlocked','보호막 흡수'],['gunHeal','총검 회복']])
+        if(a[k]>0)measured.push(label+' '+format.format(a[k]));
+      if(measured.length)list.append(element('strong',measured.join(' · '),'gear-values'));
+      row.append(list);
+      panel.append(row);
+    }
+    panel.append(element('p','20회 평균입니다. 추가 마나는 고유 효과로 얻어 마나통에 들어간 양만 셉니다. 장비 보호막 흡수와 총검 회복은 전체 통계에 포함됩니다.','fine'));
+    return panel;
+  }
+
   function scoreCards(result) {
     const grid=element('div','','sim-grid');
     const peak=Math.max(1,...result.average.flat().map(a=>a.dealt));
@@ -360,6 +396,7 @@ const Lab = (() => {
         row.style.setProperty('--amount',a.dealt/peak*100+'%');
         card.append(row);
       }
+      if(team.some(a=>a.items.length))card.append(equipmentReport(team,actorLabel));
       const health=element('details','','sim-explain sim-health');
       health.append(element('summary','기물별 생존 · 회복 효율'));
       const legend=element('div','','sim-actor sim-labels');
@@ -392,7 +429,7 @@ const Lab = (() => {
       const measured=team.filter(a=>a.counters.length);
       if(measured.length){
         const panel=element('details','','sim-explain sim-counters');
-        panel.append(element('summary','스킬·특성 발동 통계 · '+measured.length+'기물'));
+        panel.append(element('summary','스킬·특성·장비 발동 통계 · '+measured.length+'기물'));
         const keys=element('div','','counter-row counter-head');
         for(const title of ['기물','효과','발동한 전투','평균 횟수'])keys.append(element('span',title));
         panel.append(keys);
@@ -1014,20 +1051,28 @@ const Lab = (() => {
     for (const tile of byId('item-picker').querySelectorAll('[data-item]')) {
       tile.setAttribute('aria-pressed', String(tile.dataset.item === item?.id));
     }
-    byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3;
+    byId('item-add').disabled = !item?.equipable || !byId('lab-unit').value || draftItems.length >= 3 || Gear19.conflicts(draftItems,item?.id);
     previewItem(item);
   }
 
   function previewItem(item) {
     const preview = byId('item-preview');
     preview.replaceChildren();
+    preview.title='';
     if (!item) {
       preview.append(element('p', '아이템을 끌어 놓거나 더블클릭으로 장착하세요.', 'fine'));
       return;
     }
     if (item.icon) preview.append(icon(item.icon, 'item-icon'));
+    preview.title=item.passive||item.name;
     const stats = Object.entries(item.stats).map(([key, amount]) => `${itemStats[key] || key} ${format.format(amount)}`);
-    preview.append(element('p', [item.name, ...stats, ...(item.equipable ? [] : ['도감 조회'])].join(' · '), 'fine'));
+    const text=element('p', [item.name, ...stats, ...(item.equipable ? [] : ['도감 조회'])].join(' · '), 'fine');
+    if(item.equipable) {
+      const info=Gear19.describe(item,!!ruleRevision(),byId('battle-traits').checked);
+      const conflict=Gear19.conflicts(draftItems,item.id);
+      text.append(element('b',conflict?'도적의 장갑은 단독 장착만 가능':'모의전투 · '+info.text,'item-mode '+(conflict?'base':info.status)));
+    }
+    preview.append(text);
   }
 
   function applyItems() {
@@ -1286,10 +1331,12 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['gearMana','장비 추가 마나',''],['gearBlocked','장비 보호막 흡수',''],['gunHeal','총검 회복',''],
       ['charmSeconds','매료 누적','초'],['charmAmp','매료 추가 증폭','%'],['roses','장미 실제 회복',''],
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if((key.startsWith('gear')||key==='gunHeal')&&!d.before[key]&&!d.after[key])continue;
       if(key.startsWith('charm')&&!baseline.result.progress[0].classic&&!result.progress[0].classic)continue;
       if(key==='roses'&&!(baseline.result.progress[0].classic?.tier>=2||result.progress[0].classic?.tier>=2))continue;
       if(key.startsWith('idol')&&!d.before.idolHp&&!d.after.idolHp)continue;
@@ -1599,7 +1646,7 @@ const Lab = (() => {
     const previous=snapshot();
     previous[key.slice('battle-'.length)]=!byId(key).checked;
     checkpoint(previous);
-    if(key==='battle-traits') drawBoards();
+    if(key==='battle-traits') {drawBoards();showItem();}
   };
   byId('battle-run').addEventListener('click', () => {
     const teams = boards.map(combatSlots);

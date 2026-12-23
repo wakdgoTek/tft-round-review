@@ -41,6 +41,7 @@ ASSETS = {
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle-set19.js': ('battle-set19.js', 'text/javascript; charset=utf-8'),
+    '/battle-items19.js': ('battle-items19.js', 'text/javascript; charset=utf-8'),
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
     '/overlay-portraits.png': ('overlay-portraits.png', 'image/png'),
     '/advice.js': ('advice.js', 'text/javascript; charset=utf-8'),

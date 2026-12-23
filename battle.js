@@ -55,26 +55,32 @@ const Battle = (() => {
 
   const rules = typeof module !== 'undefined' ? require('./battle-set19.js') : Set19;
 
+  const items = typeof module !== 'undefined' ? require('./battle-items19.js') : Gear19;
+  const { gainMana } = rules;
   function abilityFor(unit, stars, revision = rules.revision) {
     if (revision !== rules.revision) return null;
     return rules.skill(unit, stars);
   }
 
   const slotName = (slot) => slot.unit.label + (slot.cloneNumber ? ' 분신 ' + slot.cloneNumber : '');
-  function startUnit(slot, team, rng, skill, bonus) {
+  function startUnit(slot, team, rng, skill, bonus, equipment) {
     const { unit, stars, row, column } = slot;
     const stats = unit.stats,
       gear = { ...bonus };
     for (const item of slot.equipment || []) {
       for (const [k, v] of Object.entries(item.stats || {})) gear[k] = (gear[k] || 0) + v;
     }
+    if (equipment?.power)
+      for (const stat of ['attackDamage', 'abilityPower']) gear[stat] = (gear[stat] || 0) + equipment.power;
+    if (equipment?.resists)
+      for (const stat of ['armor', 'magicResist']) gear[stat] = (gear[stat] || 0) + equipment.resists;
     const rawHp = (stats.hp * HP_STAR[stars - 1] + (gear.health || 0)) * (1 + (skill?.hpBonus || 0));
-    const hp = rawHp * (1 + (gear.percentHp || 0) / 100);
+    const hp = rawHp * (1 + (gear.percentHp || 0) / 100 + (equipment?.hp || 0));
     const kda = bonus.kda || 0;
     const maxMana = (stats.maxMana || 0) * (kda ? 1 - (kda >= 4 ? 0.1 : 0.08) : 1);
-    const critSpell = (slot.equipment || []).some((i) =>
-      /^DA_(InfinityEdge|JeweledGauntlet)(Radiant)?$/.test(i.id),
-    );
+    const precision = equipment?.precision || 0;
+    const start = Math.min(maxMana, (stats.startMana || 0) + (gear.mana || 0));
+    const mana = Math.min(maxMana, start + (equipment?.start || 0) * (1 + (equipment?.mana || 0)));
     return {
       team,
       name: slotName(slot),
@@ -99,15 +105,20 @@ const Battle = (() => {
       range: stats.range,
       armor: stats.armor + (gear.armor || 0),
       mr: stats.mr + (gear.magicResist || 0),
-      mana: Math.min(maxMana, (stats.startMana || 0) + (gear.mana || 0)),
+      mana,
+      gear: equipment,
+      gearMana: mana - start,
+      gearBlocked: 0,
+      gunHeal: 0,
+      unstoppableUntil: equipment?.quick || 0,
       maxMana,
       manaRegen: (gear.manaRegen || 0) + (skill?.manaRegen || 0),
       amp: 1 + (gear.damageAmp || 0) / 100,
       durability: (gear.durability || 0) / 100,
       leech: (gear.omnivamp || 0) / 100 + (skill?.vamp || 0),
       crit: Math.min(1, (25 + (gear.critChance || 0)) / 100),
-      critPower: 1.4 + (gear.critPower || 0) / 100,
-      critSpell,
+      critPower: 1.4 + (gear.critPower || 0) / 100 + Math.max(0, precision - 1) * 0.1,
+      critSpell: precision > 0,
       shield: 0,
       layers: [],
       stun: 0,
@@ -143,17 +154,21 @@ const Battle = (() => {
     };
   }
 
-  function shield(who, amount, until, source = who) {
-    amount *= 1 + (source.bonus.supportPower || 0);
+  function shield(who, amount, until, source = who, item = false) {
+    amount *= (1 + (source.bonus.supportPower || 0)) * (1 + (who.gear?.received || 0));
     if (!(amount > 0)) return;
-    who.layers.push({ amount, until });
+    who.layers.push({ amount, until, item });
     who.layers.sort((a, b) => a.until - b.until);
     who.shield += amount;
   }
 
   function heal(source, who, amount) {
     if (who.hp <= 0 || !(amount > 0)) return;
-    const available = amount * (1 + (source.bonus.supportPower || 0)) * (who.wound > 0 ? 0.67 : 1);
+    const available =
+      amount *
+      (1 + (who.gear?.received || 0)) *
+      (1 + (source.bonus.supportPower || 0)) *
+      (who.wound > 0 ? 0.67 : 1);
     const n = Math.min(Math.max(0, who.maxHp - who.hp), available);
     source.overheal += available - n;
     who.hp += n;
@@ -281,7 +296,13 @@ const Battle = (() => {
     if (!t.audience) return false;
     if (t.charm > time) return true;
     return (
-      (t.burn > time || t.wound > 0 || t.shred > time || t.weaken > time || t.slow > time || inPaint(t)) &&
+      (t.burn > time ||
+        t.wound > 0 ||
+        t.shred > time ||
+        t.sunder > time ||
+        t.weaken > time ||
+        t.slow > time ||
+        inPaint(t)) &&
       t.audience.singers.some((a) => a.hp > 0)
     );
   }
@@ -338,6 +359,10 @@ const Battle = (() => {
     }
     if (time >= d.until) a.drainState = null;
   }
+  function stun(t, time, seconds) {
+    if (!t.skill?.song && !t.bonus.unstoppable && !(t.unstoppableUntil > time))
+      t.stun = Math.max(t.stun, time + seconds);
+  }
   function bonusSpeed(a, time) {
     const s = a.skill,
       b = a.bonus;
@@ -359,12 +384,15 @@ const Battle = (() => {
     a.layers = a.layers.filter((l) => l.until > time);
     a.shield = a.layers.reduce((sum, l) => sum + l.amount, 0);
     a.wound = Math.max(0, a.burn - time);
-    if (time % 1 === 0) rules.onSecond(a, time, heal);
+    if (time % 1 === 0) {
+      rules.onSecond(a, time, heal);
+      items.onSecond(a, time, heal);
+    }
     if (b.kda && (time === 0 || time === 8)) {
       a.kdaStart = time;
       const mul = b.kda >= 4 ? 1.25 : 1;
       if (b.kda >= 2) shield(a, a.maxHp * 0.12 * mul, time + 8);
-      if (b.kda >= 5) for (const t of enemies) t.stun = Math.max(t.stun, time + 0.8);
+      if (b.kda >= 5) for (const t of enemies) stun(t, time, 0.8);
       if (b.kda >= 6 && friends.find((f) => f.bonus.kda) === a)
         for (const t of enemies) {
           t.dots.push({ actor: a, damage: (t.maxHp * 0.08) / 8, left: 8 });
@@ -421,7 +449,7 @@ const Battle = (() => {
           for (const t of enemies)
             if (distance(phase.target, t) <= s.radius) {
               hit(q, a, t, s.landing);
-              if (!t.skill?.song && !t.bonus.unstoppable) t.stun = Math.max(t.stun, time + s.liftSeconds);
+              stun(t, time, s.liftSeconds);
             }
         }
         a.recovery = null;
@@ -491,7 +519,7 @@ const Battle = (() => {
     }
     if (s.heartRegen && time % 4 === 0) heal(a, a, a.maxHp * s.heartRegen * (1 + a.missing));
     if (s.song && time % 3 === 0) {
-      a.mana = Math.min(a.maxMana, a.mana + s.effects[s.songMana]);
+      gainMana(a, s.effects[s.songMana]);
       for (const t of ordered(a, enemies).slice(0, 3)) hit(q, a, t, s.song);
       for (const f of ordered(a, friends).slice(0, 2)) shield(f, amount(a, s.songShield), time + 3, a);
     }
@@ -838,7 +866,7 @@ const Battle = (() => {
     if (s.fox) castFoxFire(a, target, nearby, q, multiplier);
     if (s.second) {
       hit(q, a, target, s.second);
-      target.stun = Math.max(target.stun, time + 1);
+      stun(target, time, 1);
       if (a.casts > 1) hit(q, a, target, s.thirdCombo);
     }
     if (s.edm && b.edm) for (const t of near.slice(0, 2)) hit(q, a, t, s.edm);
@@ -885,9 +913,7 @@ const Battle = (() => {
       // Resolve eight discrete hits. The main body's knock-up extends beyond the feather radius.
       for (let i = 0; i < s.bursts; i++) hit(q, a, nearby[i % nearby.length], s.feathers);
       if (!b.clone)
-        for (const t of near)
-          if (distance(target, t) <= s.liftRadius && !t.skill?.song)
-            t.stun = Math.max(t.stun, time + s.liftSeconds);
+        for (const t of near) if (distance(target, t) <= s.liftRadius) stun(t, time, s.liftSeconds);
     }
     if (s.chorus && (b.indie === 'rising' || b.indie === 'superstar')) {
       for (let i = 0; i < s.bursts; i++) hit(q, a, nearby[i % nearby.length], s.chorus);
@@ -912,9 +938,10 @@ const Battle = (() => {
       }
       if (i && s.splash && (!s.limit || i <= s.limit)) hit(q, a, t, s.splash, multiplier, aux);
       if (i && !(s.area || s.splash || s.split)) continue;
-      if (s.stun && !t.skill?.song) t.stun = Math.max(t.stun, time + s.stun);
+      if (s.stun) stun(t, time, s.stun);
       if (s.shred) t.shred = Math.max(t.shred, time + s.shred);
-      if (s.slow) t.slow = Math.max(t.slow, time + s.slow);
+      if (s.slow && !t.bonus.unstoppable && !(t.unstoppableUntil > time))
+        t.slow = Math.max(t.slow, time + s.slow);
       if (s.weaken) t.weaken = Math.max(t.weaken, time + s.weaken);
       if (s.burn) {
         t.burn = time + s.burn;
@@ -931,7 +958,7 @@ const Battle = (() => {
       for (const victim of ray(a, t, enemies)) hit(q, a, victim, 'p1', 1, { spell: false });
       heal(a, a, amount(a, 'h1'));
       a.slams = (a.slams || 0) + 1;
-      a.mana = Math.min(a.maxMana, a.mana + 10);
+      gainMana(a, 10);
       return;
     }
     if (s.weapons) {
@@ -995,7 +1022,7 @@ const Battle = (() => {
     if (s.poison) infect(a, t, time);
     const area = (boost && s.cleaveShot) || s.cleave || (a.casts && s.slamSplash);
     if (area) for (const other of enemies) if (other !== t && distance(t, other) <= 1) hit(q, a, other, area);
-    if (a.ad > 0) a.mana = Math.min(a.maxMana, a.mana + 10);
+    if (a.ad > 0) gainMana(a, 10);
   }
 
   function switchTarget(a, t) {
@@ -1009,6 +1036,7 @@ const Battle = (() => {
       incoming -= absorbed;
       l.amount -= absorbed;
       t.blocked += absorbed;
+      if (l.item) t.gearBlocked += absorbed;
       t.shield -= absorbed;
       if (!incoming) break;
     }
@@ -1025,7 +1053,7 @@ const Battle = (() => {
     }
     t.impacts++;
     if (t.skill?.recover) t.lastHp.push({ at: time, value: effective });
-    t.mana = Math.min(t.maxMana, t.mana + Math.min(8, effective / 70));
+    gainMana(t, Math.min(8, effective / 70));
     return effective;
   }
 
@@ -1039,7 +1067,9 @@ const Battle = (() => {
     const b = t.bonus;
     const body = b.body && teams[t.team].some((f) => f.hp > 0 && f.bonus.guard) ? b.body : 0;
     const resistance =
-      ((t[kind] || 0) + body) * (kind === 'mr' && t.shred > time ? 0.7 : 1) * (1 - (event.pierce || 0));
+      ((t[kind] || 0) + body) *
+      ((kind === 'mr' && t.shred > time) || (kind === 'armor' && t.sunder > time) ? 0.7 : 1) *
+      (1 - (event.pierce || 0));
     const crit = (!spell || a.critSpell) && kind !== 'pure' && rng() < a.crit ? a.critPower : 1;
     const veil = t.skill?.veil;
     const protectedByVeil =
@@ -1050,6 +1080,7 @@ const Battle = (() => {
     const curve = b.durabilityCurve;
     const defense =
       t.durability +
+      (t.gear?.heart || 0) * (t.hp > t.maxHp * 0.5 ? 3 : 1) +
       (protectedByVeil ? veil.guard : 0) +
       (t.rollUntil > time ? t.rollGuard : 0) +
       (t.slashUntil > time ? t.skill.slash.guard : 0) +
@@ -1057,7 +1088,13 @@ const Battle = (() => {
       (t.drainState ? t.skill.drainGuard : 0) +
       (curve ? (curve[0] + t.missing * (curve[1] - curve[0])) / 100 : 0);
     const multiplier =
-      Math.max(0.1, a.amp - (a.weaken > time ? 0.1 : 0)) *
+      Math.max(
+        0.1,
+        a.amp +
+          (t.tank ? a.gear?.tankAmp || 0 : 0) +
+          (a.flailEnd > time ? a.flailStacks * a.gear.flail : 0) -
+          (a.weaken > time ? 0.1 : 0),
+      ) *
       (isCharmed(a, time) ? 1 - rules.classic.penalty : 1) *
       (spell ? 1 - (b.spellGuard || 0) : 1) *
       (inPaint(t) ? 1 + t.floorPaint.vulnerability : 1);
@@ -1101,6 +1138,10 @@ const Battle = (() => {
       t.redirected = (t.redirected || 0) + redirected;
     }
     const effective = receive(t, incoming, time, a, event.execute) + redirected;
+    if (t.gear) items.defend(t, before, time, shield, grow, gainMana);
+    if (redirected && t.soulmate.gear)
+      items.defend(t.soulmate, t.soulmate.hp + redirected, time, shield, grow, gainMana);
+    if (a.gear) items.onHit(event, crit, effective, time, teams[a.team], heal, gainMana);
     if (event.rows) {
       const row = event.rows.get(t);
       if (row) {
@@ -1146,7 +1187,7 @@ const Battle = (() => {
       rules.onKill(a, teams[a.team], grow, t.soulmate);
       spread(t.soulmate, teams[t.team], time, queue);
     }
-    if (t.hp <= 0 && a.skill?.killMana) a.mana = Math.min(a.maxMana, a.mana + a.skill.killMana);
+    if (t.hp <= 0 && a.skill?.killMana) gainMana(a, a.skill.killMana);
     if (!event.recast && !a.bonus.trick) return;
     const enemies = teams[t.team].filter((e) => e !== t && e.hp > 0);
     if (event.recast && t.hp <= 0 && enemies.length) {
@@ -1171,7 +1212,7 @@ const Battle = (() => {
         const skill = spells
           ? bonus.idol?.skill || rules.battleSkill(abilityFor(slot.unit, slot.stars, revision), bonus)
           : null;
-        return { slot, bonus, skill };
+        return { slot, bonus, skill, equipment: items.plan(slot, revision === rules.revision) };
       }),
     );
   }
@@ -1211,7 +1252,7 @@ const Battle = (() => {
   function runTrial(prepared, seed, frames) {
     const rng = random(seed);
     const teams = prepared.map((team, i) =>
-      team.map(({ slot, skill, bonus }) => startUnit(slot, i, rng, skill, bonus)),
+      team.map(({ slot, skill, bonus, equipment }) => startUnit(slot, i, rng, skill, bonus, equipment)),
     );
     const trace = frames && { frames, actors: teams.flat() };
     teams.forEach((team, i) => {
@@ -1229,6 +1270,7 @@ const Battle = (() => {
         const b = a.bonus;
         checkGrowth(a);
         shield(a, b.shield, Infinity);
+        if (a.gear?.crown) shield(a, a.maxHp * a.gear.crown, 8, a, true);
         if (b.alone && !team.some((f) => a !== f && distance(a, f) === 1)) {
           a.armor += b.alone;
           a.mr += b.alone;
@@ -1266,8 +1308,9 @@ const Battle = (() => {
         if (a.hp <= 0) continue;
         const s = a.skill,
           b = a.bonus;
-        a.mana = Math.min(a.maxMana, a.mana + a.manaRegen * STEP);
-        if ((a.stun > time && !b.unstoppable && !s?.song) || a.nextAction > time) continue;
+        gainMana(a, a.manaRegen * STEP);
+        const unstoppable = b.unstoppable || a.unstoppableUntil > time;
+        if ((a.stun > time && !unstoppable && !s?.song) || a.nextAction > time) continue;
         const enemies = alive[1 - a.team].filter((t) => t.hp > 0);
         if (!enemies.length) continue;
         const casting =
@@ -1307,7 +1350,7 @@ const Battle = (() => {
           a.speedAD = next;
         }
         const speed = 1 + (s?.speedToAD ? Math.min(0, extraSpeed) : extraSpeed);
-        const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time ? 0.8 : 1));
+        const cooldown = 1 / Math.max(0.1, a.as * speed * (a.slow > time && !unstoppable ? 0.8 : 1));
         if (casting) {
           const finish = trace && observeCast(trace, a, time, queue);
           cast(a, target, alive[a.team], enemies, time, queue, occupied, candidates);
@@ -1316,7 +1359,17 @@ const Battle = (() => {
           a.nextAction = time + (s.landing ? s.seconds : (s.slash?.seconds ?? 0.5));
         } else if (!s?.song) {
           if (target.skill?.tumble) tumble(target, a, alive[a.team], time, occupied);
+          const start = queue.length;
           basic(a, target, enemies, time, queue, rng);
+          if (a.gear) {
+            items.onAttack(a, grow, gainMana);
+            if (a.gear.nashor)
+              for (let i = start; i < queue.length; i++) {
+                if (queue[i].spell || queue[i].target !== target) continue;
+                queue[i].primary = true;
+                break;
+              }
+          }
           a.nextAction = Math.max(time + STEP, Math.max(time - STEP, a.nextAction) + cooldown);
         }
       }
@@ -1424,6 +1477,9 @@ const Battle = (() => {
         enemyHp: result.hp[1] * 100,
         dealt: total('dealt'),
         healed: total('healed'),
+        gearMana: total('gearMana'),
+        gearBlocked: total('gearBlocked'),
+        gunHeal: total('gunHeal'),
         blocked: total('blocked'),
         seconds: result.time,
         hype: result.progress?.[0]?.hype?.avg.gain || 0,
@@ -1459,7 +1515,7 @@ const Battle = (() => {
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
     const revision = options.revision ?? rules.revision;
     const valid = revision === rules.revision;
-    const boards = [own, opponent];
+    const boards = [own, opponent].map((team) => team.map(items.fixedSlot));
     const profiles = boards.map((team, i) =>
       valid && options.traits !== false
         ? rules.lineup(team, options.choices?.[i])
@@ -1470,11 +1526,19 @@ const Battle = (() => {
     const totals = [0, 0, 0],
       hp = [0, 0];
     const average = prepared.map((team) =>
-      team.map(({ slot, skill, bonus }) => ({
+      team.map(({ slot, skill, bonus, equipment }) => ({
         name: slotName(slot),
         row: slot.row,
         column: slot.column,
-        counters: rules.counters(skill, bonus),
+        counters: rules.counters(skill, bonus).concat(items.counters(equipment)),
+        gearMana: 0,
+        gearBlocked: 0,
+        gunHeal: 0,
+        ignoredItems: slot.ignoredItems || 0,
+        items: (slot.equipment || [])
+          .filter((item) => item.id)
+          .map((item) => ({ id: item.id, ...items.describe(item, valid, options.traits !== false) }))
+          .sort((a, b) => a.id.localeCompare(b.id)),
         id: slot.unit.id,
         dealt: 0,
         spellDamage: 0,
@@ -1508,7 +1572,19 @@ const Battle = (() => {
             c.total += n;
             if (n > 0) c.active++;
           }
-          for (const k of ['dealt', 'spellDamage', 'healed', 'overheal', 'hp', 'maxHp', 'blocked', 'casts'])
+          for (const k of [
+            'dealt',
+            'spellDamage',
+            'healed',
+            'overheal',
+            'hp',
+            'maxHp',
+            'blocked',
+            'casts',
+            'gearMana',
+            'gearBlocked',
+            'gunHeal',
+          ])
             average[i][j][k] += a[k] / TRIALS;
         });
       });

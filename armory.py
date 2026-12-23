@@ -102,8 +102,11 @@ def matches(data, roster):
 
 
 def combat_revision(data):
-    # Presentation order, localized descriptions and image URLs are not combat inputs.
-    items = {i['id']: [i['kind'], i['equipable'], i['stats']] for i in data['items']}
+    # Active passive rules are pinned to the reviewed item descriptions.
+    # Ignore names, image URLs and ordering, but fail closed if a tooltip changes.
+    items = {i['id']: [i['kind'], i['equipable'], i['stats'],
+                     ' '.join(str(i.get('passive', '')).split()) if i['kind'] in ('normal', 'radiant') else '']
+             for i in data['items']}
     return catalog.signature([data['set'], data['version'], items, data['profiles']])
 
 

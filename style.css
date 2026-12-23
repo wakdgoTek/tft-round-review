@@ -720,3 +720,16 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .charm-track span {position:absolute;inset-block:0;min-width:1px;background:#e789bc;border-right:1px solid #573b69}
 .charm-track .passive {background:#ae98fb}
 .sim-progress p.charm-hint {color:#f8d6ed;max-height:72px;overflow:auto;line-height:1.5}
+
+.item-mode {display:block;color:#83e2c7;font-size:11px;line-height:1.4}
+.item-mode.base,.gear-report summary b,.gear-entry.base b {color:#ffc28a}
+.gear-report summary b {margin-left:7px;font-size:11px}
+.gear-actor {display:grid;grid-template-columns:minmax(75px,1fr) minmax(0,3fr);gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #333a52;word-break:keep-all}
+.gear-owner span,.gear-entry {display:flex;align-items:center;gap:5px;font-size:11px}
+.gear-owner small {display:block;color:#acb5cc;padding-top:4px}
+.gear-entry {padding:3px 5px;background:#22283a;border-radius:6px;margin:3px 0;cursor:help}
+.gear-entry span {flex:1 1 42%;color:#edf0ff}
+.gear-entry b {flex:1 1 58%;text-align:right;font-weight:500;color:#93e2d5}
+.gear-entry.basic b {color:#bfc8df}
+.gear-entry img,.gear-owner .sim-face {flex-shrink:0}
+.gear-values {font-size:11px;color:#c7bcff}

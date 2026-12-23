@@ -1,0 +1,186 @@
+'use strict';
+
+// Only passives reviewed for the pinned armory. Base stats stay in armory.json.
+// Each entry describes the ordinary and radiant item, plus a concise UI label.
+const Gear19 = (() => {
+  const effects = {
+    GiantSlayer: [{ tankAmp: 0.15 }, { tankAmp: 0.3 }, '탱커 추가 피해 증폭'],
+    TitansResolve: [
+      { titan: 0.02, titanHp: 0.15 },
+      { titan: 0.04, titanHp: 0.3 },
+      '공격·피격 중첩과 최대 체력·저지 불가',
+    ],
+    VoidStaff: [{ shred: 5 }, { shred: Infinity }, '적중 후 마법 저항력 감소'],
+    GuinsoosRageblade: [{ rage: 0.07 }, { rage: 0.16 }, '매초 공격 속도 증가'],
+    SteadfastHeart: [{ heart: 0.05 }, { heart: 0.1 }, '체력 구간별 내구력'],
+    NashorsTooth: [{ nashor: 2 }, { nashor: 4 }, '기본 공격·치명타 마나'],
+    ArchangelsStaff: [{ angel: 0.2 }, { angel: 0.4 }, '5초마다 주문력 증가'],
+    HextechGunblade: [{ gun: 0.2 }, { gun: 0.4 }, '체력 비율이 가장 낮은 다른 아군 회복'],
+    InfinityEdge: [{ precision: 1 }, { precision: 1 }, '스킬 치명타·추가 정밀'],
+    JeweledGauntlet: [{ precision: 1 }, { precision: 1 }, '스킬 치명타·추가 정밀'],
+    SpearOfShojin: [{ shojin: 5 }, { shojin: 10 }, '기본 공격 마나'],
+    Quicksilver: [{ quick: 18, haste: 0.03 }, { quick: 45, haste: 0.06 }, '초반 저지 불가·매초 공속'],
+    ProtectorsVow: [
+      { start: 20, vow: 0.2, vowMana: 15 },
+      { start: 40, vow: 0.5, vowMana: 30 },
+      '시작 마나·체력 40% 보호막과 마나',
+    ],
+    DragonsClaw: [{ hp: 0.09, claw: 0.025 }, { hp: 0.28, claw: 0.05 }, '체력 증가·2초마다 회복'],
+    WarmogsArmor: [{ hp: 0.18 }, { hp: 0.36 }, '최대 체력 증가'],
+    AdaptiveHelm: [
+      { mana: 0.15, helm: 35, offense: 10 },
+      { mana: 0.3, helm: 85, offense: 35 },
+      '마나 획득·역할별 능력치',
+    ],
+    SpiritVisage: [{ visage: 0.02 }, { visage: 0.04 }, '매초 잃은 체력 비례 회복'],
+    LastWhisper: [{ sunder: 3 }, { sunder: Infinity }, '적중 후 방어력 감소'],
+    Crownguard: [
+      { crown: 0.2, received: 0.2 },
+      { crown: 0.3, received: 0.5 },
+      '시작 보호막·받는 회복 및 보호막 증가',
+    ],
+    KrakensFury: [{ kraken: 0.035, fury: 0.15 }, { kraken: 0.07, fury: 0.3 }, '기본 공격 중첩·15회 공속'],
+    StrikersFlail: [{ flail: 0.05 }, { flail: 0.1 }, '치명타 후 5초간 피해 증폭'],
+    BlueBuff: [{ start: 10 }, { start: 20 }, '시작 마나'],
+    Bloodthirster: [{ blood: 0.25, vamp: 0.15 }, { blood: 0.5, vamp: 0.3 }, '체력 50% 보호막과 추가 흡혈'],
+  };
+  function lookup(id) {
+    const match = /^DA_([A-Za-z]+?)(_?Radiant)?$/.exec(id);
+    const row = match && Object.hasOwn(effects, match[1]) ? effects[match[1]] : null;
+    return row && { values: row[match[2] ? 1 : 0], label: row[2] };
+  }
+  function isGlove(id) {
+    return id === 'DA_ThiefsGloves' || id === 'DA_ThiefsGlovesRadiant';
+  }
+  function conflicts(ids, id) {
+    return ids.length > 0 && (isGlove(id) || ids.some(isGlove));
+  }
+  function fixedSlot(slot) {
+    if (!slot.equipment || slot.equipment.length < 2) return slot;
+    const glove = slot.equipment.find((item) => isGlove(item.id));
+    return glove ? { ...slot, equipment: [glove], ignoredItems: slot.equipment.length - 1 } : slot;
+  }
+  function describe(item, valid, traits = true) {
+    if (!valid) return { status: 'base', text: '패치 확인 전 · 기본 수치만' };
+    if (item.kind === 'basic') return { status: 'basic', text: '기본 수치' };
+    if (item.kind === 'emblem')
+      return { status: traits ? 'trait' : 'base', text: traits ? '특성 인원 반영' : '특성 꺼짐' };
+    const row = lookup(item.id);
+    if (row) return { status: 'active', text: row.label };
+    if (item.id?.includes('ThiefsGloves')) return { status: 'base', text: '무작위 아이템 제외' };
+    return {
+      status: 'base',
+      text: Object.keys(item.stats || {}).length ? '기본 수치만' : '고유 효과 미반영',
+    };
+  }
+  function plan(slot, enabled) {
+    if (!enabled) return null;
+    let g;
+    for (const item of slot.equipment || []) {
+      const row = lookup(item.id);
+      if (!row) continue;
+      g ??= {};
+      for (const [key, value] of Object.entries(row.values)) {
+        g[key] = ['quick', 'shred', 'sunder'].includes(key)
+          ? Math.max(g[key] || 0, value)
+          : (g[key] || 0) + value;
+      }
+      if (row.values.nashor) g.critMana = (g.critMana || 0) + 2;
+    }
+    if (!g) return null;
+    if (g.helm) {
+      if (/^(Magic|Attack|Hybrid)(Tank|Fighter)(?:_|$)/.test(slot.role || '')) g.resists = g.helm;
+      else g.power = g.offense;
+    }
+    return g;
+  }
+  function onSecond(a, time, heal) {
+    const g = a.gear;
+    if (!time || !g) return;
+    a.speed += (g.rage || 0) + (g.haste || 0);
+    if (g.angel && time % 5 === 0) {
+      a.ap += g.angel;
+      a.angelTicks = (a.angelTicks || 0) + 1;
+    }
+    if (g.claw && time % 2 === 0) heal(a, a, g.claw * a.maxHp);
+    if (g.visage) heal(a, a, g.visage * (a.maxHp - a.hp));
+  }
+  function titan(a, grow) {
+    const g = a.gear;
+    if (!g?.titan || a.titanStacks >= 25 || a.hp <= 0) return;
+    a.titanStacks = (a.titanStacks || 0) + 1;
+    a.ap += g.titan;
+    a.adScale += g.titan;
+    if (a.titanStacks === 25) {
+      grow(a, g.titanHp * a.maxHp);
+      a.unstoppableUntil = Infinity;
+    }
+  }
+  function onAttack(a, grow, addMana) {
+    const g = a.gear;
+    if (!g) return;
+    titan(a, grow);
+    if (g.kraken && a.attacks <= 15) {
+      a.adScale += g.kraken;
+      a.krakenStacks = a.attacks;
+      if (a.attacks === 15) a.speed += g.fury;
+    }
+    if (g.shojin) addMana(a, g.shojin, true);
+  }
+
+  function defend(t, before, time, shield, grow, addMana) {
+    const g = t.gear;
+    if (!g || t.hp <= 0 || before <= t.hp) return;
+    // A lethal hit never revives the wearer. Check against the same max HP
+    // before Titan's final stack changes the health pool.
+    if (g.vow && !t.vowUsed && t.hp <= t.maxHp * 0.4) {
+      t.vowUsed = 1;
+      shield(t, t.maxHp * g.vow, Infinity, t, true);
+      addMana(t, g.vowMana, true);
+    }
+    if (g.blood && !t.bloodUsed && t.hp <= t.maxHp * 0.5) {
+      t.bloodUsed = 1;
+      shield(t, t.maxHp * g.blood, Infinity, t, true);
+      t.leech += g.vamp;
+    }
+    titan(t, grow);
+  }
+  function onHit(event, crit, damage, time, team, heal, addMana) {
+    const { actor: a, target: t } = event,
+      g = a.gear;
+    if (!g || event.burn) return;
+    if (g.nashor && event.primary && !event.bounce) addMana(a, g.nashor + (crit > 1 ? g.critMana : 0), true);
+    if (g.flail && crit > 1) {
+      const stacks = time < a.flailEnd ? a.flailStacks : 0;
+      a.flailStacks = Math.min(4, stacks + 1);
+      a.flailPeak = Math.max(a.flailPeak || 0, a.flailStacks);
+      a.flailEnd = time + 5;
+    }
+    if (damage <= 0) return;
+    if (g.shred) t.shred = Math.max(t.shred, time + g.shred);
+    if (g.sunder) t.sunder = Math.max(t.sunder || 0, time + g.sunder);
+    if (g.gun) {
+      let lowest;
+      for (const ally of team)
+        if (ally !== a && ally.hp > 0 && (!lowest || ally.hp / ally.maxHp < lowest.hp / lowest.maxHp))
+          lowest = ally;
+      if (lowest) {
+        const prev = lowest.hp;
+        heal(a, lowest, g.gun * damage);
+        a.gunHeal = (a.gunHeal || 0) + lowest.hp - prev;
+      }
+    }
+  }
+  function counters(g) {
+    const labels = [];
+    if (g?.angel) labels.push(['angelTicks', '대천사 중첩']);
+    if (g?.kraken) labels.push(['krakenStacks', '크라켄 중첩']);
+    if (g?.titan) labels.push(['titanStacks', '거인의 결의 중첩']);
+    if (g?.blood) labels.push(['bloodUsed', '피바라기 보호막']);
+    if (g?.vow) labels.push(['vowUsed', '수호자의 맹세 보호막']);
+    if (g?.flail) labels.push(['flailPeak', '철퇴 최대 중첩']);
+    return labels.map(([key, label]) => ({ key, label, total: 0, active: 0 }));
+  }
+  return { effects, describe, conflicts, fixedSlot, plan, onSecond, onAttack, defend, onHit, counters };
+})();
+if (typeof module !== 'undefined') module.exports = Gear19;
