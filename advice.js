@@ -534,7 +534,11 @@ const GearAdvice = (() => {
                 const there=evidenceCrop(source,h.witness,h.witness.stage+' 재대결 후보');
                 if (there) inspect.append(there);
               }
-              if (h.unit && !changes[i]) inspect.append(element('span',h.unit.label+' · '+h.reason));
+              if (h.unit && !changes[i]) {
+                const stats=h.unit.stats;
+                const mana=h.openingMana!=null?' · 화면 '+h.openingMana+'% / 기본 '+stats.startMana+'⁄'+stats.maxMana:'';
+                inspect.append(element('span',h.unit.label+' · '+h.reason+mana));
+              }
             };
             box.addEventListener('toggle',show);
             show();
@@ -556,6 +560,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation};
+  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

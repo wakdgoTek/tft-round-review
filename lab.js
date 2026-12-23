@@ -192,6 +192,62 @@ const Lab = (() => {
     }
   }
 
+  function combatSlots(board) {
+    return [...board.values()].map(slot=>({...slot,unit:lookup.get(slot.id),
+      equipment:(slot.items||[]).map(id=>itemLookup.get(id)).filter(Boolean)}));
+  }
+
+  function traitChips(summary,compact=false) {
+    const strip=element('div','','sim-traits');
+    const active=summary.filter(t=>t.tier);
+    const shown=compact ? (active.length?active:summary.slice(0,3)) : summary;
+    for(const t of shown) {
+      const count=t.count+(t.next?'/'+t.next:'')+(t.name==='K/DA'?'성':'');
+      const chip=element('span',t.name+' '+count+(t.tier&&t.effect==='단계만 계산'?' · 단계만':''),t.tier?'active':'');
+      if(t.effect==='단계만 계산') chip.classList.add('unmodeled');
+      chip.title=t.tier?t.effect:'다음 단계까지 '+(t.next-t.count)+(t.name==='K/DA'?'성':'명');
+      strip.append(chip);
+    }
+    return strip;
+  }
+
+  function scoreCards(result) {
+    const grid=element('div','','sim-grid');
+    const peak=Math.max(1,...result.average.flat().map(a=>a.dealt));
+    result.average.forEach((team,i)=>{
+      const card=element('section','','sim-card');
+      card.append(element('h3',teamNames[i]+' · 20회 평균'));
+      if(result.traits[i].length) card.append(traitChips(result.traits[i],true));
+      const labels=element('div','','sim-actor sim-labels');
+      for(const label of ['기물','총 피해','스킬 피해','회복','흡수','시전']) labels.append(element('span',label));
+      card.append(labels);
+      for(const a of [...team].sort((a,b)=>b.dealt-a.dealt)) {
+        const row=element('div','','sim-actor');
+        const name=element('span',a.name);
+        if(portraits[a.id] && result.valid) {
+          const face=GearAdvice.face({portraits},lookup.get(a.id));
+          face.classList.add('sim-face');
+          name.prepend(face);
+        }
+        row.append(name);
+        for(const n of [a.dealt,a.spellDamage,a.healed,a.blocked,a.casts]) {
+          row.append(element('span',format.format(Math.round(n*10)/10)));
+        }
+        row.style.setProperty('--amount',a.dealt/peak*100+'%');
+        card.append(row);
+      }
+      const list=result.traits[i].filter(t=>t.tier);
+      if(list.length) {
+        const details=element('details','','sim-explain');
+        details.append(element('summary','활성 특성 '+list.length+'개 · 적용 내역'));
+        for(const t of list) details.append(element('p',t.name+' '+t.count+' · '+t.effect));
+        card.append(details);
+      }
+      grid.append(card);
+    });
+    return grid;
+  }
+
   function drawBoards() {
     const area = byId('lab-boards');
     area.replaceChildren();
@@ -284,6 +340,10 @@ const Lab = (() => {
         hex.append(strip);
       }
       side.append(hex);
+      if (catalogData?.dataRevision===Set19.revision && slots.length) {
+        const placed=combatSlots(board).filter(s=>s.unit && s.stars);
+        side.append(traitChips(Set19.lineup(placed).summary,true));
+      }
       area.append(side);
     });
     const advice = byId('lab-advice');
@@ -381,14 +441,18 @@ const Lab = (() => {
     if (!values.children.length) values.append(element('li', '자동으로 읽은 스킬 수치가 없습니다.'));
     details.append(values);
     const selectedStars = Number(byId('lab-stars').value);
-    const modeled = Battle.abilityFor(unit, selectedStars);
-    const modelInfo = [];
-    if (modeled.damage) {
-      const labels = {armor: '물리 피해', mr: '마법 피해', pure: '고정 피해'};
-      modelInfo.push(`${labels[modeled.kind]} ${format.format(modeled.damage)}`);
+    const modeled=Battle.abilityFor(unit,selectedStars,catalogData?.dataRevision||'');
+    const mode=[];
+    if(modeled) {
+      if(modeled.hit||modeled.volley||modeled.fox) mode.push('단일·연속 타격');
+      if(modeled.area||modeled.splash||modeled.split||modeled.pulse||modeled.zone) mode.push('범위 효과');
+      if(modeled.shield||modeled.friendShield) mode.push('보호막');
+      if(modeled.heal||modeled.regen||modeled.onHeal) mode.push('회복');
+      if(modeled.stun) mode.push('기절 '+modeled.stun+'초');
+      if(modeled.onHit||modeled.every||modeled.shots||modeled.speed) mode.push('기본 공격 강화');
+      if(modeled.uncertain) mode.push(modeled.uncertain);
     }
-    if (modeled.shield) modelInfo.push(`보호막 ${format.format(modeled.shield)}`);
-    const preview = modelInfo.length ? `모의전투 ${selectedStars}성 스킬 · ${modelInfo.join(' · ')}` : '모의전투에서 별도로 계산하는 스킬 효과가 없습니다.';
+    const preview=modeled?'모의전투 '+selectedStars+'성 · '+(mode.join(' · ')||'고유 효과 근사'):'현재 데이터와 계산 규칙이 다릅니다.';
     details.append(element('p', preview, 'reason'));
   }
 
@@ -637,22 +701,19 @@ const Lab = (() => {
       tiles.append(tile);
     }
     const info = element('p', `평균 종료 ${format.format(result.time)}초 · 시작 체력 대비 생존 체력 ${percent(result.hp[0])} / ${percent(result.hp[1])}`, 'reason');
-    const cases = element('div', '', 'economy-grid');
-    result.example.forEach((team, index) => {
-      const tile = element('article', '', 'tile');
-      tile.append(element('h3', `${teamNames[index]} · 첫 전투`));
-      for (const actor of [...team].sort((a, b) => b.dealt - a.dealt).slice(0, 3)) {
-        tile.append(element('p', `${actor.name} · 피해 ${format.format(Math.round(actor.dealt))} · 스킬 ${actor.casts}회`));
-      }
-      cases.append(tile);
-    });
+    const cases=scoreCards(result);
+    const modes=element('p',result.valid?
+      '스킬 '+(result.spells?'켜짐':'꺼짐')+' · 특성 '+(result.traitsEnabled?'켜짐':'꺼짐')+' · 스킬 피해는 총 피해에 포함되며 흡수는 보호막으로 막은 피해입니다.':
+      '패치 데이터가 달라 스킬과 특성을 제외하고 기본 전투만 계산했습니다.','fine');
+    const limits=[...new Set(result.example.flat().filter(a=>a.uncertain).map(a=>a.name+' · '+a.uncertain))];
+    const note=element('p',limits.join(' / '),'fine');
     const compareLine = element('p', baseline ? `기준 배치 ${baseline.totals[0]}승 → 현재 ${wins}승 · 각 ${result.trials}회` : '현재 결과를 기준으로 저장하고 배치를 바꿔 비교할 수 있어요.', 'reason');
     const pin = element('button', '현재 결과를 기준으로 저장', 'secondary');
     pin.type = 'button';
     pin.addEventListener('click', () => { baseline = result; renderBattle(); });
     const actions = element('div', '', 'battle-actions');
     actions.append(pin);
-    panel.replaceChildren(heading, tiles, info, cases, compareLine, actions);
+    panel.replaceChildren(heading, tiles, info, modes, cases, note, compareLine, actions);
   }
 
   async function openUnit(name, id) {
@@ -738,7 +799,10 @@ const Lab = (() => {
     const fronts = candidates.filter((unit) => unit.stats.range === 1);
     const backs = candidates.filter((unit) => unit.stats.range >= 3);
     if (fronts.length < 4 || backs.length < 4) return;
-    const example = [[fronts[0], fronts[2], backs[0], backs[2]], [fronts[1], fronts[3], backs[1], backs[3]]];
+    const showcase=[['세트','스웨인','직스','룰루'],['일라오이','브라움','드레이븐','카이사']]
+      .map(team=>team.map(name=>candidates.find(u=>u.label===name)));
+    const example = catalogData.dataRevision===Set19.revision && showcase.flat().every(Boolean)
+      ? showcase : [[fronts[0], fronts[2], backs[0], backs[2]], [fronts[1], fronts[3], backs[1], backs[3]]];
     checkpoint();
     example.forEach((team, index) => {
       boards[index].clear();
@@ -751,13 +815,14 @@ const Lab = (() => {
     selectSlot({team: 0, row: 1, column: 3});
     byId('lab-import').textContent = '저장된 패치 데이터의 기물로 예시 배치를 채웠습니다.';
   });
+  for(const key of ['battle-spells','battle-traits']) byId(key).onchange=()=>{byId('battle-results').hidden=true;};
   byId('battle-run').addEventListener('click', () => {
-    const teams = boards.map((board) => [...board.values()].map((slot) => ({...slot, unit: lookup.get(slot.id),
-      equipment: (slot.items || []).map((id) => itemLookup.get(id)).filter(Boolean)})));
+    const teams = boards.map(combatSlots);
     const incomplete = teams.flat().some((slot) => !slot.stars || !slot.unit || !slot.unit.stats.hp || slot.unit.stats.ad === null || !slot.unit.stats.as);
     try {
       if (incomplete) throw new Error('미확인 기물이나 별 등급을 먼저 확인해 주세요.');
-      lastResult = Battle.compare(...teams, byId('battle-spells').checked);
+      lastResult = Battle.compare(...teams, byId('battle-spells').checked, {
+        traits:byId('battle-traits').checked, revision:catalogData?.dataRevision||''});
       renderBattle();
       byId('battle-results').focus();
     } catch (error) {

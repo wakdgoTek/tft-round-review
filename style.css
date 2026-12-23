@@ -526,3 +526,22 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .gear-compare {display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:8px 12px; font-size:12px; color:var(--muted);}
 .gear-zoom {display:grid; gap:4px; text-align:center;}
 .gear-zoom > div {width:136px; height:135px; background-size:auto 1206px; background-repeat:no-repeat; border-radius:10px;}
+
+.sim-traits {display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
+.sim-traits span {font-size:11px;border:1px solid var(--line);color:#acb4ce;padding:2px 6px;border-radius:6px}
+.sim-traits span.active {background:#183337;border-color:#2e645f;color:#a1ebcd}
+.sim-traits .active.unmodeled {background:#352b20;color:#efcc95;border-color:#594832}
+.sim-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:12px;margin:12px 0}
+.sim-card {background:#181d28;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0;overflow:auto}
+.sim-card h3 {margin:0;font-size:15px}
+.sim-actor {display:grid;grid-template-columns:1.6fr repeat(4,1fr) .65fr;align-items:center;gap:4px;
+  min-width:415px;min-height:38px;text-align:right;color:#e6e9fa;font-size:12px;font-variant-numeric:tabular-nums;
+  background:linear-gradient(90deg,#8279ec var(--amount),#2d3144 0) bottom left/100% 2px no-repeat}
+.sim-card:nth-child(2) .sim-actor {background-image:linear-gradient(90deg,#e48c89 var(--amount),#2d3144 0)}
+.sim-actor span:first-child {display:flex;align-items:center;gap:5px;text-align:left}
+.sim-face {width:24px;height:24px;border-radius:6px}
+.sim-labels {font-size:11px;color:#b5bbd0}
+.sim-explain {font-size:12px;margin-top:12px;color:#c1c8df}
+.sim-explain summary {cursor:pointer;color:#c7bbff}
+.sim-explain p {margin:5px 0}
+.sim-actor .local-face.sim-face {display:inline-block;width:24px;height:24px;flex:none}

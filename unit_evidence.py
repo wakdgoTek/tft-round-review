@@ -16,6 +16,7 @@ from PIL import Image
 import armory
 import board_cues
 import gear_evidence
+import opening_mana
 from recordings import FRAME_NAMES, compact_shop_button, read_json, write_json
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
@@ -349,6 +350,9 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         row = dict(_strip=combat_strip(image), _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
+        if retry is None and slot in ('before-bars','both-bars','opening','opening-alt','opening-late'):
+            row['_opening'] = opening_mana.scan(image, bars[1])
+            row['_size'] = image.size
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
@@ -756,6 +760,9 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
         row.pop('ranks', None)
     revisit_opponents(ordered, targets, boards)
     for row in ordered:
+        opening_mana.assign(row, roster)
+        row.pop('_opening', None)
+        row.pop('_size', None)
         row.pop('_strip', None)
         row.pop('_augment', None)
         row.pop('_casts', None)
@@ -790,7 +797,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
         existing = read_json(cache, {})
-        if (existing.get('revision') == 2 and existing.get('version') == data['dataVersion']
+        if (existing.get('revision') == 3 and existing.get('version') == data['dataVersion']
                 and existing.get('indices') == fingerprint):
             return existing
         if paused():
@@ -804,7 +811,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         result = analyze(directory, record, data, logs, boards, paused)
         if result and not paused():
-            result.update(revision=2, indices=fingerprint)
+            result.update(revision=3, indices=fingerprint)
             write_json(cache, result)
             return result
         return {}
