@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: tft-round-review
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    healthCheckPath: /healthz
+    disk:
+      name: tft-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TFT_PUBLIC_HISTORY_APPROVED
+        value: "0"
+      - key: TFT_SHARED_TIERS_APPROVED
+        value: "0"
+      - key: TFT_TIER_PLATFORMS
+        value: KR,NA1,EUW1

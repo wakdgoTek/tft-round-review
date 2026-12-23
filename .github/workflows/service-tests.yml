@@ -1,0 +1,43 @@
+name: Shared TFT service checks
+
+on:
+  push:
+    paths:
+      - public_service.py
+      - public_data.py
+      - tier_collection.py
+      - tft_stats.py
+      - Dockerfile
+      - .dockerignore
+      - docs/**
+      - requirements-service.txt
+      - tests_service/**
+      - .github/workflows/service-tests.yml
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-service.txt
+      - run: python -m pip install -r requirements-service.txt
+      - run: python -m unittest discover -s tests
+      - run: python -m unittest discover -s tests_service
+      - name: Start the deployment image
+        run: |
+          docker build -t tft-review-service .
+          container=$(docker run --rm -d -p 127.0.0.1::8080 tft-review-service)
+          trap 'docker stop "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          curl --fail --silent --show-error --retry 8 --retry-connrefused "http://$address/healthz" | jq -e '.ok'
+          curl --fail --silent --show-error "http://$address/api/v1/status" | jq -e '.history == false and .tierPlatforms == []'

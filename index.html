@@ -113,11 +113,13 @@
             <label>Riot ID<input id="hub-riot-id" required maxlength="68" placeholder="이름#태그" autocomplete="off"></label>
             <label>서버<select id="hub-platform"><option value="KR">한국</option><option value="NA1">북미</option><option value="EUW1">서유럽</option><option value="EUN1">북유럽·동유럽</option><option value="JP1">일본</option><option value="OC1">오세아니아</option><option value="TW2">대만</option><option value="SG2">싱가포르</option><option value="BR1">브라질</option><option value="VN2">베트남</option></select></label>
           </div>
-          <label class="check"><input id="hub-own-account" type="checkbox"> 내 계정으로 검색하고 로컬 경기 기록 연결</label>
+          <label class="check" id="hub-own-config"><input id="hub-own-account" type="checkbox"> 내 계정으로 검색하고 로컬 경기 기록 연결</label>
           <details class="context" id="hub-keys">
             <summary>API 키 설정</summary>
-            <label>Riot API 키<input id="hub-riot-key" type="password" autocomplete="off" spellcheck="false"></label>
-            <p id="hub-riot-help" class="fine">조회 키는 이 창에만 입력하거나 RIOT_API_KEY 환경 변수로 설정할 수 있습니다.</p>
+            <div id="hub-riot-config">
+              <label>Riot API 키<input id="hub-riot-key" type="password" autocomplete="off" spellcheck="false"></label>
+              <p id="hub-riot-help" class="fine">개인 테스트용 조회 키는 이 창에 입력하거나 RIOT_API_KEY 환경 변수로 설정할 수 있습니다.</p>
+            </div>
             <label>OpenAI API 키<input id="hub-ai-key" type="password" autocomplete="off" spellcheck="false"></label>
             <p class="fine">경기를 열면 AI 복기에 필요한 일부 전적 정보가 OpenAI로 전송되고 API 요금이 적용됩니다.</p>
           </details>

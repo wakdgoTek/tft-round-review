@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+service-data
+build
+dist
+__pycache__

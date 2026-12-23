@@ -80,3 +80,20 @@ git push --atomic origin main v0.6.2
 ```
 
 GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다.
+
+## 공용 전적과 자동 티어덱 서버
+
+[제품 및 심사 페이지](https://wakdgotek.github.io/tft-round-review/)에서 Windows 설치 파일과 예시 실행 방법을 확인할 수 있습니다. Riot 운영 신청의 심사 상태는 [Riot 개발자 포털](https://developer.riotgames.com/app/928224/info)에서 확인할 수 있습니다.
+
+`public_service.py`는 Riot ID와 서버를 받아 완료된 일반·랭크 경기를 조회합니다. 운영 키는 서버 환경 변수 `TFT_RIOT_PRODUCTION_KEY`로만 설정합니다. 공개 전적 검색과 통계 집계는 Riot에서 승인한 범위에 따라 각각 `TFT_PUBLIC_HISTORY_APPROVED`와 `TFT_SHARED_TIERS_APPROVED`를 설정한 뒤 켭니다. Riot Sign On이 필요한 기능은 승인 후 Riot 로그인과 연결합니다.
+
+수집기는 기본적으로 한국·북미·서유럽의 챌린저·그랜드마스터·마스터 래더에서 30분마다 표본을 읽습니다. 경기를 중복 제거해 서버와 패치별로 최대 1,200경기를 유지하고, 덱별 평균 등수와 순방률을 계산합니다. 화면에 표시되는 표본은 이 래더에서 출발해 찾은 경기의 최종 보드입니다. 집계용 보드 자료는 최대 21일 보관하고 최근 여섯 패치의 집계표를 저장합니다. 조회 캐시는 서버 메모리에 유지합니다.
+
+`Dockerfile`로 서버를 실행할 수 있습니다. `render.yaml`에는 검증된 단일 Docker 서비스와 1GB 영속 디스크 구성이 들어 있습니다. Render에서 해당 구성을 만들면 요금이 발생합니다. 사이트 소유권을 다른 호스트에서 확인할 때는 필요에 따라 `RIOT_SITE_VERIFICATION`을 그 서버에만 설정합니다. 공개 Windows 빌드는 승인된 서버의 HTTPS URL을 `TFT_PUBLIC_API_URL`로 연결합니다.
+
+Riot 자격 증명 없이 로컬에서 서버 테스트를 실행할 수 있습니다.
+
+```powershell
+python -m pip install -r requirements-service.txt
+python -m unittest discover -s tests_service
+```

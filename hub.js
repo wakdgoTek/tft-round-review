@@ -15,6 +15,7 @@
   let pinnedDeck;
   let overviewRequest = 0;
   let ownedId = '';
+  let shared = false;
   const settingsKey = 'tft-review.last-riot-id';
 
   async function request(path, data) {
@@ -183,8 +184,12 @@
     if (!example && sort === 'average') decks.sort((a, b) => a.deck.average - b.deck.average);
     if (!example && (sort === 'top4' || sort === 'first')) decks.sort((a, b) => b.deck[sort] - a.deck[sort]);
     list.replaceChildren();
-    metaStatus.textContent = example ? `${source.patch} 조합 예시 · 순위 통계 없이 연구실에서 연습할 수 있습니다.`
-      : `선택 서버 챌린저의 최근 랭크 경기 ${source.matches}판 · 최종 보드 ${source.boards}개 표본`;
+    const sourceLabel = tierData.source === 'shared' ? '공용 집계' : '로컬 표본';
+    const updated = tierData.updated ? new Date(tierData.updated * 1000).toLocaleString('ko-KR', {dateStyle: 'short', timeStyle: 'short'}) : '';
+    const summary = example ? `${source.patch} 연구 예시`
+      : `${sourceLabel} · ${source.ranks || '챌린저'} 래더 기준 · ${source.matches}판 · 최종 보드 ${source.boards}개`;
+    metaStatus.textContent = [summary, !example && updated, tierData.stale && '저장된 통계',
+      example && tierData.sampling && '선택 서버의 랭크 표본을 수집하고 있습니다.'].filter(Boolean).join(' · ');
     if (!decks.length) list.append(element('p', '조건에 맞는 덱이 없습니다.', 'fine tier-empty'));
     for (const {deck, index} of decks) {
       const card = element('article', '', 'tier-card');
@@ -207,7 +212,8 @@
       const pin = button(pinnedDeck === key ? '고정됨' : '오버레이에 고정', async () => {
         pin.disabled = true;
         try {
-          await request('/api/tft/pin', {platform: tierData.platform, patch: example ? source.patch : metaPatch.value, index, example});
+          await request('/api/tft/pin', {platform: tierData.platform, patch: example ? source.patch : metaPatch.value,
+            index, example, deckId: deck.id});
           pinnedDeck = key;
           for (const action of list.querySelectorAll('.tier-pin')) {
             action.disabled = action.dataset.key === key;
@@ -234,12 +240,15 @@
     }
   }
 
-  function showTiers(data) {
+  function showTiers(data, force = false) {
+    if (!force && data.source === 'shared' && tierData?.platform === data.platform &&
+        tierData.updated === data.updated && tierData.stale === data.stale) return;
     const previous = metaPatch.value;
+    const wasViewingExamples = previous === 'example' && Object.keys(tierData?.patches || {}).length > 0;
     tierData = data;
     const patches = Object.keys(data.patches).sort((a, b) => b.localeCompare(a, 'ko-KR', {numeric: true}));
     metaPatch.replaceChildren(...patches.map((value) => new Option(value, value)), new Option(`${data.examples.patch} 연구 예시`, 'example'));
-    metaPatch.value = patches.includes(previous) ? previous : patches[0] || 'example';
+    metaPatch.value = wasViewingExamples || patches.includes(previous) ? previous : patches[0] || 'example';
     refreshMetaView();
   }
 
@@ -263,7 +272,8 @@
     if (saved?.platform && [...platform.options].some((entry) => entry.value === saved.platform)) platform.value = saved.platform;
   } catch {}
 
-  byId('hub-tab').addEventListener('click', () => { selectAppView('hub'); if (!tierData) overview(); });
+  byId('hub-tab').addEventListener('click', () => { selectAppView('hub'); if (shared || !tierData) overview(); });
+  setInterval(() => { if (shared && !byId('hub-view').hidden) overview(); }, 120000);
   platform.addEventListener('change', overview);
   matchPatch.addEventListener('change', changeHistoryPatch);
   metaPatch.addEventListener('change', refreshMetaView);
@@ -277,7 +287,7 @@
     event.preventDefault();
     const control = byId('hub-search-button');
     const riotId = byId('hub-riot-id').value.trim();
-    const own = byId('hub-own-account').checked;
+    const own = !shared && byId('hub-own-account').checked;
     control.disabled = true;
     historyStatus.textContent = 'Riot의 완료된 경기를 가져오고 있습니다…';
     try {
@@ -294,7 +304,7 @@
       try { localStorage.setItem(settingsKey, JSON.stringify({id: riotId, platform: history.platform, own})); } catch {}
     } catch (error) {
       historyStatus.textContent = error.message;
-      byId('hub-keys').open = true;
+      if (!shared) byId('hub-keys').open = true;
     } finally {
       control.disabled = false;
     }
@@ -304,19 +314,28 @@
     const control = byId('hub-refresh-tiers');
     const selected = platform.value;
     control.disabled = true;
-    metaStatus.textContent = '선택한 서버의 최근 챌린저 랭크 경기를 집계하고 있습니다…';
+    metaStatus.textContent = shared ? '공용 서버의 통계를 불러오고 있습니다…'
+      : '선택한 서버의 최근 챌린저 랭크 경기를 집계하고 있습니다…';
     try {
       const data = await request('/api/tft/tiers', {platform: selected, riotKey: byId('hub-riot-key').value});
-      if (platform.value === selected) showTiers(data);
+      if (platform.value === selected) showTiers(data, true);
     } catch (error) {
       if (platform.value === selected) metaStatus.textContent = error.message;
-      byId('hub-keys').open = true;
+      if (!shared) byId('hub-keys').open = true;
     } finally {
       control.disabled = false;
     }
   });
 
   request('/api/tft/modes').then((value) => {
-    if (value.riotKeyReady) byId('hub-riot-help').textContent = '환경 변수의 Riot API 키를 사용할 수 있습니다.';
+    shared = value.shared === true;
+    byId('hub-riot-config').hidden = shared;
+    byId('hub-own-config').hidden = shared;
+    if (shared) {
+      byId('hub-refresh-tiers').textContent = '서버 통계 새로고침';
+      historyStatus.textContent = 'Riot ID와 서버로 공개 완료 경기를 검색합니다.';
+    } else if (value.riotKeyReady) {
+      byId('hub-riot-help').textContent = '환경 변수의 Riot API 키를 사용할 수 있습니다.';
+    }
   }).catch(() => {});
 })();

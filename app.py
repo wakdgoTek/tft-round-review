@@ -13,7 +13,8 @@ from urllib.request import Request, urlopen
 
 import catalog
 import armory
-from tft_stats import RiotError, TftStats
+from tft_stats import RiotError
+from public_data import create_tft_stats
 
 
 ROOT = Path(__file__).resolve().parent
@@ -265,12 +266,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
             query = parse_qs(request_url.query)
             try:
                 hub = self.server.tft_stats
-                cached = hub.tiers(query.get('platform', ['KR'])[0])
+                cached = hub.overview_tiers(query.get('platform', ['KR'])[0])
                 return self.send_json(200, {**cached, 'examples': hub.example_decks()})
             except RiotError as error:
                 return self.send_json(400, {'error': str(error)})
         if self.path == '/api/tft/modes':
-            return self.send_json(200, {'riotKeyReady': bool(os.environ.get('RIOT_API_KEY', '').strip())})
+            return self.send_json(200, {'shared': self.server.tft_stats.shared,
+                                        'riotKeyReady': bool(os.environ.get('RIOT_API_KEY', '').strip())})
         if self.path == '/api/config':
             return self.send_json(200, {'app': APP_ID, 'configured': bool(os.environ.get('OPENAI_API_KEY', '').strip())})
         if self.path == '/api/catalog':
@@ -335,7 +337,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     cached = hub.sample_tiers(platform, key)
                     return self.send_json(200, {**cached, 'examples': hub.example_decks()})
                 if self.path == '/api/tft/pin':
-                    return self.send_json(200, hub.pin_deck(platform, payload.get('patch'), payload.get('index'), payload.get('example')))
+                    return self.send_json(200, hub.pin_deck(platform, payload.get('patch'), payload.get('index'),
+                                                          payload.get('example'), payload.get('deckId')))
                 api_key = openai_key(payload.get('apiKey', ''))
                 return self.send_json(200, hub.match_review(payload.get('reference'), api_key, analyze_match))
             if self.path == '/api/recordings':
@@ -398,7 +401,7 @@ if __name__ == '__main__':
     parser.add_argument('--no-browser', action='store_true')
     args = parser.parse_args()
     with ThreadingHTTPServer(('127.0.0.1', args.port), ReviewHandler) as server:
-        server.tft_stats = TftStats(catalog.DATA_DIR)
+        server.tft_stats = create_tft_stats(catalog.DATA_DIR)
         url = f'http://127.0.0.1:{server.server_port}/'
         print(url, flush=True)
         if not args.no_browser:

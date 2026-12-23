@@ -23,6 +23,7 @@ REGIONS = {
     'OC1': 'sea', 'SG2': 'sea', 'TW2': 'sea', 'VN2': 'sea', 'PH2': 'sea', 'TH2': 'sea',
 }
 RANKED_QUEUE = 1100
+PUBLIC_QUEUES = {1090, RANKED_QUEUE}
 MATCH_ID = re.compile(r'[A-Z0-9]+_\d+')
 PUUID = re.compile(r'[A-Za-z0-9_-]{8,128}')
 PATCH = re.compile(r'\b(\d{1,2})\.(\d{1,2})(?:\.\d+)?\b')
@@ -30,7 +31,9 @@ TIER_TTL = 15 * 60
 
 
 class RiotError(RuntimeError):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -79,6 +82,7 @@ class RiotClient:
     def __init__(self):
         self.lock = threading.Lock()
         self.last = 0.0
+        self.limited_until = {}
         self.opener = build_opener(NoRedirect())
 
     def get(self, host, path, key, params=None):
@@ -87,6 +91,8 @@ class RiotClient:
             url += '?' + urlencode(params)
         request = Request(url, headers={'X-Riot-Token': key, 'Accept': 'application/json', 'User-Agent': 'TFT-Round-Review'})
         with self.lock:
+            if time.monotonic() < self.limited_until.get(host, 0.0):
+                raise RiotError('Riot API 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.', 429)
             interval = 0.12 - (time.monotonic() - self.last)
             if interval > 0:
                 time.sleep(interval)
@@ -96,12 +102,15 @@ class RiotClient:
                 return json.load(response)
         except HTTPError as error:
             if error.code in (401, 403):
-                raise RiotError('Riot API 키가 만료됐거나 이 요청에 사용할 권한이 없습니다.') from None
+                raise RiotError('Riot API 키가 만료됐거나 이 요청에 사용할 권한이 없습니다.', error.code) from None
             if error.code == 404:
-                raise RiotError('Riot API에서 요청한 계정이나 전적을 찾지 못했습니다.') from None
+                raise RiotError('Riot API에서 요청한 계정이나 전적을 찾지 못했습니다.', 404) from None
             if error.code == 429:
-                raise RiotError('Riot API 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.') from None
-            raise RiotError('Riot API가 일시적으로 응답하지 않습니다.') from None
+                delay = error.headers.get('Retry-After', '')
+                with self.lock:
+                    self.limited_until[host] = time.monotonic() + (max(1, int(delay)) if delay.isdecimal() else 60)
+                raise RiotError('Riot API 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.', 429) from None
+            raise RiotError('Riot API가 일시적으로 응답하지 않습니다.', error.code) from None
         except (URLError, TimeoutError, ValueError):
             raise RiotError('Riot API 응답을 읽지 못했습니다.') from None
 
@@ -161,21 +170,33 @@ def rank_board_key(player):
     return (traits[0]['id'] if traits else '', carries[0]['id'])
 
 
+def normalize_ranked_match(match, current, roster, items):
+    info = match.get('info', {})
+    if info.get('queue_id') != RANKED_QUEUE:
+        return None
+    patch = match_patch(info, current)
+    if patch == '패치 미확인':
+        return None
+    boards = []
+    for raw in info.get('participants', []):
+        if type(raw.get('placement')) is not int or raw['placement'] not in range(1, 9):
+            continue
+        player = normalize_player(raw, roster, items)
+        boards.append({field: player[field] for field in ('placement', 'units', 'traits')})
+    return patch, boards
+
+
 def aggregate_tiers(matches, current, roster, items):
+    samples = (normalize_ranked_match(match, current, roster, items) for match in matches)
+    return aggregate_samples((sample for sample in samples if sample), roster)
+
+
+def aggregate_samples(samples, roster, limit=28):
     groups = defaultdict(lambda: defaultdict(list))
     game_counts = Counter()
-    for data in matches:
-        info = data.get('info', {})
-        if info.get('queue_id') != RANKED_QUEUE:
-            continue
-        patch = match_patch(info, current)
-        if patch == '패치 미확인':
-            continue
+    for patch, boards in samples:
         game_counts[patch] += 1
-        for raw in info.get('participants', []):
-            if raw.get('placement') not in range(1, 9):
-                continue
-            player = normalize_player(raw, roster, items)
+        for player in boards:
             key = rank_board_key(player)
             if key:
                 groups[patch][key].append(player)
@@ -190,16 +211,18 @@ def aggregate_tiers(matches, current, roster, items):
             score = (average * count + 4.5 * 5) / (count + 5)
             grade = '표본 부족' if count < 3 else 'S' if count >= 5 and score < 4 else 'A' if score < 4.45 else 'B'
             ranked.append({'title': f'{roster.get(carry, {}).get("label", carry)} 덱', 'trait': trait,
+                           'id': f'{trait}/{carry}',
                            'tier': grade, 'count': count, 'average': round(average, 2),
                            'top4': round(100 * sum(board['placement'] <= 4 for board in boards) / count, 1),
                            'first': round(100 * sum(board['placement'] == 1 for board in boards) / count, 1),
                            'units': boards[count // 2]['units'], 'score': score})
         ranked.sort(key=lambda deck: (deck['count'] < 3, deck['score'], -deck['count'], deck['title']))
-        patches[patch] = {'matches': game_counts[patch], 'boards': total, 'decks': ranked[:28]}
+        patches[patch] = {'matches': game_counts[patch], 'boards': total, 'decks': ranked[:limit]}
     return patches
 
 
 class TftStats:
+    shared = False
     def __init__(self, data_dir, recorder=None):
         self.root = data_dir / 'tft-stats'
         self.recorder = recorder
@@ -230,7 +253,7 @@ class TftStats:
         with ThreadPoolExecutor(max_workers=4) as pool:
             return list(pool.map(lambda match_id: self._match(region, match_id, key), identifiers))
 
-    def history(self, riot_id, platform, requested_key, count, own=False):
+    def history(self, riot_id, platform, requested_key, count, own=False, public_only=False):
         region = platform_region(platform)
         name, tag = parse_riot_id(riot_id)
         key = get_key(requested_key)
@@ -243,6 +266,8 @@ class TftStats:
         matches = []
         for data in self._fetch(region, identifiers, key):
             info = data.get('info', {})
+            if public_only and info.get('queue_id') not in PUBLIC_QUEUES:
+                continue
             player = next((raw for raw in info.get('participants', []) if raw.get('puuid') == puuid), None)
             match_id = data.get('metadata', {}).get('match_id', '')
             if not player or not MATCH_ID.fullmatch(match_id):
@@ -252,12 +277,19 @@ class TftStats:
             details = {**board, 'id': match_id, 'timestamp': safe_number(info.get('game_datetime')),
                        'seconds': safe_number(info.get('game_length')), 'patch': match_patch(info, current),
                        'queue': info.get('queue_id'), 'reviewRef': review_key, 'own': own}
-            with self.lock:
-                self.views[review_key] = details
+            matches.append(details)
+        if not public_only:
+            self.remember_matches(matches)
+        return {'name': account.get('gameName') or name, 'tag': account.get('tagLine') or tag, 'platform': platform, 'matches': matches}
+
+    def remember_matches(self, matches):
+        with self.lock:
+            for details in matches:
+                reference = details['reviewRef']
+                self.views[reference] = details
+                self.views.move_to_end(reference)
                 if len(self.views) > 200:
                     self.views.popitem(last=False)
-            matches.append(details)
-        return {'name': account.get('gameName') or name, 'tag': account.get('tagLine') or tag, 'platform': platform, 'matches': matches}
 
     def _linked_rounds(self, game):
         if not self.recorder or not game.get('own') or not game['timestamp'] or not game['seconds']:
@@ -308,6 +340,9 @@ class TftStats:
         platform_region(platform)
         return read_json(self.root / f'tiers-{platform}.json', {'platform': platform, 'updated': None, 'patches': {}})
 
+    def overview_tiers(self, platform):
+        return self.tiers(platform)
+
     def sample_tiers(self, platform, requested_key):
         region = platform_region(platform)
         key = get_key(requested_key)
@@ -351,7 +386,7 @@ class TftStats:
                 decks.append({'title': title, 'tier': '연구 예시', 'units': place_units(units, roster)})
         return {'patch': data['patchAtSync'], 'decks': decks}
 
-    def pin_deck(self, platform, patch, index, example):
+    def pin_deck(self, platform, patch, index, example, expected_deck=None):
         if not isinstance(patch, str) or type(index) is not int or index < 0 or type(example) is not bool:
             raise RiotError('고정할 덱을 다시 선택해 주세요.')
         if example:
@@ -361,6 +396,8 @@ class TftStats:
             decks = self.tiers(platform)['patches'].get(patch, {}).get('decks', [])
         if index >= len(decks):
             raise RiotError('고정할 덱을 다시 선택해 주세요.')
+        if expected_deck and decks[index].get('id') != expected_deck:
+            raise RiotError('티어덱이 갱신되었습니다. 목록을 새로 고친 뒤 다시 선택해 주세요.')
         pinned = {**decks[index], 'patch': patch}
         with self.lock:
             self.root.mkdir(parents=True, exist_ok=True)

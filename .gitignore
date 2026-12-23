@@ -4,6 +4,7 @@ __pycache__/
 .env
 .env.*
 catalog.local.json
+service-data/
 dist/
 build/
 *.exe

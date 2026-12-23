@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 import app
 from native_window import is_installed, set_app_identity, show_native_window
 from recordings import Recorder
-from tft_stats import TftStats
+from public_data import create_tft_stats
 from overlay import DeckOverlay
 from updater import CHECK_INTERVAL_MS, UpdateError, Updater, apply_update, cleanup_stage, load_manifest
 
@@ -24,7 +24,7 @@ def start_server(port, app_updater=None, recorder=None):
     server = app.ThreadingHTTPServer(('127.0.0.1', port), app.ReviewHandler)
     server.app_updater = app_updater
     server.recorder = recorder
-    server.tft_stats = TftStats(app.catalog.DATA_DIR, recorder)
+    server.tft_stats = create_tft_stats(app.catalog.DATA_DIR, recorder)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://127.0.0.1:{server.server_port}/'
 
