@@ -1826,6 +1826,7 @@ const Set19 = (() => {
     lineup,
     plans,
     thresholds,
+    traitName: id => thresholds[key(id)]?.[0] || id,
     setup,
     gainMana,
     attackScale,

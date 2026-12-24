@@ -321,9 +321,16 @@ const GearAdvice = (() => {
   }
 
   function face(gear, unit) {
-    // The 12-column portrait sheet is generated with this release's armory.
-    const keys=Object.keys(gear.portraits).filter(k=>gear.portraits[k]).sort();
+    const keys=gear.portraitRoster || [];
     const index=keys.indexOf(unit.id);
+    if (index<0) {
+      const image=element('img','','advice-art');
+      image.alt=unit.label;
+      image.draggable=false;
+      image.onerror=()=>{image.hidden=true;};
+      image.src=gear.portraits[unit.id];
+      return image;
+    }
     const tile=element('span','','advice-art local-face');
     tile.setAttribute('role','img');
     tile.setAttribute('aria-label',unit.label);

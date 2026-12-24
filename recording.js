@@ -199,14 +199,21 @@ const RecordingView = (() => {
     }
   }
 
+  function roundVersion(round) {
+    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus]);
+    return JSON.stringify([match.id, match.status, round, outcomes, busy(), currentState?.analysis?.round]);
+  }
+
   function showRound(round, focus = true) {
     activeIndex = round.index;
-    displayVersion = JSON.stringify([match.id, round, busy(), currentState?.analysis?.round]);
+    displayVersion = roundVersion(round);
     const selectedMatch = match;
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
-    const resultOf = item => item.review ? item.review.verdict : 'pending';
+    const resultOf = MatchSummary.result;
+    const overview = selectedMatch.status==='complete'
+      ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g)) : null;
     if(activeFilter && resultOf(round)!==activeFilter) filterRounds('');
     function refreshNav() {
       const rounds=selectedMatch.groups.filter(item=>!activeFilter || resultOf(item)===activeFilter);
@@ -320,7 +327,7 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false, {
-        ...source, evidence, navigation,
+        ...source, evidence, navigation, overview,
         recognize: () => recognize(selectedMatch, round),
         read: async () => {
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
@@ -338,6 +345,12 @@ const RecordingView = (() => {
       listSelection();
     } else {
       report.replaceChildren(evidence);
+      if (overview) {
+        const summary=element('details','','pending-overview');
+        summary.append(element('summary','경기 요약'),overview);
+        report.prepend(summary);
+      }
+      listSelection();
     }
     if (focus) report.focus({preventScroll:true});
     if (focus && report.getBoundingClientRect().top < 0) report.scrollIntoView({block:'start'});
@@ -426,18 +439,16 @@ const RecordingView = (() => {
         const name = round.stage || '구간 ' + round.index;
         const chip = button(name, () => showRound(round));
         chip.dataset.index = round.index;
-        chip.dataset.result = round.review ? round.review.verdict : 'pending';
+        chip.dataset.result = MatchSummary.result(round);
         chip.title = name + ' · ' + (round.review ? '복기 열기' : '캡처 보기');
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) {
           const streak = round.review.endStreak;
-          const verdict=round.review.verdict;
-          chip.append(element('span', [verdict==='승리'||verdict==='패배'?verdict:'복기',streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
-          if (streak) {
-            chip.title = name + ' · ' + streak + ' 추정 · 복기 열기';
-            chip.setAttribute('aria-label', chip.title);
-          }
+          const verdict=chip.dataset.result;
+          chip.append(element('span', [verdict==='unknown'?'보류':verdict==='other'?'복기':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
+          chip.title = [name,chip.lastChild.textContent,'복기 열기'].join(' · ');
+          chip.setAttribute('aria-label', chip.title);
         }
         else if (round.error) {
           chip.classList.add('round-failed');
@@ -455,7 +466,7 @@ const RecordingView = (() => {
       }
       const active = match.groups.find((round) => round.index === activeIndex);
       if (active && report.querySelector('.recording-evidence') &&
-          displayVersion !== JSON.stringify([match.id, active, busy(), currentState?.analysis?.round])) {
+          displayVersion !== roundVersion(active)) {
         showRound(active, false);
       }
     } catch {

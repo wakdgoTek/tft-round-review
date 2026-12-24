@@ -13,6 +13,7 @@
   <script src="/experiment-core.js" defer></script>
   <script src="/advice.js" defer></script>
   <link rel="stylesheet" href="/review-board.css">
+  <script src="/match-summary.js" defer></script>
   <script src="/review-board.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/trial-review.js" defer></script>
@@ -98,6 +99,7 @@
             <button type="button" aria-pressed="true" data-filter="">전체</button>
             <button type="button" aria-pressed="false" data-filter="승리">승리</button>
             <button type="button" aria-pressed="false" data-filter="패배">패배</button>
+            <button type="button" aria-pressed="false" data-filter="unknown">보류</button>
             <button type="button" aria-pressed="false" data-filter="pending">미분석</button>
           </div>
           <div id="recording-rounds" class="recording-rounds"></div>
@@ -222,10 +224,10 @@
         <div id="lab-boards" class="board-pair"></div>
         <section id="lab-advice" hidden></section>
         <p id="lab-import" class="fine" role="status"></p>
-        <div class="picker-toolbar"><label>기물 검색<input id="unit-query" placeholder="챔피언 이름" autocomplete="off"></label>
+        <div class="picker-toolbar"><label>기물 검색<input id="unit-query" placeholder="이름 · 특성 · 스킬" autocomplete="off"></label>
           <div id="cost-filter" class="cost-filter" role="group" aria-label="코스트별 챔피언"></div>
           <div class="pager"><button id="champ-prev" type="button" aria-label="이전 챔피언 목록">‹</button><output id="champ-page"></output><button id="champ-next" type="button" aria-label="다음 챔피언 목록">›</button></div></div>
-        <p class="fine" id="champion-picker-help">초상화를 보드 칸으로 끌어 놓거나 클릭해 선택한 칸에 배치하세요.</p>
+        <p class="fine" id="champion-picker-help"><span>클릭 · 선택한 칸</span><span><kbd>Ctrl</kbd> + 클릭 · 내 빈 칸</span><span><kbd>Shift</kbd> + 클릭 · 상대 빈 칸</span><span>드래그 · 원하는 칸</span></p>
         <div id="champion-picker" class="champion-picker" aria-label="챔피언 검색 결과" aria-describedby="champion-picker-help"></div>
         <div class="battle-actions">
           <button id="battle-compatibility" class="secondary" type="button" aria-controls="patch-audit" aria-live="polite" title="패치 검증과 변경 내역 열기">패치 확인 중</button>

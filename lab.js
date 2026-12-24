@@ -9,6 +9,8 @@ const Lab = (() => {
   const lookup = new Map();
   const itemLookup = new Map();
   let portraits = {};
+  let portraitRoster = [];
+  const localFaces = new Map();
   let profiles = {};
   let costFilter = '';
   const pages = {champ: 0, item: 0};
@@ -69,7 +71,17 @@ const Lab = (() => {
     image.alt = '';
     image.loading = 'lazy';
     image.draggable = false;
-    image.addEventListener('error', () => { image.hidden = true; });
+    const localUnit = localFaces.get(url);
+    image.addEventListener('error', () => {
+      if (!localUnit || localFaces.get(url) !== localUnit) {
+        image.hidden = true;
+        return;
+      }
+      const tile=GearAdvice.face({portraitRoster,portraits},localUnit);
+      tile.classList.remove('advice-art');
+      tile.classList.add(...image.classList);
+      image.replaceWith(tile);
+    });
     image.src = url;
     return image;
   }
@@ -581,7 +593,7 @@ const Lab = (() => {
         const name=element('span',a.name);
         if(a.id===Set19.idolId)name.classList.add('sim-idol-label');
         if(portraits[a.id] && result.valid) {
-          const face=GearAdvice.face({portraits},lookup.get(a.id));
+          const face=GearAdvice.face({portraitRoster,portraits},lookup.get(a.id));
           face.classList.add('sim-face');
           name.prepend(face);
         }
@@ -848,6 +860,7 @@ const Lab = (() => {
     display(initial);
     controls.append(box);
   }
+  const settingsOpen = [false,false];
   function traitControls(side,team,board,{choices,copies,artists,mix,idol}) {
     const controls=element('div','','sim-controls');
     if(mix)mixerControls(controls,team,mix);
@@ -961,7 +974,16 @@ const Lab = (() => {
       }else detail.append(element('span','우상이 빠졌습니다. 소환하려면 빈칸을 선택하세요.'));
       controls.append(detail);
     }
-    if(controls.childElementCount)side.append(controls);
+    if(!controls.childElementCount)return;
+    const fold=element('details','','lab-settings');
+    fold.open=settingsOpen[team];
+    const labels=Object.keys(choices).filter(k=>!k.startsWith('mix')||k==='mixMode').map(k=>choiceNames[k]).filter(Boolean);
+    const header=element('summary','전투 설정');
+    header.append(element('small',labels.join(' · ') || '스킬과 특성'));
+    header.title=labels.join(' · ');
+    fold.addEventListener('toggle',()=>{ if(fold.isConnected)settingsOpen[team]=fold.open; });
+    fold.append(header,controls);
+    side.append(fold);
   }
 
   function drawBoards() {
@@ -1106,12 +1128,29 @@ const Lab = (() => {
     drawBoards();
   }
 
+  function unitTraits(unit) {
+    return (unit.traits || []).map(id=>Set19.traitName(id));
+  }
+
+  function emptySlot(team, unit) {
+    const ranged = unit.stats?.range >= 3;
+    const rows = ranged ? [4,3,2,1] : [1,2,3,4];
+    const columns = ranged ? [6,2,5,3,7,1,4] : [4,3,5,2,6,1,7];
+    for (const row of rows) {
+      for (const column of columns) {
+        if (!boards[team].has(slotId(row,column))) return {team,row,column};
+      }
+    }
+    return null;
+  }
+
   function drawOptions(value) {
     const term = byId('unit-query').value.trim().toLowerCase();
     const select = byId('lab-unit');
     select.replaceChildren(new Option('기물 선택', ''));
     const matches = [...lookup.values()].filter(unit =>
-      !term || unit.label.toLowerCase().includes(term) || unit.id.toLowerCase().includes(term));
+      !term || [unit.label, unit.id, unit.ability?.name, ...unitTraits(unit)]
+        .some(label=>label?.toLowerCase().includes(term)));
     if (value && lookup.has(value) && !matches.includes(lookup.get(value))) select.add(new Option(lookup.get(value).label, value));
     for (const unit of matches) select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
     const stillAvailable = value && [...select.options].some((option) => option.value === value);
@@ -1121,26 +1160,37 @@ const Lab = (() => {
     showItem();
   }
 
+  const compactPicker = window.matchMedia('(max-height: 900px)');
+  compactPicker.addEventListener('change',()=>{
+    pages.champ=0;
+    redrawPicker('champ');
+  });
   function drawPortraits(units) {
     const picker = byId('champion-picker');
     const matching = units.filter(unit => !costFilter || String(unit.cost) === costFilter);
     const results = document.createDocumentFragment();
     if (!matching.length) results.append(element('p', '검색 결과가 없습니다.', 'fine'));
     const columns = Math.max(3, Math.floor((picker.clientWidth - 1) / 83));
-    for (const unit of pageOf(matching, 'champ', columns * 2)) {
+    for (const unit of pageOf(matching, 'champ', columns * (compactPicker.matches ? 1 : 2))) {
       const button = element('button', '', 'champion-tile');
       button.type = 'button';
       button.draggable = true;
       button.dataset.cost = unit.cost;
-      button.title = `${unit.label} · ${unit.cost}코스트`;
+      button.title = [unit.label, unit.cost+'코스트', ...unitTraits(unit), unit.ability?.name].filter(Boolean).join(' · ');
       button.setAttribute('aria-label', `${unit.label} ${unit.cost}코스트 배치`);
       if (portraits[unit.id]) button.append(icon(portraits[unit.id], 'picker-portrait'));
       button.append(element('span', unit.label), element('small', String(unit.cost), 'picker-cost'));
       const piece = {id: unit.id, stars: 1, items: [], picker: true};
       button.addEventListener('dragstart', event => beginDrag(event, piece));
       button.addEventListener('dragend', endDrag);
-      button.addEventListener('click', () => {
-        placeUnit(piece, selected);
+      button.addEventListener('click', event => {
+        const team = event.shiftKey ? 1 : 0;
+        const destination = event.shiftKey || event.ctrlKey ? emptySlot(team,unit) : selected;
+        if (!destination) {
+          byId('lab-import').textContent = teamNames[team]+'에 빈 칸이 없습니다.';
+          return;
+        }
+        placeUnit(piece, destination);
         byId('lab-boards').querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
       });
       results.append(button);
@@ -1443,6 +1493,11 @@ const Lab = (() => {
       combatRevision = next;
       itemVersion = key;
       portraits = data.portraits;
+      portraitRoster = data.portraitRoster || [];
+      localFaces.clear();
+      for (const id of portraitRoster) {
+        if (portraits[id] && lookup.has(id)) localFaces.set(portraits[id],lookup.get(id));
+      }
       profiles = data.profiles || {};
       itemLookup.clear();
       for (const item of data.items) itemLookup.set(item.id, item);
@@ -1484,6 +1539,8 @@ const Lab = (() => {
       combatRevision = null;
       itemVersion = null;
       portraits = {};
+      portraitRoster = [];
+      localFaces.clear();
       profiles = {};
       itemLookup.clear();
       window.dispatchEvent(new Event('hexnote-catalog-change'));

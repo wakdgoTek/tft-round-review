@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import webbrowser
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -28,6 +29,21 @@ class ThreadingHTTPServer(_HTTPServer):
 
 
 ROOT = Path(__file__).resolve().parent
+
+
+@lru_cache(maxsize=1)
+def portrait_roster(season):
+    # PNG metadata gives the actual slot order, even after a roster hotfix.
+    from PIL import Image
+    try:
+        with Image.open(ROOT / 'overlay-portraits.png') as sheet:
+            if sheet.info.get('set') == str(season):
+                return json.loads(sheet.info['roster'])
+    except (OSError, KeyError, ValueError):
+        pass
+    return []
+
+
 DEFAULT_PORT = 8746
 APP_ID = 'tft-round-review'
 APP_NAME = '헥스노트'
@@ -49,6 +65,7 @@ ASSETS = {
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
     '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
+    '/match-summary.js': ('match-summary.js', 'text/javascript; charset=utf-8'),
     '/review-board.js': ('review-board.js', 'text/javascript; charset=utf-8'),
     '/review-board.css': ('review-board.css', 'text/css; charset=utf-8'),
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
@@ -540,6 +557,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not armory.matches(equipment, data):
                 return self.send_json(503, {'error': '현재 기물 목록과 일치하는 아이템 도감을 준비 중입니다.'})
             return self.send_json(200, {**equipment, 'set': data['set'],
+                                        'portraitRoster': portrait_roster(data['set']),
                                         'combatRevision': armory.combat_revision(equipment),
                                         'costs': {unit['id']: unit['cost'] for unit in data['units']}})
         if self.path == '/api/app-update':

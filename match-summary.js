@@ -1,0 +1,119 @@
+'use strict';
+
+// Local match summary. Never infer a streak by adjoining two non-consecutive captures.
+const MatchSummary = (() => {
+  const pvpSlots=[1,2,3,5,6];
+  function combat(g) {
+    const m=/^(\d+)-(\d+)$/.exec(g.stage||'');
+    return m && +m[1]>=2 && pvpSlots.includes(+m[2]);
+  }
+  function result(g) {
+    if(!g.review)return 'pending';
+    if(g.stage && !combat(g))return 'other';
+    return ['승리','패배'].includes(g.review.verdict)?g.review.verdict:'unknown';
+  }
+  function count(list){
+    const wins=list.filter(g=>result(g)==='승리').length;
+    const losses=list.filter(g=>result(g)==='패배').length;
+    return {wins,losses,unknown:list.length-wins-losses};
+  }
+  function analyze(groups){
+    const rounds=groups.filter(combat);
+    const segments=['초반','중반','후반'].map((title,i)=>{
+      const list=rounds.filter(g=>Math.min(2,Number(g.stage.split('-')[0])-2)===i);
+      return {title,range:['2단계','3단계','4단계 이후'][i],list,...count(list)};
+    });
+    const key=[];
+    function choose(g,title){
+      if(g && !key.some(k=>k.g.index===g.index) && key.length<3)key.push({g,title});
+    }
+    for(const [after,before] of [['패배','승'],['승리','패']]){
+      const pattern=new RegExp('^(\\d+)연'+before+'$');
+      const amount=g=>Number(pattern.exec(g.review?.streak||'')?.[1]||0);
+      const g=rounds.filter(r=>result(r)===after && amount(r)>=2).sort((a,b)=>amount(b)-amount(a))[0];
+      if(g)choose(g,amount(g)+'연'+before+' 후 '+after);
+    }
+    choose(rounds.find(g=>g.review?.coachFocus),'AI 추천');
+    choose(rounds.find(g=>result(g)==='패배'),'첫 패배 기록');
+    choose([...rounds].reverse().find(g=>['승리','패배'].includes(result(g))),'마지막 승패 기록');
+    return {rounds,segments,key,...count(rounds)};
+  }
+  function make(groups,active,open){
+    const data=analyze(groups);
+    if(!data.rounds.length)return null;
+    const page=element('section','','match-overview');
+    const head=element('div','','match-heading');
+    head.append(element('h2','경기 요약'),element('strong',data.wins+'승 '+data.losses+'패'),
+      element('span','결과 미확인 '+data.unknown+'개'));
+    page.append(head);
+    const strips=element('div','','stage-strips');
+    for (const s of data.segments){
+      const card=element('section','','stage-card');
+      const title=element('div','','stage-card-head');
+      title.append(element('strong',s.title),element('small',s.range));
+      const bar=element('div','','stage-bar');
+      for(const [n,tone] of [[s.wins,'win'],[s.losses,'loss'],[s.unknown,'missing']]){
+        const span=element('span','',tone);
+        span.style.flex=String(n);
+        bar.append(span);
+      }
+      const stats=element('div','','stage-total');
+      if(s.list.length)stats.append(element('span',s.wins+'승','won'),element('span',s.losses+'패','lost'),
+        element('small','미확인 '+s.unknown));
+      else stats.append(element('small','기록 없음'));
+      card.append(title,bar,stats);
+      strips.append(card);
+    }
+    page.append(strips);
+    const timeline=element('section','','round-map');
+    const legend=element('div','','map-legend');
+    legend.append(element('h3','라운드 흐름'),element('small','칸을 누르면 해당 교전이 열립니다'));
+    timeline.append(legend);
+    const stages=new Map();
+    for(const g of data.rounds){
+      const stage=g.stage.split('-')[0];
+      if(!stages.has(stage))stages.set(stage,[]);
+      stages.get(stage).push(g);
+    }
+    function jump(g,text,css){
+      const b=element('button',text,css);
+      b.type='button';
+      b.dataset.result=result(g);
+      b.dataset.index=g.index;
+      b.setAttribute('aria-current',String(active===g.index));
+      b.onclick=()=>open(g);
+      return b;
+    }
+    for(const [stage,entries] of stages){
+      const row=element('div','','map-row');
+      row.append(element('strong',stage+'단계'));
+      for(const g of entries){
+        const b=jump(g,g.stage,'map-jump');
+        b.style.gridColumn=String(pvpSlots.indexOf(Number(g.stage.split('-')[1]))+2);
+        const tone=result(g);
+        const label=tone==='pending'?'미분석':tone==='unknown'?'보류':tone;
+        b.append(element('small',label));
+        b.title=[g.stage,label,g.review?.endStreak].filter(Boolean).join(' · ');
+        row.append(b);
+      }
+      timeline.append(row);
+    }
+    page.append(timeline);
+    if(data.key.length){
+      const section=element('section','','key-rounds');
+      section.append(element('h3','다시 볼 교전'));
+      const links=element('div','','moment-list');
+      for(const {g,title} of data.key){
+        const b=jump(g,'','moment');
+        b.append(element('strong',g.stage),element('span',title),element('span','›'));
+        links.append(b);
+      }
+      section.append(links);
+      page.append(section);
+    }
+    page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
+    return page;
+  }
+  return {analyze,make,result};
+})();
+if(typeof module!=='undefined')module.exports=MatchSummary;

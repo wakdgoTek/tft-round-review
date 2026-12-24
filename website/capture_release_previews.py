@@ -49,6 +49,7 @@ def check_lab_comparison(page):
     has_hype = hype.count() > 0
     if has_hype:
         loc('.sim-card').first.locator('.sim-progress.hype summary').wait_for()
+        loc('#lab-boards .board').first.locator('.lab-settings summary').click()
         hype.fill('150')
         hype.press('Tab')
     loc('#rank-picker button').first.click()

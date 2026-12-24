@@ -112,6 +112,7 @@ const ReviewBoard = (() => {
     }
     const gearEnabled=compact && Boolean(review.gear || source?.recognize);
     tab('배치',shell);
+    if(source?.overview) tab('경기 요약',source.overview);
     if(gearEnabled) tab('기물·장비',gearPanel);
     for(const [name,page] of sections) tab(name,page);
     if(source?.evidence) tab('원본 캡처',source.evidence);
@@ -140,7 +141,8 @@ const ReviewBoard = (() => {
     function face(unit) {
       if (!unit || !context?.gear.portraits?.[unit.id]) return null;
       const icon=GearAdvice.face(context.gear,unit);
-      icon.className='local-face board-portrait';
+      icon.classList.remove('advice-art');
+      icon.classList.add('board-portrait');
       return icon;
     }
     function inspect(u,team,tile) {

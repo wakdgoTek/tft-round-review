@@ -195,13 +195,27 @@ def check(browser, folder):
     # same report as an upload. Exercise them against a synthetic recording.
     with session(browser, folder, errors) as p:
         sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
-        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=3)
+        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5)
         groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
                   for i, v in enumerate(['승리', '패배', '승리'], 1)]
+        groups.append(dict(index=4, stage='4-5', frames=[], review=dict(sample, verdict='보류')))
+        groups.append(dict(index=5, stage='4-6', frames=[]))
         p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
             available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
         p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
         p.evaluate("()=>RecordingView.open('saved')")
+        button(p, '경기 요약').click()
+        expect(p.locator('.match-heading')).to_contain_text('2승 1패')
+        expect(p.locator('.match-heading')).to_contain_text('미확인 2개')
+        p.locator('.map-jump[data-index="2"]').click()
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','2')
+        p.locator('#round-filter [data-filter="unknown"]').click()
+        expect(p.locator('#recording-rounds button:visible')).to_have_count(1)
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','4')
+        p.locator('#round-filter [data-filter="pending"]').click()
+        p.locator('.pending-overview summary').click()
+        p.locator('.map-jump[data-index="2"]').click()
+        expect(p.locator('#recording-rounds button:visible')).to_have_count(5)
         p.locator('#round-filter [data-filter="승리"]').click()
         expect(p.locator('#recording-rounds button:visible')).to_have_count(2)
         p.keyboard.press('ArrowRight')
@@ -213,6 +227,20 @@ def check(browser, folder):
         expect(p.locator('.arena-grid .board-portrait')).to_have_count(13)
         button(p, '덱 연구실로').click()
         expect(p.locator('#lab-boards .occupied')).to_have_count(13)
+        picker = p.locator('#champion-picker .champion-tile').first
+        p.locator('#unit-query').fill('펜타킬')
+        expect(picker.locator('.picker-portrait.local-face')).to_be_visible()
+        opponent = p.locator('#lab-boards .opponent .occupied')
+        initial = opponent.count()
+        for n in (1,2):
+            picker.click(modifiers=['Shift'])
+            expect(opponent).to_have_count(initial+n)
+        p.locator('#unit-query').fill('단단한 바위')
+        picker.click(modifiers=['Control'])
+        expect(opponent).to_have_count(initial+2)
+        expect(p.locator('#lab-boards .occupied')).to_have_count(16)
+        p.locator('#lab-undo').click()
+        expect(p.locator('#lab-boards .occupied')).to_have_count(15)
         assert not errors, errors
 
 
