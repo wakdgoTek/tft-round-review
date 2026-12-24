@@ -139,13 +139,20 @@ def check_rematch_evidence(page):
         const root=document.createElement('div');
         root.id='check-rematch';
         document.body.append(root);
-        const source={image:(capture,index)=>'/review-mascot.webp?group='+(index||0),
+        const source={image:(capture,index,slot)=>'/review-mascot.webp?group='+(index||0)+'&slot='+(slot||''),
           patch:roster.patchAtSync, status:'complete', frames:[], recognize:async()=>({row})};
         await GearAdvice.review(root,{},source);
         const sample=await (await fetch('/demo.json')).json();
         sample.analysisProvider='local';
         delete sample.catalogRevision;
         sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+        window.showRear=()=>{
+          holder.unitSource='후열 스킬·장비·마나 추정';
+          holder.openingMana=0;
+          holder.rearCheck={bars:1,followup:{x:.5,y:.11,aspect:1.8,frame:'opening-alt'}};
+          delete holder.witness;
+          renderReport(sample,null,false,source);
+        };
         window.showComparison=()=>{
           holder.unitSource=row.teams[1][0].source='교전 간 외형·장비 대조';
           holder.witness.openingMana=42;
@@ -178,6 +185,18 @@ def check_rematch_evidence(page):
     expect(page.locator('.reserve-unit')).to_have_count(0)
     button(page, '자동 복원').click()
     expect(comparison.locator('.gear-zoom')).to_have_count(2)
+    page.evaluate('window.showRear()')
+    page.locator('.arena-grid .enemy .occupied').first.click()
+    expect(comparison).to_contain_text('배너 후')
+    expect(page.locator('.arena-inspect')).to_contain_text('원거리 후보')
+    assert 'slot=opening-alt' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
+    button(page,'기물·장비').click()
+    page.locator('#report .advice-entry summary').first.click()
+    expect(page.locator('#report .gear-compare').first).to_contain_text('같은 교전 · 배너 후')
+    button(page,'배치').click()
+    button(page,'미확인').click()
+    expect(page.locator('.arena-inspect')).not_to_contain_text('원거리 후보')
+    expect(comparison).to_have_count(0)
 
 
 def check(browser, folder):

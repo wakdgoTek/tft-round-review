@@ -504,6 +504,8 @@ const ReviewBoard = (() => {
       const names=u.itemNames?.length ? u.itemNames : known;
       detail.append(element('p',names.length?names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
       if(u.detail)detail.append(element('small',u.detail));
+      const clue=holder && GearAdvice.rearNote(holder);
+      if(clue)detail.append(element('small',clue));
       if(comparison)detail.append(comparison);
       const tools=element('div','','arena-buttons');
       if(unit)tools.append(button('능력치 보기',()=>Lab.openUnit(unit.name,unit.id)));

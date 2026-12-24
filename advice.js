@@ -403,7 +403,16 @@ const GearAdvice = (() => {
   function comparisonRefs(holder) {
     if(!holder || holder.manualName || holder.manualGear)return [];
     if(!holder.unit)return holder.comparison?[holder.comparison]:[];
+    if(holder.rearCheck?.followup)return [holder.rearCheck.followup];
     return holder.witness?[holder.witness,holder.secondWitness].filter(Boolean):[];
+  }
+
+  function rearNote(holder) {
+    if(!holder?.unit || !holder.rearCheck || holder.manualName || holder.manualGear)return '';
+    const {bars,followup}=holder.rearCheck;
+    const clue=followup?'배너가 사라진 뒤에도 같은 위치에서 비슷한 외형을 확인했어요.':
+      '후열 '+bars+'곳 중 이곳만 시작 마나가 0으로 보였어요.';
+    return '상대 스킬 기록에서 원거리 후보는 '+holder.unit.label+' 하나였어요. '+clue;
   }
 
   const comparisonNote=n=>'완성 장비 '+n+'개가 같고 외형이 비슷해요. 같은 상대나 기물인지는 확인이 필요해요.';
@@ -420,7 +429,7 @@ const GearAdvice = (() => {
     if(!here)return null;
     row.append(here);
     for(const ref of refs){
-      const there=evidenceCrop(source,ref,label(ref.stage,ref.openingMana),true);
+      const there=evidenceCrop(source,ref,ref.frame?'배너 후':label(ref.stage,ref.openingMana),true);
       if(!there)continue;
       if(ref.sharedItems)there.title='완성 장비 '+ref.sharedItems+'개 일치';
       row.append(there);
@@ -622,7 +631,7 @@ const GearAdvice = (() => {
       const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,manualName:!!changes[i],
         manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
-        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
+        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
     });
     return holders;
   }
@@ -826,7 +835,7 @@ const GearAdvice = (() => {
                 for (const ref of comparisonRefs(h)) {
                   const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
                   const mana=Number.isFinite(ref.openingMana)?' · 시작 마나 '+ref.openingMana+'%':'';
-                  const there=evidenceCrop(source,ref,ref.stage+label+mana);
+                  const there=evidenceCrop(source,ref,ref.frame?'같은 교전 · 배너 후':ref.stage+label+mana);
                   if (there) {
                     inspect.append(there);
                     if(!h.unit)inspect.append(element('span',comparisonNote(ref.sharedItems)));
@@ -834,6 +843,7 @@ const GearAdvice = (() => {
                 }
               }
               if (h.unit && !changes[i]) {
+                if(rearNote(h))inspect.append(element('span',rearNote(h)));
                 if(h.reason==='교전 간 외형·장비 대조')
                   inspect.append(element('span','다른 교전에서 비슷한 외형과 장비를 찾았습니다. 같은 상대라는 뜻은 아닙니다.'));
                 const stats=h.unit.stats;
@@ -861,6 +871,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,boardComparison,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders};
+  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

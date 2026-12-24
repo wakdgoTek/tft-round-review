@@ -539,7 +539,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 14
+CACHE_REVISION = 15
 
 
 def stable_items(items):
@@ -1206,6 +1206,11 @@ def verify_rematches(groups, links, roster, paused):
 PAIR_SOURCE = '교전 간 외형·장비 대조'
 
 
+def valid_opponent_features(features):
+    return (isinstance(features, np.ndarray) and features.ndim == 2 and len(features) > 0
+            and features.shape[1] == enemy_vision.DIM and np.isfinite(features).all())
+
+
 def paired_openings(groups, links, roster, casts, classifier, paused):
     """Compare equipped opponents without assuming matching players.
 
@@ -1238,10 +1243,7 @@ def paired_openings(groups, links, roster, casts, classifier, paused):
             poses = [p for p in row.get('_opponents', ()) if body_vision.holder(row, p) is h]
             if len(poses) != 1:
                 continue
-            features = poses[0].features
-            if (not isinstance(features, np.ndarray) or features.ndim != 2
-                    or not len(features) or features.shape[1] != enemy_vision.DIM
-                    or not np.isfinite(features).all()):
+            if not valid_opponent_features(poses[0].features):
                 continue
             observations.append((i, h, Counter(items), fill, poses[0], casts[key]))
 
@@ -1310,14 +1312,84 @@ def paired_openings(groups, links, roster, casts, classifier, paused):
             h[key] = dict(witness_point(rows[j], a), sharedItems=n,
                           openingMana=round(reading(rows[j], a)*100))
 
+    # Resolve only from the current round, after every cross-round vote.
+    # Neither the result nor a nearby frame becomes a reference label.
+    for i, h, items, fill, pose, actors in observations:
+        if paused():
+            return
+        if not h.get('unitId') and fill == 0 and opening_mana.lane(pose.y) == 'rear':
+            check_rear_caster(rows[i], h, pose, actors, roster, classifier)
+
     compare_unresolved(rows, observations, links, paused)
+
+
+REAR_SOURCE = '후열 스킬·장비·마나 추정'
+
+
+def check_rear_caster(row, h, pose, actors, roster, classifier):
+    # First find a unique *existing* enemy caster. Even a range-three
+    # unit or an unknown range could explain the back row instead.
+    import pose_classifier
+    team = row['teams'][1]
+    names = Counter(u['id'] for u in team)
+    if len(team) > row['bars'][1] or len(names.keys() & actors.keys()) < 2:
+        return
+    ranged = []
+    for uid in names.keys() | actors.keys():
+        reach = roster.get(uid, {}).get('stats', {}).get('range')
+        if not reach or reach == 3:
+            return
+        if reach >= 4:
+            ranged.append(uid)
+    if len(ranged) != 1:
+        return
+    uid = ranged[0]
+    stats = roster[uid]['stats']
+    if (names[uid] != 1 or actors[uid] != 1 or stats.get('startMana') != 0 or (stats.get('maxMana') or 0) <= 0
+            or not any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in team)
+            or any(u['id'] == uid for u in row['teams'][0])
+            or any(a.get('unitId') == uid for a in row['gear']['holders'])
+            or any(m['id'] == uid for field in ('bodyMatches','positionMatches') for m in row.get(field, ()))):
+        return
+
+    readings = row['_readings']
+    rear = [v for _, y, v in readings if y < .185]
+    if (len(readings) != row['bars'][1] or rear.count(0) != 1
+            or any(v is None or (v != 0 and v < .18) for v in rear)
+            or len(h['items']) < 2 or any(m['similarity'] < .82 for m in h['items'])):
+        return
+    if classifier:
+        winner, score, gap = pose_classifier.predict(pose, 'enemy', classifier)
+        if winner != uid and score >= .32 and gap >= .08:
+            return
+    proof = dict(bars=len(rear))
+    if row.get('_uncovered'):
+        # This frame already passed the scout, shop and stability checks.
+        # Verify the same body, without borrowing its position or items.
+        slot, later = row['_uncovered']
+        aspect = row['gear']['aspect']
+        if slot not in enemy_vision.OPENINGS or len(rear) != 1 or len(later) != 1:
+            return
+        other = later[0]
+        if (other.side != 1 or abs(other.x-pose.x)*aspect > .025 or abs(other.y-pose.y) > .02
+                or not valid_opponent_features(other.features)):
+            return
+        scores = enemy_vision.opening_similarity(pose, other, .60)
+        if scores is None or scores[1] < .55:
+            return
+        proof['followup'] = dict(frame=slot, x=other.x, y=other.y, aspect=aspect)
+    elif len(rear) < 2 or len(finished(h)) < 2 or stats['maxMana'] < 10:
+        # Without a second frame, require two permanent items and a
+        # contrasting positive gauge on every other visible rear bar.
+        return
+    h.update(unitId=uid, unitSource=REAR_SOURCE, openingMana=0, rearCheck=proof)
 
 
 def compare_unresolved(rows, observations, links, paused):
     """Offer local crops, never another vote or a name. Run after all placements."""
     # A directly recognized peer can supply a crop, never its estimated
     # name. Discard peers that just acquired a label from paired_openings.
-    peers = [obs for obs in observations if obs[1].get('unitSource') != PAIR_SOURCE
+    peers = [obs for obs in observations if obs[1].get('unitSource') not in (PAIR_SOURCE, REAR_SOURCE)
              and 'index' in rows[obs[0]] and 'capture' in rows[obs[0]]['gear']]
     for i, h, items, fill, pose, _ in peers:
         if paused():

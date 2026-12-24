@@ -224,3 +224,11 @@ test('unresolved comparison is invalidated by any local wearer or equipment edit
     assert.deepEqual(render({}).comparison,comparison);
   }
 });
+
+test('explain the isolated rear gauge only while its automatic evidence remains valid',()=>{
+  const holder={unit:roster.units[0],rearCheck:{bars:3}};
+  assert.match(coach.rearNote(holder),/후열 3곳/);
+  assert.equal(coach.rearNote({...holder,manualName:true}),'');
+  assert.equal(coach.rearNote({...holder,manualGear:true}),'');
+  assert.equal(coach.rearNote({...holder,unit:null}),'');
+});

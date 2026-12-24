@@ -152,3 +152,73 @@ class PairedOpenings(unittest.TestCase):
                     {0:[(1,set(),True,2)]} if mode=='noActor' else links)
                 self.assertEqual('comparison' in rack(a),mode=='match')
                 self.assertNotIn('unitId',rack(a))
+
+class RearCaster(unittest.TestCase):
+    def setUp(self):
+        self.roster={'A':dict(stats=dict(range=4,startMana=0,maxMana=40)),
+                     'B':dict(stats=dict(range=1,startMana=20,maxMana=60))}
+        self.row=sample(1,fill=0)
+        self.row['teams'][1]=[dict(id=k,source='교전 스킬 추정') for k in 'AB']
+        self.row['_casts']=Counter('AB')
+        self.row['_readings']=[(.5,.1,0),(.38,.22,.33),(.55,.23,0),(.62,.26,None)]
+        rack(self.row)['y']=.1
+        self.row['_opponents']=[body_vision.Body(1,.5,.1,self.row['_opponents'][0].features)]
+        later=body_vision.Body(1,.5,.11,sample(2)['_opponents'][0].features)
+        self.row['_uncovered']=('opening-alt',[later])
+
+    def identify(self, row, prediction=('B',.23,.02)):
+        before=deepcopy(row['teams'])
+        with patch.object(pose_classifier, 'predict', return_value=prediction):
+            ue.paired_openings({1:row},{},self.roster,{1:row['_casts']},True,lambda:False)
+        self.assertEqual(row['teams'],before)
+        return rack(row)
+
+    def test_matching_post_banner_view_confirms_position_not_gear_or_name_transfer(self):
+        self.roster['A']['stats']['maxMana']=3
+        row=self.row
+        old=deepcopy(rack(row))
+        result=self.identify(row)
+        self.assertEqual(result,dict(old,unitId='A',unitSource=ue.REAR_SOURCE,openingMana=0,
+                         rearCheck=dict(bars=1,followup=dict(frame='opening-alt',x=.5,y=.11,aspect=2))))
+
+    def test_without_later_view_require_a_distinct_positive_gauge_and_two_completed_items(self):
+        del self.row['_uncovered']
+        self.assertNotIn('unitId',self.identify(deepcopy(self.row)))
+        self.row['_readings'][1]=(.38,.12,.33)
+        bad=deepcopy(self.row)
+        rack(bad)['items'][0]['id']='DA_Component_ChainVest'
+        self.assertNotIn('unitId',self.identify(bad))
+        self.assertNotIn('unitId',self.identify(deepcopy(self.row),('B',.4,.15)))
+        result=self.identify(self.row)
+        self.assertEqual(result['unitId'],'A')
+        self.assertEqual(result['rearCheck'],dict(bars=2))
+
+    def test_ambiguous_rosters_frames_and_bar_readings_never_bind_a_name(self):
+        for case in ('copy','moved','unrelated','corrupt','extra','slot','hidden','zero','partial',
+                     'duplicate','unknown','missing','own','weak','notCast','otherName','item','alreadyUsed'):
+            with self.subTest(case=case):
+                r=deepcopy(self.row)
+                later=r['_uncovered'][1]
+                if case=='copy': later[0]=r['_opponents'][0]
+                if case=='moved': later[0]=body_vision.Body(1,.7,.1,later[0].features)
+                if case=='unrelated': later[0].features[:]*=-1
+                if case=='corrupt': later[0].features[0,0]=np.nan
+                if case=='extra': later.append(later[0])
+                if case=='slot': r['_uncovered']=('last',later)
+                if case in ('hidden','zero'): r['_readings'][1]=(.35,.12,None if case=='hidden' else 0)
+                if case=='partial': r['_readings'].pop()
+                if case=='duplicate': r['_casts']['A']=2
+                if case=='unknown': r['_casts']['Z']=1
+                if case=='missing': r['_casts'].pop('B')
+                if case=='own': r['teams'][0].append(dict(id='A'))
+                if case=='weak': rack(r)['items'][0]['similarity']=.78
+                if case=='notCast': r['teams'][1][0]['source']='기물 외형 추정'
+                if case=='otherName': r['teams'][1].append(dict(id='A'))
+                if case=='item': rack(r)['items'].pop()
+                if case=='alreadyUsed': r['bodyMatches']=[dict(team=1,id='A',x=.35,y=.2)]
+                self.assertNotIn('unitId',self.identify(r))
+        for key, value in [('startMana',10),('range',3),('maxMana',0)]:
+            with patch.dict(self.roster['A']['stats'],{key:value}):
+                self.assertNotIn('unitId',self.identify(deepcopy(self.row)))
+        with patch.dict(self.roster['B']['stats'],{'range':4}):
+            self.assertNotIn('unitId',self.identify(deepcopy(self.row)))
