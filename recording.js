@@ -211,6 +211,82 @@ const RecordingView = (() => {
     return node;
   }
 
+  function compareStreak(record,round) {
+    const estimate=round.streakEstimate;
+    const other=estimate ? record.groups.find(g=>g.index===estimate.index) : round;
+    if (!other) return;
+    const dialog=element('dialog','','rack-dialog streak-dialog');
+    dialog.setAttribute('aria-label','연속 기록 비교');
+    const header=element('header');
+    const title=element('div');
+    title.append(element('strong',round.stage+' · '+(estimate?.verdict || round.review.verdict)+' 추정'),
+      element('small',estimate?'다음 라운드의 연속 기록과 비교':'같은 라운드의 시작과 종료 표시 비교'));
+    header.append(title,button('닫기',()=>dialog.close()));
+    const cards=element('div','','streak-cards');
+    function card(group,end,label) {
+      const panel=element('section');
+      const caption=element('small');
+      const image=element('canvas');
+      image.width=264; image.height=120;
+      image.setAttribute('aria-label','상점 옆 연속 기록 영역');
+      const readings=group.review.streakReadings;
+      const slots=(readings ? Object.keys(readings) : group.reviewFrames || [])
+        .filter(k=>(k==='last')===end && Object.hasOwn(frameLabels,k) && group.frames.includes(k) &&
+          !group.compactShopFrames?.includes(k) && !group.unreadableFrames?.includes(k))
+        .sort((a,b)=>frameOrder(group,a,b));
+      const phase=end?'종료 무렵':group===round?'교전 전':'시작';
+      panel.append(element('small',group.stage+' · '+phase),element('strong',label,
+        label.endsWith('승')?'won':'lost'),image,caption);
+      // Decode one requested frame per side. Keep only the counter crop.
+      let cursor=0, request=0;
+      function draw() {
+        const slot=slots[cursor];
+        const id=++request;
+        image.hidden=true;
+        caption.textContent=slot?'표시 읽는 중…':'비교할 장면 없음';
+        if (!slot) return;
+        const img=new Image();
+        img.onload=()=>{
+          if (!dialog.open || id!==request) return;
+          const h=img.naturalHeight, scale=h/804;
+          image.getContext('2d').drawImage(img,img.naturalWidth/2+35*scale,644*scale,
+            88*scale,40*scale,0,0,image.width,image.height);
+          image.hidden=false;
+          caption.textContent=(readings || end?'':'후보 · ')+frameLabels[slot];
+        };
+        img.onerror=()=>{if(id===request)caption.textContent='원본을 불러올 수 없어요';};
+        img.src=frameUrl(record,group,slot);
+      }
+      if(slots.length>1){
+        const cycle=button('',()=>{
+          cursor=(cursor+1)%slots.length;
+          cycle.textContent='다른 장면 · '+(cursor+1)+'/'+slots.length;
+          draw();
+        });
+        cycle.textContent='다른 장면 · 1/'+slots.length;
+        panel.append(cycle);
+      }
+      cards.append(panel);
+      draw();
+    }
+    dialog.append(header,cards,element('small',estimate?
+      '종료 표시를 읽지 못해 바로 다음 교전의 시작 표시를 사용했어요. 화면 추정치는 실제 승패와 다를 수 있어요.':
+      '상점 옆 불꽃 색과 숫자를 비교했어요. 이전 버전의 기록은 표시를 읽은 정확한 장면 대신 후보를 보여줘요.'));
+    if(estimate) dialog.append(button(other.stage+' 라운드 열기',()=>{
+      dialog.close();
+      if (match===record) showRound(other);
+      else if (match?.id===record.id) {
+        const target=match.groups.find(g=>g.index===other.index && g.stage===other.stage);
+        if(target)showRound(target);
+      }
+    }));
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    card(round,false,round.review.streak);
+    card(other,!estimate,estimate?.streak || round.review.endStreak);
+  }
+
   function busy() {
     return currentState?.analysis?.match === match?.id || currentState?.queued?.includes(match?.id);
   }
@@ -249,7 +325,7 @@ const RecordingView = (() => {
   }
 
   function roundVersion(round) {
-    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus]);
+    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate]);
     return JSON.stringify([match.id, match.status, round, outcomes, busy(), currentState?.analysis?.round]);
   }
 
@@ -453,6 +529,8 @@ const RecordingView = (() => {
     if (round.review) {
       renderReport(round.review, null, false, {
         ...source, evidence, navigation, overview, onCapture:markBasis, onEvidence:showImages,
+        estimate:round.streakEstimate,
+        compareStreak:()=>compareStreak(selectedMatch,round),
         edited: () => {
           if (currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
@@ -591,9 +669,9 @@ const RecordingView = (() => {
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) {
-          const streak = round.review.endStreak;
+          const streak = round.streakEstimate?.streak || round.review.endStreak;
           const verdict=chip.dataset.result;
-          chip.append(element('span', [round.review.viewBlocked?'시점 보류':verdict==='unknown'?'보류':verdict==='other'?'복기':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
+          chip.append(element('span', [round.review.viewBlocked?'시점 보류':verdict==='unknown'?'보류':verdict==='other'?'복기':round.streakEstimate?verdict+' 추정':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
           chip.title = [name,chip.lastChild.textContent,'복기 열기'].join(' · ');
           chip.setAttribute('aria-label', chip.title);
         }

@@ -385,7 +385,10 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
     except OSError as error:
         raise ValueError('캡처 파일을 읽을 수 없습니다.') from error
     captures = payload['captures'] if recorded else [{'phase': c['phase']} for c in payload['captures']]
-    frames, candidate, start, end = board_cues.inspect(images, captures, stage)
+    readings = {}
+    frames, candidate, start, end = board_cues.inspect(images, captures, stage, readings=readings)
+    if recorded and candidate and not start:
+        start = board_cues.recover_start(readings, payload.get('_earlier', ()))
     outcome = board_cues.transition(start, end) if candidate else None
     evidence, factors, actions = [], [], []
     summary = '대인전 배치 근거가 부족합니다.'
@@ -463,6 +466,8 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
                 unknowns=['기물 이름, 실제 공격 대상, 체력 변화는 원본에서 확인하세요.'],
                 analysisProvider='cloud' if cloud else 'local',
                 builtin=builtin, analysisModel='배치 규칙' if builtin else ('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
+    if recorded:
+        report['streakReadings'] = readings
     if candidate:
         gear = gear_evidence.inspect(image, catalog_for(payload), number)
         if gear:
@@ -661,7 +666,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 if not group:
                     match = recorder.match(identifier)
                     if match:
-                        return self.send_json(200, match)
+                        import board_cues
+                        return self.send_json(200, board_cues.for_display(match))
                 else:
                     image = recorder.image(identifier, int(group), name, preview=bool(preview))
                     if image:

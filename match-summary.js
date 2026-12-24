@@ -10,7 +10,8 @@ const MatchSummary = (() => {
   function result(g) {
     if(!g.review)return 'pending';
     if(g.stage && !combat(g))return 'other';
-    return ['승리','패배'].includes(g.review.verdict)?g.review.verdict:'unknown';
+    const verdict=g.review.verdict==='판단 보류' ? g.streakEstimate?.verdict : g.review.verdict;
+    return ['승리','패배'].includes(verdict)?verdict:'unknown';
   }
   function count(list){
     const wins=list.filter(g=>result(g)==='승리').length;
@@ -48,6 +49,8 @@ const MatchSummary = (() => {
     const head=element('div','','match-heading');
     head.append(element('h2','경기 요약'),element('strong',data.wins+'승 '+data.losses+'패'),
       element('span','결과 미확인 '+data.unknown+'개'));
+    const estimates=data.rounds.filter(g=>g.streakEstimate).length;
+    if(estimates)head.append(element('small','다음 라운드로 추정한 '+estimates+'건 포함','streak-note'));
     page.append(head);
     const strips=element('div','','stage-strips');
     for (const s of data.segments){
@@ -94,9 +97,9 @@ const MatchSummary = (() => {
         const b=jump(g,g.stage,'map-jump');
         b.style.gridColumn=String(pvpSlots.indexOf(Number(g.stage.split('-')[1]))+2);
         const tone=result(g);
-        const label=g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':tone;
+        const label=g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':g.streakEstimate?tone+' 추정':tone;
         b.append(element('small',label));
-        b.title=[g.stage,label,g.review?.endStreak].filter(Boolean).join(' · ');
+        b.title=[g.stage,label,g.streakEstimate?.streak||g.review?.endStreak].filter(Boolean).join(' · ');
         row.append(b);
       }
       timeline.append(row);
@@ -108,7 +111,7 @@ const MatchSummary = (() => {
       const links=element('div','','moment-list');
       for(const {g,title} of data.key){
         const b=jump(g,'','moment');
-        b.append(element('strong',g.stage),element('span',title),element('span','›'));
+        b.append(element('strong',g.stage),element('span',title+(g.streakEstimate?' 추정':'')),element('span','›'));
         links.append(b);
       }
       section.append(links);

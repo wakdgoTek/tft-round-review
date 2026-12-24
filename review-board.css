@@ -290,3 +290,15 @@
 }
 @media (max-width:560px) {.rack-results {grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-height:670px) {.rack-results {height:145px}}
+
+#report button.compare-streak {border:1px solid #625799;cursor:pointer;background:#2e2948;color:#e8e3ff}
+#report button.compare-streak:is(:hover,:focus-visible) {border-color:#c8b8ff;background:#413762}
+#report button.compare-streak strong {color:#e4daff}
+.streak-note {color:#cbbaff}
+.streak-cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.streak-cards section {display:grid;align-content:start;justify-items:center;gap:7px;background:#101729;border:1px solid #343f59;border-radius:12px;padding:12px;text-align:center}
+.streak-cards strong {font-size:21px}
+.streak-cards .won {color:#81ecd4}
+.streak-cards .lost {color:#ffaab5}
+.streak-cards canvas {width:min(100%,176px);border-radius:8px;aspect-ratio:2.2;background:#070a15}
+.streak-dialog>small {line-height:1.6;word-break:keep-all}

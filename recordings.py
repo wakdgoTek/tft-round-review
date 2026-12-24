@@ -259,6 +259,24 @@ def load_capture(path, slot, *, encoded):
         return None
 
 
+def earlier_frames(directory, group, selected):
+    """Lazy local-only fallback, at most two additional planning images."""
+    times = group.get('frameTimes', {})
+    if group.get('viewBreaks') or any(name not in times for name in selected):
+        return
+    used = {times[name] for name in selected}
+    cutoff = min([24] + [times[k] for k in ('both-bars', 'opening', 'combat-sample', 'last') if k in times])
+    blocked = excluded_frames(group)
+    for name in ('middle', 'first'):
+        if (name not in group['frames'] or name in blocked or name not in times
+                or times[name] in used or times[name] >= cutoff):
+            continue
+        used.add(times[name])
+        capture = load_capture(directory / f"{group['index']}-{name}.jpg", name, encoded=False)
+        if capture and not compact_shop_button(capture['_frame']):
+            yield name, capture['_frame']
+
+
 def review_frames(group, unavailable=()):
     chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
     times = group.get('frameTimes', {})
@@ -1015,9 +1033,12 @@ class Recorder:
             group['captureUnavailable'] = True
             raise CaptureUnavailable('저장된 캡처를 읽지 못했습니다. 파일을 확인한 뒤 이 구간만 다시 시도해 주세요.')
         captures = [ready[name] for name in selected]
-        result = self.analyze({'captures': captures, 'recorded': True, 'local': provider in ('builtin','local'),
-                               'cloud': provider == 'cloud', 'builtin': provider == 'builtin',
-                               'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, key)
+        payload = {'captures': captures, 'recorded': True, 'local': provider in ('builtin', 'local'),
+                   'cloud': provider == 'cloud', 'builtin': provider == 'builtin',
+                   'details': {'stage': group['stage'] or '', 'patch': match['patch']}}
+        if payload['local'] or payload['cloud']:
+            payload['_earlier'] = earlier_frames(directory, group, selected)
+        result = self.analyze(payload, key)
         return result, [capture['slot'] for capture in captures]
 
     def _cloud_batch(self, identifier, targets):

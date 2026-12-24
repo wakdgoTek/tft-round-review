@@ -211,10 +211,12 @@ function roundLabel(data) {
 function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const cloud = data.analysisProvider === 'cloud';
   const compact = cloud || data.analysisProvider === 'local';
-  const verdictTone = {승리: 'win', 패배: 'loss'}[data.verdict] || '';
+  const estimate = gearSource?.estimate;
+  const verdict = estimate?.verdict || data.verdict;
+  const verdictTone = {승리: 'win', 패배: 'loss'}[verdict] || '';
   const heading = section(example ? `예시 · ${roundLabel(data)}` : roundLabel(data));
   const header = element('div', '', 'report-head');
-  header.append(heading.firstChild, element('span', `${data.verdict} · 확신 ${data.confidence}`, `badge ${verdictTone}`));
+  header.append(heading.firstChild, element('span', estimate ? verdict + ' 추정 · 다음 라운드 근거' : `${verdict} · 확신 ${data.confidence}`, `badge ${verdictTone}`));
   heading.append(header, element('p', data.summary, 'summary'));
   const metrics = element('div', '', 'metrics');
   for (const [key, label] of Object.entries({health: '체력', gold: '골드', level: '레벨'})) {
@@ -223,9 +225,17 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
     metrics.append(metric);
   }
   if (data.streak && data.streak !== '미확인') {
-    const streak = element('div', '', 'metric');
-    streak.append(element('small', '교전 전 → 종료 · 추정'),
-      element('strong', data.streak + ' → ' + (data.endStreak || '미확인')));
+    const compare = gearSource?.compareStreak && (estimate || data.endStreak) && compact;
+    const streak = element(compare ? 'button' : 'div', '', 'metric');
+    if (compare) {
+      streak.type = 'button';
+      streak.onclick = gearSource.compareStreak;
+      streak.classList.add('compare-streak');
+      streak.title = '연속 기록 캡처 비교';
+    }
+    streak.append(element('small', (estimate ? '교전 전 → ' + estimate.stage : '교전 전 → 종료') +
+      (compare ? ' · 비교 ↗' : ' · 추정')),
+      element('strong', data.streak + ' → ' + (estimate?.streak || data.endStreak || '미확인')));
     metrics.append(streak);
   }
   heading.append(metrics);
@@ -306,6 +316,8 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
 
   const evidence = section('근거와 확인할 정보');
   const evidenceList = element('ul', '', 'detail-list');
+  if (estimate) evidenceList.append(element('li', '종료 표시가 없어 교전 전 ' + data.streak + '에서 ' +
+    estimate.stage + ' 시작 ' + estimate.streak + '로 바뀐 기록을 근거로 ' + verdict + '로 추정했습니다.'));
   for (const item of data.evidence) evidenceList.append(element('li', `${item.fact} (${item.source})`));
   for (const item of data.unknowns) evidenceList.append(element('li', `추가 확인 · ${item}`));
   if (!evidenceList.children.length) evidenceList.append(element('li', '확인된 정보가 없습니다.'));

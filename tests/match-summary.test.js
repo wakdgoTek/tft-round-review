@@ -33,3 +33,11 @@ test('never infer a reversal from gaps, end streaks or unreviewed rounds',()=>{
   assert.deepEqual(data.key.map(k=>k.title),['첫 패배 기록']);
   assert.deepEqual(analyze([]).key,[]);
 });
+
+test('explicit streak estimates count only on pending verdicts with a PvP review',()=>{
+  const rounds=[game(1,'2-1','판단 보류'),game(2,'2-2','패배'),game(3,'2-3'),game(4,'2-4','판단 보류')];
+  for (const g of rounds) g.streakEstimate={verdict:'승리'};
+  assert.deepEqual(rounds.map(result),['승리','패배','pending','other']);
+  assert.equal(analyze(rounds).wins,1);
+  assert.equal(rounds[0].review.verdict,'판단 보류');
+});

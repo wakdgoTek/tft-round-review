@@ -39,6 +39,45 @@ def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
 
 
+def check_streak_comparison(browser, folder):
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=2)
+        groups = []
+        for i, value in enumerate([2, 3], 1):
+            slots = ['first', 'planning', 'last']
+            review = dict(sample, state=dict(sample['state'], stage=f'3-{i}'), analysisProvider='local',
+                          verdict='판단 보류' if i == 1 else '패배', streak=str(value)+'연승',
+                          endStreak='' if i == 1 else '1연패',
+                          streakReadings={'first':value, 'planning':value, **({'last':-1} if i == 2 else {})})
+            groups.append(dict(index=i, stage=f'3-{i}', frames=slots, reviewFrames=slots, review=review))
+        groups[0]['streakEstimate'] = dict(index=2, stage='3-2', verdict='승리', streak='3연승')
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
+        p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
+        p.route('**/api/recordings/saved/*/*.jpg*', lambda route: route.fulfill(
+            path=app.ROOT/'review-mascot.webp', content_type='image/webp'))
+        p.evaluate("()=>RecordingView.open('saved')")
+        p.locator('#recording-rounds [data-index="1"]').click()
+        expect(p.locator('.review-top .badge')).to_contain_text('승리 추정')
+        button(p, '경기 요약').click()
+        expect(p.locator('.map-jump[data-index="1"]')).to_contain_text('승리 추정')
+        expect(p.locator('.streak-note')).to_contain_text('1건')
+        p.locator('.compare-streak').click()
+        expect(p.locator('.streak-dialog canvas:visible')).to_have_count(2)
+        p.locator('.streak-cards button').first.click()
+        expect(p.locator('.streak-cards section').first).to_contain_text('전투 직전 후보')
+        button(p, '3-2 라운드 열기').click()
+        expect(p.locator('.streak-dialog')).to_have_count(0)
+        expect(p.locator('.review-top .badge')).to_contain_text('패배')
+        p.locator('.compare-streak').click()
+        expect(p.locator('.streak-cards section').last).to_contain_text('종료 무렵')
+        p.keyboard.press('Escape')
+        expect(p.locator('.streak-dialog')).to_have_count(0)
+        assert not errors, errors
+
+
 def check_first_run(browser, folder):
     from recordings import Recorder
     recorder = Recorder(folder, lambda: '19.2', None)
@@ -677,6 +716,7 @@ if __name__ == '__main__':
         folder = Path(temp)
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
+            check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
             check_history(browser, folder / 'archive')
             check_builtin_recovery(browser, folder / 'recovery')

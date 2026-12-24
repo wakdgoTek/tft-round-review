@@ -1,8 +1,12 @@
 """Post-match UI cues. No player names, images or game logs leave the PC."""
+import math
+import re
+from collections import Counter
+
 import numpy as np
 from PIL import Image
 
-from recordings import compact_shop_button
+from recordings import FRAME_NAMES, compact_shop_button, excluded_frames
 
 
 # Small binary digit shapes in the streak counter. Reject ambiguous matches.
@@ -96,7 +100,20 @@ def markers(image, equipment=False):
     return find(green, red), find(red, green)
 
 
-def inspect(images, captures, stage):
+def recover_start(readings, earlier):
+    # Never break a tie with extra images. The two votes must be independent.
+    before = [v for name, v in readings.items() if name != 'last']
+    if len(set(before)) > 1:
+        return None
+    for name, image in earlier:
+        value = counter(image)
+        if value:
+            readings[name] = value
+            before.append(value)
+    return before[0] if len(before) >= 2 and len(set(before)) == 1 else None
+
+
+def inspect(images, captures, stage, *, readings=None):
     frames, values, candidates = [], [], []
     neutral = stage.startswith('1-') or stage.endswith(('-4', '-7'))
     for i, (image, capture) in enumerate(zip(images, captures), 1):
@@ -108,6 +125,8 @@ def inspect(images, captures, stage):
             basis = '공동 선택 또는 몬스터 라운드 가능성이 있어 대인전 분석에서 제외했습니다.'
         else:
             value = counter(image)
+            if value and readings is not None and slot:
+                readings[slot] = value
             if slot == 'last' or capture.get('phase') == '전투 후':
                 if value:
                     values.append((True, value))
@@ -129,3 +148,82 @@ def inspect(images, captures, stage):
     end = after[0] if len(after) == 1 else None
     best = candidates[0] if candidates else None
     return frames, best, start, end
+
+
+def _start(group):
+    """A corroborated reading on a real, correctly numbered player fight."""
+    report = group.get('review')
+    if (not isinstance(report, dict) or report.get('analysisProvider') not in ('cloud', 'local')
+            or report.get('viewBlocked') or group.get('error') or group.get('viewBreaks')
+            or group.get('unreadableFrames') or group.get('reviewFailed') or group.get('captureUnavailable')
+            or not re.fullmatch(r'[2-9]-[12356]', str(group.get('stage')))):
+        return None
+    value = re.fullmatch(r'([1-9])연([승패])', str(report.get('streak')))
+    if not value:
+        return None
+    start = int(value[1]) * (1 if value[2] == '승' else -1)
+    slots, views = group.get('reviewFrames'), report.get('perspectives')
+    times = group.get('frameTimes')
+    if (not isinstance(slots, list) or not isinstance(views, list) or len(views) != len(slots)
+            or not isinstance(times, dict) or not isinstance(group.get('frames'), list)
+            or not isinstance(group.get('compactShopFrames', []), list)
+            or not all(isinstance(k, str) for k in group['frames'] + group.get('compactShopFrames', []))
+            or not all(isinstance(v, dict) and v.get('number') == i and v.get('view') != '정찰'
+                       and v.get('visibleStage') in ('', group['stage']) for i, v in enumerate(views, 1))
+            or not any(v.get('view') == '내 실제 교전' and name != 'last' for name, v in zip(slots, views))):
+        return None
+    readings = report.get('streakReadings', {})
+    if not isinstance(readings, dict) or not all(k in ('middle', 'first') or k in slots for k in readings):
+        return None
+    blocked = excluded_frames(group)
+    stamps = set()
+    for name in slots + [k for k in readings if k not in slots]:
+        if name not in FRAME_NAMES or name not in group['frames'] or name in blocked:
+            return None
+        stamp = times.get(name)
+        if type(stamp) not in (int, float) or not 0 <= stamp < math.inf or stamp in stamps:
+            return None
+        stamps.add(stamp)
+    if 'streakReadings' in report:
+        before = [v for k, v in readings.items() if k != 'last']
+        if len(before) < 2 or not all(type(v) is int and v == start for v in before):
+            return None
+    elif len([k for k in slots if k != 'last']) < 2:
+        return None
+    return start
+
+
+def for_display(match):
+    """Resolve missing end readings only on the local detail response.
+
+    Both starting streaks must already exist independently. Never chain an
+    estimate, overwrite a report, or use this for training, coaching or sync.
+    """
+    groups = match.get('groups')
+    if (match.get('status') != 'complete' or match.get('autoPending') or match.get('recoveredEnd')
+            or not isinstance(groups, list) or not all(isinstance(g, dict) and type(g.get('index')) is int
+                                                      and isinstance(g.get('stage'), (str, type(None))) for g in groups)):
+        return match
+    counts = Counter(g['stage'] for g in groups if g.get('stage'))
+    indexes = Counter(g['index'] for g in groups)
+    display = list(groups)
+    for i, (current, following) in enumerate(zip(groups, groups[1:])):
+        stage, other = current.get('stage'), following.get('stage')
+        if (not stage or not re.fullmatch(r'[2-9]-[125]', stage) or other != stage[:2] + str(int(stage[2]) + 1)
+                or following['index'] != current['index'] + 1 or counts[stage] != 1 or counts[other] != 1
+                or indexes[current['index']] != 1 or indexes[following['index']] != 1):
+            continue
+        report = current.get('review')
+        if not isinstance(report, dict) or report.get('verdict') != '판단 보류' or report.get('endStreak'):
+            continue
+        outcome = transition(_start(current), _start(following))
+        if not outcome:
+            continue
+        # Legacy local reviews predate the structured per-slot readings.
+        # An unchanged or contradictory end mark is not a missing mark.
+        if ('last' in report.get('streakReadings', {}) or
+                any(str(p.get('basis')).startswith('종료 무렵 연속 기록 표시') for p in report['perspectives'])):
+            continue
+        display[i] = dict(current, streakEstimate=dict(verdict=outcome, stage=other, index=following['index'],
+                                                       streak=following['review']['streak']))
+    return dict(match, groups=display)
