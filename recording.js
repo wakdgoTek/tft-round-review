@@ -25,11 +25,15 @@ const RecordingView = (() => {
   let activeIndex;
   let unitKey, unitRequest;
   async function recognize(record,round) {
-    if (record.status !== 'complete') return null;
+    // The unit pass reconciles the whole match. While reports are still
+    // arriving, use each round's gear inline and wait for the final refresh.
+    if (record.status !== 'complete' || currentState?.analysis?.match===record.id ||
+        currentState?.queued?.includes(record.id)) return null;
     const key = [record.id,record.groups.filter(g=>g.review).length,currentState?.active].join('.');
     if (key !== unitKey || !unitRequest) {
       unitKey = key;
-      unitRequest = fetch('/api/recordings/' + record.id + '/units').then(r => r.ok ? r.json() : null);
+      unitRequest = fetch('/api/recordings/' + record.id + '/units')
+        .then(r => r.ok ? r.json() : null).catch(()=>null);
     }
     const summary = await unitRequest;
     if (!summary?.groups && key === unitKey) unitRequest = null;
@@ -278,7 +282,13 @@ const RecordingView = (() => {
         round.error || '분석하면 승패 요인과 다음 선택을 이 자리에서 볼 수 있어요.'));
       evidence.append(notice);
     }
-    const names = [...round.frames].sort((a, b) => frameOrder(round, a, b));
+    const missing = new Set(round.unreadableFrames || []);
+    const names = round.frames.filter(name=>!missing.has(name)).sort((a, b) => frameOrder(round, a, b));
+    if (missing.size && names.length) {
+      const note=element('p','복기할 때 읽지 못한 캡처 '+missing.size+'장을 제외했습니다.','fine skipped-frames');
+      note.title=[...missing].map(name=>frameLabels[name] || name).join(' · ');
+      evidence.append(note);
+    }
     const viewer = element('div', '', 'capture-viewer');
     const hero = element('img');
     const full = element('a');
@@ -311,7 +321,7 @@ const RecordingView = (() => {
     const shortcuts = element('div', '', 'frame-shortcuts');
     const flagged = new Map();
     for (const name of names) {
-      if (round.compactShopFrames?.includes(name)) flagged.set(name, '상점 접힘');
+      if (Array.isArray(round.compactShopFrames) && round.compactShopFrames.includes(name)) flagged.set(name, '상점 접힘');
       const n = (round.reviewFrames?.indexOf(name) ?? -1) + 1;
       if (n && round.review?.perspectives?.some(p=>p.number===n && p.view==='정찰'))
         flagged.set(name, '정찰 추정');

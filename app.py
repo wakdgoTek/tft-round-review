@@ -21,7 +21,7 @@ import cloud_coach
 import gear_evidence
 from tft_stats import RiotError
 from public_data import create_tft_stats
-from recordings import FRAME_NAMES, MAX_GROUPS, analysis_error
+from recordings import FRAME_NAMES, MAX_GROUPS, MAX_IMAGE_BYTES, analysis_error
 
 
 class ThreadingHTTPServer(_HTTPServer):
@@ -71,7 +71,6 @@ DEFAULT_PORT = 8746
 APP_ID = 'tft-round-review'
 APP_NAME = '헥스노트'
 MODEL = os.environ.get('TFT_REVIEW_MODEL', 'gpt-5.4-mini')
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_BODY_BYTES = 21 * 1024 * 1024
 IMAGE_URL = re.compile(r'data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)')
 FIELDS = {
@@ -196,7 +195,7 @@ unknowns에는 결론을 바꿀 수 있는 빠진 정보나 구체적으로 추�
 '''.strip()
 
 
-def build_input(payload, recorded=False):
+def build_input(payload, recorded=False, *, in_process=False):
     if not isinstance(payload, dict):
         raise ValueError('요청 형식이 올바르지 않습니다.')
     captures = payload.get('captures')
@@ -212,6 +211,13 @@ def build_input(payload, recorded=False):
     info = {key: details[key].strip() for key in FIELDS if details.get(key, '').strip()}
     content = [{'type': 'input_text', 'text': '경기 종료 후 복기. 사용자 입력(수치는 가능한 당시 기준): ' + json.dumps(info, ensure_ascii=False)}]
     for number, capture in enumerate(captures, 1):
+        if recorded and in_process and isinstance(capture, dict) and '_frame' in capture:
+            from PIL import Image
+            frame = capture['_frame']
+            if not isinstance(frame, Image.Image) or frame.mode != 'RGB':
+                raise ValueError('저장된 화면을 읽을 수 없습니다.')
+            content.append({'type': 'recorded_frame', 'frame': frame})
+            continue
         if not isinstance(capture, dict) or not isinstance(capture.get('data'), str):
             raise ValueError('캡처 파일을 다시 선택해 주세요.')
         phase = capture.get('phase')
@@ -374,7 +380,8 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
     details = payload.get('details', {})
     stage = details.get('stage', '').strip()
     try:
-        images = [local_ai.decode(part['image_url']) for part in content if part['type'] == 'input_image']
+        images = [part['frame'] if part['type'] == 'recorded_frame' else local_ai.decode(part['image_url'])
+                  for part in content if part['type'] in ('input_image', 'recorded_frame')]
     except OSError as error:
         raise ValueError('캡처 파일을 읽을 수 없습니다.') from error
     captures = payload['captures'] if recorded else [{'phase': c['phase']} for c in payload['captures']]
@@ -414,14 +421,16 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
 연습 후보와 적용 방법은 {json.dumps(options, ensure_ascii=False)}입니다.
 후열이 뭉쳤으면 분산, 상대가 후열과 같은 쪽에 몰렸으면 보호, 전열이 상대와 어긋났으면 조정을 고려하세요.
 이전까지 연패 중이라면 주력 딜러 생존에 유용한 연습을 우선하세요."""
-        area = image.crop((max(0, int(w/2-h*.49)), int(h*.06), min(w, int(w/2+h*.49)), int(h*.66)))
         risks = {'후열 분산': '후열 동시 피격', '측면 보호': '측면 돌파', '전열 조정': '주 탱커가 아닌 기물에 공격 집중',
                  '첫 타깃 확인': '전열이 갈라지면서 후열 노출'}
         if cloud:
             pending = cloud_coach.prepare(stage, start, outcome, front, back, rivals, options, risks, number)
         else:
-            raw = ({'drill': next(reversed(options))} if builtin else
-                   local_ai.generate(prompt, obj(drill=choices(*options)), [area]))
+            if builtin:
+                raw = {'drill': next(reversed(options))}
+            else:
+                area = image.crop((max(0, int(w/2-h*.49)), int(h*.06), min(w, int(w/2+h*.49)), int(h*.66)))
+                raw = local_ai.generate(prompt, obj(drill=choices(*options)), [area])
             action, check = options[raw['drill']]
             factors.append(dict(captureNumber=number, title=raw['drill'], explanation=check, confidence='낮음'))
             actions.append(dict(action=action, reason='확인할 위험 · ' + risks[raw['drill']], condition=check))
@@ -490,7 +499,7 @@ def openai_key(value, required=False):
 def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False, cloud=False, builtin=False):
     held = (recorded and local and builtin and not cloud and isinstance(payload, dict)
             and payload.get('viewBlocked') is True and payload.get('captures') == [])
-    content = [] if held else build_input(payload, recorded)
+    content = [] if held else build_input(payload, recorded, in_process=local or cloud)
     if local or cloud:
         result = board_review(payload, content, recorded, cloud, builtin)
         data = catalog_for(payload)

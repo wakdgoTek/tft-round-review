@@ -63,9 +63,14 @@ def check_first_run(browser, folder):
         loc('.launch .primary').click()
         expect(loc('.arena-grid')).to_be_visible()
         loc('#lab-tab').click()
-        icon = loc('#item-picker .item-art').first
-        icon.scroll_into_view_if_needed()
-        assert icon.evaluate('async image => { await image.decode(); return image.naturalWidth > 0; }')
+        # An initial catalog refresh can replace the picker while the tab opens.
+        page.wait_for_function("""() => {
+            const image = document.querySelector('#item-picker .item-art');
+            if (!image) return false;
+            image.scrollIntoView({block:'nearest'});
+            return image.complete && image.naturalWidth > 0;
+        }""")
+        expect(loc('#item-picker .item-art').first).to_be_visible()
         assert page.evaluate('document.body.scrollWidth <= innerWidth')
         assert not errors, errors
 
@@ -394,7 +399,8 @@ def check(browser, folder):
         meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5)
         groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
                   for i, v in enumerate(['승리', '패배', '승리'], 1)]
-        groups[0].update(frames=['opening','both-bars','middle'], reviewFrames=['both-bars','middle'],
+        groups[0].update(frames=['opening','both-bars','middle','last'], reviewFrames=['both-bars','middle'],
+                         unreadableFrames=['last'],
                          compactShopFrames=['opening'], frameTimes={'opening':20,'both-bars':22,'middle':35},
                          viewBreaks=[20])
         groups[0]['review']['factors'] = [dict(sample['factors'][0], captureNumber=1)]
@@ -405,7 +411,8 @@ def check(browser, folder):
                                   '', recorded=True, local=True, builtin=True)
         groups.append(dict(index=4, stage='4-5', frames=['opening'], review=held,
                            reviewFrames=[], compactShopFrames=['opening']))
-        groups.append(dict(index=5, stage='4-6', frames=[]))
+        groups.append(dict(index=5, stage='4-6', frames=['first'], unreadableFrames=['first'],
+                           error='저장된 캡처를 읽지 못했습니다.'))
         p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
             available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
         p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
@@ -414,6 +421,9 @@ def check(browser, folder):
         p.evaluate("()=>RecordingView.open('saved')")
         button(p, '원본 캡처').click()
         viewer = p.locator('.capture-viewer')
+        expect(p.locator('.skipped-frames')).to_contain_text('캡처 1장')
+        expect(viewer.locator('.capture-strip button')).to_have_count(3)
+        expect(viewer.locator('[data-frame="last"]')).to_have_count(0)
         expect(viewer).to_have_attribute('data-current','both-bars')
         button(p, '시점 확인 · 2장').click()
         expect(viewer).to_have_attribute('data-current','opening')
@@ -436,6 +446,9 @@ def check(browser, folder):
         expect(button(p, '이 교전 실험하기')).to_be_disabled()
         expect(button(p, '기물·장비')).to_have_count(0)
         p.locator('#round-filter [data-filter="pending"]').click()
+        expect(p.locator('.analysis-notice')).to_contain_text('저장된 캡처를 읽지 못했습니다.')
+        expect(button(p, '분석 다시 시도')).to_be_enabled()
+        expect(p.locator('.capture-viewer')).to_have_count(0)
         p.locator('.pending-overview summary').click()
         p.locator('.map-jump[data-index="2"]').click()
         expect(p.locator('#recording-rounds button:visible')).to_have_count(5)

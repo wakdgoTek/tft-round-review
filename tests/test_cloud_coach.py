@@ -70,3 +70,20 @@ class CloudCoachTests(unittest.TestCase):
         self.assertEqual(self.recorder.provider, 'cloud')
         self.recorder.queue_review(self.identifier, None, '')
         self.assertEqual(len(self.recorder.pending[self.identifier]), 2)
+
+    def test_no_cloud_call_for_missing_frames_and_other_round_still_runs(self):
+        record = self.recorder.match(self.identifier)
+        for slot in record['groups'][0]['frames']:
+            (self.recorder.root/self.identifier/f'1-{slot}.jpg').write_bytes(b'bad')
+        with patch('cloud_coach.complete') as complete:
+            self.recorder._cloud_batch(self.identifier, [1])
+            complete.assert_not_called()
+            failed = self.recorder.match(self.identifier)
+            self.assertTrue(failed['autoPending'])
+            self.assertTrue(failed['groups'][0]['captureUnavailable'])
+            self.recorder._cloud_batch(self.identifier, [2])
+            complete.assert_called_once()
+        finished = self.recorder.match(self.identifier)
+        self.assertFalse(finished['autoPending'])
+        self.assertTrue(finished['groups'][1]['review'])
+        self.assertIn('1개 구간', finished['analysisError'])

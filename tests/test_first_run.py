@@ -27,6 +27,17 @@ class FirstRunTests(unittest.TestCase):
             return app.analyze_review(payload, key, recorded=True, local=True, builtin=True)
         return Recorder(self.folder, lambda: '19.2', review)
 
+    def test_decoded_frames_are_internal_only(self):
+        payload = dict(captures=[{'_frame': Image.new('RGB', (640, 360)), 'phase': '미지정'}])
+        with patch('app.request_review') as paid, patch('local_ai.decode') as decode:
+            for kwargs in [dict(recorded=True), dict(local=True), dict(cloud=True)]:
+                with self.assertRaises(ValueError):
+                    app.analyze_review(payload, '', **kwargs)
+            report = app.analyze_review(payload, '', recorded=True, local=True, builtin=True)
+            self.assertNotIn('_frame', json.dumps(report))
+            decode.assert_not_called()
+            paid.assert_not_called()
+
     def test_fresh_works_without_keys_models_or_consent(self):
         rec = self.recorder()
         self.assertEqual((rec.enabled, rec.provider, rec.auto_analyze, rec.share_since), (True, 'builtin', True, 0))

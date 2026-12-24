@@ -232,3 +232,89 @@ class RecordingTests(unittest.TestCase):
         self.recorder.queue_review(match.id, 1, 'new-key')
         self.wait_for(lambda: self.recorder.matches()[0]['analyzed'] == 1)
         self.assertEqual(self.requests[0][1], 'new-key')
+
+    def test_missing_round_does_not_starve_next_round_and_can_be_repaired(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n, stage in enumerate(('3-1', '3-2', '3-3')):
+            for t in (0, 3):
+                match.frame(stage, 100 + 40*n + t, self.image())
+        match.finish(True, auto_analyze=True)
+        for name in match.groups[1]['frames']:
+            path = match.directory / f'2-{name}.jpg'
+            path.write_bytes(path.read_bytes()[:120])
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        self.wait_for(lambda: not self.recorder.matches()[0]['autoPending'])
+        result = self.recorder.match(match.id)
+        self.assertEqual([bool(g['review']) for g in result['groups']], [True, False, True])
+        self.assertEqual([p['details']['stage'] for p, _ in self.requests], ['3-1', '3-3'])
+        self.assertIn('1개 구간', result['analysisError'])
+        self.assertTrue(result['groups'][1]['captureUnavailable'])
+        self.assertEqual(self.recorder.matches()[0]['analyzed'], 2)
+        self.image().save(match.directory/'2-first.jpg')
+        self.recorder.queue_review(match.id, 2, '')
+        self.wait_for(lambda: self.recorder.matches()[0]['analyzed'] == 3)
+        fixed = self.recorder.match(match.id)
+        self.assertFalse(fixed['analysisError'])
+        self.assertFalse(fixed['groups'][1]['error'])
+        self.assertNotIn('captureUnavailable', fixed['groups'][1])
+        self.assertEqual(fixed['groups'][1]['reviewFrames'], ['first'])
+        self.assertEqual(len(self.requests), 3)
+
+    def test_missing_file_does_not_delete_the_rest_of_a_manual_batch(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n, stage in enumerate(('2-1', '2-2')):
+            for t in (0, 3):
+                match.frame(stage, 100 + n*40 + t, self.image())
+        match.finish(True)
+        for name in match.groups[0]['frames']:
+            (match.directory / f'1-{name}.jpg').unlink()
+        self.recorder.configure(True, False, '', provider='builtin')
+        self.recorder.queue_review(match.id, None, '')
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        self.wait_for(lambda: self.recorder.matches()[0]['analyzed'] == 1)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.requests[0][0]['details']['stage'], '2-2')
+
+    def test_reselects_intact_slots_in_order_without_using_any_scout_timestamp(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        slots = ['first', 'middle', 'planning', 'opening', 'both-bars', 'opening-alt',
+                 'opening-late', 'combat-sample', 'last']
+        group = dict(index=1, stage='3-1', frames=slots, compactShopFrames=['middle'],
+                     frameTimes=dict(zip(slots, (0, 9, 9, 15, 15, 18, 22, 30, 45))))
+        for slot in slots:
+            self.image().save(match.directory / f'1-{slot}.jpg')
+        (match.directory/'1-both-bars.jpg').write_bytes(b'\xff\xd8\xffbad\xff\xd9')
+        (match.directory/'1-opening-alt.jpg').unlink()
+        for provider in ('builtin', 'local', 'cloud', 'openai'):
+            self.recorder.provider = provider
+            _, names = self.recorder._prepare_group(match.id, match.manifest, group, '')
+            self.assertEqual(names, ['first', 'opening', 'opening-late', 'combat-sample', 'last'])
+            self.assertEqual(set(group['unreadableFrames']), {'both-bars', 'opening-alt'})
+            captures = self.requests[-1][0]['captures']
+            self.assertEqual([c['slot'] for c in captures], names)
+            for capture in captures:
+                if provider == 'openai':
+                    self.assertTrue(capture['data'].startswith('data:image/jpeg;base64,'))
+                    self.assertNotIn('_frame', capture)
+                else:
+                    self.assertNotIn('data', capture)
+                    self.assertEqual(capture['_frame'].mode, 'RGB')
+                    self.assertEqual(capture['_frame'].size, (640, 360))
+
+    def test_invalid_view_flags_and_times_fail_closed_per_round(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n, stage in enumerate(('3-1', '3-2', '3-3')):
+            for t in (0, 3):
+                match.frame(stage, 100 + 40*n + t, self.image())
+        match.groups[0]['compactShopFrames'] = [[]]
+        match.groups[1]['frameTimes'] = {'first': 'unknown'}
+        match.finish(True, auto_analyze=True)
+        self.recorder.provider = 'openai'
+        for index in (1, 2, 3):
+            self.recorder._review_saved(match.id, index, 'test-key')
+        result = self.recorder.match(match.id)
+        self.assertFalse(result['autoPending'])
+        self.assertIn('2개 구간', result['analysisError'])
+        self.assertEqual([p['details']['stage'] for p, _ in self.requests], ['3-3'])

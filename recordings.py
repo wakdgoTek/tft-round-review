@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 import cloud_coach
@@ -17,6 +18,7 @@ from game_lifecycle import MatchLifecycle
 
 MATCH_ID = re.compile(r'[0-9a-f]{32}')
 MAX_GROUPS = 48
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
 FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'middle', 'last', 'before-bars', 'both-bars', 'combat-sample')
 RECONNECT_GRACE = 20
 ANALYSIS_ERRORS = {
@@ -144,7 +146,7 @@ def saved_compact_views(directory, group):
                 with Image.open(directory / f"{group['index']}-{slot}.jpg") as image:
                     if compact_shop_button(image):
                         limited.append(slot)
-            except OSError:
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 continue
     return limited
 
@@ -162,13 +164,53 @@ def view_breaks(group):
     return [t for t in group.get('viewBreaks', ()) if type(t) in (int, float) and math.isfinite(t) and t >= 0]
 
 
-def review_frames(group):
+class CaptureUnavailable(ValueError):
+    """A single round has no readable evidence. Other rounds can proceed."""
+
+
+def auto_targets(match):
+    # A failed frame read is retried explicitly, never in a tight worker loop.
+    return [g['index'] for g in match['groups']
+            if g['stage'] and not g['review'] and not g.get('captureUnavailable')]
+
+
+def missing_notice(match):
+    count = sum(bool(g.get('captureUnavailable')) for g in match['groups'])
+    return f'캡처를 읽지 못한 {count}개 구간은 건너뛰었습니다. 해당 구간에서 다시 시도할 수 있어요.' if count else ''
+
+
+def load_capture(path, slot, *, encoded):
+    # MatchCapture writes bounded JPEGs. Decode once before assigning a
+    # capture number, so a corrupt image can be replaced without shifting
+    # references in the resulting report. Only the remote image API needs
+    # base64. Local review and the numeric coach can reuse the loaded RGB.
+    from PIL import Image
+    try:
+        with path.open('rb') as stream:
+            data = stream.read(MAX_IMAGE_BYTES + 1)
+        if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
+            return None
+        with Image.open(BytesIO(data), formats=['JPEG']) as image:
+            if min(image.size) < 160 or image.width > 1920 or image.height > 1080:
+                return None
+            image.load()
+            capture = dict(phase='미지정', slot=slot, compactShop=False)
+            if encoded:
+                capture['data'] = 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')
+            else:
+                capture['_frame'] = image if image.mode == 'RGB' else image.convert('RGB')
+            return capture
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def review_frames(group, unavailable=()):
     chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
     times = group.get('frameTimes', {})
     prep = 'planning'
     if 'before-bars' in times and ('planning' not in times or 0 <= times['planning'] - times['before-bars'] <= 6):
         prep = 'before-bars'
-    limited = excluded_frames(group)
+    limited = excluded_frames(group).union(unavailable)
     if prep in limited:
         prep = next((name for name in ('middle', 'first', 'planning', 'before-bars')
                      if name in group['frames'] and name not in limited), prep)
@@ -693,7 +735,7 @@ class Recorder:
                     if not valid_recording(match, identifier) or match['status'] != 'complete':
                         self.shutdown.wait(0.1)
                         continue
-                    batch = [g['index'] for g in match['groups'] if g['stage'] and not g['review']]
+                    batch = auto_targets(match)
                     index = batch[0] if batch else None
                     key = ''
                     with self.lock:
@@ -721,7 +763,17 @@ class Recorder:
 
     def _prepare_group(self, identifier, match, group, key):
         directory = self.root / identifier
-        captures = []
+        group.pop('captureUnavailable', None)
+        group.pop('unreadableFrames', None)
+        # Reject malformed evidence metadata for this group alone. Treating
+        # unknown perspective flags as empty could admit a scout screenshot.
+        flags = group.get('compactShopFrames', [])
+        times = group.get('frameTimes', {})
+        if (not isinstance(flags, list) or not all(isinstance(s, str) for s in flags)
+                or not isinstance(times, dict) or not all(
+                    (type(t) is int or type(t) is float and math.isfinite(t)) and t >= 0 for t in times.values())):
+            group['captureUnavailable'] = True
+            raise CaptureUnavailable('이 구간의 캡처 시각이나 시점 표시를 읽지 못해 자동 분석을 건너뛰었습니다.')
         if 'compactShopFrames' not in group:
             group['compactShopFrames'] = saved_compact_views(directory, group)
         blocked = excluded_frames(group)
@@ -734,17 +786,26 @@ class Recorder:
                                    'cloud': False, 'viewBlocked': True,
                                    'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, '')
             return report, []
-        for name in selected:
-            if name not in FRAME_NAMES:
-                continue
-            try:
-                data = (directory / f"{group['index']}-{name}.jpg").read_bytes()
-            except OSError:
-                continue
-            captures.append({'phase': '미지정', 'slot': name, 'compactShop': name in group['compactShopFrames'],
-                             'data': 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')})
-        if not captures:
-            raise ValueError('저장된 캡처를 읽지 못했습니다.')
+        ready, missing = {}, []
+        while selected:
+            for name in selected:
+                if name in ready:
+                    continue
+                path = directory / f"{group['index']}-{name}.jpg"
+                frame = load_capture(path, name, encoded=self.provider == 'openai') if name in FRAME_NAMES else None
+                if frame is None:
+                    missing.append(name)
+                else:
+                    ready[name] = frame
+            if all(name in ready for name in selected):
+                break
+            selected = review_frames(group, missing)
+        if missing:
+            group['unreadableFrames'] = missing
+        if not selected:
+            group['captureUnavailable'] = True
+            raise CaptureUnavailable('저장된 캡처를 읽지 못했습니다. 파일을 확인한 뒤 이 구간만 다시 시도해 주세요.')
+        captures = [ready[name] for name in selected]
         result = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
                                'cloud': self.provider == 'cloud', 'builtin': self.provider == 'builtin',
                                'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, key)
@@ -757,7 +818,7 @@ class Recorder:
             return
         groups = [g for g in match['groups'] if not g['review'] and g['index'] in targets]
         if not groups:
-            if match.get('autoPending') and not any(g['stage'] and not g['review'] for g in match['groups']):
+            if match.get('autoPending') and not auto_targets(match):
                 match['autoPending'] = False
                 write_json(directory / 'match.json', match)
                 write_json(directory / 'summary.json', summarize_match(match))
@@ -777,17 +838,21 @@ class Recorder:
                 try:
                     report, names = self._prepare_group(identifier, match, group, '')
                     prepared.append((group, report, names))
+                except CaptureUnavailable as error:
+                    group['error'] = str(error)
                 except (OSError, ValueError, RuntimeError):
                     group['error'] = match['analysisError'] = '캡처를 읽지 못했습니다. 해당 라운드를 확인하세요.'
-            cloud_coach.complete([report for _, report, _ in prepared])
+            if prepared:
+                cloud_coach.complete([report for _, report, _ in prepared])
             for group, report, names in prepared:
                 group.update(review=report, reviewFrames=names, error='')
         except (ValueError, RuntimeError) as error:
             match['analysisError'] = str(error)
             for group, _, _ in prepared:
                 group['error'] = str(error)
-        if match['analysisError'] or not any(g['stage'] and not g['review'] for g in match['groups']):
+        if match['analysisError'] or not auto_targets(match):
             match['autoPending'] = False
+        match['analysisError'] = match['analysisError'] or missing_notice(match)
         write_json(directory / 'match.json', match)
         write_json(directory / 'summary.json', summarize_match(match))
 
@@ -802,6 +867,8 @@ class Recorder:
             try:
                 group['review'], group['reviewFrames'] = self._prepare_group(identifier, match, group, api_key)
                 group['error'] = ''
+            except CaptureUnavailable as error:
+                group['error'] = str(error)
             except (OSError, ValueError, RuntimeError) as error:
                 if isinstance(error, HTTPError):
                     message = analysis_error(error)
@@ -813,7 +880,8 @@ class Recorder:
                 match['autoPending'] = False
                 with self.lock:
                     self.pending.pop(identifier, None)
-        if not any(round['stage'] and not round['review'] for round in match['groups']):
+        match['analysisError'] = match['analysisError'] or missing_notice(match)
+        if not auto_targets(match):
             match['autoPending'] = False
         write_json(directory / 'match.json', match)
         if match.get('ended'):
