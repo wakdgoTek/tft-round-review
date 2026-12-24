@@ -544,18 +544,26 @@ const ReviewBoard = (() => {
         const half=element('div','','arena-side '+(team?'enemy':'ally'));
         const tag=element('header','','arena-team');
         tag.append(element('strong',titles[team]),element('span',counts[team]+'명 식별'));
-        const edited=editable ? side.units.filter(p=>{
-          const edit=context.editor(team,p);
-          return edit?.value || edit?.load;
-        }) : [];
-        if(edited.length){
-          const next=button('수정 '+edited.length+' ›',()=>{
-            const index=edited.findIndex(p=>tileAt(team,p)===selected);
-            jumpTo(team,edited[(index+1)%edited.length]);
-          },'edited-next');
-          next.title=titles[team]+'에서 직접 고친 기물 차례로 보기';
-          next.setAttribute('aria-label',next.title+' · '+edited.length+'개');
+        function cycle(pieces,label,title,cls){
+          if(!pieces.length)return;
+          const next=button(label+' '+pieces.length+' ›',()=>{
+            const index=pieces.findIndex(p=>tileAt(team,p)===selected);
+            jumpTo(team,pieces[(index+1)%pieces.length]);
+          },cls);
+          next.title=titles[team]+'에서 '+title+' 차례로 보기';
+          next.setAttribute('aria-label',next.title+' · '+pieces.length+'개');
           tag.append(next);
+        }
+        if(editable){
+          const unknown=[], edited=[];
+          for(const p of side.units){
+            const edit=context.editor(team,p);
+            if(!edit)continue;
+            if(edit.value || edit.load)edited.push(p);
+            if(!p.unitId && p.items.length && !edit.value)unknown.push(p);
+          }
+          cycle(unknown.sort((a,b)=>b.items.length-a.items.length),'착용자 ?','장비가 많은 미확인 기물부터','wearer-next');
+          cycle(edited,'수정','직접 고친 기물','edited-next');
         }
         const sourceText=element('small',side.coverage);
         sourceText.title=side.source||'';

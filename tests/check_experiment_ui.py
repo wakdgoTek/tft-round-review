@@ -250,7 +250,8 @@ def check(browser, folder):
             const q={...p,x:.5535};
             const item=gear.items.find(i=>i.icon);
             const row={gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,
-                holders:[{...p,items:[{id:item.id,similarity:.91}]}],points:[p,q,{team:0,x:.5,y:.379}]},
+                holders:[{...p,items:[{id:item.id,similarity:.91}],comparison:{...p,index:7,stage:'4-5',
+                  aspect:2,capture:1,currentMana:0,openingMana:0,sharedItems:1}}],points:[p,q,{team:0,x:.5,y:.379}]},
                 teams:[[],[{id:unit.id,source:'교전 스킬 추정'}]],bars:[2,2]};
             sample.analysisProvider='local';
             delete sample.catalogRevision;
@@ -265,6 +266,19 @@ def check(browser, folder):
         reserve=loc('.reserve-unit[draggable=true]')
         ally=loc('.ally .occupied')
         p.set_viewport_size({'width':1366,'height':768})
+        shortcut=loc('.enemy .wearer-next')
+        shortcut.press('Enter')
+        expect(first).to_have_attribute('aria-pressed','true')
+        expect(loc('.board-comparison')).to_contain_text('4-5 · 0%')
+        expect(loc('.board-comparison')).to_contain_text('확인이 필요해요')
+        expect(loc('.board-comparison .gear-zoom')).to_have_count(2)
+        button(p,'기물·장비').click()
+        entry=loc('.advice-entry').first
+        entry.locator('summary').click()
+        expect(entry.locator('.gear-zoom')).to_have_count(2)
+        expect(entry.locator('.gear-compare')).to_contain_text('확인이 필요해요')
+        entry.locator('summary').click()
+        button(p,'배치').click()
         reserve.drag_to(ally)
         expect(ally.locator('.local-face')).to_have_count(0)
         expect(loc('.can-link')).to_have_count(0)
@@ -273,8 +287,12 @@ def check(browser, folder):
         expect(first.locator('.gear-icon')).to_have_count(1)
         expect(reserve).to_have_count(0)
         expect(loc('.recognized-team').last).to_contain_text('착용자 연결 1/1개')
+        expect(shortcut).to_have_count(0)
+        expect(loc('.board-comparison')).to_have_count(0)
         loc('.edit-feedback button').click()
         expect(first.locator('.local-face')).to_have_count(0)
+        expect(shortcut).to_have_count(1)
+        expect(loc('.board-comparison .gear-zoom')).to_have_count(2)
         reserve.press('Enter')
         expect(loc('.link-choice')).to_have_count(2)
         expect(loc('.link-choice .sprite-crop')).to_have_count(2)

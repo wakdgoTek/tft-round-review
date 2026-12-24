@@ -400,24 +400,34 @@ const GearAdvice = (() => {
     return box;
   }
 
+  function comparisonRefs(holder) {
+    if(!holder || holder.manualName || holder.manualGear)return [];
+    if(!holder.unit)return holder.comparison?[holder.comparison]:[];
+    return holder.witness?[holder.witness,holder.secondWitness].filter(Boolean):[];
+  }
+
+  const comparisonNote=n=>'완성 장비 '+n+'개가 같고 외형이 비슷해요. 같은 상대나 기물인지는 확인이 필요해요.';
+
   // Only mount comparison crops for the selected holder. Witness URLs
   // stay local and use the capture number of their own round.
   function boardComparison(holder,observed,source) {
-    if(!source?.image || !holder?.unit || !holder.witness || holder.manualName)return null;
+    const refs=comparisonRefs(holder);
+    if(!source?.image || !refs.length)return null;
     const row=element('div','','board-comparison');
     const label=(stage,mana)=>stage+(Number.isFinite(mana)?' · '+mana+'%':'');
     const here=evidenceCrop(source,{...observed,x:holder.x,y:holder.y},
-      label('현재',holder.openingMana),true);
+      label('현재',holder.openingMana??holder.comparison?.currentMana),true);
     if(!here)return null;
     row.append(here);
-    for(const ref of [holder.witness,holder.secondWitness].filter(Boolean)){
+    for(const ref of refs){
       const there=evidenceCrop(source,ref,label(ref.stage,ref.openingMana),true);
       if(!there)continue;
       if(ref.sharedItems)there.title='완성 장비 '+ref.sharedItems+'개 일치';
       row.append(there);
     }
     if(row.childElementCount===1)return null;
-    if(holder.reason==='교전 간 외형·장비 대조')
+    if(!holder.unit)row.append(element('small',comparisonNote(refs[0].sharedItems)));
+    else if(holder.reason==='교전 간 외형·장비 대조')
       row.append(element('small','시작 마나 비율과 외형을 비교한 후보입니다. 상대 플레이어는 다를 수 있어요.'));
     return row;
   }
@@ -612,7 +622,7 @@ const GearAdvice = (() => {
       const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,manualName:!!changes[i],
         manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
-        ...(manualGear ? {witness:null,secondWitness:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
+        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
     });
     return holders;
   }
@@ -811,13 +821,16 @@ const GearAdvice = (() => {
             const show=()=>{
               if (!box.open || inspect.childElementCount) return;
               const here=evidenceCrop(source,{...observed,x:h.x,y:h.y},'현재 교전');
-              if (here) inspect.append(here);
-              if (h.witness && h.unit && !changes[i]) {
-                for (const ref of [h.witness,h.secondWitness].filter(Boolean)) {
+              if (here) {
+                inspect.append(here);
+                for (const ref of comparisonRefs(h)) {
                   const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
                   const mana=Number.isFinite(ref.openingMana)?' · 시작 마나 '+ref.openingMana+'%':'';
                   const there=evidenceCrop(source,ref,ref.stage+label+mana);
-                  if (there) inspect.append(there);
+                  if (there) {
+                    inspect.append(there);
+                    if(!h.unit)inspect.append(element('span',comparisonNote(ref.sharedItems)));
+                  }
                 }
               }
               if (h.unit && !changes[i]) {

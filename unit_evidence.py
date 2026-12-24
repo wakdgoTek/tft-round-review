@@ -539,7 +539,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 13
+CACHE_REVISION = 14
 
 
 def stable_items(items):
@@ -1309,6 +1309,47 @@ def paired_openings(groups, links, roster, casts, classifier, paused):
         for key, (j, a, n) in zip(('witness','secondWitness'), refs):
             h[key] = dict(witness_point(rows[j], a), sharedItems=n,
                           openingMana=round(reading(rows[j], a)*100))
+
+    compare_unresolved(rows, observations, links, paused)
+
+
+def compare_unresolved(rows, observations, links, paused):
+    """Offer local crops, never another vote or a name. Run after all placements."""
+    # A directly recognized peer can supply a crop, never its estimated
+    # name. Discard peers that just acquired a label from paired_openings.
+    peers = [obs for obs in observations if obs[1].get('unitSource') != PAIR_SOURCE
+             and 'index' in rows[obs[0]] and 'capture' in rows[obs[0]]['gear']]
+    for i, h, items, fill, pose, _ in peers:
+        if paused():
+            return
+        if h.get('unitId'):
+            continue
+        band = opening_mana.lane(pose.y)
+        if not band:
+            continue
+        matches = []
+        for j, a, other, gauge, peer, _ in peers:
+            if (i == j or abs(i-j) > 12 or rows[i]['stage'] == rows[j]['stage']
+                    or abs(fill-gauge) > .04 or abs(pose.y-peer.y) > .04
+                    or band != opening_mana.lane(peer.y) or items.keys().isdisjoint(other)
+                    or not consistent_racks(h, a)):
+                continue
+            overlap = sum((items & other).values())
+            # One common item is too weak on its own. Require a shared
+            # actor and nearly identical position, even for a preview.
+            if overlap == 1:
+                dx = (pose.x-.5)*rows[i]['gear']['aspect'] - (peer.x-.5)*rows[j]['gear']['aspect']
+                if (abs(dx) > .025 or abs(pose.y-peer.y) > .02
+                        or not any(n == j and actors for n, actors, _, _ in links.get(i, ()))):
+                    continue
+            scores = enemy_vision.opening_similarity(pose, peer, .50 if overlap == 1 else .55)
+            if scores is None or scores[1] < (.65 if overlap == 1 else .60):
+                continue
+            matches.append((overlap, sum(scores), j, a, gauge))
+        if matches:
+            overlap, _, j, peer, gauge = max(matches, key=lambda v: (v[0], v[1], -abs(i-v[2])))
+            h['comparison'] = dict(witness_point(rows[j], peer), sharedItems=overlap,
+                                   openingMana=round(gauge*100), currentMana=round(fill*100))
 
 
 def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):

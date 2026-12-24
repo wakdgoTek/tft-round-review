@@ -212,3 +212,15 @@ test('new items stay with the observed point and manual stars cannot follow a di
   assert.deepEqual(row,original);
   assert.deepEqual(render({}),[]);
 });
+
+test('unresolved comparison is invalidated by any local wearer or equipment edit and restored on reset',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const comparison={stage:'4-1',sharedItems:2};
+  const gear={holders:[{team:1,x:.5,y:.239,items:[{id:'DA_InfinityEdge'}],comparison}],aspect:2};
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  const render=changes=>coach.displayedHolders(anchors,lookup,gear,{teams:[[],[]]},changes,{units,items,gear:armory})[0];
+  for(const changes of [{0:'?'},{0:roster.units[0].id},{'0-0':true},{'load:0':{ids:[]}}]){
+    assert.equal(render(changes).comparison,null);
+    assert.deepEqual(render({}).comparison,comparison);
+  }
+});

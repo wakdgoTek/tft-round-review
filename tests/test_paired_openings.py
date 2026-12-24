@@ -114,3 +114,41 @@ class PairedOpenings(unittest.TestCase):
             run(a,b,c,mana=0)
             self.assertEqual('unitId' in rack(a), len(items)==3)
             self.assertEqual('secondWitness' in rack(a), len(items)==3)
+
+    def test_unidentified_racks_can_offer_local_crops_without_assigning_names(self):
+        a,b = sample(1, fill=0), sample(2, fill=0)
+        run(a,b,mana=0)
+        for row,peer in ((a,b),(b,a)):
+            self.assertEqual(row['teams'],[[],[]])
+            h=rack(row)
+            self.assertNotIn('unitId',h)
+            self.assertNotIn('witness',h)
+            self.assertEqual(h['comparison'],dict(ue.witness_point(peer,rack(peer)),sharedItems=2,
+                                                  openingMana=0,currentMana=0))
+
+    def test_recognized_peer_can_show_a_crop_but_cannot_export_an_identity(self):
+        a,b = sample(1,fill=0), sample(2,'A',fill=0)
+        run(a,b,mana=0)
+        self.assertEqual(rack(a)['comparison'],dict(ue.witness_point(b,rack(b)),sharedItems=2,
+                                                   openingMana=0,currentMana=0))
+        self.assertNotIn('unitId',rack(a))
+        self.assertNotIn('comparison',rack(b))
+        self.assertEqual(a['teams'],[[],[]])
+
+    def test_single_item_preview_requires_shared_actor_and_position(self):
+        links = {0:[(1, {'A'}, False, 1)]}
+        for mode in ('match','shift','noLink','noActor','copy','clash','ambiguous','sameStage','pause'):
+            with self.subTest(mode=mode):
+                a,b = (sample(n,fill=0,items=('a',)) for n in (1,2))
+                if mode=='shift':
+                    rack(b)['x']=.6
+                    b['_readings']=[(.6,.24,0)]
+                    b['_opponents']=[body_vision.Body(1,.6,.24,b['_opponents'][0].features)]
+                if mode=='copy': b['_opponents']=a['_opponents']
+                if mode=='clash': b['_readings']=[(.5,.24,.3)]
+                if mode=='ambiguous': b['gear']['holders'].append(deepcopy(rack(b)))
+                if mode=='sameStage': b['stage']=a['stage']
+                run(a,b,mana=0,pause=mode=='pause',links={} if mode=='noLink' else
+                    {0:[(1,set(),True,2)]} if mode=='noActor' else links)
+                self.assertEqual('comparison' in rack(a),mode=='match')
+                self.assertNotIn('unitId',rack(a))

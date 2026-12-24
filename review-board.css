@@ -220,7 +220,9 @@
 .link-choice .sprite-crop {position:static;z-index:auto;display:block;width:48px;height:48px;opacity:1;border-radius:7px}
 .link-gear {display:flex;gap:1px;align-items:center}
 .link-gear .gear-icon {width:16px;font-size:10px;cursor:inherit}
-.arena-team .edited-next {padding:2px 6px;font-size:11px;line-height:1.25;color:#e3d9ff;background:#39335d;border:1px solid #736599;border-radius:7px}
+.arena-team .wearer-next,.arena-team .edited-next {padding:2px 6px;font-size:11px;line-height:1.25;color:#e3d9ff;background:#39335d;border:1px solid #736599;border-radius:7px}
+.arena-team .wearer-next {color:#ffdf9d;background:#403123;border-color:#967241}
+.arena-team .wearer-next:hover {background:#624828}
 .arena-team .edited-next:hover {background:#564984}
 
 /* Keep the current and supporting crops aligned at the same pixel scale. */
