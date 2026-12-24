@@ -88,6 +88,110 @@ class HolderHistory(unittest.TestCase):
             self.assertEqual(bool(a.get('witness')), repeat)
             self.assertEqual(bool(rows[0]['teams'][1]), repeat)
 
+    def test_long_path_needs_recurring_pair_and_rejects_gaps(self):
+        for case in ('clean', 'hidden', 'gap', 'swap', 'one', 'duplicate'):
+            with self.subTest(case=case):
+                stages = ['3-1','3-2','3-3','3-5','3-6','4-1','4-2']
+                trail = [rack('a', 'b') for _ in stages]
+                trail[-1].update(unitId='A', unitSource='결과 장비 대조')
+                rows = [fight(stage, holder) for stage, holder in zip(stages, trail)]
+                if case == 'gap':
+                    rows.pop(3)
+                elif case == 'swap':
+                    trail[3]['items'] = rack('a', 'x')['items']
+                elif case == 'hidden':
+                    trail[3]['items'].pop()
+                elif case == 'one':
+                    for h in trail:
+                        h['items'].pop()
+                elif case == 'duplicate':
+                    rows[4]['gear']['holders'].append(rack('a', 'b', x=.75))
+                units.carry_links(dict(enumerate(rows)))
+                self.assertEqual(bool(trail[0].get('unitId')), case in ('clean', 'hidden'))
+
+    def test_repeat_spell_requires_original_enemy_actor_and_permanent_equipment(self):
+        for case in ('clean', 'ally', 'actor', 'glove', 'target', 'indirect', 'full'):
+            with self.subTest(case=case):
+                a, b = [fight(stage, rack('sword', team=1)) for stage in ('2-6', '3-6')]
+                a['_casts'] = b['_casts'] = {('1', 'X')}
+                a['teams'][1].append(dict(id='X', source='교전 스킬 추정'))
+                if case == 'actor':
+                    b['_casts'] = {('2', 'X')}
+                elif case == 'ally':
+                    b['teams'][0].append(dict(id='X'))
+                elif case == 'glove':
+                    for row in (a,b):
+                        row['gear']['holders'][0]['items'] += rack('DA_ThiefsGloves')['items']
+                elif case == 'indirect':
+                    a['teams'][1][0]['source'] = '재대결 장비·배치 추정'
+                elif case == 'full':
+                    b['bars'][1] = 0
+                units.restore_casts([a,b], [0,1] if case == 'target' else [None,None], [[dict(id='X')]]*2)
+                self.assertEqual(bool(b['teams'][1]), case == 'clean')
+
+    def test_no_end_board_requires_three_consistent_openings_and_a_unique_caster(self):
+        roster = {'X': dict(stats=dict(range=4, startMana=0, maxMana=50))}
+        for case in ('clean', 'moved', 'actor', 'mana', 'mixed', 'glove', 'rank'):
+            with self.subTest(case=case):
+                rows = []
+                for i in range(3):
+                    h = rack('bow', team=1)
+                    h['y'] = .1
+                    r = fight(f'{i+2}-3', h)
+                    r.update(_size=(1000,800), _opening=[(450,80,0)], _casts={('1','X')})
+                    r['teams'][1] = [dict(id='X', source='교전 스킬 추정')]
+                    rows.append(r)
+                if case == 'moved':
+                    h['x'] = .52
+                    r['_opening'] = [(520,80,0)]
+                elif case == 'actor':
+                    r['_casts'] = {('2','X')}
+                elif case == 'mana':
+                    r['_opening'] = [(450,80,.5)]
+                elif case == 'mixed':
+                    for row in rows:
+                        row['_opening'].append((500,80,0))
+                elif case == 'glove':
+                    h['items'] += rack('DA_ThiefsGloves')['items']
+                elif case == 'rank':
+                    rows[0]['gear']['holders'][0]['badge'] = 3
+                    h['badge'] = 2
+                units.trace_backline(rows, [None]*3, roster)
+                self.assertEqual(bool(h.get('unitId')), case == 'clean')
+
+    def test_unique_complete_rack_needs_independent_cast_and_second_rack(self):
+        h = rack('a','a','c', team=1)
+        row = fight('4-6', h, rack('x','y',team=1))
+        row['_casts'] = {('2','Y')}
+        row['teams'][1] = [dict(id='Y')]
+        board = [dict(id='X',items=['a','c','a']),dict(id='Y',items=['y','x','z'])]
+        self.assertEqual(units.exact_loadout(row, [[], board], 0), 1)
+        self.assertIsNone(units.exact_loadout(row, [[], board, board], 0))
+        self.assertIsNone(units.exact_loadout(row, [board], 0))
+        row['gear']['holders'].pop()
+        self.assertIsNone(units.exact_loadout(row, [[], board], 0))
+
+    def test_two_direct_opponent_witnesses_can_recover_an_animated_pose(self):
+        for case in ('clean', 'different', 'competing', 'cast', 'low'):
+            with self.subTest(case=case):
+                h = rack('a',team=1)
+                f = fight('3-3', h)
+                anchors = [fight(stage, rack('a','b',team=1,uid='X')) for stage in ('4-3','5-3')]
+                for r in [f, *anchors]:
+                    r['_casts'] = {('2','Y'),('3','Z')}
+                for a in anchors:
+                    a['_casts'].add(('1','X'))
+                    a['gear']['holders'][0]['unitSource'] = '교전 장비·결과 대조'
+                if case == 'competing':
+                    f['gear']['holders'].append(rack('a', team=1, x=.75))
+                elif case == 'cast':
+                    anchors[0]['_casts'].remove(('1','X'))
+                elif case == 'different':
+                    anchors[1]['gear']['holders'][0]['x'] = .9
+                with patch.object(units,'visual_match',return_value=.36 if case == 'low' else .60):
+                    units.revisit_opponents([f,*anchors], [0]*3, [[dict(id='X',items=['a','b'])]])
+                self.assertEqual(bool(h.get('unitId')), case == 'clean')
+
     def test_temporary_icons_stay_visible_but_not_in_coach_counts(self):
         image = Image.new('RGB', (1280, 804))
         season, version, *_ = gear._index()

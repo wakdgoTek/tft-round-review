@@ -476,7 +476,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 4
+CACHE_REVISION = 5
 
 
 def stable_items(items):
@@ -503,6 +503,9 @@ def rematch(left, right):
 def rival_boards(rows, boards, own):
     """Associate only with independently resolved fights. Never propagate guesses."""
     direct = [match_board(r, 1, boards, own) if own is not None else None for r in rows]
+    if own is not None:
+        direct = [target if target is not None else exact_loadout(row, boards, own)
+                  for row, target in zip(rows, direct)]
     resolved = direct.copy()
     for j, row in enumerate(rows):
         if direct[j] is not None:
@@ -517,6 +520,125 @@ def rival_boards(rows, boards, own):
         if len(candidates) == 1:
             resolved[j] = candidates.pop()
     return resolved
+
+
+def finished(h):
+    return [k for k in evidence(h) if k not in GLOVES and not k.startswith('DA_Component_')]
+
+
+def exact_loadout(row, boards, excluded):
+    # Three intact items on one bar, corroborated by a different caster and
+    # another rack. Do not count scattered matches as a complete loadout.
+    racks = [finished(h) for h in row['gear']['holders'] if h['team']]
+    casts = {uid for _, uid in row.get('_casts', ())} & {u['id'] for u in row['teams'][1]}
+    if not casts or not any(len(r) == 3 for r in racks):
+        return None
+    matches = []
+    for i, board in enumerate(boards):
+        if i == excluded:
+            continue
+        for piece in board:
+            items = stable_items(piece['items'])
+            if len(items) != 3 or not any(Counter(items) == Counter(r) for r in racks):
+                continue
+            matches.append((i, piece))
+    if len(matches) != 1:
+        return None
+    i, piece = matches[0]
+    others = [p for p in boards[i] if p is not piece]
+    if not casts.intersection(p['id'] for p in others):
+        return None
+    if any(Counter(r) != Counter(piece['items']) and shared(r, stable_items(p['items'])) >= 2
+           for r in racks for p in others):
+        return i
+
+
+def restore_casts(rows, targets, boards):
+    # Collect from original spell observations only. Never chain guesses.
+    proposals = []
+    for row, target in zip(rows, targets):
+        if 1 in row.get('confirmed', ()):
+            continue
+        seen = {u['id'] for team in row['teams'] for u in team}
+        missing = set()
+        for actor, uid in row.get('_casts', ()):
+            if uid in seen or (target is not None and not any(u['id'] == uid for u in boards[target])):
+                continue
+            for other, rival in zip(rows, targets):
+                if (other is row or (actor, uid) not in other.get('_casts', ())
+                        or (target is not None and rival is not None and target != rival)):
+                    continue
+                if (any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in other['teams'][1])
+                        and rematch(row, other) and any(
+                            set(finished(h)) & set(finished(a))
+                            for h in row['gear']['holders'] if h['team']
+                            for a in other['gear']['holders'] if a['team'])):
+                    missing.add(uid)
+                    break
+        if missing and len(missing) + len(row['teams'][1]) <= row['bars'][1]:
+            proposals.append((row, missing))
+    for row, missing in proposals:
+        row['teams'][1].extend(dict(id=uid, source='재대결 스킬·장비 추정') for uid in sorted(missing))
+
+
+def trace_backline(rows, targets, roster):
+    """
+    Without a final board, require three independent opening observations.
+    One fight must isolate a single backline bar and a single ranged caster.
+    """
+    tracks = {}
+    for row, target in zip(rows, targets):
+        slots = row.get('_opening')
+        if target is not None or not slots or not row.get('_size'):
+            continue
+        casters = [(actor, uid) for actor, uid in row.get('_casts', ())
+                   if (roster.get(uid, {}).get('stats', {}).get('range') or 0) >= 4]
+        if len(casters) != 1:
+            continue
+        actor, uid = casters[0]
+        # Mirror champions are possible. opponent_casts already excludes the
+        # owned actor, and the track key below includes the enemy actor ID.
+        if not any(u['id'] == uid for u in row['teams'][1]):
+            continue
+        enemies = [h for h in row['gear']['holders'] if h['team']]
+        racks = [h for h in enemies if h['y'] <= .16]
+        if len(racks) != 1 or any(h.get('unitId') == uid for h in enemies):
+            continue
+        h = racks[0]
+        stats = roster[uid]['stats']
+        if h.get('unitId') or not finished(h) or not stats.get('maxMana') or stats.get('startMana') is None:
+            continue
+        width, height = row['_size']
+        values = [v for x, y, v in slots if abs(x-width*h['x']) <= 2 and abs(y-height*h['y']) <= 2]
+        if len(values) != 1 or values[0] is None or abs(values[0]-stats['startMana']/stats['maxMana']) > .045:
+            continue
+        unique = set(finished(h))
+        for other in enemies:
+            if other is not h:
+                unique.difference_update(m['id'] for m in other['items'])
+        tracks.setdefault((actor, uid), []).append((row, h, unique))
+    for (_, uid), track in tracks.items():
+        if len(track) < 3 or not set.intersection(*(keys for _, _, keys in track)):
+            continue
+        isolated = [(r, h) for r, h, _ in track if len(r['_opening']) == 1 and
+                    any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in r['teams'][1])]
+        if not isolated:
+            continue
+        origin, anchor = isolated[0]
+        ranks = [h['badge'] for _, h, _ in track if h.get('badge')]
+        if ranks != sorted(ranks) or any(abs(h['x']-anchor['x']) > .012 or abs(h['y']-anchor['y']) > .018
+                                         for _, h, _ in track):
+            continue
+        if any(not consistent_racks(h, a) for _, h, _ in track for _, a, _ in track):
+            continue
+        other = [(visual_match(h, anchor), r, h) for r, h, _ in track if r is not origin]
+        score, witness, match = max(other, key=lambda entry: entry[0])
+        if score < .58 or min(entry[0] for entry in other) < .35:
+            continue
+        for row, h, _ in track:
+            h.update(unitId=uid, unitSource='반복 스킬·시작 마나·배치 추정')
+            source, rack = (witness, match) if row is origin else (origin, anchor)
+            attach_witness(h, source, rack)
 
 
 def bind_rival(row, board):
@@ -555,7 +677,8 @@ def bind_rival(row, board):
         if uid not in names and common == 2 and any(
                 other is not h and shared(evidence(other), piece['items']) >= 2 for other in holders):
             continue
-        if common >= 2 and (uid in names or strong or hits >= 2):
+        if common >= 2 and (uid in names or strong or hits >= 2 or
+                            (common == 3 and hits and n >= 5 and len(finished(h)) == 3)):
             choices[j] = uid, '교전 장비·결과 대조'
         elif keys[0] in GLOVES and strong and len(h['items']) == 3:
             choices[j] = uid, '도적의 장갑·상대 덱 추정'
@@ -641,6 +764,7 @@ def revisit_opponents(rows, targets, boards):
             changed = not equipment_fits(visible, stable_items(final[0]['items']))
             if sum(bool(set(evidence(o)) & set(complete)) for o in row['gear']['holders'] if o['team']) != 1:
                 continue
+            votes = []
             for other, rival in zip(rows, targets):
                 if other is row or rival != target or not rematch(row, other):
                     continue
@@ -658,6 +782,12 @@ def revisit_opponents(rows, targets, boards):
                     aligned = abs(h['y']-anchor['y']) <= .052
                     same_column = abs(h['x']-anchor['x'])*row['gear'].get('aspect', 2) < .043
                     repeat_cast = any(k == uid for _, k in row.get('_casts', set()) & other.get('_casts', set()))
+                    # An animation can hide a portrait. Require independent
+                    # same-tile witnesses, each with a direct spell observation.
+                    if (not changed and aligned and same_column and uid in {u for _, u in other.get('_casts', ())}
+                            and anchor.get('unitSource') in ('교전 장비·결과 대조', '교전 스킬·장비 추정')
+                            and shared(finished(h), finished(anchor))):
+                        votes.append((similarity, other, anchor))
                     if changed:
                         if (shared(complete, evidence(anchor)) >= 2 and same_rank and aligned
                                 and similarity >= .70):
@@ -667,6 +797,15 @@ def revisit_opponents(rows, targets, boards):
                           or (repeat_cast and same_column and similarity >= .68)):
                         choices[j] = uid
                         witnesses[j] = other, anchor
+            if votes:
+                score, origin, anchor = max(votes, key=lambda vote: vote[0])
+                # With just one witness also require a unique finished pair
+                # and an independently identified shared caster in this fight.
+                casters = {k for _, k in row.get('_casts', ())} & {p['id'] for p in boards[target]}
+                if ((len({id(v[1]) for v in votes}) >= 2 and score >= .55)
+                        or (len(finished(h)) >= 2 and casters & known and len(casters) >= 2)):
+                    choices[j] = uid
+                    witnesses[j] = origin, anchor
         for j, uid in choices.items():
             if list(choices.values()).count(uid) == 1:
                 links.append((row, j, uid, *witnesses[j]))
@@ -805,9 +944,20 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
         previous = row['gear']['holders']
         row.pop('badgeCounts', None)
         row.pop('ranks', None)
+    restore_casts(ordered, targets, boards)
     corroborate_gloves(ordered, targets)
     revisit_opponents(ordered, targets, boards)
-    for row in ordered:
+    trace_backline(ordered, targets, roster)
+    for row, target in zip(ordered, targets):
+        if target is not None and 1 not in row.get('confirmed', ()):
+            # A second witness for the shared spell is the independently
+            # matched pair worn in this fight and at the end.
+            if any(h.get('unitSource') == '재대결 장비·배치 추정' and len(finished(h)) >= 2
+                   for h in row['gear']['holders'] if h['team']):
+                known = {p['id'] for team in row['teams'] for p in team}
+                extra = ({uid for _, uid in row.get('_casts', ())} - known) & {p['id'] for p in boards[target]}
+                if len(extra) + len(row['teams'][1]) <= row['bars'][1]:
+                    row['teams'][1].extend(dict(id=uid, source='교전 스킬·상대 덱 대조') for uid in sorted(extra))
         opening_mana.assign(row, roster)
         row.pop('_opening', None)
         row.pop('_size', None)
@@ -900,7 +1050,7 @@ def visual_match(h, anchor):
     return float(cv2.matchTemplate(h['_patch'], sample, cv2.TM_CCOEFF_NORMED).max())
 
 
-def own_path(rows, start, end, holder, anchor):
+def own_path(rows, start, end, holder, anchor, trail=None):
     """An uninterrupted trail requires one unique permanent item at the same tile."""
     uid = anchor['unitId']
     keys = set(evidence(holder)) & set(evidence(anchor))
@@ -919,6 +1069,8 @@ def own_path(rows, start, end, holder, anchor):
         if len(near) != 1:
             return False
         candidate = near[0]
+        if trail is not None:
+            trail.append(candidate)
         if candidate.get('unitId', uid) != uid or any(
                 h is not candidate and h.get('unitId') == uid for h in ours):
             return False
@@ -938,6 +1090,20 @@ def own_path(rows, start, end, holder, anchor):
     return True
 
 
+def repeated_pair(trail, holder, anchor):
+    # A brief occlusion may hide one slot. The permanent pair must recur
+    # along the same uninterrupted path with the same named unit present.
+    pair = Counter(finished(holder)) & Counter(finished(anchor))
+    if sum(pair.values()) < 2 or len(trail) < 3:
+        return False
+    support = [h for h in trail if not pair - Counter(finished(h))]
+    if len(support) < max(3, len(trail)-1):
+        return False
+    # Require a textured anchor and a second matching pose in the track.
+    return (visual_match(holder, anchor) >= .40 and
+            any(h is not anchor and h is not holder and visual_match(holder, h) >= .63 for h in support))
+
+
 def carry_links(rows):
     # Proposals are applied together. Neither a copied name nor an item from
     # Thief's Gloves can seed another association.
@@ -953,17 +1119,20 @@ def carry_links(rows):
             if h['team'] or h.get('unitId') or '_patch' not in h or not evidence(h):
                 continue
             possible = {}
-            for k in range(max(0, i-4), min(len(ordered), i+5)):
+            radius = 12 if len(finished(h)) >= 2 else 4
+            for k in range(max(0, i-radius), min(len(ordered), i+radius+1)):
                 if i == k:
                     continue
                 for other in anchors[k]:
                     if abs(h['x']-other['x']) >= .018 or abs(h['y']-other['y']) >= .024:
                         continue
-                    if not own_path(ordered, i, k, h, other):
+                    trail = []
+                    if not own_path(ordered, i, k, h, other, trail):
                         continue
                     common = shared(evidence(h), evidence(other))
                     rating = visual_match(h, other)
-                    if rating < (.62 if common >= 2 else .80):
+                    close = abs(i-k) <= 4 and rating >= (.62 if common >= 2 else .80)
+                    if not close and not repeated_pair(trail, h, other):
                         continue
                     uid = other['unitId']
                     if uid not in possible or rating > possible[uid][0]:
