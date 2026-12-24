@@ -297,6 +297,8 @@ class Updater:
 
         try:
             self._check_idle()
+            import experiments
+            experiments.backup()
             stage_update(self.target, release, self.port, reopen_browser, progress, self.browser_mode, self._check_idle)
         except (OSError, UpdateError, subprocess.TimeoutExpired) as error:
             message = str(error) if isinstance(error, UpdateError) else '업데이트를 설치할 수 없습니다. EXE 폴더의 쓰기 권한과 인터넷 연결을 확인해 주세요.'

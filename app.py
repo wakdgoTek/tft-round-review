@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 import catalog
+import experiments
 import armory
 import local_ai
 import cloud_coach
@@ -34,6 +35,11 @@ FIELDS = {
     'level': 12, 'notes': 2500, 'candidates': 3000,
 }
 ASSETS = {
+    '/experiment-demo.json': ('experiment-demo.json', 'application/json; charset=utf-8'),
+    '/experiment-core.js': ('experiment-core.js', 'text/javascript; charset=utf-8'),
+    '/experiment-worker.js': ('experiment-worker.js', 'text/javascript; charset=utf-8'),
+    '/experiment.js': ('experiment.js', 'text/javascript; charset=utf-8'),
+    '/experiment.css': ('experiment.css', 'text/css; charset=utf-8'),
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
     '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
@@ -435,6 +441,9 @@ def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False,
     content = build_input(payload, recorded)
     if local or cloud:
         result = board_review(payload, content, recorded, cloud)
+        data = catalog_for(payload)
+        result['catalogRevision'] = data['dataRevision'] if data else None
+        result['reviewPatch'] = payload.get('details', {}).get('patch', '').strip()
         if cloud and not recorded:
             cloud_coach.complete([result])
         apply_viewpoint_checks(result, len(payload['captures']), payload.get('details', {}))
@@ -458,6 +467,7 @@ def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False,
     apply_viewpoint_checks(result, len(payload['captures']), payload.get('details', {}))
     match_report(result, data)
     result['analysisModel'] = MODEL
+    result['reviewPatch'] = patch
     result['catalogRevision'] = data['dataRevision'] if data else None
     return result
 
@@ -473,9 +483,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://ddragon.leagueoflegends.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data: https://ddragon.leagueoflegends.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # A cancelled experiment can terminate a worker mid-script download.
+            self.close_connection = True
 
     def send_json(self, status, data):
         self.send_bytes(status, 'application/json; charset=utf-8', json.dumps(data, ensure_ascii=False).encode('utf-8'))
@@ -502,6 +516,15 @@ class ReviewHandler(BaseHTTPRequestHandler):
             recorder = getattr(self.server, 'recorder', None)
             key_ready = bool(recorder.get_key() if recorder else os.environ.get('OPENAI_API_KEY', '').strip())
             return self.send_json(200, {'app': APP_ID, 'configured': key_ready or bool(recorder and recorder.provider != 'openai')})
+        if self.path == '/api/experiment/status':
+            recorder = getattr(self.server, 'recorder', None)
+            return self.send_json(200, {'active': bool(recorder and
+                                  (recorder.active or getattr(recorder, 'current_match_id', None)))})
+        if self.path in ('/api/experiment/context', '/api/experiment/example'):
+            try:
+                return self.send_json(200, experiments.context(self.path.endswith('/example')))
+            except (OSError, ValueError, TypeError, KeyError):
+                return self.send_json(409, {'error': '실험용 패치 데이터를 확인할 수 없습니다.'})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
         if self.path == '/api/armory':
@@ -576,7 +599,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
-        if self.path not in ('/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
+        if self.path not in ('/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
                              '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
@@ -587,7 +610,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
+            if self.path == '/api/experiments' and size > experiments.MAX_BYTES:
+                return self.send_json(413, {'error': '노트 용량을 초과했습니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/experiments':
+                return self.send_json(200, experiments.request(payload))
             if self.path == '/api/window':
                 focus = getattr(self.server, 'show_window', None)
                 if not focus:
