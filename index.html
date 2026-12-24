@@ -101,7 +101,13 @@
               <button id="recorder-forget" class="secondary" type="button" hidden>키 삭제</button>
             </div>
           </details>
-          <label>기록한 경기<select id="recording-match"><option value="">저장된 경기 선택</option></select></label>
+          <div class="history-heading">
+            <label for="recording-match">기록한 경기 <span id="history-count"></span></label>
+            <button type="button" id="history-more" class="secondary" hidden>전체 보기</button>
+          </div>
+          <select id="recording-match"><option value="">저장된 경기 선택</option></select>
+          <p id="history-warning" class="fine" role="status"></p>
+          <button type="button" id="latest-match" class="secondary" hidden>최근 경기 열기</button>
           <button id="recorder-analyze-match" class="secondary" type="button" hidden>남은 라운드 AI 분석</button>
           <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
           <button id="coach-focus" class="secondary" type="button" hidden></button>

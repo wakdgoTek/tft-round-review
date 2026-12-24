@@ -15,6 +15,13 @@
 #review-view .recorder-panel select {width:100%;min-width:0;text-overflow:ellipsis}
 #review-view .recorder-panel>* {min-width:0}
 #review-view .recorder-panel>p:empty {display:none}
+.history-heading {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.history-heading label {display:flex;gap:6px;align-items:center}
+#history-count {color:#a5beff;font-variant-numeric:tabular-nums;font-size:12px}
+#recorder-panel #history-more {font-size:12px;padding:4px 9px}
+#recorder-panel #history-warning {color:#ffc694}
+#recorder-panel #latest-match {color:#c8e6ff;border-color:#485e8b;background:#243452;font-size:13px}
+#recorder-panel #latest-match:hover {background:#354e7a}
 .round-filter {display:flex;gap:3px;padding:3px;background:#141922;border-radius:9px}
 .round-filter button {flex:1;background:transparent;border:0;padding:5px 0;font-size:12px;color:var(--muted);border-radius:7px}
 .round-filter button[aria-pressed=true] {background:#393451;color:#eee9ff}

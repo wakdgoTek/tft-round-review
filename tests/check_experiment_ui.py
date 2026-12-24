@@ -62,8 +62,59 @@ def check_first_run(browser, folder):
         loc('.launch .primary').click()
         expect(loc('.arena-grid')).to_be_visible()
         loc('#lab-tab').click()
-        page.wait_for_function("document.querySelector('#item-picker .item-art')?.naturalWidth > 0")
+        icon = loc('#item-picker .item-art').first
+        icon.scroll_into_view_if_needed()
+        assert icon.evaluate('async image => { await image.decode(); return image.naturalWidth > 0; }')
         assert page.evaluate('document.body.scrollWidth <= innerWidth')
+        assert not errors, errors
+
+
+def check_history(browser, folder):
+    from recordings import MatchCapture, Recorder, write_json
+    from PIL import Image
+    recorder = Recorder(folder, lambda: '19.2', None)
+    errors = []
+    for day in range(1, 23):
+        game = MatchCapture(recorder.root, '19.2')
+        game.manifest['started'] = f'2026-10-{day:02d}T12:00:00'
+        stage = '3-1' if day == 1 else '4-2'
+        for t in (100, 103):
+            game.frame(stage, t, Image.new('RGB', (320, 180)))
+        game.finish(True)
+        if day == 1:
+            oldest = game.id
+    broken = MatchCapture(recorder.root, '19.2')
+    write_json(broken.directory / 'match.json', [])
+    with session(browser, folder, errors, recorder) as page:
+        page.set_viewport_size({'width':1366, 'height':768})
+        loc = page.locator
+        loc('#review-tab').click()
+        expect(loc('#history-count')).to_have_text('20/22판')
+        expect(loc('#history-warning')).to_contain_text('읽지 못한 경기 1개')
+        expect(loc('#latest-match')).to_be_hidden()
+        loc('#history-more').click()
+        expect(loc('#history-count')).to_have_text('22판')
+        expect(loc('#recording-match option')).to_have_count(23)
+        expect(loc('#history-more')).to_be_hidden()
+        loc('#recording-match').select_option(oldest)
+        expect(loc('#recording-rounds')).to_contain_text('3-1')
+        expect(loc('.capture-viewer')).to_have_attribute('data-round', oldest + '/1')
+        loc('#latest-match').click()
+        expect(loc('#recording-match')).to_have_value(game.id)
+        expect(loc('.capture-viewer')).to_have_attribute('data-round', game.id + '/1')
+        expect(loc('#latest-match')).to_be_hidden()
+        # A background refresh should surface a new game without taking over the board.
+        newest = MatchCapture(recorder.root, '19.2')
+        newest.manifest['started'] = '2026-10-23T12:00:00'
+        for t in (100, 103):
+            newest.frame('5-1', t, Image.new('RGB', (320, 180)))
+        newest.finish(True)
+        expect(loc('#history-count')).to_have_text('23판', timeout=10000)
+        expect(loc('.capture-viewer')).to_have_attribute('data-round', game.id + '/1')
+        loc('#latest-match').click()
+        expect(loc('#recording-rounds')).to_contain_text('5-1')
+        expect(loc('.capture-viewer')).to_have_attribute('data-round', newest.id + '/1')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors, errors
 
 
@@ -317,5 +368,6 @@ if __name__ == '__main__':
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
             check_first_run(browser, folder / 'first')
+            check_history(browser, folder / 'archive')
             check(browser, folder)
             print('Offline browser checks passed')

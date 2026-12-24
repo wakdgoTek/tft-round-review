@@ -46,7 +46,7 @@ def analysis_error(error):
 def read_json(path, fallback):
     try:
         return json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return fallback
 
 
@@ -58,6 +58,21 @@ def write_json(path, data):
 
 def now_label():
     return datetime.now().astimezone().isoformat(timespec='seconds')
+
+
+def valid_recording(match, identifier):
+    """Reject damaged manifests before they can block other games in the queue."""
+    return (isinstance(match, dict) and match.get('id') == identifier
+            and isinstance(match.get('started'), str) and isinstance(match.get('patch'), str)
+            and isinstance(match.get('groups'), list) and bool(match['groups'])
+            and isinstance(match.get('analysisError', ''), str)
+            and isinstance(match.get('autoPending', False), bool)
+            and all(isinstance(group, dict) and type(group.get('index')) is int
+                    and group['index'] > 0 and isinstance(group.get('frames'), list)
+                    and all(isinstance(slot, str) for slot in group['frames'])
+                    and isinstance(group.get('stage', False), (str, type(None)))
+                    and isinstance(group.get('review', False), (dict, type(None)))
+                    for group in match['groups']))
 
 
 def summarize_match(match):
@@ -303,6 +318,8 @@ class Recorder:
         self.analyze = analyze
         self.credentials = credentials
         self.lock = threading.Lock()
+        self._index_lock = threading.Lock()
+        self._summaries = {}
         self.shutdown = threading.Event()
         self.wake = threading.Event()
         saved = read_json(self.settings, {})
@@ -403,7 +420,8 @@ class Recorder:
         if not MATCH_ID.fullmatch(identifier):
             return None
         match = read_json(self.root / identifier / 'match.json', {})
-        if not match.get('groups'):
+        if (not isinstance(match, dict) or match.get('id') != identifier
+                or not isinstance(match.get('groups'), list) or not match['groups']):
             return None
         if match.get('ended'):
             status = 'complete'
@@ -412,16 +430,51 @@ class Recorder:
                 status = 'recording' if self.current_match_id == identifier else 'interrupted'
         return {**match, 'status': status}
 
-    def matches(self):
-        summaries = []
-        if self.root.exists():
-            for directory in self.root.iterdir():
-                if not MATCH_ID.fullmatch(directory.name):
+    def history(self, limit=20):
+        # Recording and review both replace match.json atomically. Keep only
+        # small summaries, never frames, review bodies or volatile live status.
+        with self._index_lock:
+            try:
+                directories = list(self.root.iterdir())
+            except FileNotFoundError:
+                directories = []
+            except OSError:
+                return dict(matches=[], total=0, unreadable=0, historyUnavailable=True)
+            entries = {}
+            unreadable = 0
+            for directory in directories:
+                identifier = directory.name
+                if not MATCH_ID.fullmatch(identifier):
                     continue
-                match = self.match(directory.name)
-                if match:
-                    summaries.append({**summarize_match(match), 'status': match['status']})
-        return sorted(summaries, key=lambda row: row['started'], reverse=True)[:20]
+                path = directory / 'match.json'
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    # The capture folder is created before the first frame.
+                    continue
+                except OSError:
+                    unreadable += 1
+                    continue
+                signature = (info.st_ino, info.st_size, info.st_mtime_ns)
+                cached = self._summaries.get(identifier)
+                if not cached or cached[0] != signature:
+                    record = read_json(path, None)
+                    if not valid_recording(record, identifier):
+                        unreadable += 1
+                        continue
+                    cached = (signature, summarize_match(record), bool(record.get('ended')))
+                entries[identifier] = cached
+            self._summaries = entries
+        with self.lock:
+            current = self.current_match_id
+        ordered = sorted(entries.values(), key=lambda entry: entry[1]['started'], reverse=True)
+        rows = [{**row, 'status': 'complete' if ended else
+                 'recording' if row['id'] == current else 'interrupted'}
+                for _, row, ended in ordered[:limit]]
+        return dict(matches=rows, total=len(ordered), unreadable=unreadable)
+
+    def matches(self):
+        return self.history()['matches']
 
     def image(self, identifier, group_index, name):
         match = self.match(identifier)
@@ -550,7 +603,7 @@ class Recorder:
             for summary in self.matches():
                 if summary['status'] == 'interrupted':
                     match = read_json(self.root / summary['id'] / 'match.json', {})
-                    if match.get('captureSession') == session:
+                    if valid_recording(match, summary['id']) and match.get('captureSession') == session:
                         return match
         return None
 
@@ -608,9 +661,12 @@ class Recorder:
                         del self.pending[identifier]
                     self.processing = identifier, index
             if not identifier and self.auto_analyze and (self.provider != 'openai' or self.get_key()):
-                identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending']), None)
+                identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending'] and row['status'] == 'complete'), None)
                 if identifier:
                     match = self.match(identifier)
+                    if not valid_recording(match, identifier) or match['status'] != 'complete':
+                        self.shutdown.wait(0.1)
+                        continue
                     batch = [g['index'] for g in match['groups'] if g['stage'] and not g['review']]
                     index = batch[0] if batch else None
                     key = ''
@@ -661,7 +717,9 @@ class Recorder:
     def _cloud_batch(self, identifier, targets):
         directory = self.root / identifier
         match = read_json(directory / 'match.json', {})
-        groups = [g for g in match.get('groups', []) if not g['review'] and g['index'] in targets]
+        if not valid_recording(match, identifier):
+            return
+        groups = [g for g in match['groups'] if not g['review'] and g['index'] in targets]
         if not groups:
             if match.get('autoPending') and not any(g['stage'] and not g['review'] for g in match['groups']):
                 match['autoPending'] = False
@@ -700,9 +758,9 @@ class Recorder:
     def _review_saved(self, identifier, index, api_key):
         directory = self.root / identifier
         match = read_json(directory / 'match.json', {})
-        group = next((group for group in match.get('groups', []) if group['index'] == index), None)
-        if not match.get('groups'):
+        if not valid_recording(match, identifier):
             return
+        group = next((group for group in match['groups'] if group['index'] == index), None)
         match['analysisError'] = ''
         if group and not group['review']:
             try:

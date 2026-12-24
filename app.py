@@ -597,9 +597,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path == '/api/app-update':
             updater = getattr(self.server, 'app_updater', None)
             return self.send_json(200, updater.snapshot() if updater else {'phase': 'disabled'})
-        if self.path == '/api/recordings':
+        if self.path in ('/api/recordings', '/api/recordings?history=all'):
             recorder = getattr(self.server, 'recorder', None)
-            return self.send_json(200, {'available': False} if not recorder else {**recorder.status(), 'matches': recorder.matches()})
+            if not recorder:
+                return self.send_json(200, {'available': False})
+            history = recorder.history(limit=None if '?' in self.path else 20)
+            return self.send_json(200, {**recorder.status(), **history})
         units_path = UNIT_ROUTE.fullmatch(self.path)
         if units_path:
             recorder = getattr(self.server, 'recorder', None)

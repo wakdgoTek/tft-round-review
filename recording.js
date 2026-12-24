@@ -3,6 +3,14 @@
 const RecordingView = (() => {
   const panel = byId('recorder-panel');
   const matchSelect = byId('recording-match');
+  const savedDate = new Intl.DateTimeFormat('ko-KR', {
+    year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
+  });
+  const historyMore = byId('history-more');
+  const latestMatch = byId('latest-match');
+  let includeHistory = false;
+  let refreshId = 0;
+  let detailId = 0;
   const status = byId('recorder-status');
   const analysisStatus = byId('recording-analysis-status');
   const analyzeMatch = byId('recorder-analyze-match');
@@ -30,6 +38,7 @@ const RecordingView = (() => {
   let currentState;
   let displayVersion = '';
   let listVersion = '';
+  let previousRows = '';
   let saving = false;
   let settingsDirty = false;
   const provider = byId('ai-provider');
@@ -46,13 +55,31 @@ const RecordingView = (() => {
     showProvider();
   });
 
+  function updateLatest() {
+    const latest = currentState?.matches.find(row => row.status === 'complete');
+    latestMatch.hidden = !latest || latest.id === matchSelect.value || currentState.active;
+    latestMatch.dataset.id = latest?.id || '';
+    latestMatch.textContent = '최근 경기 열기 · ' + (latest?.rounds || 0) + '구간';
+  }
+
   async function refresh() {
     if (saving) return;
+    const request = ++refreshId;
     try {
-      const response = await fetch('/api/recordings');
+      const response = await fetch('/api/recordings' + (includeHistory ? '?history=all' : ''));
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (!data.available) return;
+      if (!data.available || request !== refreshId) return;
+      const total = data.total ?? data.matches.length;
+      const current = matchSelect.value;
+      if (!includeHistory && current && total > data.matches.length &&
+          !data.matches.some(row => row.id === current)) {
+        includeHistory = true;
+        return refresh();
+      }
+      byId('history-warning').textContent = data.historyUnavailable ? '기록 폴더를 열 수 없습니다. 다시 확인 중입니다.' :
+        data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
+      if (data.historyUnavailable) data.matches = currentState?.matches || [];
       currentState = data;
       if (data.active || data.matches.some(m=>m.status==='recording'))
         window.dispatchEvent(new Event('experiment-recording'));
@@ -77,26 +104,30 @@ const RecordingView = (() => {
       analyzeMatch.textContent = data.provider==='builtin' ? '남은 라운드 복기' : '남은 라운드 AI 분석';
       status.textContent = [captureState, data.message, data.provider === 'cloud' ? (data.autoAnalyze && data.enabled ? '무료 AI 자동 복기 켜짐' : '공용 AI · 무료') : data.provider==='builtin' ? '기본 복기 · PC 내 처리' : keyless ? '로컬 AI · API 요금 없음' :
         data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
-      const current = matchSelect.value;
+      if (data.historyUnavailable) return;
+      historyMore.hidden = total <= data.matches.length;
+      byId('history-count').textContent = total ? (historyMore.hidden ? total : data.matches.length + '/' + total) + '판' : '';
       const rows = JSON.stringify(data.matches);
-      if (matchSelect.dataset.rows !== rows) {
-        matchSelect.dataset.rows = rows;
+      if (rows !== previousRows) {
+        previousRows = rows;
         matchSelect.replaceChildren(new Option('저장된 경기 선택', ''));
         for (const match of data.matches) {
-          const date = new Date(match.started).toLocaleString('ko-KR');
+          const started = Date.parse(match.started);
+          const date = Number.isFinite(started) ? savedDate.format(started) : '시간 미확인';
           const captureCount = Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
           matchSelect.add(new Option(`${date} · ${matchStates[match.status]} · ${match.rounds}구간${captureCount}`, match.id));
         }
         matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
       }
+      updateLatest();
       const summary = data.matches.find((row) => row.id === matchSelect.value);
       const version = JSON.stringify([summary, data.analysis, data.queued, data.keyReady, data.provider]);
       if (version !== listVersion || !match) {
         await showMatch();
-        listVersion = version;
+        if (request === refreshId && match?.id === summary?.id) listVersion = version;
       }
     } catch {
-      if (!panel.hidden) {
+      if (!panel.hidden && request === refreshId) {
         status.textContent = '자동 기록 상태를 확인할 수 없습니다. 잠시 후 다시 확인합니다.';
         Studio.unavailable();
       }
@@ -411,10 +442,14 @@ const RecordingView = (() => {
   }
 
   async function showMatch() {
+    const request = ++detailId;
     const list = byId('recording-rounds');
     const matchId = matchSelect.value;
     byId('coach-focus').hidden = true;
     if (!matchId) {
+      if (report.querySelector('.recording-evidence'))
+        report.replaceChildren(element('p', '저장된 경기를 선택해 주세요.', 'empty'));
+      activeIndex = null;
       resetFilter();
       list.replaceChildren();
       analyzeMatch.hidden = true;
@@ -426,8 +461,14 @@ const RecordingView = (() => {
       const response = await fetch(`/api/recordings/${matchId}`);
       if (!response.ok) throw new Error();
       const data = await response.json();
-      if (matchId !== matchSelect.value) return;
-      if (match?.id !== data.id) {activeIndex = null;resetFilter();}
+      if (matchId !== matchSelect.value || request !== detailId) return;
+      const switched = match?.id !== data.id;
+      if (switched) {
+        activeIndex = null;
+        resetFilter();
+        if (data.status === 'recording' && report.querySelector('.recording-evidence'))
+          report.replaceChildren(element('p', '경기 기록 중입니다. 종료 후 복기를 확인하세요.', 'empty'));
+      }
       match = data;
       const highlight = match.groups.find(r => r.review?.coachFocus);
       const focus = byId('coach-focus');
@@ -472,7 +513,7 @@ const RecordingView = (() => {
       }
       filters.hidden=!match.groups.length;
       if(match.groups.length) filterRounds(activeFilter);
-      if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
+      if (!activeIndex && (report.querySelector('.empty') || (switched && report.querySelector('.recording-evidence'))) && match.status !== 'recording') {
         const initial = highlight || match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);
       }
@@ -482,7 +523,16 @@ const RecordingView = (() => {
         showRound(active, false);
       }
     } catch {
-      if (matchId === matchSelect.value) list.replaceChildren(element('p', '기록을 읽지 못했습니다.', 'fine'));
+      if (request !== detailId || matchId !== matchSelect.value) return;
+      listVersion = '';
+      match = null;
+      activeIndex = null;
+      analyzeMatch.hidden = true;
+      analysisStatus.textContent = '';
+      resetFilter();
+      list.replaceChildren(element('p', '기록을 읽지 못했습니다. 잠시 후 다시 확인합니다.', 'fine'));
+      if (report.querySelector('.recording-evidence'))
+        report.replaceChildren(element('p', '선택한 기록을 확인하고 있어요.', 'empty'));
     }
   }
 
@@ -500,12 +550,22 @@ const RecordingView = (() => {
   byId('recorder-forget').addEventListener('click', () => saveSettings({forget: true}));
   analyzeMatch.addEventListener('click', () => queueReview(null));
   async function openSelectedMatch() {
+    updateLatest();
     await showMatch();
-    if (match?.id !== matchSelect.value) return;
+    if (match?.id !== matchSelect.value || match.status === 'recording' ||
+        (activeIndex && report.querySelector('.recording-evidence'))) return;
     const round = match.groups.find(r => r.review?.coachFocus) || match.groups.find(r => r.review?.factors?.length) || match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }
   byId('zoom-close').addEventListener('click', () => byId('capture-zoom').close());
+  historyMore.addEventListener('click', () => {
+    includeHistory = true;
+    refresh();
+  });
+  latestMatch.addEventListener('click', () => {
+    matchSelect.value = latestMatch.dataset.id;
+    openSelectedMatch();
+  });
   matchSelect.addEventListener('change', openSelectedMatch);
   refresh();
   setInterval(refresh, 7000);
@@ -513,6 +573,11 @@ const RecordingView = (() => {
   return {open: async (id) => {
     selectAppView('review');
     await refresh();
+    if (currentState && currentState.total > currentState.matches.length &&
+        !currentState.matches.some(row => row.id === id)) {
+      includeHistory = true;
+      await refresh();
+    }
     if (![...matchSelect.options].some((option) => option.value === id)) return;
     matchSelect.value = id;
     await openSelectedMatch();

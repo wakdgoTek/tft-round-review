@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 
 from PIL import Image
 
-from recordings import MatchCapture, Recorder
+from recordings import MatchCapture, Recorder, read_json, write_json
 
 
 class RecordingTests(unittest.TestCase):
@@ -44,6 +44,71 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(self.recorder.matches()[0]['status'], 'complete')
         self.assertTrue(self.recorder.image(match.id, 1, 'first').startswith(b'\xff\xd8'))
         self.assertIsNone(self.recorder.image(match.id, 1, '../first'))
+
+    def test_history_reuses_only_unchanged_summaries_and_derives_live_state(self):
+        from concurrent.futures import ThreadPoolExecutor
+        match = MatchCapture(self.recorder.root, '19.2')
+        match.frame('2-1', 100, self.image())
+        match.frame('2-1', 103, self.image())
+        with patch('recordings.read_json', wraps=read_json) as read:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                snapshots = list(pool.map(lambda _: self.recorder.history(), range(12)))
+            self.assertEqual(read.call_count, 1)
+            snapshots[0]['matches'][0]['rounds'] = 99
+            self.recorder.current_match_id = match.id
+            row, = self.recorder.matches()
+            self.assertEqual((row['status'], row['rounds']), ('recording', 1))
+            self.assertEqual(read.call_count, 1)
+            match.finish(True, auto_analyze=True)
+            self.assertEqual(self.recorder.matches()[0]['status'], 'complete')
+            self.assertEqual(read.call_count, 2)
+            match.groups[0]['review'] = {'verdict': '승리'}
+            write_json(match.directory / 'match.json', match.manifest)
+            self.assertEqual(self.recorder.matches()[0]['analyzed'], 1)
+            self.assertEqual(read.call_count, 3)
+            (match.directory / 'match.json').unlink()
+            self.assertEqual(self.recorder.matches(), [])
+            self.assertFalse(self.recorder._summaries)
+
+    def test_damaged_recording_does_not_stop_auto_review_and_recovers(self):
+        good = MatchCapture(self.recorder.root, '19.2')
+        good.frame('3-2', 100, self.image())
+        good.frame('3-2', 103, self.image())
+        good.finish(True, auto_analyze=True)
+        damaged = MatchCapture(self.recorder.root, '19.2')
+        path = damaged.directory / 'match.json'
+        path.write_text('{"groups":', encoding='utf-8')
+        self.assertEqual(self.recorder.history()['unreadable'], 1)
+        for data in ([], good.manifest, dict(good.manifest, id=damaged.id, groups=[{}]),
+                     dict(good.manifest, id=damaged.id, groups=[None])):
+            write_json(path, data)
+            self.assertEqual(self.recorder.history()['unreadable'], 1)
+            self.assertEqual(self.recorder.matches()[0]['id'], good.id)
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        self.wait_for(lambda: self.recorder.matches()[0]['analyzed'] == 1)
+        self.assertTrue(self.recorder.analysis_worker.is_alive())
+        self.assertEqual(read_json(path, None), data)
+        damaged.frame('3-3', 100, self.image())
+        damaged.finish(True)
+        self.assertEqual(self.recorder.history()['unreadable'], 0)
+        self.assertEqual(len(self.recorder.matches()), 2)
+
+    def test_archive_does_not_expand_background_auto_review(self):
+        for n in range(23):
+            capture = MatchCapture(self.recorder.root, '19.2')
+            capture.manifest['started'] = f'2026-10-{n+1:02d}T12:00:00'
+            capture.frame('2-1', 100, self.image())
+            capture.finish(True)
+        self.assertEqual(self.recorder.history()['total'], 23)
+        self.assertEqual(len(self.recorder.matches()), 20)
+        rows = self.recorder.history(None)['matches']
+        self.assertEqual(len(rows), 23)
+        self.assertEqual(rows[-1]['started'], '2026-10-01T12:00:00')
+        self.assertEqual(rows[0]['id'], capture.id)
+        with patch.object(Path, 'iterdir', side_effect=PermissionError):
+            self.assertTrue(self.recorder.history()['historyUnavailable'])
+        self.assertEqual(self.recorder.history()['total'], 23)
 
     def test_analysis_skips_unidentified_time_buckets(self):
         match = MatchCapture(self.recorder.root, '19.2')
