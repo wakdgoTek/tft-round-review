@@ -38,7 +38,7 @@ const ReviewBoard = (() => {
         const unit = units.get(id);
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
-          items,detail,entry,estimate:true,point:{x:point.x,y:point.y}};
+          items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
         if (!pos) {if (unit || items.length) unplaced.push(piece);return;}
         const k=pos.row*10+pos.column, old=found.get(k);
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
@@ -156,7 +156,7 @@ const ReviewBoard = (() => {
     function crop(u) {
       if(!u.point || !inferred || !source?.image) return null;
       const {aspect,capture}=context.observed;
-      const url=source.image(capture);
+      const url=source.image(capture,null,u.later || undefined);
       if(!url || !/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url)) return null;
       const box=element('span','','board-portrait sprite-crop');
       const w=804*aspect, size=64;
@@ -166,6 +166,93 @@ const ReviewBoard = (() => {
       box.title='체력 막대 아래 원본 일부 · 주변 기물이 섞일 수 있어요';
       return box;
     }
+    function tileAt(team,u) {
+      return grid.querySelector('.'+(team?'enemy':'ally')+' button[data-row="'+u.row+'"][data-column="'+u.column+'"]');
+    }
+    function jumpTo(team,piece) {
+      const tile=tileAt(team,piece);
+      if(tile) {
+        tile.focus({preventScroll:true});
+        tile.click();
+      }
+    }
+    function editPanel(u,team,edit) {
+      const panel=element('section','','piece-editor');
+      const head=element('div','','piece-tools');
+      head.append(element('strong',u.unitId?'기물 수정':'기물 확인'));
+      function apply(id,undo=false) {
+        const saved=edit.apply(id);
+        jumpTo(team,u);
+        const note=element('p',saved?(id?'이 기기에 저장됨':'자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
+        note.setAttribute('role','status');
+        if(!undo && id!==edit.value)note.append(button('되돌리기',()=>apply(edit.value,true)));
+        detail.prepend(note);
+      }
+      const remaining=teams[team].units.filter(p=>p!==u && !p.unitId && context.editor(team,p));
+      if(remaining.length){
+        const current=u.row*10+u.column;
+        const next=remaining.sort((a,b)=>(a.row-b.row)*10+a.column-b.column).find(p=>p.row*10+p.column>current)||remaining[0];
+        head.append(button('다음 ? ›',()=>jumpTo(team,next)));
+      }
+      if(edit.value)head.append(button('자동 복원',()=>apply('')));
+      if(u.unitId)head.append(button('미확인',()=>apply('?')));
+      const search=element('input');
+      search.type='search';
+      search.placeholder='이름 또는 특성 검색';
+      search.setAttribute('aria-label','복기 기물 검색');
+      const options=element('div','','piece-options');
+      const placed=new Set(teams[team].units.map(p=>p.unitId));
+      const suggested=new Map();
+      for(const hint of edit.suggestions)if(!placed.has(hint.id))suggested.set(hint.id,hint.basis);
+      for(const p of teams[team].unplaced)if(p.unitId && !placed.has(p.unitId) && !suggested.has(p.unitId))
+        suggested.set(p.unitId,'위치 미확인');
+      const related=new Map();
+      for(const p of remaining){
+        for(const hint of context.editor(team,p).suggestions) {
+          if(suggested.has(hint.id))related.set(p,hint.id);
+        }
+      }
+      const compare=element('div','','other-positions');
+      if(related.size) {
+        compare.append(element('small','같은 후보가 있는 칸'));
+        for(const [p,id] of related){
+          const jump=button('',()=>jumpTo(team,p),'position-link');
+          const image=crop(p);
+          if(image)jump.append(image);
+          jump.append(element('span',p.row+'열 '+p.column+'칸'));
+          jump.title=context.units.get(id)?.label+' 후보 · 이 칸 확인';
+          compare.append(jump);
+        }
+      }
+      const all=[...context.units.values()].sort((a,b)=>a.cost-b.cost||a.label.localeCompare(b.label,'ko'));
+      const label=element('small');
+      function list() {
+        const q=search.value.trim().replaceAll(' ','').toLowerCase();
+        const matches=q ? all.filter(c=>[c.label,c.name,...(c.traits||[])].join('').replaceAll(' ','').toLowerCase().includes(q)) :
+          [...suggested.keys()].map(id=>context.units.get(id)).filter(Boolean);
+        label.textContent=q ? (matches.length?'검색 결과 '+matches.length+'명':'검색 결과가 없습니다') :
+          matches.length?'후보를 누르면 이 칸에 적용됩니다':'원본을 확인한 뒤 이름을 검색하세요';
+        compare.hidden=!!q;
+        options.replaceChildren();
+        for(const c of matches) {
+          const choice=button('',()=>apply(c.id),'piece-choice');
+          const art=face(c);
+          if(art)choice.append(art);
+          choice.dataset.cost=c.cost;
+          choice.dataset.unit=c.id;
+          choice.title=c.label+' · '+c.cost+'코스트 · '+(c.traits||[]).join(' · ');
+          choice.append(element('span',c.label),element('small',suggested.get(c.id)||c.cost+'코스트'));
+          options.append(choice);
+        }
+      }
+      search.oninput=list;
+      search.onkeydown=e=>{
+        if(e.key==='Enter' && !e.isComposing && search.value.trim() && options.childElementCount===1)options.firstChild.click();
+      };
+      list();
+      panel.append(head,search,label,options,compare);
+      return panel;
+    }
     function inspect(u,team,tile) {
       if (selected) selected.setAttribute('aria-pressed','false');
       selected=tile;
@@ -174,6 +261,8 @@ const ReviewBoard = (() => {
       const head=element('div','','inspect-head');
       const portrait=face(unit)||crop(u);
       if(portrait)head.append(portrait);
+      const original=unit && crop(u);
+      if(original)head.append(original);
       const identity=element('div');
       identity.append(element('strong',u.name),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
         unit?unit.cost+'코스트':'',u.stars?u.stars+'성':'성급 미확인'].filter(Boolean).join(' · ')));
@@ -191,6 +280,8 @@ const ReviewBoard = (() => {
         if(rack){rack.open=true;rack.scrollIntoView({block:'nearest'});}
       }));
       detail.append(tools);
+      const edit=inferred && context.editor?.(team,u);
+      if(edit)detail.append(editPanel(u,team,edit));
       if (detail.getBoundingClientRect().top>window.innerHeight-90) detail.scrollIntoView({block:'nearest'});
     }
     function draw() {
@@ -203,7 +294,7 @@ const ReviewBoard = (() => {
       state.textContent=waiting?'인식 결과 대조 중…':!total?'배치 근거 부족':inferred?'교전 중 위치 추정 · 이동 가능':'양쪽 모두 1열이 최전열';
       legend.textContent=(inferred?'?  이름 미확인 · 캡처 일부 표시   ·   ':'')+'테두리  코스트   ·   별  성급';
       toLab.disabled=!total;
-      detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 누르면 성급과 장비, 인식 근거를 볼 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
+      detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 눌러 장비와 근거를 확인하세요. 물음표를 누르면 후보를 비교하고 이름을 고칠 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
       for (const team of [1,0]) {
         const side=teams[team];
         const half=element('div','','arena-side '+(team?'enemy':'ally'));

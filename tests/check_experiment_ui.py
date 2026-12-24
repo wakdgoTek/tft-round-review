@@ -128,6 +128,43 @@ def check(browser, folder):
         button(p, '기물·장비').click()
         expect(loc('#report .gear-review')).to_be_visible()
         button(p, '배치').click()
+        p.evaluate('''async () => {
+            const sample=await (await fetch('/demo.json')).json();
+            const {roster,gear}=await GearAdvice.data();
+            const unit=roster.units.find(u=>gear.portraitRoster.includes(u.id));
+            const p={x:.5,y:.239,team:1,suggestions:[{id:unit.id,basis:'명단·마나'}]};
+            const q={...p,x:.5535};
+            const item=gear.items.find(i=>i.icon);
+            const row={gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,
+                holders:[{...p,items:[{id:item.id,similarity:.91}]}],points:[p,q]},
+                teams:[[],[{id:unit.id,source:'교전 스킬 추정'}]],bars:[2,2]};
+            sample.analysisProvider='local';
+            delete sample.catalogRevision;
+            sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+            window.renderEdits=()=>renderReport(sample,null,false,{key:'check.1',status:'complete',
+                patch:roster.patchAtSync,frames:[],recognize:async()=>({row}),image:()=>null});
+            window.renderEdits();
+        }''')
+        first=loc('.enemy button[data-column="4"]')
+        second=loc('.enemy button[data-column="5"]')
+        first.click()
+        loc('.other-positions .position-link').click()
+        expect(second).to_have_attribute('aria-pressed','true')
+        loc('.piece-choice').first.click()
+        expect(second.locator('.local-face')).to_have_count(1)
+        loc('.edit-feedback button').click()
+        expect(second.locator('.local-face')).to_have_count(0)
+        first.click()
+        loc('.piece-choice').first.click()
+        expect(first.locator('.gear-icon')).to_have_count(1)
+        expect(first.locator('.local-face')).to_have_count(1)
+        expect(loc('.recognized-team').last).to_contain_text('착용자 연결 1/1개')
+        p.evaluate('window.renderEdits()')
+        expect(first.locator('.local-face')).to_have_count(1)
+        first.click()
+        button(p,'자동 복원').click()
+        expect(first.locator('.local-face')).to_have_count(0)
+        expect(loc('.recognized-team').last).to_contain_text('착용자 연결 0/1개')
         loc('#demo').click()
         expect(loc('.arena-grid .board-portrait')).to_have_count(13)
         expect(loc('#report .hex-cell')).to_have_count(56)

@@ -151,3 +151,34 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
   #lab-view .lab-board-panel,#lab-view .unit-editor {padding:9px}
   #lab-view .data-banner {margin:5px 0;padding:6px 12px}
 }
+
+
+/* Match review. Keep uncertain suggestions out of the board until confirmed. */
+.arena-inspect:has(.piece-editor) {background:linear-gradient(145deg,#20264a,#10192e);border-color:#555990}
+.arena-insights:has(.piece-editor) .arena-inspect {order:-1}
+.arena-inspect .piece-editor {border-top:1px solid #363f63;margin-top:10px;padding-top:9px}
+.piece-tools,.arena-inspect .edit-feedback {display:flex;gap:6px;align-items:center}
+.piece-tools strong,.edit-feedback button {margin-right:auto}
+.piece-tools button,.arena-inspect .edit-feedback button {font-size:11px;padding:4px 8px}
+.arena-inspect .edit-feedback {color:var(--own);font-size:12px;margin:0 0 8px}
+.arena-inspect .edit-feedback button {margin-left:auto;margin-right:0}
+.piece-editor input {width:100%;padding:7px 10px;font-size:13px;margin:7px 0 3px;background:#0d1429}
+.piece-editor small {font-size:11px}
+.piece-options {display:grid;grid-template-columns:repeat(auto-fill,minmax(65px,1fr));gap:6px;max-height:195px;overflow-y:auto;scrollbar-width:thin;margin-top:6px;padding:2px}
+.piece-choice {display:flex;flex-direction:column;align-items:center;gap:2px;background:#101831;border:1px solid #374364;border-radius:10px;padding:5px 2px;color:var(--text);min-width:0}
+.piece-choice:hover,.piece-choice:focus-visible {border-color:var(--cost-color);background:#282e57}
+.piece-choice .board-portrait {position:static;z-index:auto;display:block;opacity:1;width:39px;height:39px;border-radius:9px;border:2px solid var(--cost-color);flex:none}
+.piece-choice>span:not(.board-portrait),.piece-choice small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;font-size:11px;line-height:1.35}
+.piece-choice small {color:var(--muted);font-size:10px}
+.arena-grid .occupied:has(.sprite-crop):hover .cell-label {background:#ffe39a;color:#221231}
+@media(max-height:840px) {
+  .piece-options {max-height:172px}
+  .arena-inspect .inspect-head .sprite-crop {width:60px;height:60px}
+  .arena-insights:has(.piece-editor) .arena-inspect {padding:10px}
+}
+
+
+.other-positions:not(:empty) {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.other-positions .position-link {display:flex;align-items:center;gap:5px;font-size:11px;padding:3px 6px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.other-positions .position-link:hover {border-color:var(--accent)}
+.arena-inspect .position-link .sprite-crop {display:inline-block;position:static;z-index:auto;width:32px;height:32px;border-radius:5px}

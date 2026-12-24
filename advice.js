@@ -409,7 +409,7 @@ const GearAdvice = (() => {
     head.append(element('h2','교전 기물'),element('small',checked?'마지막 교전 · 결과 대조':'자동 추정 · 일부 누락 가능'));
     root.append(head);
     const sides=row.teams.map((_,i)=>allocation(holders,i));
-    const poses=(row.bodyMatches||[]).filter(m=>!m.equipped ||
+    const poses=(row.bodyMatches||[]).filter(m=>m.source!=='직접 선택').filter(m=>!m.equipped ||
       holders.some(h=>h.team===m.team && h.unit?.id===m.id && h.reason===(m.source||'기물 외형 추정')));
     const teams=row.teams.map((entries,side)=>{
       const visible=new Map(entries.filter(u=>!['기물 외형 추정','외형·마나·위치 추정','전용 장비 대조'].includes(u.source) ||
@@ -498,6 +498,52 @@ const GearAdvice = (() => {
 
   // Row order can change after recognition. Only replay edits on a unique
   // match in the same capture. Item occurrences distinguish identical copies.
+  // A correction follows a specific observation, never a grid index that
+  // might be reassigned when a new recognizer or camera projection is loaded.
+  function boardAnchors(observed) {
+    const nearby=(a,b)=>a.team===b.team && Math.abs(a.x-b.x)*observed.aspect<.006 && Math.abs(a.y-b.y)<.006;
+    const points=observed.points||[];
+    const extras=points.filter(p=>!observed.holders.some(h=>nearby(p,h))).map(p=>({...p,items:[]}));
+    const anchors=observed.holders.concat(extras);
+    function lookup(team,point) {
+      if(!point)return -1;
+      const target={...point,team};
+      const index=anchors.findIndex(a=>nearby(a,target));
+      if(index===-1 || anchors.some((a,i)=>i!==index && nearby(a,target)))return -1;
+      return index;
+    }
+    return {anchors,lookup};
+  }
+
+  function correctedRow(row,anchors,lookup,changes,units) {
+    if(!row)return row;
+    const offset=row.gear?.holders?.length||0;
+    const corrected=anchors.map((anchor,i)=>({anchor,i,id:changes[i]})).filter(c=>c.id && lookup(c.anchor.team,c.anchor)===c.i);
+    if(!corrected.length)return row;
+    const keep=m=>m.frame || !changes[lookup(m.team,m)];
+    const bodyMatches=(row.bodyMatches||[]).filter(keep);
+    const positionMatches=(row.positionMatches||[]).filter(keep);
+    const teams=row.teams.map((team,side)=>{
+      const independent=new Set(team.filter(u=>!/^(기물 외형 추정|외형·|전용 장비 대조)/.test(u.source)).map(u=>u.id));
+      const replaced=new Set();
+      for(const {anchor,i,id} of corrected){
+        if(anchor.team!==side)continue;
+        if(i<offset && anchor.unitId && anchor.unitId!==id)replaced.add(anchor.unitId);
+        for(const m of row.bodyMatches||[])if(!m.frame && m.team===side && lookup(side,m)===i && m.id!==id)replaced.add(m.id);
+      }
+      const result=team.filter(u=>!replaced.has(u.id)||independent.has(u.id)).map(u=>({...u}));
+      for(const {anchor,i,id} of corrected){
+        if(anchor.team!==side || !units.has(id))continue;
+        if(i>=offset)bodyMatches.push({team:side,x:anchor.x,y:anchor.y,id,source:'직접 선택',equipped:false});
+        const found=result.find(u=>u.id===id);
+        if(found)found.source='직접 선택';
+        else result.push({id,source:'직접 선택'});
+      }
+      return result;
+    });
+    return {...row,teams,bodyMatches,positionMatches};
+  }
+
   function bindEdits(holders, saved, units) {
     const racks=holders.map(h=>{
       const ids=h.items.map(m=>m.id);
@@ -565,7 +611,21 @@ const GearAdvice = (() => {
           legacy=!saved && Object.keys(JSON.parse(localStorage.getItem(key))||{}).length>0;
         }
       } catch {volatile=true;}
-      const {changes,snapshot}=bindEdits(observed.holders,saved,units);
+      const {anchors,lookup}=boardAnchors(observed);
+      const {changes,snapshot}=bindEdits(anchors,saved,units);
+      function editor(team,piece) {
+        const index=lookup(team,piece.point);
+        if(index<0 || !piece.row || piece.later || (piece.entry!=null && piece.entry!==index))return null;
+        const point=(observed.points||[]).find(p=>p.team===team && lookup(team,p)===index);
+        return {value:changes[index]||'', suggestions:point?.suggestions||[], apply(id) {
+          if(id && id!=='?' && !units.has(id))return;
+          if(id)changes[index]=id;
+          else delete changes[index];
+          store();
+          draw();
+          return !volatile && !snapshot().ambiguous;
+        }};
+      }
       function store(){
         if(!editKey)return;
         try {
@@ -586,15 +646,16 @@ const GearAdvice = (() => {
           return {...h,unit,stars,index:i,reason,profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
-        source?.onFormation?.({row:result?.row, holders, observed, gear, roster, units, items});
-        if (result?.row) rosterEvidence(root,result,holders,gear,units,items,source);
+        const row=correctedRow(result?.row,anchors,lookup,changes,units);
+        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor});
+        if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
         root.append(title);
         const status=snapshot();
-        const count=holders.filter((h,i)=>changes[i]||observed.holders[i].items.some((_,j)=>changes[i+'-'+j])).length;
+        const count=anchors.filter((h,i)=>changes[i]||h.items.some((_,j)=>changes[i+'-'+j])).length;
         if(count||legacy||status.skipped||volatile&&key){
           const notes=[];
           if(count)notes.push('직접 수정 '+count+'명 · '+(volatile||status.ambiguous?'일부는 현재 화면에만 적용':'이 기기에 저장됨'));
@@ -694,6 +755,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits};
+  return {data,drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

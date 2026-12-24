@@ -55,10 +55,15 @@ def load(season, version):
         return {}
 
 
-def predict(pose, group, classifier):
+def scores_for(pose, classifier):
     labels, weights = classifier
     x = body_vision.unit_vectors(pose.features)
     scores = cv2.gemm(x, weights, 1, None, 0, flags=cv2.GEMM_2_T).max(0)
+    return labels, scores
+
+
+def predict(pose, group, classifier):
+    labels, scores = scores_for(pose, classifier)
     a, b = np.argsort(-scores)[:2]
     return labels[a], float(scores[a]), float(scores[a]-scores[b])
 
@@ -108,6 +113,63 @@ def enrich(row, roster, models):
                 equipped=bool(rack), similarity=round(score,3), source=source))
 
 
+def suggest(row, roster, models):
+    """Local review hints only. Never write a suggestion to the roster or gear."""
+    gear = row['gear']
+    aspect = gear.get('aspect')
+    if not aspect:
+        return
+    used = {(m['team'], m['id']) for key in ('bodyMatches', 'positionMatches')
+            for m in row.get(key, ())}
+    used.update((h['team'], h.get('unitId')) for h in gear['holders'])
+    marks = [m for key in ('bodyMatches', 'positionMatches') for m in row.get(key, ()) if not m.get('frame')]
+    for point in gear.get('points', ()):
+        side = point['team']
+        if side not in (0, 1):
+            continue
+        x, y = point['x'], point['y']
+        def same(m):
+            return m['team'] == side and enemy_vision.mana.same_point(m, x, y, aspect)
+        if any(same(m) for m in marks) or any(same(h) and h.get('unitId') for h in gear['holders']):
+            continue
+        readings = [v for a,b,v in row.get('_readings', ())
+                    if side and abs(x-a)*aspect < .006 and abs(y-b) < .006]
+        fill = readings[0] if len(readings) == 1 else None
+        poses = [p for p in row.get('_opponents' if side else '_bodies', ())
+                 if p.side == side and abs(x-p.x)*aspect < .006 and abs(y-p.y) < .006]
+        model = models.get('enemy' if side else 'ally')
+        visual = {}
+        if len(poses) == 1 and model:
+            labels, scores = scores_for(poses[0], model)
+            visual = dict(zip(labels, scores))
+        known = {u['id'] for u in row['teams'][side]}
+        candidates = []
+        for uid in known | set(visual):
+            if (side, uid) in used or uid not in roster:
+                continue
+            stats = roster[uid]['stats']
+            score = float(visual.get(uid, 0))
+            matched = enemy_vision.shape_fits(stats, y, fill) if side else False
+            if uid in known:
+                band = enemy_vision.mana.lane(y) if side else None
+                reach = stats.get('range') or 0
+                if band and (fill is not None and not matched or
+                             band == 'front' and reach >= 4 or band == 'rear' and 0 < reach <= 2):
+                    continue
+                if not matched and score < .18:
+                    continue
+                basis = '명단·마나' if matched else '명단·외형'
+            elif (not side or side in row.get('confirmed', ()) or not matched
+                  or score < (.23 if fill else .28)):
+                continue
+            else:
+                basis = '마나·외형'
+            rank = score + .22*(uid in known) + .13*matched
+            candidates.append((-rank,uid,basis))
+        if candidates:
+            point['suggestions'] = [dict(id=uid, basis=basis) for _,uid,basis in sorted(candidates)[:3]]
+
+
 def complete(groups, roster, data, paused):
     models = load(data.get('set'), data.get('dataVersion'))
     if models:
@@ -116,6 +178,7 @@ def complete(groups, roster, data, paused):
                 return
             try:
                 enrich(row, roster, models)
+                suggest(row, roster, models)
             except (KeyError, IndexError, ValueError, TypeError, AttributeError, cv2.error):
                 # A damaged optional feature block must not discard the other rounds.
                 continue

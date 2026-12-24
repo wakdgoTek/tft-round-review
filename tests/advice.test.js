@@ -124,3 +124,42 @@ test('the item coach proposes the exact occupied slots for experiments but never
  weak.team=1;
  assert.equal(coach.buildPlan(team,items)[0].transfer,undefined);
 });
+
+
+test('point corrections follow one marker, keep independent spells and leave raw detections untouched',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const [a,b,c]=roster.units;
+  const rack={team:1,x:.5,y:.24,items:[{id:'coat'}]};
+  const point={team:1,x:.55,y:.24};
+  const observed={aspect:2,holders:[rack],points:[point,{...rack}]};
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  assert.equal(anchors.length,2);
+  assert.equal(lookup(1,{x:.5501,y:.2399}),1);
+  assert.equal(lookup(0,point),-1);
+  const {changes,snapshot}=coach.bindEdits(anchors,null,units);
+  changes[1]=b.id;
+  const row={gear:observed,teams:[[],[{id:a.id,source:'교전 스킬 추정'}]],
+    bodyMatches:[{...point,id:a.id,equipped:false},{...point,id:c.id,frame:'opening-alt'}]};
+  const original=JSON.stringify(row);
+  const result=coach.correctedRow(row,anchors,lookup,changes,units);
+  assert.equal(JSON.stringify(row),original);
+  assert.deepEqual(result.teams[1].map(u=>u.id),[a.id,b.id]);
+  assert.deepEqual(result.bodyMatches.map(m=>m.id),[c.id,b.id]);
+  const saved=snapshot().data;
+  assert.equal(coach.bindEdits(anchors,saved,units).changes[1],b.id);
+  const changed=coach.boardAnchors({...observed,holders:[rack,{...point,items:[{id:'new'}]}]});
+  assert.deepEqual(coach.bindEdits(changed.anchors,saved,units).changes,{});
+  assert.equal(coach.boardAnchors({...observed,points:[point,point]}).lookup(1,point),-1);
+});
+
+test('rejecting a visual name does not keep it as an inferred piece',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const p={team:0,x:.4,y:.31};
+  const gear={aspect:2,holders:[],points:[p]};
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  const id=roster.units[0].id;
+  const result=coach.correctedRow({gear,bodyMatches:[{...p,id}],teams:[[{id,source:'외형·명단 대조'}],[]]},
+    anchors,lookup,{0:'?'},units);
+  assert.equal(result.teams[0].length,0);
+  assert.equal(result.bodyMatches.length,0);
+});
