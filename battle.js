@@ -2029,6 +2029,68 @@ const Battle = (() => {
     replayInputs.set(report, structuredClone(prepared));
     return report;
   }
-  return { position, distance, abilityFor, compare, difference, boardOrder, replay };
+  // Item coach experiments use the same ordering and trial seeds as the main
+  // simulator. Only two cloned racks change, never a saved reference or a deck.
+  function transferTargets(own, from, index) {
+    const source = own[from];
+    if (!Number.isInteger(from) || !Number.isInteger(index) || !source?.unit) return [];
+    const item = source.equipment?.[index];
+    const fixed = (s) => s.equipment?.every((e) => e?.id && !items.isGlove(e.id)) ?? true;
+    if (!item?.equipable || !fixed(source) || items.describe(item, true).status !== 'active') return [];
+    return own.flatMap((slot, i) =>
+      i !== from && slot.unit && fixed(slot) && (slot.equipment?.length || 0) < 3 ? [i] : [],
+    );
+  }
+  function transferTrial(own, enemy, spells, options, { from, to, index, id }) {
+    if (options?.revision !== rules.revision) throw new Error('현재 패치의 장비 효과를 먼저 확인해 주세요.');
+    if (!transferTargets(own, from, index).includes(to) || own[from].equipment[index].id !== id)
+      throw new Error('장비나 착용자가 바뀌었습니다. 다시 선택해 주세요.');
+    if (!enemy.length) throw new Error('상대 덱에 기물을 배치하면 같은 상대와 비교할 수 있습니다.');
+    const moved = own.slice();
+    for (const i of [from, to]) moved[i] = { ...own[i], equipment: [...(own[i].equipment || [])] };
+    const [item] = moved[from].equipment.splice(index, 1);
+    moved[to].equipment.push(item);
+    for (const i of [from, to]) moved[i].items = moved[i].equipment.map((e) => e.id);
+    const before = compare(own, enemy, spells, options);
+    const after = compare(moved, enemy, spells, options);
+    const diff = difference(before, after);
+    if (diff.issues.length) throw new Error('상대나 전투 조건이 달라 비교를 중단했습니다.');
+    const score = (report) => ({ wins: report.totals[0], losses: report.totals[1], draws: report.totals[2] });
+    const metrics = (actor) => ({
+      survived: actor.survived,
+      dealt: actor.dealt,
+      casts: actor.casts,
+      healed: actor.healed,
+      blocked: actor.blocked,
+    });
+    return {
+      trials: before.trials,
+      before: score(before),
+      after: score(after),
+      gained: diff.gained,
+      lost: diff.lost,
+      outcomes: before.outcomes.map((old, i) => [old, after.outcomes[i]]),
+      hpDelta: diff.delta.hp,
+      actors: [from, to].map((i) => ({
+        id: own[i].unit.id,
+        row: own[i].row,
+        column: own[i].column,
+        before: metrics(before.average[0][i]),
+        after: metrics(after.average[0][i]),
+      })),
+    };
+  }
+
+  return {
+    position,
+    distance,
+    abilityFor,
+    compare,
+    difference,
+    boardOrder,
+    replay,
+    transferTargets,
+    transferTrial,
+  };
 })();
 if (typeof module !== 'undefined') module.exports = Battle;

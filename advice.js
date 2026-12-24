@@ -91,7 +91,7 @@ const GearAdvice = (() => {
     const count = back => pairs.filter(p => p.h.back === back && p.item.kind === 'normal').length;
     const front = count(false), back = count(true);
     const options = [];
-    const add = (key, title, proof, advice, test) => options.push({key, title, proof, advice, test});
+    const add = (key, title, proof, advice, test, transfer) => options.push({key, title, proof, advice, test, ...(transfer ? {transfer} : {})});
     for (const {item,h} of pairs) {
       const fit = assess(item,h);
       if (!fit || fit.value >= 1) continue;
@@ -102,7 +102,8 @@ const GearAdvice = (() => {
         '같은 장비를 더 잘 활용하는 기물이 있거나, 다른 재료를 쓸 수 있었는지 비교하세요.';
       add('M',item.name + ' · ' + holderTitle(h) + (other ? ' → ' + holderTitle(other.b) : ''),
         roleName(classOf(h.profile)) + ' · ' + h.unit.ability.name + ' · ' + fit.why,
-        move,'실제로 옮길 수 있는 경우에만 적용하세요. 장비를 뺀 기물의 생존 시간도 함께 비교하세요.');
+        move,'실제로 옮길 수 있는 경우에만 적용하세요. 장비를 뺀 기물의 생존 시간도 함께 비교하세요.',
+        other && h.slot && other.b.slot ? {item:item.id,from:h.slot,to:other.b.slot} : null);
     }
     for (const {h,item} of pairs) {
       if (h.unit || item.kind!=='normal') continue;
@@ -298,6 +299,7 @@ const GearAdvice = (() => {
     details.open=root.dataset.expanded==='1';
     details.ontoggle=()=>{if (root.contains(details)) root.dataset.expanded=details.open?'1':'0';};
     root.append(details);
+    return plans.find(p=>p.transfer)?.transfer;
   }
 
   let request;

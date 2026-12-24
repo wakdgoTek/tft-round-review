@@ -204,6 +204,143 @@ const Lab = (() => {
       equipment:(slot.items||[]).map(id=>itemLookup.get(id)).filter(Boolean)}));
   }
 
+  function simulationInput() {
+    const teams=boards.map(combatSlots);
+    if(teams.flat().some(s=>!s.stars||!s.unit||!s.unit.stats.hp||s.unit.stats.ad===null||!s.unit.stats.as))
+      throw new Error('미확인 기물이나 별 등급을 먼저 확인해 주세요.');
+    if(teams.flat().some(s=>(s.items||[]).length!==s.equipment.length))
+      throw new Error('현재 패치에서 읽지 못한 장비가 있어요. 도감 로딩 후 다시 시도하거나 해당 장비를 해제해 주세요.');
+    return [...teams,byId('battle-spells').checked,{
+      traits:byId('battle-traits').checked,choices:modifiers,revision:ruleRevision(),context:simulationContext(catalogData)
+    }];
+  }
+
+  // Compare one move on demand. Rebuilding the board discards the preview,
+  // including scheduled work and handlers for the previous equipment.
+  function transferPanel(root,suggestion) {
+    if(!ruleRevision()||boards[0].size<2)return;
+    const own=combatSlots(boards[0]);
+    const label=s=>s.unit.label+' '+s.stars+'성 · '+s.row+'열 '+s.column+'칸';
+    const same=(s,t)=>s.row===t?.row&&s.column===t?.column;
+    const options=[];
+    own.forEach((slot,from)=>{
+      if(!slot.unit||!slot.stars||slot.equipment.length!==(slot.items||[]).length)return;
+      slot.equipment.forEach((item,index)=>{
+        const targets=Battle.transferTargets(own,from,index).filter(i=>own[i].stars);
+        if(!targets.length)return;
+        const suggested=suggestion?.item===item.id && same(slot,suggestion.from)?
+          targets.find(i=>same(own[i],suggestion.to)):undefined;
+        options.push({from,index,item,targets,suggested});
+      });
+    });
+    if(!options.length)return;
+    const panel=element('section','','transfer-panel');
+    const bar=element('div','','transfer-bar');
+    const source=element('select'),dest=element('select');
+    source.setAttribute('aria-label','이동할 내 장비와 착용자');
+    dest.setAttribute('aria-label','장비를 받을 내 기물');
+    options.forEach(({from,item,index},i)=>source.add(new Option(item.name+' · '+label(own[from])+' · '+(index+1)+'번',String(i))));
+    const suggested=options.findIndex(o=>o.suggested!==undefined);
+    const current=options.findIndex(o=>selected.team===0&&same(own[o.from],selected));
+    source.selectedIndex=suggested>=0?suggested:Math.max(0,current);
+    const heading=element('strong','장비 이동 실험');
+    const badge=element('div','','transfer-icon'),face=element('div','','transfer-icon');
+    const run=element('button','이동 전후 비교','secondary');
+    run.type='button';
+    const output=element('div','','transfer-output');
+    output.setAttribute('aria-live','polite');
+    panel.setAttribute('aria-label','장비 이동 실험');
+    bar.append(heading,badge,source,element('b','→'),face,dest,run);
+    panel.append(bar,output);
+    root.append(panel);
+    let epoch=0;
+    const selectedOption=()=>options[source.selectedIndex];
+    function reset(){
+      epoch++;
+      output.replaceChildren();
+      const target=own[Number(dest.value)];
+      const suggested=selectedOption().suggested===Number(dest.value);
+      heading.textContent=suggested?'코치 제안 실험':'장비 이동 실험';
+      face.replaceChildren();
+      if(portraits[target.id])face.append(icon(portraits[target.id],'sim-face'));
+      run.disabled=!boards[1].size;
+      run.textContent=run.disabled?'상대 배치 필요':'20전씩 비교';
+      run.title='현재 배치와 이동한 배치를 같은 상대에게 각 20회 실험합니다. 기준과 배치는 유지됩니다.';
+    }
+    source.onchange=()=>{
+      const {item,targets,suggested}=selectedOption();
+      badge.replaceChildren();
+      if(item.icon)badge.append(icon(item.icon,'sim-gear'));
+      dest.replaceChildren();
+      for(const i of targets)dest.add(new Option(label(own[i]),String(i)));
+      if(suggested!==undefined)dest.value=String(suggested);
+      reset();
+    };
+    dest.onchange=reset;
+    source.onchange();
+    run.onclick=()=>{
+      const {item,from,index}=selectedOption(),to=Number(dest.value);
+      const ticket=++epoch;
+      const live=()=>ticket===epoch&&panel.isConnected;
+      run.disabled=true;
+      output.replaceChildren(element('small','현재 배치와 이동한 배치를 비교하고 있습니다…'));
+      setTimeout(()=>{
+        if(!live())return;
+        try{
+          const trial=Battle.transferTrial(...simulationInput(),{from,to,index,id:item.id});
+          const apply=element('button','이동 적용','secondary');
+          apply.type='button';
+          apply.onclick=()=>{
+            if(!live())return;
+            const pos=s=>({team:0,row:s.row,column:s.column});
+            equip({...pos(own[from]),index,item:item.id},pos(own[to]));
+            byId('lab-undo').focus({preventScroll:true});
+          };
+          showTransfer(output,trial,apply);
+        }catch(err){output.replaceChildren(element('p',err.message,'fine'));}
+        finally{run.disabled=false;}
+      },0);
+    };
+  }
+
+  function showTransfer(output,trial,apply){
+    const {before,after,gained,lost}=trial;
+    const score=s=>s.wins+'승 '+s.losses+'패 '+s.draws+'무';
+    const summary=element('div','','transfer-score');
+    summary.append(element('strong',score(before)+' → '+score(after)),
+      element('span','새로 이긴 전투 '+gained+'회 · 놓친 승리 '+lost+'회'),apply);
+    const rows=element('div','','transfer-rows');
+    const n=x=>format.format(Math.round(x*10)/10);
+    for(const [i,a] of trial.actors.entries()){
+      const row=element('div','','transfer-row');
+      const actor=element('strong',(i?'받는 ':'주는 ')+lookup.get(a.id).label+' · '+a.row+'열 '+a.column+'칸');
+      if(portraits[a.id])actor.prepend(icon(portraits[a.id],'sim-face'));
+      row.append(actor);
+      for(const [key,text] of [['survived','생존 횟수'],['dealt','평균 피해'],['casts','평균 시전'],['healed','평균 회복'],['blocked','평균 흡수']]){
+        const metric=element('span');
+        metric.append(element('small',text),element('b',n(a.before[key])+' → '+n(a.after[key])));
+        row.append(metric);
+      }
+      rows.append(row);
+    }
+    const strip=element('div','','transfer-pairs');
+    const outcomes=['승','패','무'];
+    const labels=[];
+    trial.outcomes.forEach(([from,to],i)=>{
+      const gain=to===0,loss=from===0;
+      const state=from===to?'same':gain?'gain':loss?'loss':'draw';
+      const cell=element('span',from===to?outcomes[to]:outcomes[from]+'→'+outcomes[to],state);
+      cell.title=(i+1)+'전 · 이동 전 '+outcomes[from]+' · 이동 후 '+outcomes[to];
+      labels.push(cell.title);
+      strip.append(cell);
+    });
+    strip.setAttribute('role','img');
+    strip.setAttribute('aria-label',labels.join(', '));
+    const delta=Math.round(trial.hpDelta*10)/10;
+    const hint=element('small','평균 아군 잔여 체력 '+(delta>0?'+':'')+n(delta)+'%p · 같은 상대와 각 '+trial.trials+'전 · 무는 시간 종료 또는 동시 전멸 · 이동 적용 전까지 배치와 저장한 기준을 유지합니다.');
+    output.replaceChildren(summary,strip,rows,hint);
+  }
+
   function traitChips(summary,compact=false) {
     const strip=element('div','','sim-traits');
     const active=summary.filter(t=>t.tier);
@@ -950,7 +1087,10 @@ const Lab = (() => {
       area.append(side);
     });
     const advice = byId('lab-advice');
-    if (itemLookup.size) GearAdvice.drawTeam(advice, boards.map(b => [...b.values()]), lookup, itemLookup, profiles, pieceAt(selected));
+    if (itemLookup.size) {
+      const suggestion=GearAdvice.drawTeam(advice, boards.map(b => [...b.values()]), lookup, itemLookup, profiles, pieceAt(selected));
+      transferPanel(advice,suggestion);
+    }
     else advice.hidden = true;
   }
 
@@ -1951,14 +2091,8 @@ const Lab = (() => {
     if(key==='battle-traits')showItem();
   };
   byId('battle-run').addEventListener('click', () => {
-    const teams = boards.map(combatSlots);
-    const incomplete = teams.flat().some((slot) => !slot.stars || !slot.unit || !slot.unit.stats.hp || slot.unit.stats.ad === null || !slot.unit.stats.as);
     try {
-      if (incomplete) throw new Error('미확인 기물이나 별 등급을 먼저 확인해 주세요.');
-      if(teams.flat().some(slot=>(slot.items||[]).length!==slot.equipment.length))
-        throw new Error('현재 패치에서 읽지 못한 장비가 있어요. 도감 로딩 후 다시 시도하거나 해당 장비를 해제해 주세요.');
-      lastResult = Battle.compare(...teams, byId('battle-spells').checked, {
-        traits:byId('battle-traits').checked, choices:modifiers, revision:ruleRevision(),context:simulationContext(catalogData)});
+      lastResult=Battle.compare(...simulationInput());
       renderBattle();
       byId('battle-results').focus();
     } catch (error) {

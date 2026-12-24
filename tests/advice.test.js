@@ -110,3 +110,17 @@ test('legacy, duplicate and malformed correction records cannot assign a unit',(
   }
   assert.deepEqual(coach.bindEdits([a],{0:'DA_Lillia19'},names).changes,{});
 });
+
+test('the item coach proposes the exact occupied slots for experiments but never binds a review row',()=>{
+ const front=wearer('DA_Lillia19','InfinityEdge');
+ const weak={...wearer('DA_Varus19'),stars:1};
+ const strong={...wearer('DA_Varus19'),stars:3};
+ const team=[front,weak,strong];
+ assert.equal(coach.buildPlan(team,items)[0].transfer,undefined);
+ team.forEach((h,i)=>h.slot={id:h.unit.id,row:i?4:1,column:i+1});
+ assert.deepEqual(coach.buildPlan(team,items)[0].transfer,{from:front.slot,to:strong.slot,item:'DA_InfinityEdge'});
+ strong.items.push(items.get('DA_ThiefsGlovesRadiant'));
+ assert.equal(coach.buildPlan(team,items)[0].transfer.to,weak.slot);
+ weak.team=1;
+ assert.equal(coach.buildPlan(team,items)[0].transfer,undefined);
+});

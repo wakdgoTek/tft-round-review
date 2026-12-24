@@ -349,6 +349,7 @@ const Gear19 = (() => {
   return {
     effects,
     describe,
+    isGlove,
     conflicts,
     fixedSlot,
     plan,

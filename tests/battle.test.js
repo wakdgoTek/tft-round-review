@@ -2620,3 +2620,105 @@ test('favorite Kayn briefly leaves the target pool once after crossing 70% healt
   assert.ok(active.frames[1].units[2].damage > 0);
   assert.ok(active.frames[2].units[0].damage > 0);
 });
+
+const ie38 = 'DA_InfinityEdge';
+const transferMatch = (gear = [ie38]) => [
+  slot('릴리아', 1, 2, gear),
+  slot('바루스', 4),
+  slot('바루스', 5, 2, ['DA_LastWhisper']),
+];
+const transferEnemy = () => [slot('브라움', 3, 3), slot('드레이븐', 5, 3)];
+const transferConfig = () => ({
+  revision: rules.revision,
+  traits: true,
+  choices: [{}, {}],
+  context: 'item-trial',
+});
+const transferRequest = { from: 0, to: 2, index: 0, id: ie38 };
+test('item trial reproduces both full boards, paired outcomes and exact wearers, without changing the input', () => {
+  const own = transferMatch(),
+    opp = transferEnemy(),
+    options = transferConfig();
+  const snapshot = structuredClone([own, opp, options]);
+  const result = Battle.transferTrial(own, opp, true, options, transferRequest);
+  const baseline = Battle.compare(own, opp, true, options);
+  const moved = Battle.compare(
+    [slot('릴리아', 1), slot('바루스', 4), slot('바루스', 5, 2, ['DA_LastWhisper', ie38])],
+    opp,
+    true,
+    options,
+  );
+  assert.deepEqual([own, opp, options], snapshot);
+  const diff = Battle.difference(baseline, moved);
+  assert.equal(result.trials, 20);
+  assert.equal(result.gained, diff.gained);
+  assert.equal(result.hpDelta, diff.delta.hp);
+  assert.deepEqual(
+    result.outcomes,
+    baseline.outcomes.map((old, i) => [old, moved.outcomes[i]]),
+  );
+  assert.equal(result.lost, diff.lost);
+  assert.deepEqual(Object.values(result.before), baseline.totals);
+  assert.deepEqual(Object.values(result.after), moved.totals);
+  assert.equal(result.actors[1].column, 5);
+  for (const [index, j] of [0, 2].entries()) {
+    for (const k of ['dealt', 'casts', 'healed', 'blocked', 'survived']) {
+      assert.equal(result.actors[index].before[k], baseline.average[0][j][k]);
+      assert.equal(result.actors[index].after[k], moved.average[0][j][k]);
+    }
+  }
+  assert.deepEqual(result, Battle.transferTrial(own, opp, true, options, transferRequest));
+});
+test('both types of gloves block import of rolled items and cannot receive gear or be moved in a trial', () => {
+  for (const glove of ['DA_ThiefsGloves', 'DA_ThiefsGlovesRadiant']) {
+    const own = transferMatch([ie38, glove]);
+    assert.deepEqual(Battle.transferTargets(own, 0, 0), []);
+    assert.deepEqual(Battle.transferTargets(own, 0, 1), []);
+    assert.deepEqual(Battle.transferTargets(own, 2, 0), [1]);
+    assert.throws(
+      () => Battle.transferTrial(own, transferEnemy(), true, transferConfig(), transferRequest),
+      /장비/,
+    );
+  }
+});
+test('trial rejects stale data, unsupported gear, invalid opponents and recipients without a free slot', () => {
+  const team = transferMatch();
+  const run = (change, options = transferConfig(), opp = transferEnemy()) =>
+    Battle.transferTrial(team, opp, true, options, { ...transferRequest, ...change });
+  assert.throws(() => run({ to: 0 }), /장비/);
+  assert.throws(() => run({ to: 4 }), /장비/);
+  assert.throws(() => run({ index: -1 }), /장비/);
+  assert.throws(() => run({ id: 'DA_LastWhisper' }), /장비/);
+  assert.throws(() => run({}, {}), /패치/);
+  assert.throws(() => run({}, { revision: 'other' }), /패치/);
+  assert.throws(() => run({}, transferConfig(), []), /상대/);
+  team[2] = slot('바루스', 5, 2, ['DA_LastWhisper', 'DA_Deathblade', 'DA_SpearOfShojin']);
+  assert.deepEqual(Battle.transferTargets(team, 0, 0), [1]);
+  assert.throws(() => run({}), /장비/);
+  assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Component_BFSword']), 0, 0), []);
+  assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Heartsteel19_Emblem']), 0, 0), []);
+  assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Artifact_TitanicHydra']), 0, 0), []);
+});
+test('radiant gear and duplicate slots move just one item with spells and traits off', () => {
+  const item = 'DA_InfinityEdgeRadiant';
+  const own = transferMatch([ie38, item, ie38]),
+    enemy = transferEnemy();
+  const req = { ...transferRequest, index: 1, id: item };
+  const opts = { ...transferConfig(), traits: false };
+  const changed = Battle.transferTrial(own, enemy, false, opts, req);
+  const direct = Battle.compare(
+    [slot('릴리아', 1, 2, [ie38, ie38]), slot('바루스', 4), slot('바루스', 5, 2, ['DA_LastWhisper', item])],
+    enemy,
+    false,
+    opts,
+  );
+  assert.deepEqual(
+    changed.actors.map((a) => a.after.dealt),
+    [direct.average[0][0].dealt, direct.average[0][2].dealt],
+  );
+  assert.equal(changed.actors[0].after.casts, 0);
+  assert.deepEqual(
+    own[0].equipment.map((i) => i.id),
+    [ie38, item, ie38],
+  );
+});

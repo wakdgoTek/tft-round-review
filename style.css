@@ -850,3 +850,37 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .shard-source button:is(:hover,:focus-visible) {outline:2px solid #8ee5ff}
 .cast-map .cast-hex.shard-start {background:#7af2ed}
 .cast-map .cast-hex.snip.landing {background:#057b8c}
+
+.transfer-panel {container-type:inline-size;margin-top:6px;padding:9px 10px;border-radius:10px;background:linear-gradient(110deg,#182c39,#25213c);border:1px solid #35475c}
+.transfer-bar {display:grid;grid-template-columns:auto 27px minmax(0,1.22fr) auto 27px minmax(0,1fr) auto;align-items:center;gap:6px}
+.transfer-bar>strong,.transfer-bar>b,.transfer-score strong {color:#99f3df}
+.transfer-panel :is(select,button) {font-size:12px;min-width:0;padding:7px 8px;margin:0}
+.transfer-panel select {width:100%;text-overflow:ellipsis}
+.transfer-icon img,.transfer-row img {width:26px;height:26px;border-radius:6px;object-fit:cover;vertical-align:middle}
+.transfer-icon {width:27px;height:26px}
+.transfer-bar strong,.transfer-score,.transfer-row {font-size:12px;font-variant-numeric:tabular-nums}
+.transfer-output:not(:empty) {border-top:1px solid #465269;margin-top:8px;padding-top:6px}
+.transfer-score,.transfer-row>strong {display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
+.transfer-score strong {font-size:14px}
+.transfer-score button {margin-left:auto;color:#e2d6ff;background:#483875}
+.transfer-rows {display:grid;gap:4px;margin:6px 0}
+.transfer-row {display:grid;grid-template-columns:1.5fr .86fr 1.2fr .88fr 1fr 1fr;align-items:center;gap:5px 8px;border-radius:7px;background:#131b2eab;padding:7px 9px}
+.transfer-row span {display:grid;gap:3px}
+.transfer-row>strong {gap:6px;color:#f4ecff}
+.transfer-output small {font-size:11px;color:#c0cbe1;line-height:1.5}
+@container (max-width:740px) {
+ .transfer-bar {grid-template-columns:26px minmax(0,1fr) auto}
+ .transfer-bar>strong {grid-column:1 / -1}
+ .transfer-bar>b {display:none}
+ .transfer-bar>select:first-of-type {grid-column:2/-1}
+ .transfer-row {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .transfer-row>strong {grid-column:1/-1}
+}
+
+.transfer-pairs {display:grid;grid-template-columns:repeat(20,minmax(0,1fr));gap:3px;margin:8px 0}
+.transfer-pairs span {display:grid;place-items:center;font-size:10px;min-height:20px;background:#2b344d;color:#cbd6ee;border-radius:4px}
+.transfer-pairs .gain {background:#14524d;color:#9df9dd}
+.transfer-pairs .loss {background:#682e47;color:#ffd2e0}
+.transfer-pairs .draw {background:#494067;color:#eee1ff}
+@container (max-width:760px) {.transfer-pairs {grid-template-columns:repeat(10,minmax(0,1fr))}}
+@container (max-width:365px) {.transfer-pairs {grid-template-columns:repeat(5,minmax(0,1fr))}}
