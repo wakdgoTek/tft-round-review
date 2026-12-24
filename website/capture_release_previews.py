@@ -75,6 +75,7 @@ def capture(output):
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as directory, app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
         data_dir = Path(directory)
+        app.catalog.DATA_DIR = data_dir
         app.catalog.LOCAL = app.catalog.LEGACY = data_dir / 'catalog.local.json'
         catalog = app.catalog.load()
         server.tft_stats = TftStats(data_dir)
@@ -90,6 +91,10 @@ def capture(output):
                 page.locator('#report .hex-cell').first.wait_for()
                 save_preview(page, output / 'hexnote-review.png')
 
+                page.locator('#experiment-example').click()
+                page.get_by_role('button', name='대안 3개 비교').click()
+                page.locator('.xp-result').wait_for()
+                save_preview(page, output / 'hexnote-experiment.png')
                 page.locator('#lab-tab').click()
                 page.locator('#battle-example').click()
                 page.locator('#lab-boards .occupied').first.click()

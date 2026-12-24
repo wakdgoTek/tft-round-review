@@ -60,6 +60,7 @@
       <div class="product" data-previews>
         <div class="preview-picker" role="tablist" aria-label="앱 화면 선택" hidden>
           <button type="button" role="tab" id="tab-review" aria-controls="preview-review" aria-selected="true"><span class="tab-mark lavender" aria-hidden="true">◈</span> 라운드 복기</button>
+          <button type="button" role="tab" id="tab-experiment" aria-controls="preview-experiment" aria-selected="false" tabindex="-1"><span class="tab-mark mint" aria-hidden="true">◇</span> 교전 실험</button>
           <button type="button" role="tab" id="tab-lab" aria-controls="preview-lab" aria-selected="false" tabindex="-1"><span class="tab-mark peach" aria-hidden="true">⬡</span> 덱 연구실</button>
           <button type="button" role="tab" id="tab-stats" aria-controls="preview-stats" aria-selected="false" tabindex="-1"><span class="tab-mark mint" aria-hidden="true">▤</span> 전적·메타</button>
         </div>
@@ -71,6 +72,17 @@
           <figure class="screenshot">
             <a href="./review-sample.png" aria-label="라운드 복기 예시 화면 크게 보기">
               <img src="./review-sample.png" data-release-preview="hexnote-review.png" width="1370" height="980" loading="lazy" decoding="async" alt="4-1 라운드 예시에서 체력, 골드, 레벨과 양쪽 시작 배치를 비교하는 화면">
+            </a>
+          </figure>
+        </section>
+        <section class="preview-panel" id="preview-experiment">
+          <div class="preview-copy">
+            <h3>같은 상대에게 다른 배치를 시험해 보세요</h3>
+            <p>개발 중인 교전 실험을 미리 살펴보세요. 60초 예시에서 후열 이동, 전열 보호, 장비 재배치를 각각 20회 비교합니다. 새로 이긴 전투와 진 전투를 확인하고 다음에 연습할 행동을 노트에 남겨 보세요. 모의전 결과는 실제 승률을 뜻하지 않습니다.</p>
+          </div>
+          <figure class="screenshot">
+            <a href="./experiment-sample.png" aria-label="교전 실험 예시 크게 보기">
+              <img src="./experiment-sample.png" data-release-preview="hexnote-experiment.png" width="1370" height="980" loading="lazy" decoding="async" alt="원본과 고정 상대, 변경안의 세 보드와 캐리 생존 시간, 시전 시간을 비교하는 화면">
             </a>
           </figure>
         </section>
