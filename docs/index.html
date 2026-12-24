@@ -6,6 +6,8 @@
   <title>헥스노트 | 롤토체스 복기 · TFT 덱 연구실</title>
   <meta name="google-site-verification" content="FKvI5wUHZclxCjXEJ56nfOHOtdzxlh-A71rGO1NCRN0">
   <meta name="description" content="헥스노트는 롤토체스 복기와 덱 연구를 위한 Windows 앱입니다. 라운드별 배치와 골드 운용을 살펴보고, 기물과 아이템을 바꿔 덱을 연구하세요. 무료 Windows 앱을 다운로드하세요.">
+  <!-- Set only after the free MSIX is public in the Korean Store. -->
+  <meta name="hexnote-store-id" content="">
   <meta name="theme-color" content="#faf8fd">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ko_KR">
@@ -18,6 +20,7 @@
   <link rel="icon" href="./app.ico?v=0.6.3" sizes="any">
   <link rel="stylesheet" href="./site.css">
   <script src="./site.js" defer></script>
+  <script src="./store.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">본문으로 이동</a>
@@ -139,7 +142,7 @@
     <section class="download container" id="download" aria-labelledby="download-title">
       <div>
         <h2 id="download-title">설치하고 예시 복기부터 열어보세요</h2>
-        <p>설치하면 바탕화면에 바로가기가 생깁니다. 앱을 열고 <strong>라운드 복기 → 예시 분석 보기</strong>를 누르면 캡처 없이 시작할 수 있어요.</p>
+        <p id="install-guide">설치하면 바탕화면에 바로가기가 생깁니다. 앱을 열고 <strong>라운드 복기 → 예시 분석 보기</strong>를 누르면 캡처 없이 시작할 수 있어요.</p>
       </div>
       <div class="download-options">
         <a class="button primary" href="https://app.hexnote.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 설치 파일</a>
@@ -157,7 +160,7 @@
         </details>
         <details>
           <summary>업데이트는 어떻게 받나요?</summary>
-          <p>설치한 앱을 열면 GitHub에서 최신 버전을 확인합니다. 새 버전이 있으면 적용한 뒤 앱을 다시 열며, 기존 복기 기록과 설정은 계속 사용할 수 있습니다.</p>
+          <p id="update-guide">설치한 앱을 열면 GitHub에서 최신 버전을 확인합니다. 새 버전이 있으면 적용한 뒤 앱을 다시 열며, 기존 복기 기록과 설정은 계속 사용할 수 있습니다.</p>
         </details>
         <details>
           <summary>캡처와 복기 기록은 어디에 저장되나요?</summary>

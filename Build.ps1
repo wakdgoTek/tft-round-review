@@ -102,7 +102,9 @@ VSVersionInfo(
 
     $checksums = foreach ($artifact in $artifacts) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($artifact)
-        if ($info.ProductName -cne 'HexNote' -or $info.ProductVersion -cne $version -or $info.FileVersion -cne $version) {
+        # Inno Setup pads its fixed-width string resources with spaces.
+        if ($info.ProductName.Trim() -cne 'HexNote' -or $info.ProductVersion.Trim() -cne $version -or
+            $info.FileVersion.Trim() -cne $version) {
             throw "Unexpected product name or version in $artifact"
         }
         $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
