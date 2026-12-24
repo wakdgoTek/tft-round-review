@@ -14,7 +14,8 @@ test('count only recorded PvP rounds and distinguish missing reports from undeci
   assert.deepEqual(groups.map(result),['other','승리','other','unknown','pending','other','패배','승리']);
   const data=analyze(groups);
   assert.deepEqual([data.wins,data.losses,data.unknown],[1,1,2]);
-  assert.deepEqual(data.segments.map(s=>[s.wins,s.losses,s.unknown]),[[1,0,0],[0,0,1],[0,1,1]]);
+  assert.deepEqual(data.segments[1].list.map(g=>g.stage),['3-3','4-2']);
+  assert.deepEqual(data.segments.map(s=>[s.wins,s.losses,s.unknown]),[[1,0,0],[0,0,2],[0,1,0]]);
 });
 
 test('select the longest observed streak changes once and keep focus rounds unique',()=>{

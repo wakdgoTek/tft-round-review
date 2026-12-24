@@ -20,8 +20,11 @@ const MatchSummary = (() => {
   function analyze(groups){
     const rounds=groups.filter(combat);
     const segments=['초반','중반','후반'].map((title,i)=>{
-      const list=rounds.filter(g=>Math.min(2,Number(g.stage.split('-')[0])-2)===i);
-      return {title,range:['2단계','3단계','4단계 이후'][i],list,...count(list)};
+      const list=rounds.filter(g=>{
+        const stage=Number(g.stage.split('-')[0]);
+        return (stage===2 ? 0 : stage<=4 ? 1 : 2)===i;
+      });
+      return {title,range:['2단계','3~4단계','5단계 이후'][i],list,...count(list)};
     });
     const key=[];
     function choose(g,title){
@@ -91,7 +94,7 @@ const MatchSummary = (() => {
         const b=jump(g,g.stage,'map-jump');
         b.style.gridColumn=String(pvpSlots.indexOf(Number(g.stage.split('-')[1]))+2);
         const tone=result(g);
-        const label=tone==='pending'?'미분석':tone==='unknown'?'보류':tone;
+        const label=g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':tone;
         b.append(element('small',label));
         b.title=[g.stage,label,g.review?.endStreak].filter(Boolean).join(' · ');
         row.append(b);

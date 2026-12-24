@@ -2,11 +2,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
 import app
-from recordings import MatchCapture, compact_shop_button, opposing_bar_candidate, review_frames, saved_compact_views
+from recordings import MatchCapture, Recorder, compact_shop_button, opposing_bar_candidate, review_frames, saved_compact_views
 
 
 class CaptureEvidenceTests(unittest.TestCase):
@@ -77,6 +78,55 @@ class CaptureEvidenceTests(unittest.TestCase):
         self.assertIn('opening-alt', chosen)
         self.assertFalse(set(chosen).intersection(group['compactShopFrames']))
         self.assertEqual(group['frames'], list(times))
+
+    def test_scout_view_does_not_claim_the_first_combat_or_followup_slots(self):
+        clear = Image.new('RGB', (800, 450), '#272735')
+        scout = clear.copy()
+        draw = ImageDraw.Draw(scout)
+        draw.rectangle((342, 387, 458, 431), fill='#30bfda')
+        draw.rectangle((353, 393, 447, 427), fill='#254261')
+        with tempfile.TemporaryDirectory() as tmp, patch('recordings.opposing_bar_candidate', return_value=True):
+            match = MatchCapture(Path(tmp), '19.2')
+            for stamp in (100, 102, 121, 125, 126, 128, 130, 132, 138, 139, 141):
+                image = scout if stamp in (125,126,128,138,139) else clear
+                match.frame('3-2', stamp, image.copy())
+            match.finish(True)
+            group, = json.loads((match.directory/'match.json').read_bytes())['groups']
+            self.assertEqual(group['viewBreaks'], [25, 38])
+            self.assertEqual(group['frameTimes']['both-bars'], 30)
+            self.assertEqual(group['frameTimes']['combat-sample'], 41)
+            self.assertNotIn('before-bars', group['frames'])
+            self.assertIn('opening', group['compactShopFrames'])
+            self.assertNotIn('opening', review_frames(group))
+            self.assertIn('both-bars', review_frames(group))
+
+    def test_short_round_and_duplicate_slots_exclude_even_one_flagged_timestamp(self):
+        group = dict(frames=['first','opening','both-bars','last'], compactShopFrames=['opening','last'],
+                     frameTimes={'first':0,'opening':24,'both-bars':24,'last':45})
+        self.assertEqual(review_frames(group), ['first'])
+        self.assertEqual(len(group['frames']), 4)
+
+    def test_all_flagged_is_local_even_with_an_external_provider_selected(self):
+        def analyze(payload, key):
+            self.assertEqual(key, '')
+            self.assertTrue(payload['local'] and payload['builtin'])
+            self.assertFalse(payload['cloud'] or payload['captures'])
+            return app.analyze_review(payload, key, recorded=True, local=True, builtin=True)
+        with tempfile.TemporaryDirectory() as tmp, patch('app.request_review') as paid, \
+                patch('app.cloud_coach.predict') as cloud, patch('app.local_ai.generate') as local:
+            rec = Recorder(Path(tmp), lambda: '19.2', analyze)
+            group = dict(frames=['first'], stage='3-1', index=1, compactShopFrames=['first'])
+            for provider in ('openai', 'cloud', 'builtin', 'local'):
+                rec.provider = provider
+                report, names = rec._prepare_group('0'*32, {'patch':'19.2'}, group, 'never-use')
+                self.assertFalse(names or report['factors'] or report['adjustments'] or report.get('gear'))
+                self.assertTrue(report['viewBlocked'])
+                self.assertEqual(report['verdict'], '판단 보류')
+            paid.assert_not_called()
+            cloud.assert_not_called()
+            local.assert_not_called()
+            with self.assertRaises(ValueError):
+                app.analyze_review({'captures':[], 'viewBlocked':True}, '', local=True, builtin=True)
 
     def test_scouting_and_moving_units_are_not_starting_positions(self):
         report = json.loads((app.ROOT / 'demo.json').read_bytes())

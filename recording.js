@@ -308,6 +308,48 @@ const RecordingView = (() => {
       selectFrame(name);
     });
     const strip = element('div', '', 'capture-strip');
+    const shortcuts = element('div', '', 'frame-shortcuts');
+    const flagged = new Map();
+    for (const name of names) {
+      if (round.compactShopFrames?.includes(name)) flagged.set(name, '상점 접힘');
+      const n = (round.reviewFrames?.indexOf(name) ?? -1) + 1;
+      if (n && round.review?.perspectives?.some(p=>p.number===n && p.view==='정찰'))
+        flagged.set(name, '정찰 추정');
+    }
+    let basis;
+    function jumpFrame(name) {
+      selectFrame(name);
+      const tile = [...strip.children].find(b=>b.dataset.frame===name);
+      if (tile) strip.scrollLeft = tile.offsetLeft-strip.offsetLeft-(strip.clientWidth-tile.offsetWidth)/2;
+    }
+    const goBasis = button('교전 근거 보기', () => jumpFrame(basis));
+    goBasis.hidden = true;
+    shortcuts.append(goBasis);
+    const flaggedNames = [...flagged.keys()];
+    if (flaggedNames.length) {
+      const caution = button('시점 확인 · ' + flaggedNames.length + '장', () => {
+        const next = (flaggedNames.indexOf(viewer.dataset.current)+1)%flaggedNames.length;
+        jumpFrame(flaggedNames[next]);
+      });
+      caution.classList.add('frame-caution');
+      caution.title = '정찰 또는 공동 선택일 수 있는 장면을 차례로 확인합니다.';
+      shortcuts.append(caution);
+    }
+    if (round.viewBreaks?.length) {
+      const mark = element('small', '상점 접힘 감지 · ' + round.viewBreaks[0] + '초');
+      mark.title = '구간 시작 후 처음 감지한 시각입니다. 정찰 또는 공동 선택 중일 수 있습니다.';
+      shortcuts.append(mark);
+    }
+    function markBasis(number) {
+      const name = round.reviewFrames?.[number-1];
+      if (!names.includes(name) || flagged.has(name)) return;
+      const follow = !viewer.dataset.current || viewer.dataset.current === basis;
+      basis = name;
+      goBasis.hidden = false;
+      shortcuts.hidden = false;
+      for (const tile of strip.children) tile.classList.toggle('frame-basis', tile.dataset.frame===name);
+      if (viewer.dataset.current) selectFrame(follow ? name : viewer.dataset.current);
+    }
     function selectFrame(name) {
       viewer.dataset.current = name;
       viewer.dataset.picks = [...selectedFrames].join(',');
@@ -321,26 +363,31 @@ const RecordingView = (() => {
       full.setAttribute('aria-label', hero.alt + ' 원본 열기');
       const seconds = round.frameTimes?.[name];
       caption.textContent = frameLabels[name] + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : '');
-      if (round.compactShopFrames?.includes(name)) caption.textContent += ' · 상점 접힘, 시점 확인';
+      caption.dataset.caution = String(flagged.has(name));
+      if (flagged.has(name)) caption.textContent += ' · ' + flagged.get(name) + ' · 실제 교전인지 확인하세요';
+      else if (basis===name) caption.textContent += ' · 교전 근거';
       for (const tile of strip.children) tile.setAttribute('aria-pressed', String(tile.dataset.frame === name));
     }
     for (const name of names) {
       const tile = button('', () => selectFrame(name));
       tile.dataset.frame = name;
+      if (flagged.has(name)) tile.classList.add('frame-caution');
       const image = element('img');
       image.alt = '';
       image.src = frameUrl(selectedMatch, round, name);
       const inputNumber = round.reviewFrames?.indexOf(name) ?? -1;
-      tile.append(image, element('span', frameLabels[name] + (inputNumber >= 0 ? ' · 분석 #' + (inputNumber + 1) : '')));
+      const hint = flagged.get(name) || (inputNumber >= 0 ? '분석 #' + (inputNumber + 1) : '');
+      tile.append(image, element('span', frameLabels[name] + (hint ? ' · ' + hint : '')));
       strip.append(tile);
     }
     if (names.length) {
-      const source = round.review?.factors?.[0]?.captureNumber;
-      const preferred = ['local', 'cloud'].includes(round.review?.analysisProvider) && round.reviewFrames?.[source - 1];
-      const prior = (sameRound && previous.dataset.analyzed && previous.dataset.current) || preferred || (sameRound && previous.dataset.current);
+      markBasis(round.review?.gear?.capture || round.review?.factors?.[0]?.captureNumber);
+      const prior = (sameRound && previous.dataset.analyzed && previous.dataset.current) || basis || (sameRound && previous.dataset.current);
       if (round.review) viewer.dataset.analyzed = '1';
-      selectFrame(names.includes(prior) ? prior : ['both-bars', 'opening', 'middle'].find(name => names.includes(name)) || names[0]);
-      viewer.append(full, caption, strip, pick);
+      const clear = name => names.includes(name) && !flagged.has(name);
+      selectFrame(names.includes(prior) ? prior : ['both-bars', 'opening', 'middle'].find(clear) || names.find(clear) || names[0]);
+      shortcuts.hidden = !basis && shortcuts.childElementCount===1;
+      viewer.append(shortcuts,full, caption, strip, pick);
       evidence.append(viewer);
     }
     for (const chip of byId('recording-rounds').children) {
@@ -366,7 +413,7 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false, {
-        ...source, evidence, navigation, overview,
+        ...source, evidence, navigation, overview, onCapture:markBasis,
         edited: () => {
           if (currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
@@ -499,7 +546,7 @@ const RecordingView = (() => {
         if (round.review) {
           const streak = round.review.endStreak;
           const verdict=chip.dataset.result;
-          chip.append(element('span', [verdict==='unknown'?'보류':verdict==='other'?'복기':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
+          chip.append(element('span', [round.review.viewBlocked?'시점 보류':verdict==='unknown'?'보류':verdict==='other'?'복기':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
           chip.title = [name,chip.lastChild.textContent,'복기 열기'].join(' · ');
           chip.setAttribute('aria-label', chip.title);
         }

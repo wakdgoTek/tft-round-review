@@ -20,7 +20,7 @@ import catalog
 import enemy_vision
 import gear_evidence
 import opening_mana
-from recordings import FRAME_NAMES, compact_shop_button, read_json, write_json
+from recordings import FRAME_NAMES, compact_shop_button, excluded_frames, read_json, view_breaks, write_json
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 ALIASES = {'DA_Ahri19': 'DA_19_Ahri', 'DA_SeraphineIndie19': 'DA_Seraphine19_Indie',
@@ -283,7 +283,7 @@ def same_fight(current, candidate):
 def retry_opening(directory, group, roster, events, previous, data, bounds, row, start):
     # Only a nearby already-reviewed frame. Preserve the original review and skip
     # any interval containing even one compact-shop (possible scouting) view.
-    if group.get('compactShopFrames'):
+    if group.get('compactShopFrames') or view_breaks(group):
         return row
     for number, name in enumerate(group.get('reviewFrames', []), 1):
         if name not in ('both-bars', 'opening-alt', 'opening-late'):
@@ -301,6 +301,15 @@ def retry_opening(directory, group, roster, events, previous, data, bounds, row,
     return row
 
 
+def event_cutoff(group, slot, start, end):
+    offset = group.get('frameTimes', {}).get(slot)
+    if type(offset) in (int, float):
+        for t in view_breaks(group):
+            if t >= offset:
+                end = min(end, start + t - offset - 1)
+    return end
+
+
 def inspect_group(directory, group, roster, events, previous, data, bounds, *, retry=None):
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
@@ -311,7 +320,7 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
     if not number or not 1 <= number <= len(names) or not re.fullmatch('[2-9]-[12356]', stage):
         return
     slot = names[number-1]
-    if slot in group.get('compactShopFrames', []):
+    if slot in excluded_frames(group):
         return
     path = captured(directory, group, slot)
     if not path:
@@ -334,7 +343,9 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         start = path.stat().st_mtime
         last = captured(directory, group, 'last')
         end = min(last.stat().st_mtime+1.5 if last and last.exists() else start+32, start+46)
-        # Skip events after the first possible scout switch.
+        # Skip events after the first possible scout switch. The marker can
+        # survive even when no saved JPEG shows the brief camera change.
+        end = event_cutoff(group, slot, start, end)
         for name in group.get('compactShopFrames', []):
             other = captured(directory, group, name)
             if other and other.exists() and other.stat().st_mtime > start:

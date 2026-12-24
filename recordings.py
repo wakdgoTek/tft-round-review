@@ -1,6 +1,7 @@
 import base64
 import contextlib
 import json
+import math
 import os
 import re
 import threading
@@ -148,13 +149,26 @@ def saved_compact_views(directory, group):
     return limited
 
 
+def excluded_frames(group):
+    # Two slots can refer to one screenshot. A duplicate must not sneak back
+    # into an automatic review under a different name.
+    times = group.get('frameTimes', {})
+    blocked = set(group.get('compactShopFrames', ()))
+    stamps = {times[k] for k in blocked if k in times and type(times[k]) in (int, float)}
+    return blocked | {k for k in group['frames'] if times.get(k) in stamps}
+
+
+def view_breaks(group):
+    return [t for t in group.get('viewBreaks', ()) if type(t) in (int, float) and math.isfinite(t) and t >= 0]
+
+
 def review_frames(group):
     chronological = ('first', 'middle', 'planning', 'opening', 'opening-alt', 'opening-late', 'combat-sample', 'last')
     times = group.get('frameTimes', {})
     prep = 'planning'
     if 'before-bars' in times and ('planning' not in times or 0 <= times['planning'] - times['before-bars'] <= 6):
         prep = 'before-bars'
-    limited = set(group.get('compactShopFrames', []))
+    limited = excluded_frames(group)
     if prep in limited:
         prep = next((name for name in ('middle', 'first', 'planning', 'before-bars')
                      if name in group['frames'] and name not in limited), prep)
@@ -164,7 +178,9 @@ def review_frames(group):
                 'opening-late', 'planning', 'opening', 'before-bars', 'middle', 'first')
     chosen = []
     used = set()
-    for name in sorted(priority, key=lambda slot: slot in limited):
+    for name in priority:
+        if name in limited:
+            continue
         sample = times.get(name, name)
         if name in group['frames'] and sample not in used:
             chosen.append(name)
@@ -186,6 +202,7 @@ class MatchCapture:
         self.last_known = self.manifest.get('lastKnown', 0.0)
         self.candidate = None
         self.previous_sample = None
+        self.compact = False
         self.opening_at = None
         self.clock_seen = False
 
@@ -199,6 +216,7 @@ class MatchCapture:
             self.groups.append(current)
             self.group_started = stamp
             self.previous_sample = None
+            self.compact = False
             self.opening_at = None
             self.clock_seen = False
         return current
@@ -246,6 +264,14 @@ class MatchCapture:
             return
         frames = group['frameTimes']
         elapsed = stamp - self.group_started
+        # Six HUD pixels on the existing sample. Retain only the time of a
+        # transition, even if the rolling JPEG slot is overwritten later.
+        compact = compact_shop_button(image)
+        if compact and not self.compact:
+            breaks = group.setdefault('viewBreaks', [])
+            if len(breaks) < 96:
+                breaks.append(round(elapsed, 1))
+        self.compact = compact
         if 'first' not in frames:
             self._save(group, 'first', stamp, image)
             self.write()
@@ -261,7 +287,7 @@ class MatchCapture:
         opening = self.opening_at if self.clock_seen else self.group_started + 28
         offset = stamp - opening
         extra_saved = False
-        if group['stage'] and 'both-bars' not in frames and -6 <= offset <= 21:
+        if not compact and group['stage'] and 'both-bars' not in frames and -6 <= offset <= 21:
             previous = self.previous_sample
             if opposing_bar_candidate(image):
                 if previous and 0 < stamp - previous[0] <= 3:
@@ -273,7 +299,7 @@ class MatchCapture:
                 self.previous_sample = stamp, image
         else:
             self.previous_sample = None
-        if 'combat-sample' not in frames and 10 <= offset <= 21:
+        if not compact and 'combat-sample' not in frames and 10 <= offset <= 21:
             self._save(group, 'combat-sample', stamp, image)
             extra_saved = True
         if 'opening' not in frames and -8 <= offset < -0.7:
@@ -698,7 +724,17 @@ class Recorder:
         captures = []
         if 'compactShopFrames' not in group:
             group['compactShopFrames'] = saved_compact_views(directory, group)
-        for name in review_frames(group):
+        blocked = excluded_frames(group)
+        group['compactShopFrames'] = [name for name in group['frames'] if name in blocked]
+        selected = review_frames(group)
+        if not selected and blocked:
+            # Keep the raw frames for manual inspection. Even if a paid or
+            # shared provider was selected, this hold is generated locally.
+            report = self.analyze({'captures': [], 'recorded': True, 'local': True, 'builtin': True,
+                                   'cloud': False, 'viewBlocked': True,
+                                   'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, '')
+            return report, []
+        for name in selected:
             if name not in FRAME_NAMES:
                 continue
             try:

@@ -93,6 +93,12 @@ class RecognitionTests(unittest.TestCase):
         board[203:219,53:69]=np.clip(100+source*600,0,255)
         self.assertEqual(units.trait_panel(Image.fromarray(board)),{'DA_Illbeats19':1})
 
+    def test_short_camera_switch_stops_spell_window_without_a_saved_frame(self):
+        group = dict(frameTimes={'opening':25}, viewBreaks=[10,31.5,42])
+        self.assertEqual(units.event_cutoff(group,'opening',100,130),105.5)
+        self.assertEqual(units.event_cutoff(group,'opening',100,103),103)
+        self.assertEqual(units.event_cutoff({},'opening',100,130),130)
+
     def test_hidden_shop_neutral_and_unreviewed_are_not_evidence(self):
         for stage, limited in [('2-4', []),('3-7', []),('2-5',['opening']),('',[])]:
             g = dict(stage=stage,reviewFrames=['opening'],index=1,frames=['opening'],

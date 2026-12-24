@@ -118,11 +118,11 @@ const ReviewBoard = (() => {
       pages.push([page,b]);
       page.hidden=true;
     }
-    const gearEnabled=compact && Boolean(review.gear || source?.recognize);
+    const gearEnabled=compact && !review.viewBlocked && Boolean(review.gear || source?.recognize);
     tab('배치',shell);
     if(source?.overview) tab('경기 요약',source.overview);
     if(gearEnabled) tab('기물·장비',gearPanel);
-    for(const [name,page] of sections) tab(name,page);
+    if(!review.viewBlocked) for(const [name,page] of sections) tab(name,page);
     if(source?.evidence) tab('원본 캡처',source.evidence);
     const top=element('div','','review-top');
     if(nav) top.append(nav);
@@ -294,6 +294,7 @@ const ReviewBoard = (() => {
       state.textContent=waiting?'인식 결과 대조 중…':!total?'배치 근거 부족':inferred?'교전 중 위치 추정 · 이동 가능':'양쪽 모두 1열이 최전열';
       legend.textContent=(inferred?'?  이름 미확인 · 캡처 일부 표시   ·   ':'')+'테두리  코스트   ·   별  성급';
       toLab.disabled=!total;
+      experiment.disabled=Boolean(review.viewBlocked);
       detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 눌러 장비와 근거를 확인하세요. 물음표를 누르면 후보를 비교하고 이름을 고칠 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
       for (const team of [1,0]) {
         const side=teams[team];
@@ -398,6 +399,7 @@ const ReviewBoard = (() => {
         if(source?.patch && ![packet.roster.patchAtSync,packet.roster.dataVersion].includes(source.patch))return;
         if(review.catalogRevision && review.catalogRevision!==packet.roster.dataRevision)return;
         context=packet;
+        source?.onCapture?.(packet.observed.capture);
         inferred=true;
         waiting=false;
         teams=infer(packet).map((candidate,i)=>original[i].coverage!=='미확인' && original[i].units.length ? teams[i] : candidate);

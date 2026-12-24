@@ -30,6 +30,8 @@ class OpponentTest(unittest.TestCase):
         self.assertEqual(ev.following(g, 'both-bars'), 'before-bars')
         self.assertIsNone(ev.following(g, 'before-combat'))
         self.assertIsNone(ev.following(g, 'opening-late'))
+        self.assertIsNone(ev.following(dict(g, viewBreaks=[10.5]), 'both-bars'))
+        self.assertEqual(ev.following(dict(g, viewBreaks=[9,13]), 'both-bars'), 'before-bars')
         for blocked in ['both-bars', 'before-bars', 'missing']:
             self.assertIsNone(ev.following(dict(g, compactShopFrames=[blocked]), 'both-bars'))
 

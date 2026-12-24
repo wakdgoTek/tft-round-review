@@ -488,7 +488,9 @@ def openai_key(value, required=False):
 
 
 def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False, cloud=False, builtin=False):
-    content = build_input(payload, recorded)
+    held = (recorded and local and builtin and not cloud and isinstance(payload, dict)
+            and payload.get('viewBlocked') is True and payload.get('captures') == [])
+    content = [] if held else build_input(payload, recorded)
     if local or cloud:
         result = board_review(payload, content, recorded, cloud, builtin)
         data = catalog_for(payload)
@@ -497,6 +499,9 @@ def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False,
         if cloud and not recorded:
             cloud_coach.complete([result])
         apply_viewpoint_checks(result, len(payload['captures']), payload.get('details', {}))
+        if held:
+            result.update(viewBlocked=True, analysisModel='시점 확인', summary=(
+                '상점이 접힌 장면만 있어 정찰 또는 공동 선택 화면일 수 있습니다. 원본은 보관하고 자동 판단은 보류했습니다.'))
         if not result['factors']:
             result['adjustments'] = []
         return result

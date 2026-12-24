@@ -350,13 +350,37 @@ def check(browser, folder):
         meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5)
         groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
                   for i, v in enumerate(['승리', '패배', '승리'], 1)]
-        groups.append(dict(index=4, stage='4-5', frames=[], review=dict(sample, verdict='보류')))
+        groups[0].update(frames=['opening','both-bars','middle'], reviewFrames=['both-bars','middle'],
+                         compactShopFrames=['opening'], frameTimes={'opening':20,'both-bars':22,'middle':35},
+                         viewBreaks=[20])
+        groups[0]['review']['factors'] = [dict(sample['factors'][0], captureNumber=1)]
+        groups[0]['review']['perspectives'] = [
+            dict(number=1,view='내 실제 교전',basis='양쪽 체력 막대'),
+            dict(number=2,view='정찰',basis='다른 시점')]
+        held = app.analyze_review(dict(captures=[], viewBlocked=True, details=dict(stage='4-5')),
+                                  '', recorded=True, local=True, builtin=True)
+        groups.append(dict(index=4, stage='4-5', frames=['opening'], review=held,
+                           reviewFrames=[], compactShopFrames=['opening']))
         groups.append(dict(index=5, stage='4-6', frames=[]))
         p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
             available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
         p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
+        p.route('**/api/recordings/saved/*/*.jpg', lambda route: route.fulfill(
+            path=app.ROOT/'review-mascot.webp', content_type='image/webp'))
         p.evaluate("()=>RecordingView.open('saved')")
+        button(p, '원본 캡처').click()
+        viewer = p.locator('.capture-viewer')
+        expect(viewer).to_have_attribute('data-current','both-bars')
+        button(p, '시점 확인 · 2장').click()
+        expect(viewer).to_have_attribute('data-current','opening')
+        expect(viewer.locator('strong')).to_contain_text('상점 접힘')
+        button(p, '시점 확인 · 2장').click()
+        expect(viewer).to_have_attribute('data-current','middle')
+        expect(viewer.locator('strong')).to_contain_text('정찰 추정')
+        button(p, '교전 근거 보기').click()
+        expect(viewer).to_have_attribute('data-current','both-bars')
         button(p, '경기 요약').click()
+        expect(p.locator('.map-jump[data-index="4"]')).to_contain_text('시점 보류')
         expect(p.locator('.match-heading')).to_contain_text('2승 1패')
         expect(p.locator('.match-heading')).to_contain_text('미확인 2개')
         p.locator('.map-jump[data-index="2"]').click()
@@ -364,6 +388,9 @@ def check(browser, folder):
         p.locator('#round-filter [data-filter="unknown"]').click()
         expect(p.locator('#recording-rounds button:visible')).to_have_count(1)
         expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','4')
+        expect(p.locator('.round-brief')).to_contain_text('상점이 접힌 장면')
+        expect(button(p, '이 교전 실험하기')).to_be_disabled()
+        expect(button(p, '기물·장비')).to_have_count(0)
         p.locator('#round-filter [data-filter="pending"]').click()
         p.locator('.pending-overview summary').click()
         p.locator('.map-jump[data-index="2"]').click()
