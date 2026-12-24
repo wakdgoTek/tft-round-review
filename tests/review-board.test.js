@@ -56,3 +56,28 @@ test('mana evidence locates a caster without moving or duplicating a manually as
   assert.equal(edited.units.filter(u=>u.unitId==='a').length,1);
   assert.deepEqual(edited.units.find(u=>u.unitId==='a').items,['x']);
 });
+
+test('reserve links accept one unplaced name and only same-side editable unknowns',()=>{
+  const {linksFor}=require('../review-board.js');
+  const source={unitId:'a',items:[]}, target={unitId:'',items:['x']};
+  const team={units:[target,{unitId:'b'},{unitId:'',later:true}],unplaced:[source,{unitId:'b',items:[]}]};
+  const editor=(side,u)=>side===1 && !u.later;
+  assert.deepEqual(linksFor(team,editor,1),{sources:[source],targets:[target]});
+  assert.deepEqual(linksFor(team,editor,0).targets,[]);
+  for(const unplaced of [[source,source],[{...source,point:{x:.5,y:.3}}],[{...source,items:['x']}]])
+    assert.deepEqual(linksFor({...team,unplaced},editor,1),{sources:[],targets:[]});
+});
+
+test('ignoring every item keeps an explicit name on its observed marker',()=>{
+  const point={team:1,x:.5,y:.239};
+  const packet={units,row:{teams:[[],[{id:'a'}]]},observed:{aspect:2,points:[point]},
+    holders:[{...point,unit:units.get('a'),items:[],reason:'직접 선택',manualName:true}]};
+  const [,team]=infer(packet);
+  assert.equal(team.units.length,1);
+  assert.equal(team.units[0].unitId,'a');
+  assert.equal(team.unplaced.length,0);
+  packet.holders[0].manualName=false;
+  const [,unlinked]=infer(packet);
+  assert.equal(unlinked.units[0].unitId,'');
+  assert.equal(unlinked.unplaced[0].unitId,'a');
+});

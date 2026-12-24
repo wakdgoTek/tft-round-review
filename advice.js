@@ -647,7 +647,7 @@ const GearAdvice = (() => {
           const location=(h.team?'상대':h.back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
           const stars=result?.row?.teams[h.team]?.find(u=>u.id===unit?.id)?.stars;
           const reason=changes[i]?'직접 선택':h.unitSource;
-          return {...h,unit,stars,index:i,reason,profile:gear.profiles?.[unit?.id],location,
+          return {...h,unit,stars,index:i,reason,manualName:!!changes[i],profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
         const row=correctedRow(result?.row,anchors,lookup,changes,units);

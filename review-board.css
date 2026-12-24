@@ -199,3 +199,26 @@
   #lab-view .picker-portrait {height:38px}
   #lab-view .lab-board-panel .fine {font-size:11px}
 }
+
+/* Assign unlocated names to one observed marker on the same team. */
+.arena-reserve:has([draggable=true]) {background:#1e2341;border-color:#504879}
+.reserve-unit .reserve-cost {position:absolute;right:-1px;top:0;background:var(--cost-color);color:#11172c;border-radius:4px;padding:0 3px;font-weight:800;line-height:1.35;font-size:10px;z-index:1}
+.arena-reserve .reserve-unit[draggable=true] {position:relative;cursor:grab;justify-items:center;color:#e4e7ff}
+.reserve-unit[draggable=true] .board-portrait {border:2px solid var(--cost-color)}
+.reserve-unit[draggable=true]:is(:hover,[aria-pressed=true]) .board-portrait {box-shadow:0 0 0 2px #efeaff}
+.arena-grid button.occupied.can-link::before {background:#74f1ce}
+.arena-grid .occupied.can-link .cell-label {background:#0b4639;color:#a8ffe8}
+.arena-grid .occupied.link-focus {z-index:4;filter:drop-shadow(0 0 5px #5cf7d8)}
+.arena-grid button.occupied.link-focus::before {background:#fff}
+.arena-grid .occupied.link-focus .cell-label {background:#92ffdd;color:#122521}
+.arena-insights:has(.link-choices) .arena-inspect {order:-2}
+.arena-insights:has(.link-choices) .arena-reserve {order:-1}
+.link-choices {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:9px;border-top:1px solid #434b69}
+.link-choices strong {flex-basis:100%;font-size:12px;color:#ddd6ff}
+.link-choice {display:grid;gap:3px;align-content:center;justify-items:center;padding:5px 8px;border-radius:9px;border:1px solid #40476a;background:#10172b;font-size:11px;color:#edf2ff}
+.link-choice:hover,.link-choice:focus-visible {background:#232c45;border-color:#8ce7c7}
+.link-choice .sprite-crop {position:static;z-index:auto;display:block;width:48px;height:48px;opacity:1;border-radius:7px}
+.link-gear {display:flex;gap:1px;align-items:center}
+.link-gear .gear-icon {width:16px;font-size:10px;cursor:inherit}
+.arena-team .edited-next {padding:2px 6px;font-size:11px;line-height:1.25;color:#e3d9ff;background:#39335d;border:1px solid #736599;border-radius:7px}
+.arena-team .edited-next:hover {background:#564984}

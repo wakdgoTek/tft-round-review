@@ -213,6 +213,7 @@ def check(browser, folder):
         button(p, '기물·장비').click()
         expect(loc('#report .gear-review')).to_be_visible()
         button(p, '배치').click()
+        p.route('**/api/recordings/check/1/both-bars.jpg', lambda r:r.fulfill(path=app.ROOT/'TFT-Round-Review.ico'))
         p.evaluate('''async () => {
             const sample=await (await fetch('/demo.json')).json();
             const {roster,gear}=await GearAdvice.data();
@@ -221,17 +222,60 @@ def check(browser, folder):
             const q={...p,x:.5535};
             const item=gear.items.find(i=>i.icon);
             const row={gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,
-                holders:[{...p,items:[{id:item.id,similarity:.91}]}],points:[p,q]},
+                holders:[{...p,items:[{id:item.id,similarity:.91}]}],points:[p,q,{team:0,x:.5,y:.379}]},
                 teams:[[],[{id:unit.id,source:'교전 스킬 추정'}]],bars:[2,2]};
             sample.analysisProvider='local';
             delete sample.catalogRevision;
             sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
             window.renderEdits=()=>renderReport(sample,null,false,{key:'check.1',status:'complete',
-                patch:roster.patchAtSync,frames:[],recognize:async()=>({row}),image:()=>null});
+                patch:roster.patchAtSync,frames:[],recognize:async()=>({row}),
+                image:()=>'/api/recordings/check/1/both-bars.jpg'});
             window.renderEdits();
         }''')
         first=loc('.enemy button[data-column="4"]')
         second=loc('.enemy button[data-column="5"]')
+        reserve=loc('.reserve-unit[draggable=true]')
+        ally=loc('.ally .occupied')
+        p.set_viewport_size({'width':1366,'height':768})
+        reserve.drag_to(ally)
+        expect(ally.locator('.local-face')).to_have_count(0)
+        expect(loc('.can-link')).to_have_count(0)
+        reserve.drag_to(first)
+        expect(first.locator('.local-face')).to_have_count(1)
+        expect(first.locator('.gear-icon')).to_have_count(1)
+        expect(reserve).to_have_count(0)
+        expect(loc('.recognized-team').last).to_contain_text('착용자 연결 1/1개')
+        loc('.edit-feedback button').click()
+        expect(first.locator('.local-face')).to_have_count(0)
+        reserve.press('Enter')
+        expect(loc('.link-choice')).to_have_count(2)
+        expect(loc('.link-choice .sprite-crop')).to_have_count(2)
+        expect(loc('.link-choice .sprite-crop').first).to_have_css('position','static')
+        expect(loc('.link-choice .gear-icon')).to_have_count(1)
+        expect(loc('.link-choice').first).to_be_focused()
+        expect(loc('.enemy .link-focus[data-column="4"]')).to_have_count(1)
+        loc('.link-choice').first.press('Enter')
+        expect(first.locator('.local-face')).to_have_count(1)
+        button(p,'기물·장비').click()
+        loc('.advice-entry summary').first.click()
+        omit=loc('.advice-edit input[type=checkbox]').first
+        omit.uncheck()
+        button(p,'배치').click()
+        expect(first.locator('.gear-icon')).to_have_count(0)
+        expect(first.locator('.local-face')).to_have_count(1)
+        p.evaluate('window.renderEdits()')
+        expect(first.locator('.local-face')).to_have_count(1)
+        loc('.enemy .edited-next').click()
+        expect(first).to_have_attribute('aria-pressed','true')
+        expect(first.locator('.gear-icon')).to_have_count(0)
+        button(p,'기물·장비').click()
+        loc('.advice-entry summary').first.click()
+        button(p,'자동 인식으로 복원').click()
+        button(p,'배치').click()
+        expect(first.locator('.gear-icon')).to_have_count(1)
+        expect(first.locator('.local-face')).to_have_count(0)
+        expect(loc('.enemy .edited-next')).to_have_count(0)
+        p.set_viewport_size({'width':1370,'height':980})
         first.click()
         loc('.other-positions .position-link').click()
         expect(second).to_have_attribute('aria-pressed','true')

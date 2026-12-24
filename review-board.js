@@ -43,13 +43,15 @@ const ReviewBoard = (() => {
         const k=pos.row*10+pos.column, old=found.get(k);
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
         if (conflicts.has(k)) {
-          if (old) unplaced.push(old);
-          unplaced.push(piece);
+          if (old) unplaced.push({...old,row:null,column:null});
+          unplaced.push({...piece,row:null,column:null});
           found.delete(k);
         } else if (!old || items.length) found.set(k,piece);
       }
       for (const h of holders) {
-        if (h.team!==team || !h.items.length) continue;
+        // Removing the last incorrect item must not clear an independently
+        // corrected name at this marker.
+        if (h.team!==team || (!h.items.length && !h.manualName)) continue;
         add(h,h.unit?.id,h.items.map(i=>i.id),h.reason||'장비 아이콘',h.index);
       }
       for (const m of row?.bodyMatches||[]) {
@@ -79,6 +81,16 @@ const ReviewBoard = (() => {
     });
   }
 
+  // Only unlocated roster evidence can be linked to a marker. Never
+  // transfer a conflicting position, a loadout, or a name already in use.
+  function linksFor(side,editor,team) {
+    const names=new Set(side.units.map(u=>u.unitId));
+    const sources=side.unplaced.filter(u=>u.unitId && !u.point && !u.items.length &&
+      !names.has(u.unitId) && side.unplaced.filter(v=>v.unitId===u.unitId).length===1);
+    const targets=sources.length ? side.units.filter(u=>!u.unitId && editor(team,u)) : [];
+    return {sources,targets};
+  }
+
   function button(text,action,css='secondary') {
     const b=element('button',text,css);
     b.type='button';
@@ -86,7 +98,8 @@ const ReviewBoard = (() => {
     return b;
   }
   function mount(root,review,{entry,example,source,heading,info,nav,sections}) {
-    let context, selected, inferred=false, waiting=false;
+    let context, selected, inferred=false, waiting=false, dragging;
+    const links=[];
     const original=sides.map(side=>review.boards[side]);
     let teams=original.map(b=>({...b,units:b.coverage==='미확인'?[]:b.units,unplaced:[]}));
     const compact=['cloud','local'].includes(review.analysisProvider);
@@ -107,6 +120,7 @@ const ReviewBoard = (() => {
     const gearPanel=element('section','','panel gear-review');
     const pages=[];
     function activate(which) {
+      endDrag();
       for(const [page,b] of pages) {
         page.hidden=page!==which;
         b.setAttribute('aria-pressed',String(page===which));
@@ -176,18 +190,55 @@ const ReviewBoard = (() => {
         tile.click();
       }
     }
+    function applyName(team,u,edit,id,undo=false) {
+      const saved=edit.apply(id);
+      jumpTo(team,u);
+      const note=element('p',saved?(id?'이 기기에 저장됨':'자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
+      note.setAttribute('role','status');
+      if(!undo && id!==edit.value)note.append(button('되돌리기',()=>applyName(team,u,edit,edit.value,true)));
+      detail.prepend(note);
+    }
+    function endDrag() {
+      dragging=null;
+      for(const tile of grid.querySelectorAll('.can-link,.link-focus'))tile.classList.remove('can-link','link-focus');
+    }
+    function connect(team,sourcePiece,target) {
+      endDrag();
+      const link=links[team];
+      if(!link.sources.includes(sourcePiece) || !link.targets.includes(target))return;
+      const edit=context.editor(team,target);
+      if(edit)applyName(team,target,edit,sourcePiece.unitId);
+    }
+    function linkChoices(team,u) {
+      const choices=element('div','','link-choices');
+      choices.append(element('strong','이 기물이 보이는 칸을 선택하세요'));
+      for(const p of links[team].targets){
+        const tile=tileAt(team,p);
+        const name=p.row+'열 '+p.column+'칸';
+        const choice=button('',()=>connect(team,u,p),'link-choice');
+        const image=crop(p);
+        if(image)choice.append(image);
+        choice.append(element('span',name));
+        const rack=tile.querySelector('.board-gear');
+        if(rack){
+          const icons=rack.cloneNode(true);
+          icons.className='link-gear';
+          for(const img of icons.querySelectorAll('img'))img.onerror=()=>img.remove();
+          choice.append(icons);
+        }
+        choice.title=tile.title;
+        choice.setAttribute('aria-label',u.name+' 연결 · '+tile.title);
+        choice.onmouseenter=choice.onfocus=()=>tile.classList.add('link-focus');
+        choice.onmouseleave=choice.onblur=()=>tile.classList.remove('link-focus');
+        choices.append(choice);
+      }
+      return choices;
+    }
     function editPanel(u,team,edit) {
       const panel=element('section','','piece-editor');
       const head=element('div','','piece-tools');
       head.append(element('strong',u.unitId?'기물 수정':'기물 확인'));
-      function apply(id,undo=false) {
-        const saved=edit.apply(id);
-        jumpTo(team,u);
-        const note=element('p',saved?(id?'이 기기에 저장됨':'자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
-        note.setAttribute('role','status');
-        if(!undo && id!==edit.value)note.append(button('되돌리기',()=>apply(edit.value,true)));
-        detail.prepend(note);
-      }
+      const apply=id=>applyName(team,u,edit,id);
       const remaining=teams[team].units.filter(p=>p!==u && !p.unitId && context.editor(team,p));
       if(remaining.length){
         const current=u.row*10+u.column;
@@ -254,6 +305,7 @@ const ReviewBoard = (() => {
       return panel;
     }
     function inspect(u,team,tile) {
+      endDrag();
       if (selected) selected.setAttribute('aria-pressed','false');
       selected=tile;
       tile.setAttribute('aria-pressed','true');
@@ -282,9 +334,11 @@ const ReviewBoard = (() => {
       detail.append(tools);
       const edit=inferred && context.editor?.(team,u);
       if(edit)detail.append(editPanel(u,team,edit));
+      if(links[team].sources.includes(u) && links[team].targets.length)detail.append(linkChoices(team,u));
       if (detail.getBoundingClientRect().top>window.innerHeight-90) detail.scrollIntoView({block:'nearest'});
     }
     function draw() {
+      endDrag();
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();
@@ -298,9 +352,22 @@ const ReviewBoard = (() => {
       detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 눌러 장비와 근거를 확인하세요. 물음표를 누르면 후보를 비교하고 이름을 고칠 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
       for (const team of [1,0]) {
         const side=teams[team];
+        const editable=inferred && side.units!==original[team].units;
+        const link=editable ? linksFor(side,context.editor,team) : {sources:[],targets:[]};
+        links[team]=link;
         const half=element('div','','arena-side '+(team?'enemy':'ally'));
         const tag=element('header','','arena-team');
         tag.append(element('strong',titles[team]),element('span',counts[team]+'명 식별'));
+        const edited=editable ? side.units.filter(p=>context.editor(team,p)?.value) : [];
+        if(edited.length){
+          const next=button('수정 '+edited.length+' ›',()=>{
+            const index=edited.findIndex(p=>tileAt(team,p)===selected);
+            jumpTo(team,edited[(index+1)%edited.length]);
+          },'edited-next');
+          next.title=titles[team]+'에서 직접 고친 기물 차례로 보기';
+          next.setAttribute('aria-label',next.title+' · '+edited.length+'개');
+          tag.append(next);
+        }
         const sourceText=element('small',side.coverage);
         sourceText.title=side.source||'';
         tag.append(sourceText);
@@ -316,6 +383,20 @@ const ReviewBoard = (() => {
             tile.dataset.row=row;
             tile.dataset.column=column;
             if(u){
+              if(link.targets.includes(u)){
+                tile.ondragover=e=>{
+                  if(dragging?.team!==team)return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect='move';
+                  tile.classList.add('link-focus');
+                };
+                tile.ondragleave=()=>tile.classList.remove('link-focus');
+                tile.ondrop=e=>{
+                  if(dragging?.team!==team)return;
+                  e.preventDefault();
+                  connect(team,dragging.piece,u);
+                };
+              }
               const unit=context?.units.get(u.unitId);
               tile.title=titles[team]+' '+row+'열 '+column+'칸 · '+describe(u);
               tile.setAttribute('aria-label',tile.title);
@@ -357,14 +438,31 @@ const ReviewBoard = (() => {
         grid.append(half);
         if(side.unplaced.length){
           const band=element('div','','reserve-row');
-          band.append(element('small',titles[team]));
+          band.append(element('small',titles[team]+(link.targets.length?' · 초상화를 눌러 위치 선택 · ? 칸에 드래그':'')));
           for(const u of side.unplaced){
-            const b=button('',()=>inspect({...u,row:null},team,b),'reserve-unit');
+            const b=button('',event=>{
+              inspect(u,team,b);
+              if(event.detail===0)detail.querySelector('.link-choice')?.focus();
+            },'reserve-unit');
             const unit=context?.units.get(u.unitId);
             const art=face(unit)||crop(u);
             if(art)b.append(art);
             b.append(element('span',unit?.name||u.name));
             b.title=describe(u);
+            if(link.targets.length && link.sources.includes(u)){
+              b.draggable=true;
+              b.dataset.cost=unit.cost;
+              b.prepend(element('small',String(unit.cost),'reserve-cost'));
+              b.title+=' · 같은 편 ? 칸에 연결';
+              b.ondragstart=e=>{
+                endDrag();
+                dragging={team,piece:u};
+                e.dataTransfer.effectAllowed='move';
+                e.dataTransfer.setData('application/x-hexnote-reserve','1');
+                for(const p of link.targets)tileAt(team,p).classList.add('can-link');
+              };
+              b.ondragend=endDrag;
+            }
             band.append(b);
           }
           tray.append(band);
@@ -410,6 +508,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,mount};
+  return {project,infer,linksFor,mount};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;
