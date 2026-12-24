@@ -2422,3 +2422,97 @@ test('Annie flame stops at range two and Briar lands beside her target within th
     [0, 145, 145, 145],
   );
 });
+
+test('Aurora fires from an unoccupied retreat hex, improving coverage and returning before the next action', () => {
+  const caster = chargedCaster('오로라', 1);
+  const foes = [dummyAt(3), dummyAt(4, 2), dummyAt(5, 3)];
+  const run = (blinkRange) =>
+    Battle.compare([caster], foes, true, { traits: false, choices: [{ blinkRange }] });
+  const normal = run('2'),
+    off = run('0');
+  assert.deepEqual(normal.frames[0].blast, { origin: '4/1', range: 2 });
+  assert.equal(normal.frames[0].landing, undefined);
+  assert.deepEqual(
+    normal.frames[0].units.slice(1).map((t) => t.blastTier),
+    ['primary', 'primary', 'secondary'],
+  );
+  assert.deepEqual(
+    normal.frames[0].units.slice(1).map((t) => t.damage),
+    [480, 480, 145],
+  );
+  assert.ok(normal.frames.length > 1);
+  for (const f of normal.frames) {
+    assert.deepEqual([f.units[0].y, f.units[0].x], [4, 3]);
+    assert.ok(!f.units.some((t) => t.y + '/' + t.x === f.blast.origin));
+  }
+  assert.equal(statLine(normal, 0, 'blinkCasts').total, normal.frames.length * 20);
+  assert.equal(statLine(off, 0, 'blinkCasts').total, 0);
+  assert.equal(off.frames[0].blast.origin, null);
+  assert.equal(off.frames[0].units.filter((t) => t.blastTier).length, 2);
+  assert.deepEqual(Battle.difference(off, normal).settings, [{ key: 'blinkRange', from: '0', to: '2' }]);
+  const coverage = Battle.difference(off, normal);
+  assert.equal(coverage.before.blastCoverage, 2);
+  assert.equal(coverage.after.blastCoverage, 3);
+  assert.equal(coverage.delta.blastCoverage, 1);
+  assert.deepEqual(Battle.replay(normal, 0).frames, normal.frames);
+});
+test('Aurora cannot use a taken firing hex or retreat off the board', () => {
+  const caster = chargedCaster('오로라', 0);
+  const blocker = stationary('바루스', 2);
+  const foes = [dummyAt(3), dummyAt(4, 2), dummyAt(5, 3)];
+  const blocked = soloSkills([caster, blocker], foes);
+  assert.notEqual(blocked.frames[0].blast.origin, '4/1');
+  const corner = chargedCaster('오로라', 0, 1);
+  corner.row = 4;
+  const r = soloSkills([corner], [dummyAt(4)]);
+  assert.deepEqual(r.frames[0].blast, { range: 2, origin: null });
+  assert.equal(r.frames[0].units[1].damage, 480);
+  assert.equal(statLine(r, 0, 'blinkCasts').total, 0);
+});
+test('Gwen dashes once when acquiring a new target and counts only the mana actually returned', () => {
+  const gwen = stationary('그웬', 4, { maxMana: 100, startMana: 100 });
+  gwen.row = 4;
+  const run = (dashRange) =>
+    Battle.compare([gwen], [stationary('카밀', 4, { hp: 50 }), dummyAt(7, 3)], true, {
+      traits: false,
+      choices: [{ dashRange }],
+    });
+  const r = run('2'),
+    f = r.frames[0];
+  assert.deepEqual(f.snip, { row: 3, range: 2, dashes: 1, refund: 50 });
+  assert.equal(f.units[0].y, 5);
+  assert.equal(statLine(r, 0, 'targetDashes').total, 40);
+  const off = run('0');
+  assert.equal(off.frames[0].units[0].y, 7);
+  assert.equal(statLine(off, 0, 'targetDashes').total, 0);
+  const near = soloSkills([chargedCaster('그웬', 0)], [dummyAt(4)]);
+  assert.equal(near.frames[0].snip.refund, 10);
+  assert.equal(statLine(near, 0, 'targetDashes').total, 0);
+});
+test('Gwen keeps her target across ties and cannot overlap allied pieces or dash repeatedly toward the same unit', () => {
+  const gwen = chargedCaster('그웬', 0);
+  gwen.row = 4;
+  const blockers = [stationary('바루스', 3), stationary('바루스', 4)];
+  blockers.forEach((b) => (b.row = 2));
+  const r = soloSkills([gwen, ...blockers], [dummyAt(3), dummyAt(5)]);
+  assert.equal(statLine(r, 0, 'targetDashes').total, 20);
+  const f = r.frames[0];
+  assert.ok(f.units[0].y >= 5);
+  assert.equal(f.snip.refund, 0);
+  assert.equal(new Set(f.units.map((t) => t.y + '/' + t.x)).size, f.units.length);
+});
+test('movement experiments validate ranges, isolate sides and disappear when spells are off', () => {
+  const team = [stationary('그웬', 1), stationary('오로라', 2)];
+  for (const n of ['4', 1, null, '__proto__', Infinity, {}, ['0']]) {
+    assert.deepEqual(rules.spellChoices(team, { dashRange: n, blinkRange: n }), {
+      dashRange: '2',
+      blinkRange: '2',
+    });
+  }
+  const settings = { dashRange: '3', blinkRange: '1' };
+  const r = Battle.compare(team, team, true, { choices: [{}, settings] });
+  assert.deepEqual(r.choices[1], settings);
+  assert.deepEqual(Battle.difference(r, Battle.compare(team, team, true)).issues, ['상대 스킬 실험 설정']);
+  assert.deepEqual(Battle.compare(team, team, false, { choices: [settings, settings] }).choices, [{}, {}]);
+  assert.deepEqual(rules.spellChoices([dummyAt(2)], settings), {});
+});

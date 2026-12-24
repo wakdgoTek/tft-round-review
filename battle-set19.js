@@ -229,7 +229,7 @@ const Set19 = (() => {
       area: 'm1',
       secondary: 'm2',
       blast: true,
-      uncertain: '점멸 생략 · 현재 칸에서 가장 많은 적을 지나는 직선 · 현재 체력순',
+      uncertain: '후방 빈칸에서 가장 많은 적을 지나는 직선 · 즉시 복귀 · 현재 체력순',
     },
     Yone: { adaptive: true, baseAttack: 'p1', volley: 'p2', hits: 10, hit: 'p3' },
     Yorick: { heal: 'h1', area: 'm2', radius: 2, slow: 4 },
@@ -268,7 +268,7 @@ const Set19 = (() => {
       area: 'm3',
       split: 'm4',
       snip: 50,
-      uncertain: '가위질은 현재 대상의 가로 한 줄에 즉시 적용 · 돌진 생략 · 평타 원뿔 2칸',
+      uncertain: '새 대상에 접근한 뒤 가로 한 줄에 즉시 적용 · 평타 원뿔 2칸',
     },
     Nunu: { manaRegen: 10, roll: 'm1' },
     Nidalee: { form: 'm1', heal: 'h1', hit: 'm2', splash: 'm3' },
@@ -719,11 +719,28 @@ const Set19 = (() => {
   function missileChoice(value) {
     return typeof value === 'string' && Object.hasOwn(missileCounts, value) ? value : '1';
   }
+  const moveRanges = Object.freeze({ 0: '이동 끄기', 1: '최대 1칸', 2: '최대 2칸 · 기본값', 3: '최대 3칸' });
+  const spellSettings = Object.freeze(['missiles', 'blinkRange', 'dashRange']);
+  const rangeChoice = (value) =>
+    typeof value === 'string' && Object.hasOwn(moveRanges, value) ? value : '2';
   function spellChoices(slots, requested = {}) {
-    if (!slots.some((s) => key(s.unit.id) === 'Jinx')) return {};
-    return { missiles: missileChoice(requested.missiles) };
+    const units = new Set(slots.map((s) => key(s.unit.id)));
+    const result = {};
+    if (units.has('Jinx')) result.missiles = missileChoice(requested.missiles);
+    if (units.has('Aurora')) result.blinkRange = rangeChoice(requested.blinkRange);
+    if (units.has('Gwen')) result.dashRange = rangeChoice(requested.dashRange);
+    return result;
   }
   function battleSkill(skill, bonus, choices) {
+    if (skill?.snip || skill?.blast) {
+      const range = rangeChoice(choices?.[skill.snip ? 'dashRange' : 'blinkRange']);
+      return {
+        ...skill,
+        moveRange: Number(range),
+        uncertain:
+          (skill.snip ? '돌진' : '점멸') + ' 거리 가정 · ' + moveRanges[range] + ' · ' + skill.uncertain,
+      };
+    }
     if (skill?.missiles) {
       const hits = Number(missileChoice(choices?.missiles));
       return {
@@ -1510,9 +1527,14 @@ const Set19 = (() => {
     if (skill?.deathMana) fields.manaEvents = '적 탈락 마나 회복';
     if (skill?.rage) Object.assign(fields, { rageCount: '분노 발동', rageRefresh: '분노 공속 초기화' });
     if (skill?.dragonHit) fields.breaths = '용 형상 추가 타격';
-    if (skill?.blast) fields.blastHits = '직선 폭발 적중';
+    if (skill?.blast) Object.assign(fields, { blastHits: '직선 폭발 적중', blinkCasts: '점멸 후 복귀' });
     if (skill?.snack) fields.snackJumps = '간식 돌진';
-    if (skill?.snip) Object.assign(fields, { snipped: '가위질 적중', refunds: '단일 대상 마나 반환' });
+    if (skill?.snip)
+      Object.assign(fields, {
+        snipped: '가위질 적중',
+        refunds: '단일 대상 마나 반환',
+        targetDashes: '새 대상 돌진',
+      });
     if (bonus.edm && skill?.edm)
       Object.assign(fields, { edmBeams: '광선 발사', edmHits: '광선 적중', edmPierced: '광선 추가 관통' });
     if (skill?.missiles) Object.assign(fields, { launched: '미사일 발사', missileHits: '미사일 적중' });
@@ -1571,6 +1593,8 @@ const Set19 = (() => {
       );
     if (a.dragon) result.push('용 형상 · 추가 타격 ' + (a.breaths || 0) + '회');
     if (a.manaEvents) result.push('적 탈락 ' + a.manaEvents + '회로 마나 +' + Math.round(a.deathMana));
+    if (a.blinkCasts) result.push('점멸 후 복귀 ' + a.blinkCasts + '회 · 직선 적중 ' + a.blastHits + '명');
+    if (a.targetDashes) result.push('새 대상에게 돌진 ' + a.targetDashes + '회');
     if (a.snipped) result.push('가위질 ' + a.snipped + '명 적중 · 마나 반환 ' + (a.refunds || 0) + '회');
     if (a.skill?.missiles && a.casts)
       result.push(
@@ -1747,6 +1771,8 @@ const Set19 = (() => {
     idolId,
     battleSkill,
     indieForms,
+    moveRanges,
+    spellSettings,
     edmLosses,
     missileCounts,
     spellChoices,

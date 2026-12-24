@@ -233,6 +233,53 @@ const Battle = (() => {
     }
     return best;
   }
+  // Blink and return are atomic: the firing hex never displaces the real
+  // actor or changes occupancy, aura origins or the next attack position.
+  function blastOrigin(a, target, enemies, occupied) {
+    const gap = distance(a, target);
+    let origin = a,
+      line,
+      clearance = -1;
+    if (a.skill.moveRange)
+      for (const cell of boardCells) {
+        if (
+          distance(a, cell) > a.skill.moveRange ||
+          distance(cell, target) <= gap ||
+          occupied.has(positionKey(cell))
+        )
+          continue;
+        let nearest = Infinity;
+        for (const other of enemies) nearest = Math.min(nearest, distance(cell, other));
+        if (nearest < gap) continue;
+        const hits = bestRay(cell, target, enemies);
+        if (!line || hits.length > line.length || (hits.length === line.length && nearest > clearance)) {
+          origin = cell;
+          line = hits;
+          clearance = nearest;
+        }
+      }
+    return { origin, line: line || bestRay(a, target, enemies) };
+  }
+  // A new target is acquired once. Retrying a blocked dash on every tick
+  // would bypass normal movement and produce free repeated attacks.
+  function dashOnAcquire(a, target, occupied) {
+    const initial = distance(a, target);
+    let gap = initial;
+    if (gap <= 1) return gap;
+    let landing,
+      travel = Infinity;
+    for (const cell of boardCells) {
+      const steps = distance(a, cell);
+      if (!steps || steps > a.skill.moveRange || occupied.has(positionKey(cell))) continue;
+      const next = distance(cell, target);
+      if (next >= initial || next > gap || (next === gap && steps >= travel)) continue;
+      landing = cell;
+      travel = steps;
+      gap = next;
+    }
+    if (relocate(a, landing, occupied)) a.targetDashes = (a.targetDashes || 0) + 1;
+    return distance(a, target);
+  }
   function idolBolts(actor, enemies, queue) {
     const nearby = ordered(
       actor,
@@ -769,8 +816,12 @@ const Battle = (() => {
       if (target !== aim) a.webBlocks = (a.webBlocks || 0) + 1;
     }
     if (s.blast) {
-      const line = bestRay(a, target, enemies).sort((x, y) => y.hp - x.hp);
-      for (const [i, t] of line.entries()) hit(q, a, t, i < 2 ? s.area : s.secondary);
+      const { origin, line } = blastOrigin(a, target, enemies, occupied);
+      a.blinkCell = origin === a ? null : positionKey(origin);
+      if (a.blinkCell) a.blinkCasts = (a.blinkCasts || 0) + 1;
+      line.sort((x, y) => y.hp - x.hp);
+      for (const [i, t] of line.entries())
+        hit(q, a, t, i < 2 ? s.area : s.secondary, 1, { blastTier: i < 2 ? 'primary' : 'secondary' });
       a.blastHits = (a.blastHits || 0) + line.length;
       return;
     }
@@ -1379,6 +1430,14 @@ const Battle = (() => {
     });
     const first = queue.length;
     return () => {
+      if (a.skill.blast) frame.blast = { origin: a.blinkCell, range: a.skill.moveRange };
+      if (a.skill.snip)
+        frame.snip = {
+          row: a.focus.y,
+          range: a.skill.moveRange,
+          dashes: a.targetDashes || 0,
+          refund: a.mana,
+        };
       for (const [unit, row] of rows) {
         if (unit.team !== a.team) continue;
         row.heal = Math.max(0, (unit.received || 0) - row.heal);
@@ -1388,7 +1447,10 @@ const Battle = (() => {
       for (let i = first; i < queue.length; i++) {
         const event = queue[i];
         if (event.paintFloor) frame.paint = [...event.cells];
-        else if (event.actor === a) event.rows = rows;
+        else if (event.actor === a) {
+          event.rows = rows;
+          if (event.blastTier && rows.has(event.target)) rows.get(event.target).blastTier = event.blastTier;
+        }
       }
       trace.frames.push(frame);
     };
@@ -1478,7 +1540,15 @@ const Battle = (() => {
         if (!eligible.length) continue;
         const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
         const candidates = visible.length ? visible : eligible;
-        const [target, gap] = nearest(a, candidates, rng);
+        let [target, gap] = nearest(a, candidates, rng);
+        if (s?.snip && s.moveRange) {
+          if (a.focus && candidates.includes(a.focus) && distance(a, a.focus) === gap) target = a.focus;
+          if (a.focus !== target) {
+            const previous = positionKey(a);
+            gap = dashOnAcquire(a, target, occupied);
+            if (positionKey(a) !== previous) a.moveAfter = time + 0.5;
+          }
+        }
         a.focus = target;
         if (gap > (casting && s.reach ? s.reach : a.range) && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
@@ -1616,7 +1686,9 @@ const Battle = (() => {
     if (changedTiles(base.lineups[1], current.lineups[1]).length) issues.push('상대 배치·성급·장비');
     if (JSON.stringify(base.choices[1]) !== JSON.stringify(current.choices[1]))
       issues.push(
-        base.choices[1].missiles !== current.choices[1].missiles ? '상대 스킬 실험 설정' : '상대 특성 설정',
+        rules.spellSettings.some((k) => base.choices[1][k] !== current.choices[1][k])
+          ? '상대 스킬 실험 설정'
+          : '상대 특성 설정',
       );
     if (issues.length) return { issues };
     const previous = base.choices[0],
@@ -1633,6 +1705,18 @@ const Battle = (() => {
     });
     const metrics = (result) => {
       const idol = result.average[0].find((a) => a.id === rules.idolId);
+      // Weight the denominator by actual casts, including duplicate casters.
+      const hitsPerCast = (key) => {
+        let hits = 0,
+          casts = 0;
+        for (const actor of result.average[0]) {
+          const field = actor.counters.find((c) => c.key === key);
+          if (!field) continue;
+          hits += field.total;
+          casts += actor.casts * result.trials;
+        }
+        return casts ? hits / Math.round(casts) : 0;
+      };
       const total = (key) => result.average[0].reduce((sum, a) => sum + a[key], 0);
       return {
         wins: result.totals[0],
@@ -1646,6 +1730,8 @@ const Battle = (() => {
         beamDamage: total('beamDamage'),
         viHealing: total('viHealing'),
         giftHealing: total('giftHealing'),
+        blastCoverage: hitsPerCast('blastHits'),
+        snipCoverage: hitsPerCast('snipped'),
         sparkTime: total('sparkTime'),
         shroudTime: total('shroudTime'),
         gunHeal: total('gunHeal'),

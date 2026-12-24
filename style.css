@@ -835,3 +835,9 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .gift-line>span:last-child {color:#f5d594}
 .gift-line>span:empty {display:none}
 .trial-track em {position:absolute;transform:translate(-50%,-4px);width:4px;height:11px;border-radius:2px;background:#ffc962;box-shadow:0 0 0 1px #151b29}
+
+.cast-map .cast-hex.blink {background:#156a65;color:#b1fff1;font-size:18px;font-weight:800}
+.cast-map .cast-hex.snip:not(.casting,.struck,.ally,.foe) {background:#72418a}
+.cast-keys .blink {color:#8ff8e6}
+.cast-keys .snip {color:#ecaaff}
+.cast-motion {margin:6px 0 10px;padding:8px 10px;font-size:12px;line-height:1.5;background:#252940;color:#e5eaff;border-radius:8px;font-variant-numeric:tabular-nums}
