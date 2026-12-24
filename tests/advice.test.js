@@ -60,3 +60,53 @@ test('both kinds of gloves keep their temporary rolls out of all transfer and op
     assert.doesNotMatch(coach.buildPlan([normal,carry],items)[0].title,/→/);
   }
 });
+
+const names = new Set(['DA_Lillia19','DA_Varus19']);
+const rack=(team,x,...ids)=>({team,x,y:.4,items:ids.map(id=>({id}))});
+test('corrections follow a rack and an item occurrence, never a holder index',()=>{
+  const a=rack(0,.3,'x','y','x'), b=rack(1,.3,'x','y','x');
+  const edit=coach.bindEdits([a,b],null,names);
+  Object.assign(edit.changes,{0:'DA_Varus19','0-2':true,1:'?'});
+  const saved=JSON.parse(JSON.stringify(edit.snapshot().data));
+  const again=coach.bindEdits([b,rack(0,.3,'x','x','y')],saved,names);
+  assert.deepEqual(again.changes,{0:'?',1:'DA_Varus19','1-1':true});
+  assert.equal(again.snapshot().skipped,0);
+  delete again.changes[1];
+  delete again.changes['1-1'];
+  assert.deepEqual(coach.bindEdits([a,b],again.snapshot().data,names).changes,{1:'?'});
+});
+test('new gear, a position change, missing unit or ambiguous detection suspends manual edits',()=>{
+  const a=rack(0,.43,'x','x');
+  const edit=coach.bindEdits([a],null,names);
+  edit.changes[0]='DA_Lillia19';
+  const saved=edit.snapshot().data;
+  for(const rows of [[rack(0,.43,'x')],[rack(0,.43,'x','z')],[rack(1,.43,'x','x')],[{...a,y:.42}],[a,a],[]]){
+    const restored=coach.bindEdits(rows,saved,names);
+    assert.deepEqual(restored.changes,{});
+    assert.equal(restored.snapshot().skipped,1);
+  }
+  const duplicate=coach.bindEdits([a,a],null,names);
+  duplicate.changes[1]='DA_Varus19';
+  assert.equal(duplicate.snapshot().ambiguous,true);
+  assert.equal(duplicate.snapshot().data.records.length,0);
+  assert.deepEqual(coach.bindEdits([a],saved,new Set()).changes,{});
+});
+test('saving a different entry retains pending corrections without applying them to an opponent',()=>{
+  const a=rack(0,.42,'x'), b=rack(1,.42,'x');
+  const edit=coach.bindEdits([a],null,names);
+  edit.changes['0-0']=true;
+  const next=coach.bindEdits([b],edit.snapshot().data,names);
+  next.changes[0]='?';
+  assert.equal(next.snapshot().skipped,1);
+  assert.deepEqual(coach.bindEdits([a,b],next.snapshot().data,names).changes,{'0-0':true,1:'?'});
+});
+test('legacy, duplicate and malformed correction records cannot assign a unit',()=>{
+  const a=rack(0,.3,'x');
+  const edit=coach.bindEdits([a],null,names);
+  edit.changes[0]='DA_Varus19';
+  const [record]=edit.snapshot().data.records;
+  for(const records of [[null],[record,record],[{...record,omit:['invalid']}],[{...record,unit:'bad'}]]){
+    assert.deepEqual(coach.bindEdits([a],{format:2,records},names).changes,{});
+  }
+  assert.deepEqual(coach.bindEdits([a],{0:'DA_Lillia19'},names).changes,{});
+});

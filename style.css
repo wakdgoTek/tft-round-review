@@ -841,3 +841,7 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .cast-keys .blink {color:#8ff8e6}
 .cast-keys .snip {color:#ecaaff}
 .cast-motion {margin:6px 0 10px;padding:8px 10px;font-size:12px;line-height:1.5;background:#252940;color:#e5eaff;border-radius:8px;font-variant-numeric:tabular-nums}
+
+.gear-edits {color:#b0c7e3;background:#1d283a;border-radius:7px;padding:8px 10px;line-height:1.55}
+.gear-edited {font-size:11px;color:#93eee4;background:#163d40;border-radius:5px;padding:3px 6px}
+.advice-edit .gear-reset {font-size:12px;background:#292c45;color:#dcd5ff;border:1px solid #554e79;padding:5px 9px}

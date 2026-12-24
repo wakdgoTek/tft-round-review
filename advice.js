@@ -459,6 +459,52 @@ const GearAdvice = (() => {
     }
   }
 
+  // Row order can change after recognition. Only replay edits on a unique
+  // match in the same capture. Item occurrences distinguish identical copies.
+  function bindEdits(holders, saved, units) {
+    const racks=holders.map(h=>{
+      const ids=h.items.map(m=>m.id);
+      if (![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
+          ids.some(id=>typeof id!=='string'||!id)) return null;
+      const anchor=JSON.stringify([h.team,h.x,h.y,[...ids].sort()]);
+      const slots=ids.map((id,j)=>JSON.stringify([id,ids.slice(0,j).filter(n=>n===id).length]));
+      return {anchor,slots};
+    });
+    const counts=new Map();
+    for(const r of racks)if(r)counts.set(r.anchor,(counts.get(r.anchor)||0)+1);
+    const unique=r=>r && counts.get(r.anchor)===1;
+    const changes={};
+    const records=saved?.format===2&&Array.isArray(saved.records)?saved.records:[];
+    const unmatched=records.slice();
+    racks.forEach((r,i)=>{
+      if(!unique(r))return;
+      const matches=records.filter(e=>e?.anchor===r.anchor);
+      if(matches.length!==1)return;
+      const edit=matches[0];
+      if(edit.unit!==null && edit.unit!=='?' && !units.has(edit.unit))return;
+      if(!Array.isArray(edit.omit)||!edit.omit.every(k=>r.slots.includes(k)))return;
+      if(edit.unit)changes[i]=edit.unit;
+      for(const slot of edit.omit)changes[i+'-'+r.slots.indexOf(slot)]=true;
+      unmatched.splice(unmatched.indexOf(edit),1);
+    });
+    function snapshot(){
+      const rows=[],replaced=new Set();
+      let ambiguous=false;
+      racks.forEach((r,i)=>{
+        const unit=changes[i]||null;
+        const omitted=holders[i].items.map((_,j)=>!!changes[i+'-'+j]);
+        if(!unit&&!omitted.some(Boolean))return;
+        if(!unique(r)){ambiguous=true;return;}
+        const omit=r.slots.filter((_,j)=>omitted[j]);
+        rows.push({anchor:r.anchor,unit,omit});
+        replaced.add(r.anchor);
+      });
+      const missing=unmatched.filter(e=>!replaced.has(e?.anchor));
+      return {data:{format:2,records:rows.concat(missing)},ambiguous,skipped:missing.length};
+    }
+    return {changes,snapshot};
+  }
+
   async function review(root,review,source) {
     root.textContent='녹화 화면에서 기물과 장비 대조 중…';
     try {
@@ -474,9 +520,23 @@ const GearAdvice = (() => {
         return;
       }
       const key=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.'+observed.capture;
-      let changes={};
-      try {if(key) changes=JSON.parse(localStorage.getItem(key))||{};} catch {}
-      const store=()=>{try {if (key) localStorage.setItem(key,JSON.stringify(changes));} catch {}};
+      const editKey=key && key+'.racks.v2';
+      let saved, legacy=false, volatile=!editKey;
+      try {
+        if(editKey){
+          saved=JSON.parse(localStorage.getItem(editKey));
+          legacy=!saved && Object.keys(JSON.parse(localStorage.getItem(key))||{}).length>0;
+        }
+      } catch {volatile=true;}
+      const {changes,snapshot}=bindEdits(observed.holders,saved,units);
+      function store(){
+        if(!editKey)return;
+        try {
+          localStorage.setItem(editKey,JSON.stringify(snapshot().data));
+          volatile=false;
+          legacy=false;
+        } catch {volatile=true;}
+      }
       function draw() {
         root.replaceChildren();
         const holders=observed.holders.map((h,i)=>{
@@ -494,6 +554,18 @@ const GearAdvice = (() => {
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
         root.append(title);
+        const status=snapshot();
+        const count=holders.filter((h,i)=>changes[i]||observed.holders[i].items.some((_,j)=>changes[i+'-'+j])).length;
+        if(count||legacy||status.skipped||volatile&&key){
+          const notes=[];
+          if(count)notes.push('직접 수정 '+count+'명 · '+(volatile||status.ambiguous?'일부는 현재 화면에만 적용':'이 기기에 저장됨'));
+          if(legacy)notes.push('이전 버전의 수정은 장비 위치를 확인할 수 없어 적용하지 않았습니다. 원본을 보고 다시 지정해 주세요.');
+          if(status.skipped)notes.push('위치나 장비가 달라진 수정 '+status.skipped+'건은 적용을 보류했습니다.');
+          if(volatile&&key)notes.push('저장소를 사용할 수 없어 수정 내용이 유지되지 않을 수 있습니다.');
+          const feedback=element('p',notes.join(' '),'fine gear-edits');
+          feedback.setAttribute('role','status');
+          root.append(feedback);
+        }
         if (plans.length) root.append(planCard(plans[0],priority));
         else root.append(element('p','현재 확인된 장비만으로는 배분 변경을 권할 근거가 부족합니다. 기물 행을 열어 역할과 조합 후보를 확인하세요.','fine'));
         const entries=element('div','','advice-entries');
@@ -526,6 +598,19 @@ const GearAdvice = (() => {
           for (const u of [...units.values()].sort((a,b)=>a.label.localeCompare(b.label,'ko'))) select.add(new Option(u.label,u.id));
           select.value=changes[i]||'';
           select.onchange=()=>{active=i; if(select.value) changes[i]=select.value;else delete changes[i];store();draw();};
+          const changed=!!changes[i]||observed.holders[i].items.some((_,j)=>changes[i+'-'+j]);
+          if(changed){
+            head.insertBefore(element('span','수정됨','gear-edited'),badges);
+            const reset=element('button','자동 인식으로 복원','gear-reset');
+            reset.type='button';
+            reset.onclick=()=>{
+              delete changes[i];
+              observed.holders[i].items.forEach((_,j)=>delete changes[i+'-'+j]);
+              active=i;store();draw();
+              root.querySelectorAll('.advice-edit select')[i]?.focus({preventScroll:true});
+            };
+            edit.append(reset);
+          }
           edit.append(select);
           observed.holders[i].items.forEach((match,j)=>{
             const k=i+'-'+j, label=element('label','','check'), check=element('input');
@@ -570,6 +655,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll};
+  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;
