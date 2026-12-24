@@ -123,6 +123,7 @@ const ReviewBoard = (() => {
     const pages=[];
     function activate(which) {
       endDrag();
+      if(which===source?.evidence)source.onEvidence?.();
       for(const [page,b] of pages) {
         page.hidden=page!==which;
         b.setAttribute('aria-pressed',String(page===which));
@@ -672,10 +673,11 @@ const ReviewBoard = (() => {
       if(source?.evidence&&!total&&!waiting){
         const capture=source.evidence.querySelector('.capture-viewer img');
         const open=button('원본 캡처 보기',()=>activate(source.evidence),'secondary arena-original');
-        if(capture?.src) {
+        const url=capture?.dataset.preview || capture?.src;
+        if(url) {
           const preview=element('img');
           preview.alt='';
-          preview.src=capture.src;
+          preview.src=url;
           open.prepend(preview);
         }
         detail.append(open);

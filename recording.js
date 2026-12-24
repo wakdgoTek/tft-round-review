@@ -299,10 +299,9 @@ const RecordingView = (() => {
     full.addEventListener('click', (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      byId('zoom-caption').textContent = hero.alt;
-      byId('zoom-image').src = full.href;
-      byId('zoom-image').alt = hero.alt;
-      byId('capture-zoom').showModal();
+      zoom(source.frames, names.indexOf(viewer.dataset.current), label, index => {
+        if (viewer.isConnected) jumpFrame(names[index]);
+      });
     });
     const caption = element('strong');
     const roundKey = selectedMatch.id + '/' + round.index;
@@ -319,6 +318,18 @@ const RecordingView = (() => {
       selectFrame(name);
     });
     const strip = element('div', '', 'capture-strip');
+    // Most rounds are reviewed on the board. Decode the gallery only
+    // when the viewer is opened, with one full image for the active frame.
+    let mounted = false;
+    function showImages() {
+      if (mounted || !names.length) return;
+      mounted = true;
+      hero.src = full.href;
+      for (const tile of strip.children) {
+        const image = tile.querySelector('img');
+        image.src = frameUrl(selectedMatch, round, tile.dataset.frame) + '?preview=1';
+      }
+    }
     const shortcuts = element('div', '', 'frame-shortcuts');
     const flagged = new Map();
     for (const name of names) {
@@ -374,7 +385,9 @@ const RecordingView = (() => {
       pick.setAttribute('aria-pressed', String(selectedFrames.has(name)));
       manual.disabled = !selectedFrames.size;
       manual.textContent = '선택한 장면으로 수동 복기 (' + selectedFrames.size + '/3)';
-      full.href = hero.src = frameUrl(selectedMatch, round, name);
+      full.href = frameUrl(selectedMatch, round, name);
+      hero.dataset.preview = full.href + '?preview=1';
+      if (mounted && hero.src !== full.href) hero.src = full.href;
       hero.alt = label + ' · ' + frameLabels[name];
       full.setAttribute('aria-label', hero.alt + ' 원본 열기');
       const seconds = round.frameTimes?.[name];
@@ -390,7 +403,9 @@ const RecordingView = (() => {
       if (flagged.has(name)) tile.classList.add('frame-caution');
       const image = element('img');
       image.alt = '';
-      image.src = frameUrl(selectedMatch, round, name);
+      image.decoding = 'async';
+      image.fetchPriority = 'low';
+      image.onerror = () => { image.hidden = true; };
       const inputNumber = round.reviewFrames?.indexOf(name) ?? -1;
       const hint = flagged.get(name) || (inputNumber >= 0 ? '분석 #' + (inputNumber + 1) : '');
       tile.append(image, element('span', frameLabels[name] + (hint ? ' · ' + hint : '')));
@@ -417,7 +432,10 @@ const RecordingView = (() => {
     }
     const source = {
       patch:selectedMatch.patch, status:selectedMatch.status, key:selectedMatch.id + '.' + round.index,
-      frames:names.map(name=>({name:frameLabels[name]||name, url:frameUrl(selectedMatch,round,name)}))
+      frames:names.map(name=>({
+        name:frameLabels[name]||name, url:frameUrl(selectedMatch,round,name), seconds:round.frameTimes?.[name],
+        warning:flagged.get(name), get basis(){return name===basis;}
+      }))
     };
     if (names.length) actions.append(manual);
     if (!round.review && names.length && selectedMatch.status === 'complete') {
@@ -429,7 +447,7 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false, {
-        ...source, evidence, navigation, overview, onCapture:markBasis,
+        ...source, evidence, navigation, overview, onCapture:markBasis, onEvidence:showImages,
         edited: () => {
           if (currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
@@ -451,6 +469,7 @@ const RecordingView = (() => {
       listSelection();
     } else {
       report.replaceChildren(evidence);
+      showImages();
       if (overview) {
         const summary=element('details','','pending-overview');
         summary.append(element('summary','경기 요약'),overview);
@@ -621,7 +640,64 @@ const RecordingView = (() => {
     const round = match.groups.find(r => r.review?.coachFocus) || match.groups.find(r => r.review?.factors?.length) || match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }
-  byId('zoom-close').addEventListener('click', () => byId('capture-zoom').close());
+  const dialog = byId('capture-zoom');
+  const zoomImage = byId('zoom-image');
+  const zoomError = byId('zoom-error');
+  const previousFrame = byId('zoom-prev');
+  const nextFrame = byId('zoom-next');
+  const basisFrame = byId('zoom-basis');
+  let gallery;
+  function zoom(frames, index, label, onClose) {
+    if (!frames[index] || dialog.open) return;
+    gallery = {frames, label, onClose, basis:frames.findIndex(f=>f.basis && !f.warning)};
+    displayFrame(index);
+    dialog.showModal();
+  }
+  function displayFrame(index) {
+    const frame = gallery?.frames[index];
+    if (!frame || index===gallery.index) return;
+    gallery.index = index;
+    const clock = Number.isFinite(frame.seconds) ? frame.seconds+'초' : '';
+    const title = [gallery.label, frame.name, clock, index===gallery.basis?'교전 근거':''].filter(Boolean).join(' · ');
+    byId('zoom-caption').textContent = zoomImage.alt = title;
+    byId('zoom-index').textContent = (index+1)+' / '+gallery.frames.length;
+    const warning = byId('zoom-warning');
+    warning.hidden = !frame.warning;
+    warning.textContent = frame.warning ? frame.warning+' · 실제 상대인지 확인하세요' : '';
+    previousFrame.disabled = index===0;
+    nextFrame.disabled = index===gallery.frames.length-1;
+    basisFrame.hidden = gallery.basis < 0 || index===gallery.basis;
+    zoomError.hidden = true;
+    // Never show the previous image with the new frame's perspective label.
+    zoomImage.style.visibility = 'hidden';
+    zoomImage.hidden = false;
+    zoomImage.src = frame.url;
+  }
+  zoomImage.onload = () => { zoomImage.style.visibility = ''; };
+  zoomImage.onerror = () => {
+    if (!gallery) return;
+    zoomImage.hidden = true;
+    zoomError.hidden = false;
+  };
+  previousFrame.onclick = () => displayFrame(gallery.index-1);
+  nextFrame.onclick = () => displayFrame(gallery.index+1);
+  basisFrame.onclick = () => displayFrame(gallery.basis);
+  document.addEventListener('keydown', e => {
+    if (!dialog.open || !gallery || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const target = {ArrowLeft:gallery.index-1, ArrowRight:gallery.index+1, Home:0, End:gallery.frames.length-1}[e.key];
+    if (!Number.isInteger(target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    displayFrame(target);
+  }, true);
+  byId('zoom-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    const closed = gallery;
+    gallery = null;
+    zoomImage.removeAttribute('src');
+    closed?.onClose?.(closed.index);
+  });
   historyMore.addEventListener('click', () => {
     includeHistory = true;
     refresh();
@@ -634,7 +710,7 @@ const RecordingView = (() => {
   refresh();
   setInterval(refresh, 7000);
 
-  return {open: async (id) => {
+  return {zoom, open: async (id) => {
     selectAppView('review');
     await refresh();
     if (currentState && currentState.total > currentState.matches.length &&

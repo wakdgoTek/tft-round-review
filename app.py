@@ -106,7 +106,7 @@ ASSETS = {
     '/hub.js': ('hub.js', 'text/javascript; charset=utf-8'),
 }
 MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
-                         '|'.join(FRAME_NAMES) + r')\.jpg)?')
+                         '|'.join(FRAME_NAMES) + r')\.jpg(\?preview=1)?)?')
 UNIT_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/units')
 GEAR_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/([1-9][0-9]?)/gear')
 RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
@@ -657,13 +657,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if recording_path:
             recorder = getattr(self.server, 'recorder', None)
             if recorder:
-                identifier, group, name = recording_path.groups()
+                identifier, group, name, preview = recording_path.groups()
                 if not group:
                     match = recorder.match(identifier)
                     if match:
                         return self.send_json(200, match)
                 else:
-                    image = recorder.image(identifier, int(group), name)
+                    image = recorder.image(identifier, int(group), name, preview=bool(preview))
                     if image:
                         return self.send_bytes(200, 'image/jpeg', image)
             return self.send_json(404, {'error': '이 경기의 기록을 찾을 수 없습니다.'})

@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -178,6 +179,43 @@ def auto_targets(match):
 def missing_notice(match):
     count = sum(bool(g.get('captureUnavailable')) for g in match['groups'])
     return f'캡처를 읽지 못한 {count}개 구간은 건너뛰었습니다. 해당 구간에서 다시 시도할 수 있어요.' if count else ''
+
+
+def frame_signature(path):
+    info = path.stat()
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def listed_frames(path, identifier, signature):
+    # Only keep the per-match allowlist, never the reports or raw frames.
+    # The signature in the cache key changes on every atomic replacement.
+    record = read_json(path, None)
+    if (not isinstance(record, dict) or record.get('id') != identifier
+            or not isinstance(record.get('groups'), list)):
+        return frozenset()
+    return frozenset((g['index'], name) for g in record['groups']
+                     if isinstance(g, dict) and type(g.get('index')) is int and isinstance(g.get('frames'), list)
+                     for name in g['frames'] if name in FRAME_NAMES)
+
+
+def frame_preview(path, signature):
+    '''Decode at a reduced JPEG resolution. Do not create preview files.'''
+    from PIL import Image
+    try:
+        with path.open('rb') as stream:
+            data = stream.read(MAX_IMAGE_BYTES + 1)
+        if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
+            return None
+        with Image.open(BytesIO(data), formats=['JPEG']) as image:
+            if image.width > 1920 or image.height > 1080:
+                return None
+            image.draft('RGB', (320, 180))
+            image.thumbnail((320, 180), Image.Resampling.BILINEAR)
+            out = BytesIO()
+            image.convert('RGB').save(out, 'JPEG', quality=78)
+            return out.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
 
 
 def load_capture(path, slot, *, encoded):
@@ -425,6 +463,10 @@ class Recorder:
         self.lock = threading.Lock()
         self._index_lock = threading.Lock()
         self._summaries = {}
+        self._frame_lock = threading.Lock()
+        self._preview_lock = threading.Lock()
+        self._listed = lru_cache(maxsize=2)(listed_frames)
+        self._preview = lru_cache(maxsize=24)(frame_preview)
         self.shutdown = threading.Event()
         self.wake = threading.Event()
         saved = read_json(self.settings, {})
@@ -584,17 +626,25 @@ class Recorder:
     def matches(self):
         return self.history()['matches']
 
-    def image(self, identifier, group_index, name):
-        match = self.match(identifier)
-        if not match or name not in FRAME_NAMES:
+    def image(self, identifier, group_index, name, *, preview=False):
+        if (not MATCH_ID.fullmatch(identifier) or type(group_index) is not int
+                or group_index < 1 or name not in FRAME_NAMES):
             return None
-        group = next((item for item in match['groups'] if item['index'] == group_index), None)
-        if group and name in group['frames']:
-            try:
-                return (self.root / identifier / f'{group_index}-{name}.jpg').read_bytes()
-            except OSError:
-                return None
-        return None
+        directory = self.root / identifier
+        manifest = directory / 'match.json'
+        path = directory / f'{group_index}-{name}.jpg'
+        try:
+            with self._frame_lock:
+                if (group_index, name) not in self._listed(manifest, identifier, frame_signature(manifest)):
+                    return None
+            if preview:
+                # A burst of strip requests should never run ten decoders
+                # at once or hold up a full-resolution board request.
+                with self._preview_lock:
+                    return self._preview(path, frame_signature(path))
+            return path.read_bytes()
+        except OSError:
+            return None
 
     def _wait(self, timeout):
         self.wake.wait(timeout)

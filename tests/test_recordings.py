@@ -318,3 +318,53 @@ class RecordingTests(unittest.TestCase):
         self.assertFalse(result['autoPending'])
         self.assertIn('2개 구간', result['analysisError'])
         self.assertEqual([p['details']['stage'] for p, _ in self.requests], ['3-3'])
+
+    def test_previews_reuse_only_listed_unchanged_frames_and_never_replace_originals(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from io import BytesIO
+        match = MatchCapture(self.recorder.root, '19.2')
+        for t in (100, 103):
+            match.frame('2-1', t, self.image())
+        match.finish(True)
+        files = set(match.directory.iterdir())
+        path = match.directory / '1-first.jpg'
+        raw = path.read_bytes()
+        preview = lambda: self.recorder.image(match.id, 1, 'first', preview=True)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            tiles = list(pool.map(lambda _: preview(), range(12)))
+        self.assertEqual(len(set(tiles)), 1)
+        self.assertEqual(self.recorder._listed.cache_info().misses, 1)
+        self.assertEqual(self.recorder._preview.cache_info().misses, 1)
+        with Image.open(BytesIO(tiles[0])) as tile:
+            self.assertEqual(tile.size, (320, 180))
+        self.assertEqual(self.recorder.image(match.id, 1, 'first'), raw)
+        self.assertEqual(raw, path.read_bytes())
+        self.assertEqual(files, set(match.directory.iterdir()))
+        new = path.with_suffix('.tmp')
+        Image.new('RGB', (1200, 480), 'yellow').save(new, 'JPEG')
+        new.replace(path)
+        with Image.open(BytesIO(preview())) as tile:
+            self.assertEqual(tile.size, (320, 128))
+        match.groups[0]['frames'].remove('first')
+        write_json(match.directory / 'match.json', match.manifest)
+        self.assertIsNone(preview())
+        self.assertIsNone(self.recorder.image(match.id, 1, 'first'))
+
+    def test_preview_rejects_invalid_slots_missing_and_damaged_images(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for t in (100, 103):
+            match.frame('2-1', t, self.image())
+        match.finish(True)
+        for identifier,index,slot in [(match.id, True, 'first'), (match.id, 1, '../first'), ('..', 1, 'first')]:
+            self.assertIsNone(self.recorder.image(identifier, index, slot, preview=True))
+        path = match.directory / '1-first.jpg'
+        preview = lambda: self.recorder.image(match.id, 1, 'first', preview=True)
+        self.assertTrue(preview())
+        path.unlink()
+        self.assertIsNone(preview())
+        path.write_bytes(b'bad jpeg')
+        self.assertIsNone(preview())
+        Image.new('RGB', (1921, 720)).save(path, 'JPEG')
+        self.assertIsNone(preview())
+        self.image().save(path, 'PNG')
+        self.assertIsNone(preview())

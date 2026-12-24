@@ -54,7 +54,18 @@
     <progress id="startup-update-progress" max="100" aria-label="업데이트 다운로드" hidden></progress>
   </dialog>
   <dialog id="capture-zoom" class="capture-zoom" aria-labelledby="zoom-caption">
-    <div><strong id="zoom-caption"></strong><button id="zoom-close" type="button" class="secondary">닫기</button></div>
+    <div>
+      <strong id="zoom-caption" aria-live="polite"></strong>
+      <span id="zoom-warning" hidden></span>
+      <button id="zoom-basis" type="button" class="secondary" hidden>교전 근거로</button>
+      <nav aria-label="확대 장면 이동">
+        <button id="zoom-prev" type="button" class="secondary" aria-label="이전 장면" title="이전 장면 (←)">‹</button>
+        <span id="zoom-index"></span>
+        <button id="zoom-next" type="button" class="secondary" aria-label="다음 장면" title="다음 장면 (→)">›</button>
+      </nav>
+      <button id="zoom-close" type="button" class="secondary" autofocus>닫기</button>
+    </div>
+    <p id="zoom-error" hidden role="status">이 장면을 불러오지 못했어요. 다른 장면을 선택해 주세요.</p>
     <img id="zoom-image" alt="">
   </dialog>
   <main id="review-view">

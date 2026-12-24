@@ -185,13 +185,9 @@ const ExperimentView = (() => {
     if (recording?.frames?.length) {
       const gallery = el('div', '', 'xp-actions');
       gallery.append(el('small', '이 교전의 원본 캡처'));
-      for (const frame of recording.frames) {
-        gallery.append(action(frame.name, () => {
-          byId('zoom-image').src = frame.url;
-          byId('zoom-image').alt = byId('zoom-caption').textContent = source.round + ' · ' + frame.name;
-          byId('capture-zoom').showModal();
-        }));
-      }
+      recording.frames.forEach((frame, index) => {
+        gallery.append(action(frame.name, () => RecordingView.zoom(recording.frames, index, source.round)));
+      });
       rows.before(gallery);
     }
     function editor(team, i) {

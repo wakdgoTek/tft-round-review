@@ -320,7 +320,15 @@ textarea { resize: vertical; }
 .recording-evidence > .capture-viewer { clear: both; }
 .capture-zoom { width: min(96vw, 1800px); max-width: 96vw; padding: 12px; border: 0; border-radius: 14px; color: white; background: #211b2a; }
 .capture-zoom::backdrop { background: #15101bd9; }
-.capture-zoom > div { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; }
+.capture-zoom > div,.capture-zoom nav {display:flex;align-items:center;gap:8px}
+.capture-zoom > div {flex-wrap:wrap;padding-bottom:10px}
+.capture-zoom nav {margin-left:auto}
+.capture-zoom #zoom-index {font-size:13px;font-variant-numeric:tabular-nums;color:#ddd6fc}
+.capture-zoom button.secondary {padding:4px 10px;min-height:32px;color:#f0edff;background:#363052;border-color:#5b527e}
+.capture-zoom nav button.secondary {font-size:22px;line-height:1;min-width:34px}
+.capture-zoom #zoom-basis {color:#c9bbff}
+.capture-zoom #zoom-warning {font-size:13px;background:#553727;color:#ffdb9d;border-radius:6px;padding:4px 8px}
+.capture-zoom #zoom-error {padding:24px;text-align:center}
 .capture-zoom img { display: block; width: 100%; max-height: 83vh; object-fit: contain; }
 
 [data-cost] { --cost-color: #b7c2d2; }

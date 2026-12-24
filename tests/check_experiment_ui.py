@@ -86,7 +86,7 @@ def check_history(browser, folder):
         game.manifest['started'] = f'2026-10-{day:02d}T12:00:00'
         stage = '3-1' if day == 1 else '4-2'
         for t in (100, 103):
-            game.frame(stage, t, Image.new('RGB', (320, 180)))
+            game.frame(stage, t, Image.new('RGB', (640, 360)))
         game.finish(True)
         if day == 1:
             oldest = game.id
@@ -106,6 +106,19 @@ def check_history(browser, folder):
         loc('#recording-match').select_option(oldest)
         expect(loc('#recording-rounds')).to_contain_text('3-1')
         expect(loc('.capture-viewer')).to_have_attribute('data-round', oldest + '/1')
+        page.wait_for_function('''() => {
+            const hero=document.querySelector('.capture-viewer a img');
+            const previews=[...document.querySelectorAll('.capture-strip img')];
+            return hero?.naturalWidth===640 && previews.length===2 &&
+              previews.every(img=>img.naturalWidth===320 && img.src.endsWith('?preview=1'));
+        }''')
+        loc('.capture-strip button').last.click()
+        hero=loc('.capture-viewer a img')
+        expect(hero).to_have_attribute('src',re.compile(r'/last\.jpg$'))
+        hero.click()
+        expect(loc('#zoom-image')).to_have_attribute('src',re.compile(r'/last\.jpg$'))
+        page.keyboard.press('Escape')
+        expect(loc('#zoom-image')).not_to_have_attribute('src',re.compile('.+'))
         loc('#latest-match').click()
         expect(loc('#recording-match')).to_have_value(game.id)
         expect(loc('.capture-viewer')).to_have_attribute('data-round', game.id + '/1')
@@ -528,11 +541,15 @@ def check(browser, folder):
         p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
             available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
         p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
-        p.route('**/api/recordings/saved/*/*.jpg', lambda route: route.fulfill(
+        p.route('**/api/recordings/saved/*/*.jpg*', lambda route: route.fulfill(
             path=app.ROOT/'review-mascot.webp', content_type='image/webp'))
         p.evaluate("()=>RecordingView.open('saved')")
-        button(p, '원본 캡처').click()
         viewer = p.locator('.capture-viewer')
+        expect(viewer).to_have_count(1)
+        expect(viewer.locator('img[src]')).to_have_count(0)
+        button(p, '원본 캡처').click()
+        expect(viewer.locator('.capture-strip img[src$="?preview=1"]')).to_have_count(3)
+        expect(viewer.locator('a img')).to_have_attribute('src',re.compile(r'/both-bars\.jpg$'))
         expect(p.locator('#recording-match option:checked')).to_contain_text('종료 복구')
         expect(p.locator('#recording-analysis-status')).to_contain_text('기록 중단 전')
         expect(viewer.locator('.frame-shortcuts')).to_contain_text('라운드 번호 재확인')
@@ -540,6 +557,22 @@ def check(browser, folder):
         expect(viewer.locator('.capture-strip button')).to_have_count(3)
         expect(viewer.locator('[data-frame="last"]')).to_have_count(0)
         expect(viewer).to_have_attribute('data-current','both-bars')
+        viewer.locator('a img').click()
+        expect(p.locator('#zoom-caption')).to_contain_text('22초 · 교전 근거')
+        expect(p.locator('#zoom-index')).to_have_text('2 / 3')
+        p.keyboard.press('ArrowRight')
+        expect(p.locator('#zoom-warning')).to_contain_text('정찰 추정')
+        expect(button(p,'다음 장면')).to_be_disabled()
+        button(p,'교전 근거로').click()
+        expect(p.locator('#zoom-warning')).to_be_hidden()
+        p.keyboard.press('Home')
+        expect(p.locator('#zoom-warning')).to_contain_text('상점 접힘')
+        expect(button(p,'이전 장면')).to_be_disabled()
+        p.keyboard.press('End')
+        expect(p.locator('#zoom-image')).to_be_visible()
+        p.keyboard.press('Escape')
+        expect(viewer).to_have_attribute('data-current','middle')
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','1')
         button(p, '시점 확인 · 2장').click()
         expect(viewer).to_have_attribute('data-current','opening')
         expect(viewer.locator('strong')).to_contain_text('상점 접힘')
