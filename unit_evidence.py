@@ -415,6 +415,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     if paused():
         return {}
     enemy_vision.complete_openings(groups, cast_counts, roster, gallery, paused)
+    import pose_classifier
+    pose_classifier.complete(groups, roster, data, paused)
     for row in groups.values():
         row.pop('_readings', None)
         row.pop('_opponents', None)
@@ -516,7 +518,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 9
+CACHE_REVISION = 10
 
 
 def stable_items(items):

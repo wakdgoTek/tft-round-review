@@ -13,9 +13,10 @@ from tft_stats import TftStats
 
 
 @contextmanager
-def session(browser, folder, errors):
+def session(browser, folder, errors, recorder=None):
     with app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
         server.tft_stats = TftStats(folder)
+        server.recorder = recorder
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         page = browser.new_page(viewport={'width': 1370, 'height': 980}, locale='ko-KR')
@@ -35,6 +36,35 @@ def session(browser, folder, errors):
 
 def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
+
+
+def check_first_run(browser, folder):
+    from recordings import Recorder
+    recorder = Recorder(folder, lambda: '19.2', None)
+    errors = []
+    with session(browser, folder, errors, recorder) as page:
+        page.set_viewport_size({'width':1366,'height':768})
+        loc = page.locator
+        expect(loc('#capture-state')).to_have_text('자동 기록 켜짐')
+        expect(loc('#share-stats')).not_to_be_checked()
+        expect(loc('#ai-provider')).to_have_value('builtin')
+        loc('#capture-state').click()
+        for checked in (True, False):
+            loc('#share-stats').set_checked(checked)
+            with page.expect_response(lambda r: r.url.endswith('/api/recordings') and r.request.method=='POST') as saved:
+                loc('#recorder-save').click()
+            assert saved.value.ok and bool(recorder.share_since) == checked
+            expect(loc('#recorder-save')).to_be_enabled()
+        loc('#recorder-enabled').uncheck()
+        expect(loc('#capture-state')).to_have_text('자동 기록 꺼짐')
+        page.reload()
+        expect(loc('#capture-state')).to_have_text('자동 기록 꺼짐')
+        loc('.launch .primary').click()
+        expect(loc('.arena-grid')).to_be_visible()
+        loc('#lab-tab').click()
+        page.wait_for_function("document.querySelector('#item-picker .item-art')?.naturalWidth > 0")
+        assert page.evaluate('document.body.scrollWidth <= innerWidth')
+        assert not errors, errors
 
 
 def check(browser, folder):
@@ -249,5 +279,6 @@ if __name__ == '__main__':
         folder = Path(temp)
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
+            check_first_run(browser, folder / 'first')
             check(browser, folder)
             print('Offline browser checks passed')

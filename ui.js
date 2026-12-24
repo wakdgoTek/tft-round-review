@@ -232,8 +232,8 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   if (data.analysisModel && Array.isArray(data.perspectives)) {
     const method = element('details', '', 'context');
     const local = data.analysisProvider === 'local';
-    method.append(element('summary', 'AI 분석 근거 · ' + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
-      element('p', cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
+    method.append(element('summary', (data.builtin ? '기본 복기 근거 · ' : 'AI 분석 근거 · ') + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
+      element('p', data.builtin ? '이 PC에서 체력 막대, 전열 간격과 연승·연패 표시를 읽고 위치에 맞는 연습을 고릅니다. 생성형 AI를 사용하지 않습니다.' : cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
         '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
     if (compact) method.append(element('p',
       (data.gear?.priority ? '공용 AI가 장비 유형별 개수로 점검 항목을 골랐습니다. ' : '') +
@@ -346,9 +346,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
 
 function showEmpty() {
   const empty = element('section', '', 'panel empty');
-  const icon = element('span', '◈');
-  icon.setAttribute('aria-hidden', 'true');
-  empty.append(icon, element('h2', '첫 라운드를 복기해 보세요'), element('p', '양쪽의 전투 시작 배치와 결과 캡처를 함께 올리면 더 자세히 비교할 수 있습니다.'));
+  Studio.welcome(empty);
   report.replaceChildren(empty);
 }
 
@@ -444,6 +442,7 @@ if (archive.length) selectRound(archive[0]);
 else { renderArchive(); showEmpty(); }
 
 fetch('/api/config').then((response) => response.json()).then((config) => {
+  if (!byId('recorder-panel').hidden) return;
   configured = config.configured;
   if (configured) byId('api-help').textContent = '환경 변수에 API 키가 설정되어 있습니다. 여기에 입력한 키는 이 창에서만 사용됩니다. 캡처는 분석할 때 OpenAI로 전송됩니다.';
 }).catch(() => {});

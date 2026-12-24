@@ -47,8 +47,8 @@
 
   function lineup(units) {
     const group = element('div', '', 'lineup');
-    artRequest ??= request('/api/armory').then(({portraits, costs, items}) => ({
-      portraits, costs, items: new Map(items.map((item) => [item.id, item])),
+    artRequest ??= request('/api/armory').then(({portraits, portraitRoster, costs, items}) => ({
+      portraits, portraitRoster, costs, items: new Map(items.map((item) => [item.id, item])),
     })).catch(() => null);
     for (const unit of units) {
       const token = element('span', '', 'lineup-token');
@@ -67,7 +67,8 @@
           frame.append(element('small', String(cost), 'lineup-cost'));
           token.title += ' · ' + cost + '코스트';
         }
-        if (portrait) frame.prepend(deckIcon(portrait, ''));
+        if (assets.portraitRoster?.includes(unit.id)) frame.prepend(GearAdvice.face(assets, {...unit,label:unit.name}));
+        else if (portrait) frame.prepend(deckIcon(portrait, ''));
         for (const id of unit.items || []) {
           const item = assets.items.get(id);
           if (item?.icon) gear.append(deckIcon(item.icon, item.name));

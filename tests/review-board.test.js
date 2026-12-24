@@ -9,6 +9,12 @@ test('both halves count from the frontline, without mirroring the columns',()=>{
     assert.deepEqual(project({team:1,x:.5-.098*3.5/aspect,y:.081},aspect),{row:4,column:1});
   }
 });
+test('late camera frames can still map a unique lane, but not overlapping candidates',()=>{
+  assert.deepEqual(project({team:1,x:.5,y:.278},2),{row:1,column:4});
+  assert.equal(project({team:1,x:.5-.105*.25/2,y:.22},2),null);
+  assert.equal(project({team:1,x:.5,y:.29},2),null);
+});
+
 test('invalid camera, mid-combat drift and ambiguous lanes have no assigned hex',()=>{
   const p={team:0,x:.5,y:.313};
   for(const sample of [p,{...p,y:.239},{...p,y:.35},{...p,x:0},{...p,x:NaN}])

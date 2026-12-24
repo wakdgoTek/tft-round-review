@@ -13,13 +13,17 @@ const ReviewBoard = (() => {
   function project(point, aspect) {
     const {team,x,y} = point;
     if (![0,1].includes(team) || ![x,y,aspect].every(Number.isFinite) || aspect<1.25 || aspect>3.75) return null;
+    const candidates=[];
     for (const [i,[center,pitch,shift]] of lanes[team].entries()) {
-      if (Math.abs(y-center)>.024) continue;
+      const dy=y-center;
+      const reach=team ? (dy>0 ? (i===0 ? .048 : .037) : .024) : (i===3 ? .04 : .028);
+      if (Math.abs(dy)>reach) continue;
       const raw = (x-.5)*aspect/pitch + 4-shift;
       const column = Math.round(raw);
-      if (column>=1 && column<=7 && Math.abs(column-raw)<.36) return {row:i+1,column};
+      if (column>=1 && column<=7 && Math.abs(column-raw)<.36)
+        candidates.push({row:i+1,column});
     }
-    return null;
+    return candidates.length===1 ? candidates[0] : null;
   }
 
   // Never substitute the match-end roster for a round or attach a skill-only
@@ -34,7 +38,7 @@ const ReviewBoard = (() => {
         const unit = units.get(id);
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
-          items,detail,entry,estimate:true};
+          items,detail,entry,estimate:true,point:{x:point.x,y:point.y}};
         if (!pos) {if (unit || items.length) unplaced.push(piece);return;}
         const k=pos.row*10+pos.column, old=found.get(k);
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
@@ -149,13 +153,26 @@ const ReviewBoard = (() => {
       icon.classList.add('board-portrait');
       return icon;
     }
+    function crop(u) {
+      if(!u.point || !inferred || !source?.image) return null;
+      const {aspect,capture}=context.observed;
+      const url=source.image(capture);
+      if(!url || !/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url)) return null;
+      const box=element('span','','board-portrait sprite-crop');
+      const w=804*aspect, size=64;
+      box.style.backgroundImage='url("'+url+'")';
+      box.style.backgroundSize=(100*w/size)+'% '+(80400/size)+'%';
+      box.style.backgroundPosition=(100*(u.point.x*w-32)/(w-size))+'% '+(100*(u.point.y*804+20)/(804-size))+'%';
+      box.title='체력 막대 아래 원본 일부 · 주변 기물이 섞일 수 있어요';
+      return box;
+    }
     function inspect(u,team,tile) {
       if (selected) selected.setAttribute('aria-pressed','false');
       selected=tile;
       tile.setAttribute('aria-pressed','true');
       const unit=context?.units.get(u.unitId);
       const head=element('div','','inspect-head');
-      const portrait=face(unit);
+      const portrait=face(unit)||crop(u);
       if(portrait)head.append(portrait);
       const identity=element('div');
       identity.append(element('strong',u.name),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
@@ -184,7 +201,7 @@ const ReviewBoard = (() => {
       const total=teams.reduce((n,t)=>n+t.units.length,0);
       const pending=teams.reduce((n,t)=>n+t.unplaced.length,0);
       state.textContent=waiting?'인식 결과 대조 중…':!total?'배치 근거 부족':inferred?'교전 중 위치 추정 · 이동 가능':'양쪽 모두 1열이 최전열';
-      legend.textContent='빗금  미확인 칸'+(inferred?'   ·   ?  이름 미확인':'')+'   ·   테두리  코스트';
+      legend.textContent=(inferred?'?  이름 미확인 · 캡처 일부 표시   ·   ':'')+'테두리  코스트   ·   별  성급';
       toLab.disabled=!total;
       detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 누르면 성급과 장비, 인식 근거를 볼 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
       for (const team of [1,0]) {
@@ -213,7 +230,7 @@ const ReviewBoard = (() => {
               tile.setAttribute('aria-pressed','false');
               tile.dataset.cost=unit?.cost||'';
               tile.dataset.rank=u.stars||0;
-              let portrait=face(unit);
+              let portrait=face(unit)||crop(u);
               if(!portrait && u.portrait && !inferred) {
                 portrait=element('img','','board-portrait');
                 portrait.alt='';
@@ -252,7 +269,7 @@ const ReviewBoard = (() => {
           for(const u of side.unplaced){
             const b=button('',()=>inspect({...u,row:null},team,b),'reserve-unit');
             const unit=context?.units.get(u.unitId);
-            const art=face(unit);
+            const art=face(unit)||crop(u);
             if(art)b.append(art);
             b.append(element('span',unit?.name||u.name));
             b.title=describe(u);

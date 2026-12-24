@@ -21,6 +21,7 @@
     state = result;
     if (result.phase === 'disabled') return;
     panel.hidden = false;
+    window.Studio?.update(result);
     const available = result.phase === 'available';
     const busy = ['checking', 'downloading', 'restarting'].includes(result.phase);
     if (result.phase !== 'downloading' && result.phase !== 'restarting') installFrom = null;

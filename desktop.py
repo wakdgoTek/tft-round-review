@@ -56,8 +56,13 @@ def smoke_test():
         assert json.loads(read_route(url, 'api/app-update'))['phase'] == 'disabled'
         data = json.loads(read_route(url, 'api/catalog'))
         assert data['complete'] and len(data['units']) >= data['complete']
+        import pose_classifier
+        metadata = json.loads(pose_classifier.MODEL.read_bytes())
+        assert pose_classifier.load(metadata['season'], metadata['version'])
         armory = json.loads(read_route(url, 'api/armory'))
         assert armory['items'] and armory['portraits']
+        sample = next(iter(app.bundled_icons().values()))
+        assert read_route(url, sample.lstrip('/')).startswith(b'\x89PNG')
         from PIL import Image
         with Image.open(app.ROOT / 'overlay-portraits.png') as portraits:
             assert portraits.info['set'] == str(data['set'])
@@ -126,7 +131,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     def review_recording(payload, key):
         local, cloud = payload.get('local', False), payload.get('cloud', False)
         tiers = None if local or cloud else server.tft_stats.tiers('KR')
-        return app.analyze_review(payload, key, recorded=True, tiers=tiers, local=local, cloud=cloud)
+        return app.analyze_review(payload, key, recorded=True, tiers=tiers, local=local, cloud=cloud,
+                                  builtin=payload.get('builtin', False))
 
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], review_recording,
                         WindowsCredential()) if target else None

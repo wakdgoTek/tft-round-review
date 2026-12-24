@@ -1,0 +1,11 @@
+{
+  "name": "hexnote-insights",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-22",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false},
+  "durable_objects": {"bindings":[{"name":"TOTALS","class_name":"Summary"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Summary"]}],
+  "ratelimits":[{"name":"LIMIT","namespace_id":"2760820","simple":{"limit":10,"period":60}}]
+}

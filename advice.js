@@ -570,6 +570,7 @@ const GearAdvice = (() => {
         if(!editKey)return;
         try {
           localStorage.setItem(editKey,JSON.stringify(snapshot().data));
+          if(Object.keys(changes).length) source?.edited?.();
           volatile=false;
           legacy=false;
         } catch {volatile=true;}

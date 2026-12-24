@@ -26,7 +26,7 @@ class CloudCoachTests(unittest.TestCase):
             return app.analyze_review(payload, key, recorded=True, cloud=True)
 
         self.recorder = Recorder(self.root, lambda: '19.2', analyze)
-        self.assertFalse(self.recorder.enabled)
+        self.assertTrue(self.recorder.enabled)
         self.recorder.configure(True, True, '', provider='cloud')
         m = MatchCapture(self.recorder.root, '19.2')
         for i, stage in enumerate(('3-1', '3-2')):

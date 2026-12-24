@@ -1,0 +1,108 @@
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+import app
+import catalog
+import pose_classifier
+import recognition_stats
+from recordings import MatchCapture, Recorder
+
+
+class FirstRunTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def recorder(self):
+        def review(payload, key):
+            self.assertTrue(payload['local'] and payload['builtin'])
+            self.assertFalse(key or payload['cloud'])
+            return app.analyze_review(payload, key, recorded=True, local=True, builtin=True)
+        return Recorder(self.folder, lambda: '19.2', review)
+
+    def test_fresh_works_without_keys_models_or_consent(self):
+        rec = self.recorder()
+        self.assertEqual((rec.enabled, rec.provider, rec.auto_analyze, rec.share_since), (True, 'builtin', True, 0))
+        m = MatchCapture(rec.root, '19.2')
+        for t in [100, 103]:
+            m.frame('3-1', t, Image.new('RGB', (640, 360)))
+        m.finish(True, auto_analyze=True)
+        points = ([(350, 110), (410, 180)], [(260, 50), (300, 55)])
+        with patch('board_cues.markers', return_value=points), patch('app.request_review') as paid, \
+                patch('cloud_coach.complete') as cloud, patch('local_ai.generate') as local, \
+                patch('recognition_stats.send') as stats:
+            rec._review_saved(m.id, 1, '')
+            match = rec.match(m.id)
+            self.assertFalse(match['autoPending'])
+            result = match['groups'][0]['review']
+            self.assertTrue(result['builtin'] and result['factors'] and result['adjustments'])
+            recognition_stats.schedule(rec, m.id, {'x': self.group()})
+            for mock in (paid, cloud, local, stats):
+                mock.assert_not_called()
+
+    def test_explicit_off_survives_upgrade_and_bad_settings_fail_closed(self):
+        rec = self.recorder()
+        rec.settings.write_text('{"enabled":false,"autoAnalyze":true,"provider":"cloud"}')
+        rec = self.recorder()
+        self.assertEqual((rec.enabled, rec.provider, rec.auto_analyze), (False, 'cloud', True))
+        rec.settings.write_text('not json')
+        self.assertFalse(self.recorder().enabled)
+        rec.settings.write_text('[]')
+        self.assertFalse(self.recorder().enabled)
+
+    def group(self):
+        return dict(stage='4-2', bars=[5, 4], teams=[[], [{'id':'private'}]], gear=dict(holders=[
+            dict(team=0, items=['a']), dict(team=1, items=['b'], unitId='name'),
+            dict(team=1, items=['c'])]), image='private')
+
+    def test_stats_aggregate_post_consent_only_and_once(self):
+        rec = self.recorder()
+        m = MatchCapture(rec.root, '19.2')
+        m.frame('4-2', 100, Image.new('RGB', (640, 360)))
+        m.finish(True)
+        rec.configure(True, True, '', share_stats=True)
+        self.assertTrue(self.recorder().status()['shareStats'])
+        with patch('recognition_stats.send', return_value=True) as send, \
+                patch('recognition_stats.threading.Thread') as thread:
+            thread.side_effect = lambda target, daemon: type('Sync', (), {'start': staticmethod(target)})()
+            def share():
+                recognition_stats.schedule(rec, m.id, {'x': self.group()})
+            share()
+            send.assert_not_called()
+            rec.share_since = time.time()-60
+            rec.active = True
+            share()
+            send.assert_not_called()
+            rec.active = False
+            share()
+            share()
+            send.assert_called_once_with([[0]*5,[1,4,1,2,1],[0]*5])
+            recognition_stats.schedule(rec, m.id)
+            recognition_stats.schedule(rec, m.id)
+            self.assertEqual(send.call_count, 2)
+            send.assert_called_with(['edited'])
+            rec.configure(True, True, '', share_stats=False)
+            self.assertFalse(self.recorder().status()['shareStats'])
+            self.assertNotIn('private', json.dumps(send.call_args.args))
+
+    def test_offline_items_use_exact_paths(self):
+        icons = app.bundled_icons()
+        self.assertGreater(len(icons), 100)
+        for path in icons.values():
+            self.assertTrue(app.item_icon(path).startswith(b'\x89PNG'))
+        self.assertIsNone(app.item_icon('/item-art/../../VERSION'))
+
+    def test_bundle_is_locked_to_catalog(self):
+        data = catalog.load()
+        models = pose_classifier.load(data['set'], data['dataVersion'])
+        if data['dataVersion'] == json.loads(pose_classifier.MODEL.read_bytes())['version']:
+            self.assertEqual(set(models), {'ally','enemy'})
+        self.assertEqual(pose_classifier.load('other', 'next'), {})
+        self.assertLess(pose_classifier.MODEL.stat().st_size, 145_000)

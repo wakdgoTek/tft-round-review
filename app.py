@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import webbrowser
+import zipfile
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _HTTPServer
 from pathlib import Path
@@ -29,6 +30,28 @@ class ThreadingHTTPServer(_HTTPServer):
 
 
 ROOT = Path(__file__).resolve().parent
+
+
+@lru_cache(maxsize=1)
+def bundled_icons():
+    """Map exact, patch-specific CDN URLs to immutable local image routes."""
+    try:
+        with zipfile.ZipFile(ROOT / 'item-icons.zip') as archive:
+            return {'https://ddragon.leagueoflegends.com/cdn/' + i.filename: '/item-art/' + i.filename
+                    for i in archive.infolist() if i.file_size <= 262144 and i.filename.endswith('.png')}
+    except (OSError, zipfile.BadZipFile):
+        return {}
+
+
+@lru_cache(maxsize=64)
+def item_icon(path):
+    if path not in bundled_icons().values():
+        return None
+    try:
+        with zipfile.ZipFile(ROOT / 'item-icons.zip') as archive:
+            return archive.read(path.removeprefix('/item-art/'))
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
 
 
 @lru_cache(maxsize=1)
@@ -66,6 +89,8 @@ ASSETS = {
     '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
     '/match-summary.js': ('match-summary.js', 'text/javascript; charset=utf-8'),
+    '/studio.css': ('studio.css', 'text/css; charset=utf-8'),
+    '/studio.js': ('studio.js', 'text/javascript; charset=utf-8'),
     '/review-board.js': ('review-board.js', 'text/javascript; charset=utf-8'),
     '/review-board.css': ('review-board.css', 'text/css; charset=utf-8'),
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
@@ -344,7 +369,7 @@ def request_review(api_key, content):
     return request_structured(api_key, content, 'tft_round_review', REPORT, INSTRUCTIONS)
 
 
-def board_review(payload, content, recorded, cloud=False):
+def board_review(payload, content, recorded, cloud=False, builtin=False):
     import board_cues
     details = payload.get('details', {})
     stage = details.get('stage', '').strip()
@@ -395,7 +420,8 @@ def board_review(payload, content, recorded, cloud=False):
         if cloud:
             pending = cloud_coach.prepare(stage, start, outcome, front, back, rivals, options, risks, number)
         else:
-            raw = local_ai.generate(prompt, obj(drill=choices(*options)), [area])
+            raw = ({'drill': next(reversed(options))} if builtin else
+                   local_ai.generate(prompt, obj(drill=choices(*options)), [area]))
             action, check = options[raw['drill']]
             factors.append(dict(captureNumber=number, title=raw['drill'], explanation=check, confidence='낮음'))
             actions.append(dict(action=action, reason='확인할 위험 · ' + risks[raw['drill']], condition=check))
@@ -427,7 +453,7 @@ def board_review(payload, content, recorded, cloud=False):
                 evidence=evidence, factors=factors, decks=[], economy=economy, adjustments=actions,
                 unknowns=['기물 이름, 실제 공격 대상, 체력 변화는 원본에서 확인하세요.'],
                 analysisProvider='cloud' if cloud else 'local',
-                analysisModel=('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
+                builtin=builtin, analysisModel='배치 규칙' if builtin else ('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
     if candidate:
         gear = gear_evidence.inspect(image, catalog_for(payload), number)
         if gear:
@@ -461,10 +487,10 @@ def openai_key(value, required=False):
     return key
 
 
-def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False, cloud=False):
+def analyze_review(payload, api_key, *, recorded=False, tiers=None, local=False, cloud=False, builtin=False):
     content = build_input(payload, recorded)
     if local or cloud:
-        result = board_review(payload, content, recorded, cloud)
+        result = board_review(payload, content, recorded, cloud, builtin)
         data = catalog_for(payload)
         result['catalogRevision'] = data['dataRevision'] if data else None
         result['reviewPatch'] = payload.get('details', {}).get('patch', '').strip()
@@ -504,7 +530,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(data)))
-        self.send_header('Cache-Control', 'no-store')
+        cache = 'private, max-age=86400' if content_type == 'image/png' and self.path.startswith('/item-art/') else 'no-store'
+        self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data: https://ddragon.leagueoflegends.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -551,12 +578,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.send_json(409, {'error': '실험용 패치 데이터를 확인할 수 없습니다.'})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
+        if self.path.startswith('/item-art/'):
+            content = item_icon(self.path)
+            if content:
+                return self.send_bytes(200, 'image/png', content)
+            return self.send_json(404, {})
         if self.path == '/api/armory':
             data = catalog.load()
             equipment = armory.load(data['dataVersion'], data['set'])
             if not armory.matches(equipment, data):
                 return self.send_json(503, {'error': '현재 기물 목록과 일치하는 아이템 도감을 준비 중입니다.'})
-            return self.send_json(200, {**equipment, 'set': data['set'],
+            icons = bundled_icons()
+            items = [dict(i, icon=icons.get(i['icon'], i['icon'])) for i in equipment['items']]
+            return self.send_json(200, {**equipment, 'set': data['set'], 'items': items,
                                         'portraitRoster': portrait_roster(data['set']),
                                         'combatRevision': armory.combat_revision(equipment),
                                         'costs': {unit['id']: unit['cost'] for unit in data['units']}})
@@ -625,7 +659,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
         if self.path not in ('/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
-                             '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
+                             '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
@@ -640,6 +674,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if self.path == '/api/experiments':
                 return self.send_json(200, experiments.request(payload))
+            if self.path == '/api/quality-edit':
+                import recognition_stats
+                recorder = getattr(self.server, 'recorder', None)
+                if recorder and recorder.share_since and isinstance(payload, dict) and isinstance(payload.get('match'), str):
+                    recognition_stats.schedule(recorder, payload['match'])
+                return self.send_json(200, {})
             if self.path == '/api/window':
                 focus = getattr(self.server, 'show_window', None)
                 if not focus:
@@ -661,7 +701,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     return self.send_json(200, hub.pin_deck(platform, payload.get('patch'), payload.get('index'),
                                                           payload.get('example'), payload.get('deckId')))
                 recorder = getattr(self.server, 'recorder', None)
-                if recorder and recorder.provider == 'cloud':
+                if recorder and recorder.provider in ('cloud', 'builtin'):
                     return self.send_json(200, hub.match_review(payload.get('reference'), '', None, cloud=True))
                 if recorder and recorder.local_ai:
                     if recorder.active:
@@ -692,7 +732,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 if not isinstance(key, str) or (key and not re.fullmatch(r'[A-Za-z0-9_.-]{1,512}', key)):
                     raise ValueError('OpenAI API 키 형식이 올바르지 않습니다.')
                 return self.send_json(200, recorder.configure(payload['enabled'], payload['autoAnalyze'], key,
-                                                              remember=remember, forget=forget, provider=payload.get('provider')))
+                                                              remember=remember, forget=forget, provider=payload.get('provider'),
+                                                              share_stats=payload.get('shareStats')))
             if self.path == '/api/app-update':
                 updater = getattr(self.server, 'app_updater', None)
                 action = payload.get('action') if isinstance(payload, dict) else None
@@ -715,7 +756,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if recorder and recorder.provider != 'openai':
                 if recorder.active:
                     raise ValueError('게임이 끝난 뒤 복기를 시작해 주세요.')
-                result = analyze_review(payload, '', local=recorder.local_ai, cloud=recorder.provider == 'cloud')
+                result = analyze_review(payload, '', local=recorder.local_ai, cloud=recorder.provider == 'cloud',
+                                        builtin=recorder.provider == 'builtin')
             else:
                 key = openai_key(payload.get('apiKey', '') or (recorder.get_key() if recorder else ''), required=True)
                 result = analyze_review(payload, key)

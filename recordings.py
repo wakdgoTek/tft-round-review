@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 import cloud_coach
+import recognition_stats
 from game_lifecycle import MatchLifecycle
 
 
@@ -305,9 +306,13 @@ class Recorder:
         self.shutdown = threading.Event()
         self.wake = threading.Event()
         saved = read_json(self.settings, {})
-        self.enabled = saved.get('enabled', False) is True
-        self.provider = saved.get('provider', 'openai' if saved else 'cloud')
-        self.auto_analyze = saved.get('autoAnalyze', not saved) is True
+        saved = saved if isinstance(saved, dict) else {}
+        fresh = not self.settings.exists()
+        self.enabled = saved.get('enabled', fresh) is True
+        self.provider = saved.get('provider', 'builtin' if fresh else 'openai')
+        self.auto_analyze = saved.get('autoAnalyze', fresh) is True
+        since = saved.get('shareSince')
+        self.share_since = since if type(since) in (float, int) and 0 < since <= time.time() else 0
         self.key = ''
         self.saved_key = False
         self.message = ''
@@ -340,7 +345,7 @@ class Recorder:
 
     @property
     def local_ai(self):
-        return self.provider == 'local'
+        return self.provider in ('local', 'builtin')
 
     def get_key(self):
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
@@ -348,15 +353,20 @@ class Recorder:
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
-                    'provider': self.provider,
+                    'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message,
                     'analysis': {'match': self.processing[0], 'round': self.processing[1]} if self.processing else None,
                     'queued': list(self.pending)}
 
-    def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None):
+    def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None, share_stats=None):
         with self.lock:
-            if provider not in (None, 'local', 'openai', 'cloud'):
+            if share_stats is not None and type(share_stats) is not bool:
+                raise ValueError('통계 참여 설정을 확인해 주세요.')
+            since = self.share_since
+            if share_stats is not None:
+                since = (since or time.time()) if share_stats else 0
+            if provider not in (None, 'builtin', 'local', 'openai', 'cloud'):
                 raise ValueError('분석 방식을 다시 선택해 주세요.')
             provider = provider or ('openai' if key else self.provider)
             if self.provider != provider and (self.processing or self.pending):
@@ -377,7 +387,8 @@ class Recorder:
                 raise ValueError('Windows 자격 증명 관리자에서 API 키 설정을 저장하지 못했습니다.') from error
             self.settings.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze,
-                                       'provider': provider})
+                                       'provider': provider, 'shareSince': since})
+            self.share_since = since
             self.provider = provider
             self.enabled = enabled
             self.auto_analyze = auto_analyze
@@ -527,7 +538,10 @@ class Recorder:
         try:
             import catalog
             import unit_evidence
-            return unit_evidence.cached(self, identifier, catalog.load(), snapshot_only)
+            result = unit_evidence.cached(self, identifier, catalog.load(), snapshot_only)
+            if self.share_since and not snapshot_only and result.get('groups'):
+                recognition_stats.schedule(self, identifier, result['groups'])
+            return result
         except (ImportError, OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, IndexError, OverflowError):
             return {}
 
@@ -612,7 +626,7 @@ class Recorder:
                 else:
                     self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
                 finished = self.match(identifier)
-                if (self.provider in ('cloud', 'local') and finished and not finished.get('autoPending')
+                if (self.provider in ('cloud', 'local', 'builtin') and finished and not finished.get('autoPending')
                         and identifier not in self.pending and not self.active):
                     self.unit_review(identifier)
             except OSError:
@@ -640,7 +654,7 @@ class Recorder:
         if not captures:
             raise ValueError('저장된 캡처를 읽지 못했습니다.')
         result = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
-                               'cloud': self.provider == 'cloud',
+                               'cloud': self.provider == 'cloud', 'builtin': self.provider == 'builtin',
                                'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, key)
         return result, [capture['slot'] for capture in captures]
 

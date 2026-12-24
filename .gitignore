@@ -11,5 +11,6 @@ build/
 *.exe
 *.spec
 *.zip
+!/item-icons.zip
 SHA256SUMS.txt
 RUNTIME-LICENSES.txt
