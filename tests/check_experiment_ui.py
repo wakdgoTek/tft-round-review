@@ -138,10 +138,19 @@ def check_rematch_evidence(page):
         const root=document.createElement('div');
         root.id='check-rematch';
         document.body.append(root);
-        await GearAdvice.review(root,{},{
-          image:(capture,index)=>'/review-mascot.webp?group='+(index||0),
-          recognize:async()=>({row})
-        });
+        const source={image:(capture,index)=>'/review-mascot.webp?group='+(index||0),
+          patch:roster.patchAtSync, status:'complete', frames:[], recognize:async()=>({row})};
+        await GearAdvice.review(root,{},source);
+        const sample=await (await fetch('/demo.json')).json();
+        sample.analysisProvider='local';
+        delete sample.catalogRevision;
+        sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+        window.showComparison=()=>{
+          holder.unitSource=row.teams[1][0].source='교전 간 외형·장비 대조';
+          holder.witness.openingMana=42;
+          delete holder.secondWitness;
+          renderReport(sample,null,false,source);
+        };
     }""")
     entry = page.locator('#check-rematch .advice-entry')
     entry.locator('summary').click()
@@ -155,6 +164,19 @@ def check_rematch_evidence(page):
     entry.locator('.gear-reset').click()
     expect(crops).to_have_count(3)
     page.locator('#check-rematch').evaluate('root=>root.remove()')
+    page.evaluate('window.showComparison()')
+    page.locator('.arena-grid .enemy .occupied').first.click()
+    comparison = page.locator('.board-comparison')
+    expect(comparison.locator('.gear-zoom')).to_have_count(2)
+    expect(comparison).to_contain_text('현재 · 40%')
+    expect(comparison).to_contain_text('4-2 · 42%')
+    expect(comparison).to_contain_text('상대 플레이어는 다를 수 있어요')
+    assert 'group=6' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
+    button(page, '미확인').click()
+    expect(comparison).to_have_count(0)
+    expect(page.locator('.reserve-unit')).to_have_count(0)
+    button(page, '자동 복원').click()
+    expect(comparison.locator('.gear-zoom')).to_have_count(2)
 
 
 def check(browser, folder):

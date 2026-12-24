@@ -222,3 +222,15 @@
 .link-gear .gear-icon {width:16px;font-size:10px;cursor:inherit}
 .arena-team .edited-next {padding:2px 6px;font-size:11px;line-height:1.25;color:#e3d9ff;background:#39335d;border:1px solid #736599;border-radius:7px}
 .arena-team .edited-next:hover {background:#564984}
+
+/* Keep the current and supporting crops aligned at the same pixel scale. */
+.board-comparison {display:flex;gap:6px;flex-wrap:wrap;margin:7px 0}
+.board-comparison .gear-zoom {gap:3px;background:#10162a;border:1px solid #404b71;border-radius:9px;overflow:hidden}
+.board-comparison .gear-zoom:first-child {border-color:#9d8bff}
+.board-comparison .gear-zoom>div {width:80px;height:80px;background-size:auto 804px;border-radius:0}
+.board-comparison .gear-zoom>span {font-size:11px;padding-bottom:3px;color:#e1ddff}
+.board-comparison small {flex-basis:100%;line-height:1.45;color:var(--muted)}
+@container report (max-width:760px) {
+  .board-comparison {gap:4px}
+  .board-comparison .gear-zoom>div {zoom:.8}
+}

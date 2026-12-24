@@ -385,17 +385,41 @@ const GearAdvice = (() => {
     return [holder.witness,holder.secondWitness].filter(Boolean).map(w=>w.stage).join(' · ');
   }
 
-  function evidenceCrop(source,point,caption) {
+  function evidenceCrop(source,point,caption,compact=false) {
     const url=source.image(point.capture,point.index,point.frame);
     if (!url || !point.aspect) return null;
     const box=element('div','','gear-zoom');
     const crop=element('div');
     crop.style.backgroundImage='url("'+url+'")';
-    crop.style.backgroundPosition=(68-point.x*point.aspect*1206)+'px '+(20-point.y*1206)+'px';
+    const scale=compact?804:1206;
+    crop.style.backgroundPosition=((compact?40:68)-point.x*point.aspect*scale)+'px '+
+      ((compact?10:20)-point.y*scale)+'px';
     crop.setAttribute('role','img');
     crop.setAttribute('aria-label',caption+' 체력 막대 아래 장비와 기물');
     box.append(crop,element('span',caption));
     return box;
+  }
+
+  // Only mount comparison crops for the selected holder. Witness URLs
+  // stay local and use the capture number of their own round.
+  function boardComparison(holder,observed,source) {
+    if(!source?.image || !holder?.unit || !holder.witness || holder.manualName)return null;
+    const row=element('div','','board-comparison');
+    const label=(stage,mana)=>stage+(Number.isFinite(mana)?' · '+mana+'%':'');
+    const here=evidenceCrop(source,{...observed,x:holder.x,y:holder.y},
+      label('현재',holder.openingMana),true);
+    if(!here)return null;
+    row.append(here);
+    for(const ref of [holder.witness,holder.secondWitness].filter(Boolean)){
+      const there=evidenceCrop(source,ref,label(ref.stage,ref.openingMana),true);
+      if(!there)continue;
+      if(ref.sharedItems)there.title='완성 장비 '+ref.sharedItems+'개 일치';
+      row.append(there);
+    }
+    if(row.childElementCount===1)return null;
+    if(holder.reason==='교전 간 외형·장비 대조')
+      row.append(element('small','시작 마나 비율과 외형을 비교한 후보입니다. 상대 플레이어는 다를 수 있어요.'));
+    return row;
   }
 
   function allocation(holders,side) {
@@ -528,7 +552,7 @@ const GearAdvice = (() => {
     const bodyMatches=(row.bodyMatches||[]).filter(keep);
     const positionMatches=(row.positionMatches||[]).filter(keep);
     const teams=row.teams.map((team,side)=>{
-      const independent=new Set(team.filter(u=>!/^(기물 외형 추정|외형·|전용 장비 대조)/.test(u.source)).map(u=>u.id));
+      const independent=new Set(team.filter(u=>!/^(기물 외형 추정|외형·|전용 장비 대조|교전 간 외형·장비 대조)/.test(u.source)).map(u=>u.id));
       const replaced=new Set();
       for(const {anchor,i,id} of corrected){
         if(anchor.team!==side)continue;
@@ -732,11 +756,14 @@ const GearAdvice = (() => {
               if (h.witness && h.unit && !changes[i]) {
                 for (const ref of [h.witness,h.secondWitness].filter(Boolean)) {
                   const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
-                  const there=evidenceCrop(source,ref,ref.stage+label);
+                  const mana=Number.isFinite(ref.openingMana)?' · 시작 마나 '+ref.openingMana+'%':'';
+                  const there=evidenceCrop(source,ref,ref.stage+label+mana);
                   if (there) inspect.append(there);
                 }
               }
               if (h.unit && !changes[i]) {
+                if(h.reason==='교전 간 외형·장비 대조')
+                  inspect.append(element('span','다른 교전에서 비슷한 외형과 장비를 찾았습니다. 같은 상대라는 뜻은 아닙니다.'));
                 const stats=h.unit.stats;
                 const mana=h.openingMana!=null?' · 화면 '+h.openingMana+'% / 기본 '+stats.startMana+'⁄'+stats.maxMana:'';
                 inspect.append(element('span',h.unit.label+' · '+h.reason+mana));
@@ -762,6 +789,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow};
+  return {data,drawTeam,review,boardComparison,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

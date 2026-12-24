@@ -313,7 +313,9 @@ const ReviewBoard = (() => {
       const head=element('div','','inspect-head');
       const portrait=face(unit)||crop(u);
       if(portrait)head.append(portrait);
-      const original=unit && crop(u);
+      const holder=inferred && u.entry!=null ? context.holders[u.entry] : null;
+      const comparison=holder && GearAdvice.boardComparison(holder,context.observed,source);
+      const original=!comparison && unit && crop(u);
       if(original)head.append(original);
       const identity=element('div');
       identity.append(element('strong',u.name),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
@@ -324,6 +326,7 @@ const ReviewBoard = (() => {
       const names=u.itemNames?.length ? u.itemNames : known;
       detail.append(element('p',names.length?names.join(' · '):'장비 미확인'));
       if(u.detail)detail.append(element('small',u.detail));
+      if(comparison)detail.append(comparison);
       const tools=element('div','','arena-buttons');
       if(unit)tools.append(button('능력치 보기',()=>Lab.openUnit(unit.name,unit.id)));
       if(u.entry!=null && gearEnabled)tools.append(button('착용자 확인',()=>{

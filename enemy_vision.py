@@ -252,6 +252,16 @@ def consistent_shape(pose, gallery):
         return uid, round(float(lead), 3)
 
 
+def similar_openings(pose, peer):
+    """Require agreement in both the whole crop and the centre below the equipment."""
+    def strongest(a, b):
+        return cv2.gemm(a, b, 1, None, 0, flags=cv2.GEMM_2_T).max()
+    full = strongest(body.unit_vectors(pose.features), body.unit_vectors(peer.features))
+    if not .60 <= full < .9999:
+        return False
+    return strongest(central_vectors(pose.features), central_vectors(peer.features)) >= .65
+
+
 def shape_fits(stats, y, fill):
     band = mana.lane(y)
     distance = stats.get('range') or 0

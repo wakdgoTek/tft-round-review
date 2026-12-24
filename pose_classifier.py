@@ -62,6 +62,19 @@ def scores_for(pose, classifier):
     return labels, scores
 
 
+def paired_prediction(pose, peer, classifier):
+    """Independent top-two agreement with a unique joint winner."""
+    labels, first = scores_for(pose, classifier)
+    _, second = scores_for(peer, classifier)
+    total = first + second
+    winner, runner = np.argsort(-total)[:2]
+    if (total[winner]-total[runner] < .02 or min(first[winner], second[winner]) < .20
+            or winner not in (first.argmax(), second.argmax())
+            or any(winner not in np.argsort(-scores)[:2] for scores in (first, second))):
+        return None
+    return labels[winner]
+
+
 def predict(pose, group, classifier):
     labels, scores = scores_for(pose, classifier)
     a, b = np.argsort(-scores)[:2]

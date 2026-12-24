@@ -427,8 +427,13 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         return {}
     enemy_vision.complete_openings(groups, cast_counts, roster, gallery, paused)
     import pose_classifier
-    pose_classifier.complete(groups, roster, data, paused,
-                             before_hints=lambda: verify_rematches(groups, tracks, roster, paused))
+
+    def check_openings():
+        verify_rematches(groups, tracks, roster, paused)
+        model = pose_classifier.load(data.get('set'), data.get('dataVersion')).get('enemy')
+        paired_openings(groups, tracks, roster, cast_counts, model, paused)
+
+    pose_classifier.complete(groups, roster, data, paused, before_hints=check_openings)
     for row in groups.values():
         row.pop('_readings', None)
         row.pop('_opponents', None)
@@ -530,7 +535,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 12
+CACHE_REVISION = 13
 
 
 def stable_items(items):
@@ -1192,6 +1197,114 @@ def verify_rematches(groups, links, roster, paused):
         for key, (_, j, a, _, count) in zip(('witness', 'secondWitness'), votes):
             h[key] = witness_point(rows[j], a)
             h[key]['sharedItems'] = count
+
+
+PAIR_SOURCE = '교전 간 외형·장비 대조'
+
+
+def paired_openings(groups, links, roster, casts, classifier, paused):
+    """Compare equipped opponents without assuming matching players.
+
+    The spell log is not a team label. An actor can belong to the player's
+    own team, so even a unique cast never places a champion by itself.
+    """
+    import pose_classifier
+    rows = list(groups.values())
+    observations = []
+    occupied = []
+    for i, (key, row) in enumerate(groups.items()):
+        if paused():
+            return
+        racks = [h for h in row['gear']['holders'] if h['team']]
+        marks = [m for field in ('bodyMatches', 'positionMatches') for m in row.get(field, ()) if m['team']]
+        occupied.append({h.get('unitId') for h in racks} | {m['id'] for m in marks})
+        for h in racks:
+            items = finished(h)
+            if (not items or any(m['id'].endswith('_Emblem') for m in h['items'])
+                    or any(shared(items, finished(a)) == len(items) for a in racks if a is not h)):
+                continue
+            if h.get('unitId'):
+                if h.get('unitSource') not in OPENING_SOURCES:
+                    continue
+            elif any(opening_mana.same_point(m, h['x'], h['y'], row['gear']['aspect']) for m in marks):
+                continue
+            fill = reading(row, h)
+            if fill is None or (fill != 0 and not .18 <= fill <= .85):
+                continue
+            poses = [p for p in row.get('_opponents', ()) if body_vision.holder(row, p) is h]
+            if len(poses) != 1:
+                continue
+            features = poses[0].features
+            if (not isinstance(features, np.ndarray) or features.ndim != 2
+                    or not len(features) or features.shape[1] != enemy_vision.DIM
+                    or not np.isfinite(features).all()):
+                continue
+            observations.append((i, h, Counter(items), fill, poses[0], casts[key]))
+
+    # Gather all votes before changing any names. A new estimate cannot
+    # become a reference for another rack, even one with identical items.
+    proposals = []
+    for i, h, items, fill, pose, actors in observations:
+        if paused():
+            return
+        if h.get('unitId'):
+            continue
+        row = rows[i]
+        votes = {}
+        for j, a, other, gauge, peer, other_actors in observations:
+            if (i == j or row['stage'] == rows[j]['stage'] or abs(fill-gauge) > .04
+                    or abs(pose.y-peer.y) > .045 or items.keys().isdisjoint(other) or not consistent_racks(h, a)):
+                continue
+            overlap = sum((items & other).values())
+            uid = a.get('unitId')
+            if not fill:
+                # Empty bars are common. Require the exact same three
+                # completed items, a local cast and TWO named observations.
+                if not uid or overlap != 3 or actors[uid] != 1 or other_actors[uid] != 1:
+                    continue
+            elif uid:
+                if not any(n == j and common for n, common, _, _ in links.get(i, ())):
+                    continue
+                if other_actors[uid] != 1:
+                    continue
+            elif classifier:
+                uid = pose_classifier.paired_prediction(pose, peer, classifier)
+                team = rows[j]['teams'][1]
+                instances = sum(u['id'] == uid for u in team)
+                if uid in occupied[j] or instances > 1 or (not instances
+                        and (1 in rows[j].get('confirmed', ()) or len(team) >= rows[j]['bars'][1])):
+                    continue
+            if (uid not in roster or max(actors[uid], other_actors[uid]) != 1
+                    or not enemy_vision.shape_fits(roster[uid]['stats'], pose.y, fill)
+                    or not enemy_vision.shape_fits(roster[uid]['stats'], peer.y, gauge)
+                    or not enemy_vision.similar_openings(pose, peer)):
+                continue
+            votes.setdefault(uid, {})[rows[j]['stage']] = (j, a, overlap)
+        if len(votes) != 1:
+            continue
+        uid, refs = next(iter(votes.items()))
+        if not fill and len(refs) < 2:
+            continue
+        team = row['teams'][1]
+        known = sum(u['id'] == uid for u in team)
+        if known > 1 or uid in occupied[i] or (not known and 1 in row.get('confirmed', ())):
+            continue
+        proposals.append((i, h, uid, fill, known, sorted(refs.values(), key=lambda v: (-v[2], abs(i-v[0])))))
+
+    counts = Counter((i, uid) for i, _, uid, *_ in proposals)
+    extra = Counter(i for i, _, _, _, known, _ in proposals if not known)
+    for i, h, uid, fill, known, refs in proposals:
+        row = rows[i]
+        team = row['teams'][1]
+        if counts[i, uid] != 1 or (not known and len(team) + extra[i] > row['bars'][1]):
+            continue
+        if not known:
+            team.append(dict(id=uid, source=PAIR_SOURCE))
+            extra[i] -= 1
+        h.update(unitId=uid, unitSource=PAIR_SOURCE, openingMana=round(fill*100))
+        for key, (j, a, n) in zip(('witness','secondWitness'), refs):
+            h[key] = dict(witness_point(rows[j], a), sharedItems=n,
+                          openingMana=round(reading(rows[j], a)*100))
 
 
 def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):
