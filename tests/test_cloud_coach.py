@@ -52,6 +52,22 @@ class CloudCoachTests(unittest.TestCase):
         self.assertTrue(match['groups'][1]['review']['coachFocus'])
         self.assertNotIn('_coach', json.dumps(match))
 
+    def test_local_preparation_failure_does_not_send_that_round(self):
+        prepare = self.recorder._prepare_group
+        def fail_once(identifier, match, group, key):
+            if group['index'] == 1:
+                raise KeyError('private context')
+            return prepare(identifier, match, group, key)
+        with patch.object(self.recorder,'_prepare_group',side_effect=fail_once), \
+                patch('cloud_coach.complete') as complete:
+            self.recorder._cloud_batch(self.identifier, [1,2])
+        self.assertEqual(len(complete.call_args.args[0]), 1)
+        match = self.recorder.match(self.identifier)
+        self.assertFalse(match['autoPending'])
+        self.assertTrue(match['groups'][0]['reviewFailed'])
+        self.assertTrue(match['groups'][1]['review'])
+        self.assertNotIn('private context', str(match))
+
     def test_quota_does_not_consume_recordings_or_change_provider(self):
         with patch('board_cues.markers', return_value=self.bars), patch('cloud_coach.build_opener') as opener:
             opener.return_value.open.side_effect = HTTPError(cloud_coach.URL, 429, 'capacity', {}, io.BytesIO(b'{"error":"capacity"}'))

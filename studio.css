@@ -52,6 +52,9 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 #recorder-enabled:before {inset:0 auto auto 0;content:'';display:block;width:13px;height:13px;border-radius:50%;margin:3px;background:white}
 #recorder-enabled:checked:before {left:0;transform:translateX(15px)}
 #recorder-status {color:#a6d4dc}
+#builtin-recovery {padding:9px;border:1px solid #41557b;background:#18243d;border-radius:10px}
+#builtin-recovery button.secondary {width:100%;background:#284066;color:#e4f3ff;border-color:#4a6b97}
+#builtin-recovery p {font-size:11px;line-height:1.5;margin:6px 0 0}
 #recorder-panel .cloud-offer {background:#242646;padding:8px;border:1px solid #424873}
 #recorder-panel .cloud-offer button {width:100%;font-size:12px;padding:5px}
 #recorder-panel .cloud-offer p {font-size:11px}

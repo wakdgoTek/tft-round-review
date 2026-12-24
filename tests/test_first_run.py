@@ -63,6 +63,8 @@ class FirstRunTests(unittest.TestCase):
         rec.settings.write_text('{"enabled":false,"autoAnalyze":true,"provider":"cloud"}')
         rec = self.recorder()
         self.assertEqual((rec.enabled, rec.provider, rec.auto_analyze), (False, 'cloud', True))
+        rec.settings.write_text('{"enabled":true,"autoAnalyze":true,"provider":"unknown"}')
+        self.assertEqual(self.recorder().provider, 'builtin')
         rec.settings.write_text('not json')
         self.assertFalse(self.recorder().enabled)
         rec.settings.write_text('[]')

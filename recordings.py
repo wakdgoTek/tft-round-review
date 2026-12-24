@@ -173,12 +173,28 @@ class CaptureUnavailable(ValueError):
 def auto_targets(match):
     # A failed frame read is retried explicitly, never in a tight worker loop.
     return [g['index'] for g in match['groups']
-            if g['stage'] and not g['review'] and not g.get('captureUnavailable')]
+            if g['stage'] and not g['review'] and not g.get('captureUnavailable') and not g.get('reviewFailed')]
+
+
+def validate_report(result):
+    # Reject bad model output before it can corrupt the entire match file.
+    if not isinstance(result, dict) or not result:
+        raise ValueError('분석 결과를 읽지 못했습니다.')
+    try:
+        json.dumps(result, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    except (ValueError, TypeError, RecursionError, OverflowError) as error:
+        raise ValueError('분석 결과를 저장할 수 없습니다.') from error
 
 
 def missing_notice(match):
     count = sum(bool(g.get('captureUnavailable')) for g in match['groups'])
-    return f'캡처를 읽지 못한 {count}개 구간은 건너뛰었습니다. 해당 구간에서 다시 시도할 수 있어요.' if count else ''
+    failed = sum(bool(g.get('reviewFailed')) for g in match['groups'])
+    reasons = []
+    if count:
+        reasons.append(f'캡처를 읽지 못한 {count}개 구간')
+    if failed:
+        reasons.append(f'복기를 만들지 못한 {failed}개 구간')
+    return ' · '.join(reasons) + '이 있습니다. 해당 구간에서 다시 시도할 수 있어요.' if reasons else ''
 
 
 def frame_signature(path):
@@ -474,6 +490,8 @@ class Recorder:
         fresh = not self.settings.exists()
         self.enabled = saved.get('enabled', fresh) is True
         self.provider = saved.get('provider', 'builtin' if fresh else 'openai')
+        if self.provider not in ('builtin', 'local', 'cloud', 'openai'):
+            self.provider = 'builtin'
         self.auto_analyze = saved.get('autoAnalyze', fresh) is True
         since = saved.get('shareSince')
         self.share_since = since if type(since) in (float, int) and 0 < since <= time.time() else 0
@@ -494,6 +512,7 @@ class Recorder:
         self.analysis_wake = threading.Event()
         self.analysis_worker = threading.Thread(target=self._review_queue, daemon=True)
         self.pending = {}
+        self.builtin_runs = set()
         self.processing = None
 
     def start(self):
@@ -521,7 +540,9 @@ class Recorder:
                     'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message,
-                    'analysis': {'match': self.processing[0], 'round': self.processing[1]} if self.processing else None,
+                    'analysis': {'match': self.processing[0], 'round': self.processing[1],
+                                 'builtin': self.processing[0] in self.builtin_runs or self.provider == 'builtin'}
+                                if self.processing else None,
                     'queued': list(self.pending)}
 
     def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None, share_stats=None):
@@ -761,7 +782,11 @@ class Recorder:
             if self.share_since and not snapshot_only and result.get('groups'):
                 recognition_stats.schedule(self, identifier, result['groups'])
             return result
-        except (ImportError, OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, IndexError, OverflowError):
+        except Exception:
+            # A native vision error must not stop the capture or review worker.
+            if not snapshot_only:
+                with self.lock:
+                    self.message = '기물 인식을 마치지 못했습니다. 저장된 라운드와 원본 캡처는 그대로 확인할 수 있어요.'
             return {}
 
     def _recover_result(self, session, game_start, result):
@@ -831,6 +856,34 @@ class Recorder:
                 return None
         return None
 
+    def queue_builtin(self, identifier):
+        '''Explicit one-match local recovery, without switching the configured provider.'''
+        if not MATCH_ID.fullmatch(identifier):
+            raise ValueError('경기 기록을 확인해 주세요.')
+        with self.lock:
+            if identifier in self.pending or (self.processing and self.processing[0] == identifier):
+                raise ValueError('이미 이 경기의 복기를 진행하고 있습니다.')
+            directory = self.root / identifier
+            match = read_json(directory / 'match.json', None)
+            if (not valid_recording(match, identifier) or not match.get('ended')
+                    or self.current_match_id == identifier):
+                raise ValueError('기록이 끝난 경기를 선택해 주세요.')
+            targets = [g['index'] for g in match['groups'] if g['stage'] and not g['review']]
+            if not targets:
+                raise ValueError('복기할 라운드가 없습니다.')
+            # A job waiting for an API key must not later resume as a paid
+            # request, even if the app closes before the first local result.
+            if match.get('autoPending'):
+                match['autoPending'] = False
+                try:
+                    write_json(directory / 'match.json', match)
+                    write_json(directory / 'summary.json', summarize_match(match))
+                except OSError as error:
+                    raise ValueError('기록 폴더에 복기 상태를 저장하지 못했습니다. 디스크 공간을 확인해 주세요.') from error
+            self.pending[identifier] = dict.fromkeys(targets, '')
+            self.builtin_runs.add(identifier)
+        self.analysis_wake.set()
+
     def queue_review(self, identifier, index, key):
         if self.provider == 'openai' and not self.get_key() and not key:
             raise ValueError('OpenAI API 키를 입력한 뒤 AI 분석을 시작해 주세요.')
@@ -844,6 +897,8 @@ class Recorder:
         with self.lock:
             if self.current_match_id == identifier:
                 raise ValueError('기록이 끝난 경기를 선택해 주세요.')
+            if identifier in self.builtin_runs:
+                raise ValueError('이 경기의 기본 복기가 끝난 뒤 다시 시도해 주세요.')
             queued = self.pending.setdefault(identifier, {})
             queued.update({target: key for target in targets if self.processing != (identifier, target)})
             if not queued:
@@ -852,16 +907,14 @@ class Recorder:
 
     def _review_queue(self):
         while not self.shutdown.is_set():
-            if self.provider != 'openai' and self.active:
-                self.analysis_wake.wait(3)
-                self.analysis_wake.clear()
-                continue
             with self.lock:
                 identifier = next(iter(self.pending), None)
-                if identifier:
+                provider = 'builtin' if identifier in self.builtin_runs else self.provider
+                paused = self.active and provider != 'openai'
+                if identifier and not paused:
                     targets = self.pending[identifier]
                     index = next(iter(targets))
-                    if self.provider == 'cloud':
+                    if provider == 'cloud':
                         batch = list(targets)
                         targets.clear()
                         key = ''
@@ -870,10 +923,14 @@ class Recorder:
                     if not targets:
                         del self.pending[identifier]
                     self.processing = identifier, index
-            if not identifier and self.auto_analyze and (self.provider != 'openai' or self.get_key()):
+            if paused:
+                self.analysis_wake.wait(3)
+                self.analysis_wake.clear()
+                continue
+            if not identifier and self.auto_analyze and (provider != 'openai' or self.get_key()):
                 identifier = next((row['id'] for row in reversed(self.matches())
                                    if row['autoPending'] and row['status'] == 'complete'
-                                   and (not row.get('recoveredEnd') or self.provider == 'builtin')), None)
+                                   and (not row.get('recoveredEnd') or provider == 'builtin')), None)
                 if identifier:
                     match = self.match(identifier)
                     if not valid_recording(match, identifier) or match['status'] != 'complete':
@@ -883,7 +940,8 @@ class Recorder:
                     index = batch[0] if batch else None
                     key = ''
                     with self.lock:
-                        if not self.auto_analyze or (match.get('recoveredEnd') and self.provider != 'builtin'):
+                        if (not self.auto_analyze or self.provider != provider or identifier in self.pending
+                                or not match.get('autoPending') or (match.get('recoveredEnd') and provider != 'builtin')):
                             continue
                         self.processing = identifier, index
             if not identifier:
@@ -891,12 +949,13 @@ class Recorder:
                 self.analysis_wake.clear()
                 continue
             try:
-                if self.provider == 'cloud':
+                if provider == 'cloud':
                     self._cloud_batch(identifier, batch)
                 else:
-                    self._review_saved(identifier, index, '' if self.local_ai else key or self.get_key())
+                    api_key = (key or self.get_key()) if provider == 'openai' else ''
+                    self._review_saved(identifier, index, api_key, provider=provider)
                 finished = self.match(identifier)
-                if (self.provider in ('cloud', 'local', 'builtin') and finished and not finished.get('autoPending')
+                if (provider in ('cloud', 'local', 'builtin') and finished and not finished.get('autoPending')
                         and identifier not in self.pending and not self.active):
                     self.unit_review(identifier)
             except OSError:
@@ -906,10 +965,14 @@ class Recorder:
             finally:
                 with self.lock:
                     self.processing = None
+                    if identifier not in self.pending:
+                        self.builtin_runs.discard(identifier)
 
-    def _prepare_group(self, identifier, match, group, key):
+    def _prepare_group(self, identifier, match, group, key, *, provider=None):
+        provider = provider or self.provider
         directory = self.root / identifier
         group.pop('captureUnavailable', None)
+        group.pop('reviewFailed', None)
         group.pop('unreadableFrames', None)
         # Reject malformed evidence metadata for this group alone. Treating
         # unknown perspective flags as empty could admit a scout screenshot.
@@ -938,7 +1001,7 @@ class Recorder:
                 if name in ready:
                     continue
                 path = directory / f"{group['index']}-{name}.jpg"
-                frame = load_capture(path, name, encoded=self.provider == 'openai') if name in FRAME_NAMES else None
+                frame = load_capture(path, name, encoded=provider == 'openai') if name in FRAME_NAMES else None
                 if frame is None:
                     missing.append(name)
                 else:
@@ -952,8 +1015,8 @@ class Recorder:
             group['captureUnavailable'] = True
             raise CaptureUnavailable('저장된 캡처를 읽지 못했습니다. 파일을 확인한 뒤 이 구간만 다시 시도해 주세요.')
         captures = [ready[name] for name in selected]
-        result = self.analyze({'captures': captures, 'recorded': True, 'local': self.local_ai,
-                               'cloud': self.provider == 'cloud', 'builtin': self.provider == 'builtin',
+        result = self.analyze({'captures': captures, 'recorded': True, 'local': provider in ('builtin','local'),
+                               'cloud': provider == 'cloud', 'builtin': provider == 'builtin',
                                'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, key)
         return result, [capture['slot'] for capture in captures]
 
@@ -983,26 +1046,31 @@ class Recorder:
                     self.processing = identifier, group['index']
                 try:
                     report, names = self._prepare_group(identifier, match, group, '')
+                    validate_report(report)
                     prepared.append((group, report, names))
                 except CaptureUnavailable as error:
                     group['error'] = str(error)
-                except (OSError, ValueError, RuntimeError):
-                    group['error'] = match['analysisError'] = '캡처를 읽지 못했습니다. 해당 라운드를 확인하세요.'
+                except Exception:
+                    # Only the local preparation failed. Do not send a partial
+                    # observation or discard the rest of this batch.
+                    group.update(reviewFailed=True, error='이 구간의 복기 자료를 만들지 못했습니다. 해당 구간에서 다시 시도해 주세요.')
             if prepared:
                 cloud_coach.complete([report for _, report, _ in prepared])
             for group, report, names in prepared:
                 group.update(review=report, reviewFrames=names, error='')
-        except (ValueError, RuntimeError) as error:
-            match['analysisError'] = str(error)
+        except Exception as error:
+            match['analysisError'] = (str(error) if isinstance(error, (ValueError, RuntimeError))
+                                      else '공용 AI 결과를 읽지 못했습니다. 다시 시도해 주세요.')
             for group, _, _ in prepared:
-                group['error'] = str(error)
+                group['error'] = match['analysisError']
         if match['analysisError'] or not auto_targets(match):
             match['autoPending'] = False
         match['analysisError'] = match['analysisError'] or missing_notice(match)
         write_json(directory / 'match.json', match)
         write_json(directory / 'summary.json', summarize_match(match))
 
-    def _review_saved(self, identifier, index, api_key):
+    def _review_saved(self, identifier, index, api_key, *, provider=None):
+        provider = provider or self.provider
         directory = self.root / identifier
         match = read_json(directory / 'match.json', {})
         if not valid_recording(match, identifier):
@@ -1011,21 +1079,27 @@ class Recorder:
         match['analysisError'] = ''
         if group and not group['review']:
             try:
-                group['review'], group['reviewFrames'] = self._prepare_group(identifier, match, group, api_key)
-                group['error'] = ''
+                result, names = self._prepare_group(identifier, match, group, api_key, provider=provider)
+                validate_report(result)
+                group.update(review=result, reviewFrames=names, error='')
             except CaptureUnavailable as error:
                 group['error'] = str(error)
-            except (OSError, ValueError, RuntimeError) as error:
-                if isinstance(error, HTTPError):
+            except Exception as error:
+                # A single local vision error must not terminate the worker.
+                # Remote/model errors still stop the batch to avoid repeated requests.
+                if provider == 'builtin':
+                    group.update(reviewFailed=True, error='이 구간의 기본 복기를 만들지 못했습니다. 원본 캡처를 확인한 뒤 다시 시도해 주세요.')
+                elif isinstance(error, HTTPError):
                     message = analysis_error(error)
                 elif isinstance(error, (URLError, TimeoutError)):
                     message = 'OpenAI에 연결하지 못했습니다. 다시 시도해 주세요.'
                 else:
                     message = str(error) if isinstance(error, (ValueError, RuntimeError)) else '라운드 분석을 저장하지 못했습니다.'
-                group['error'] = match['analysisError'] = message
-                match['autoPending'] = False
-                with self.lock:
-                    self.pending.pop(identifier, None)
+                if provider != 'builtin':
+                    group['error'] = match['analysisError'] = message
+                    match['autoPending'] = False
+                    with self.lock:
+                        self.pending.pop(identifier, None)
         match['analysisError'] = match['analysisError'] or missing_notice(match)
         if not auto_targets(match):
             match['autoPending'] = False

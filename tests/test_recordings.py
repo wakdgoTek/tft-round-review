@@ -368,3 +368,111 @@ class RecordingTests(unittest.TestCase):
         self.assertIsNone(preview())
         self.image().save(path, 'PNG')
         self.assertIsNone(preview())
+
+    def test_invalid_output_cannot_corrupt_a_match_or_expose_private_context(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n in range(3):
+            for t in (0,3):
+                match.frame(f'3-{n+1}', 100 + 40*n + t, self.image())
+        match.finish(True, auto_analyze=True)
+        for index, invalid in enumerate([float('nan'),object()],1):
+            with patch.object(self.recorder, 'analyze', return_value={'invalid':invalid}):
+                self.recorder._review_saved(match.id, index, '')
+        self.recorder._review_saved(match.id, 3, '')
+        result = self.recorder.match(match.id)
+        self.assertEqual([bool(g['review']) for g in result['groups']], [False,False,True])
+        self.assertIn('2개 구간', result['analysisError'])
+        with patch('unit_evidence.cached', side_effect=Exception('private context')):
+            self.assertEqual(self.recorder.unit_review(match.id), {})
+        self.assertNotIn('private context', self.recorder.message)
+        self.assertEqual(self.recorder.match(match.id), result)
+
+    def test_local_failure_is_held_until_explicit_retry_without_stopping_the_worker(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n in range(4):
+            for t in (0, 3):
+                match.frame(f'3-{n+1}', 100 + 40*n + t, self.image())
+        match.finish(True, auto_analyze=True)
+
+        def analyze(payload, key):
+            stage = payload['details']['stage']
+            if stage == '3-1':
+                raise IndexError('private context')
+            if stage == '3-2':
+                raise ValueError('private context')
+            if stage == '3-3':
+                return {}
+            return self.analyze(payload, key)
+
+        self.recorder.analyze = analyze
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        self.wait_for(lambda: not self.recorder.matches()[0]['autoPending'])
+        saved = self.recorder.match(match.id)
+        self.assertIn('3개 구간', saved['analysisError'])
+        self.assertNotIn('private context', str(saved))
+        self.assertEqual([bool(g.get('reviewFailed')) for g in saved['groups']], [True, True, True, False])
+        self.assertTrue(saved['groups'][-1]['review'])
+        self.assertTrue(self.recorder.analysis_worker.is_alive())
+        self.recorder.analyze = self.analyze
+        self.recorder.queue_review(match.id, None, '')
+        self.wait_for(lambda: self.recorder.matches()[0]['analyzed'] == 4)
+        fixed = self.recorder.match(match.id)
+        self.assertFalse(fixed['analysisError'])
+        self.assertFalse(any(g.get('reviewFailed') for g in fixed['groups']))
+        self.assertEqual(len(self.requests), 4)
+
+    def test_one_match_local_recovery_keeps_provider_and_skips_completed_rounds(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for n in range(3):
+            for t in (0, 3):
+                match.frame(f'3-{n+1}', 100 + 40*n + t, self.image())
+        match.groups[0]['review'] = {'verdict':'승리'}
+        self.recorder.configure(True, True, 'unused', provider='openai')
+        with self.assertRaises(ValueError):
+            self.recorder.queue_builtin(match.id)
+        match.finish(True, auto_analyze=True)
+        self.recorder.active = True
+        self.recorder.queue_builtin(match.id)
+        self.assertFalse(self.recorder.match(match.id)['autoPending'])
+        with self.assertRaises(ValueError):
+            self.recorder.queue_review(match.id, 3, 'test')
+        with self.assertRaises(ValueError):
+            self.recorder.queue_builtin(match.id)
+        self.recorder.analysis_wake.clear()
+        self.recorder.analysis_worker.start()
+        self.addCleanup(self.stop_review_worker)
+        time.sleep(.1)
+        self.assertFalse(self.requests)
+        self.recorder.active = False
+        self.recorder.analysis_wake.set()
+        self.wait_for(lambda: not self.recorder.builtin_runs)
+        self.assertEqual(self.recorder.provider, 'openai')
+        self.assertEqual(self.recorder.match(match.id)['groups'][0]['review'], {'verdict':'승리'})
+        self.assertEqual(len(self.requests), 2)
+        for payload,key in self.requests:
+            self.assertFalse(key or payload['cloud'])
+            self.assertTrue(payload['local'] and payload['builtin'])
+            self.assertTrue(all('_frame' in c and 'data' not in c for c in payload['captures']))
+        with self.assertRaises(ValueError):
+            self.recorder.queue_builtin(match.id)
+
+    def test_local_recovery_preempts_an_automatic_job_during_selection(self):
+        match = MatchCapture(self.recorder.root, '19.2')
+        for t in (100,103):
+            match.frame('2-1', t, self.image())
+        match.finish(True, auto_analyze=True)
+        self.recorder.configure(True, True, '', provider='cloud')
+        previous = self.recorder.match
+        def concurrent_read(identifier):
+            value = previous(identifier)
+            if value.get('autoPending'):
+                self.recorder.queue_builtin(identifier)
+            return value
+        with patch.object(self.recorder, 'match', side_effect=concurrent_read), \
+                patch.object(self.recorder, '_cloud_batch', side_effect=AssertionError) as remote, \
+                patch.object(self.recorder, 'unit_review', side_effect=lambda _:self.recorder.shutdown.set()):
+            self.recorder._review_queue()
+        remote.assert_not_called()
+        self.assertEqual(len(self.requests), 1)
+        self.assertTrue(self.requests[0][0]['builtin'])

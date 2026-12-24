@@ -734,6 +734,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 if review_path:
                     if not isinstance(payload, dict):
                         raise ValueError('경기 분석 요청을 확인해 주세요.')
+                    if 'builtin' in payload:
+                        if set(payload) != {'builtin'} or payload['builtin'] is not True:
+                            raise ValueError('이 경기의 기본 복기 요청을 확인해 주세요.')
+                        recorder.queue_builtin(review_path[1])
+                        return self.send_json(202, recorder.status())
                     index = payload.get('round')
                     if index is not None and (type(index) is not int or not 1 <= index <= MAX_GROUPS):
                         raise ValueError('분석할 라운드를 확인해 주세요.')

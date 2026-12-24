@@ -76,6 +76,50 @@ def check_first_run(browser, folder):
         assert not errors, errors
 
 
+def check_builtin_recovery(browser, folder):
+    from recordings import MatchCapture, Recorder
+    from PIL import Image
+
+    def review(payload, key):
+        assert payload['local'] and payload['builtin'] and not key and not payload['cloud']
+        return app.analyze_review(payload, '', recorded=True, local=True, builtin=True)
+
+    errors = []
+    recorder = Recorder(folder, lambda: '19.2', review)
+    recorder.configure(True, True, '', provider='cloud')
+    game = MatchCapture(recorder.root, '19.2')
+    for n in range(2):
+        for t in (0,3):
+            game.frame(f'3-{n+1}', 100 + n*40 + t, Image.new('RGB',(640,360)))
+    game.manifest['analysisError'] = '공용 AI 무료 한도에 도달했습니다.'
+    game.finish(True)
+    recorder.analysis_worker.start()
+    try:
+        with session(browser, folder, errors, recorder) as page, patch('cloud_coach.complete') as cloud:
+            page.locator('#review-tab').click()
+            action=page.locator('#recover-builtin')
+            expect(action).to_be_visible()
+            expect(action).to_contain_text('2개 구간')
+            path='/api/recordings/'+game.id+'/review'
+            for request in [{'builtin':1},{'builtin':True,'round':1},{'builtin':True,'apiKey':'unused'}]:
+                code=page.evaluate('''async ([path,body]) => (await fetch(path, {
+                  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+                })).status''',[path,request])
+                assert code==400
+            with page.expect_response(lambda r:r.url.endswith(path)) as response:
+                action.click()
+            assert response.value.status==202 and response.value.request.post_data_json=={'builtin':True}
+            expect(page.locator('#recording-analysis-status')).to_contain_text('2/2 구간 확인',timeout=12000)
+            expect(action).to_be_hidden()
+            expect(page.locator('#ai-provider')).to_have_value('cloud')
+            assert all(g['review']['builtin'] for g in recorder.match(game.id)['groups'])
+            cloud.assert_not_called()
+            assert not errors, errors
+    finally:
+        recorder.stop()
+        recorder.analysis_worker.join(3)
+
+
 def check_history(browser, folder):
     from recordings import MatchCapture, Recorder, write_json
     from PIL import Image
@@ -635,5 +679,6 @@ if __name__ == '__main__':
                 driver.chromium.launch(channel='msedge') as browser:
             check_first_run(browser, folder / 'first')
             check_history(browser, folder / 'archive')
+            check_builtin_recovery(browser, folder / 'recovery')
             check(browser, folder)
             print('Offline browser checks passed')

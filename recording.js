@@ -14,6 +14,8 @@ const RecordingView = (() => {
   const status = byId('recorder-status');
   const analysisStatus = byId('recording-analysis-status');
   const analyzeMatch = byId('recorder-analyze-match');
+  const recoveryPanel = byId('builtin-recovery');
+  const recoverBuiltin = byId('recover-builtin');
   const keyField = byId('recorder-key');
   const matchStates = {recording: '기록 중', interrupted: '중단됨', complete: '완료'};
   const frameLabels = {
@@ -213,14 +215,14 @@ const RecordingView = (() => {
     return currentState?.analysis?.match === match?.id || currentState?.queued?.includes(match?.id);
   }
 
-  async function queueReview(index) {
-    if (!match || busy()) return;
-    if (provider.value !== currentState?.provider) {
+  async function queueReview(index, builtin = false) {
+    if (!match || busy() || recoverBuiltin.disabled) return;
+    if (!builtin && provider.value !== currentState?.provider) {
       byId('recorder-settings').open = true;
       analysisStatus.textContent = '분석 설정을 먼저 저장해 주세요.';
       return;
     }
-    const keyless = currentState?.provider !== 'openai';
+    const keyless = builtin || currentState?.provider !== 'openai';
     const key = keyless ? '' : keyField.value.trim() || byId('api-key').value.trim();
     if (!keyless && !key && !currentState?.keyReady) {
       byId('recorder-settings').open = true;
@@ -229,10 +231,11 @@ const RecordingView = (() => {
       return;
     }
     try {
-      analysisStatus.textContent = 'AI 분석 요청 중입니다.';
+      recoverBuiltin.disabled = true;
+      analysisStatus.textContent = builtin ? '기본 복기 요청 중입니다.' : '복기 요청 중입니다.';
       const response = await fetch('/api/recordings/' + match.id + '/review', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({round: index, apiKey: key}),
+        body: JSON.stringify(builtin ? {builtin:true} : {round: index, apiKey: key}),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'AI 분석을 시작하지 못했습니다.');
@@ -240,6 +243,8 @@ const RecordingView = (() => {
       await refresh();
     } catch (error) {
       analysisStatus.textContent = error.message;
+    } finally {
+      recoverBuiltin.disabled = false;
     }
   }
 
@@ -527,6 +532,7 @@ const RecordingView = (() => {
     const request = ++detailId;
     const list = byId('recording-rounds');
     const matchId = matchSelect.value;
+    recoveryPanel.hidden = true;
     byId('coach-focus').hidden = true;
     if (!matchId) {
       if (report.querySelector('.recording-evidence'))
@@ -561,7 +567,8 @@ const RecordingView = (() => {
       }
       const labeled = match.groups.filter(r => r.stage);
       const progress = labeled.filter(r => r.review).length + '/' + labeled.length + ' 구간 확인';
-      const pending = currentState?.analysis?.match === match.id ? '복기 진행 중' :
+      const pending = currentState?.analysis?.match === match.id ?
+        (currentState.analysis.builtin ? '기본 복기 진행 중' : '복기 진행 중') :
         currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
@@ -570,6 +577,10 @@ const RecordingView = (() => {
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
       analyzeMatch.hidden = match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);
       analyzeMatch.disabled = !!busy();
+      const missingKey = currentState?.provider === 'openai' && !currentState.keyReady;
+      recoveryPanel.hidden = analyzeMatch.hidden || match.status !== 'complete' || !!busy() ||
+        currentState?.provider === 'builtin' || !(match.analysisError || missingKey || labeled.some(r=>r.error && !r.review));
+      recoverBuiltin.textContent = '남은 '+labeled.filter(r=>!r.review).length+'개 구간 기본 복기';
       list.replaceChildren();
       for (const round of match.groups) {
         const name = round.stage || '구간 ' + round.index;
@@ -632,6 +643,7 @@ const RecordingView = (() => {
   byId('recorder-save').addEventListener('click', () => saveSettings({includeKey: true,applyStats: true}));
   byId('recorder-forget').addEventListener('click', () => saveSettings({forget: true}));
   analyzeMatch.addEventListener('click', () => queueReview(null));
+  recoverBuiltin.addEventListener('click', () => queueReview(null, true));
   async function openSelectedMatch() {
     updateLatest();
     await showMatch();
