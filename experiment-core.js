@@ -69,19 +69,13 @@ const Experiment = (() => {
           throw Error(label + '기물·성급 미확인');
         const ids = u.itemIds;
         if (!Array.isArray(ids)) throw Error(label + '장비 미확인 · 없으면 장비 없음을 선택하세요.');
-        if (ids.length > 3 || new Set(ids).size !== ids.length)
-          throw Error(label + '장비 중복 또는 3개 초과');
-        for (const id of ids) {
+        if (ids.length > 3) throw Error(label + '장비는 최대 3개입니다.');
+        for (const [index, id] of ids.entries()) {
           const item = ctx.items.get(id);
-          if (
-            !item?.equipable ||
-            gear.describe(item, true).status === 'base' ||
-            gear.conflicts(
-              ids.filter((x) => x !== id),
-              id,
-            )
-          )
+          if (!item?.equipable || gear.describe(item, true).status === 'base')
             throw Error(label + '미지원 장비 · 효과를 검증할 수 없습니다.');
+          if (gear.conflicts(ids.slice(0, index), id))
+            throw Error(label + '이 장비는 함께 착용할 수 없습니다.');
         }
       }
     }
@@ -134,9 +128,7 @@ const Experiment = (() => {
     for (const from of [carry, ...own.map((_, i) => i).filter((i) => i !== carry)]) {
       const source = lineup.findIndex((u) => cell(u) === cell(own[from]));
       for (const [idx, id] of own[from].itemIds.entries()) {
-        const targets = engine
-          .transferTargets(lineup, source, idx)
-          .filter((i) => !lineup[i].items.includes(id));
+        const targets = engine.transferTargets(lineup, source, idx);
         const target = targets.find((i) => lineup[i].row >= 3) ?? targets[0];
         if (target === undefined) continue;
         const to = own.findIndex((u) => cell(u) === cell(lineup[target]));

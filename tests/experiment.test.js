@@ -47,12 +47,26 @@ test('reject missing opponents, overlapping tiles, invalid stars, unknown or uns
     { row: 1, column: 5 },
     { itemIds: ['DA_ThiefsGloves'] },
     { itemIds: ['?'] },
-    { itemIds: ['DA_InfinityEdge', 'DA_InfinityEdge'] },
+    { itemIds: Array(4).fill('DA_InfinityEdge') },
+    { itemIds: Array(2).fill('DA_Component_BFSword') },
   ]) {
     const t = structuredClone(teams);
     Object.assign(t[0][0], change);
     assert.throws(() => E.validate(ctx, t));
   }
+});
+test('repeat completed items in all three slots, transfer one and simulate with duplicates', () => {
+  const t = structuredClone(teams);
+  const id = 'DA_InfinityEdge';
+  for (const u of t[0]) u.itemIds = [id];
+  t[1][0].itemIds = [id, id, id];
+  E.validate(ctx, t);
+  const v = E.candidates(ctx, t).find((x) => x.kind === 'gear');
+  assert.deepEqual(v.own[v.to].itemIds, [id, id]);
+  assert.equal(E.run(ctx, t, [v]).before.outcomes.length, 20);
+  const gear = require('../battle-items19.js');
+  for (const item of armory.items.filter(i => ['normal','radiant'].includes(i.kind) && gear.describe(i, true).status === 'active'))
+    assert.equal(gear.conflicts([item.id], item.id), gear.isGlove(item.id), item.id);
 });
 test('only one legal change per variant, including swaps and item transfer', () => {
   const list = E.candidates(ctx, teams);

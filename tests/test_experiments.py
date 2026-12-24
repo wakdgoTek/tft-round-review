@@ -37,6 +37,20 @@ class Experiments(unittest.TestCase):
         self.assertEqual(ctx['catalog']['dataRevision'], data['version']['catalogRevision'])
         self.assertEqual(ctx['catalog']['notes']['revision'], data['version']['notesRevision'])
 
+    def test_duplicate_slots_survive_storage(self):
+        for item, count in [('DA_InfinityEdge', 3), ('DA_ThiefsGloves', 2),
+                            ('DA_Component_BFSword', 2), ('DA_InfinityEdge', 4)]:
+            data = note()
+            for team in [data['teams'][0], data['variant']['own']]:
+                team[0]['itemIds'] = [item]*count
+            create = dict(action='create', data=data)
+            if count == 3:
+                record = store.request(create)
+                self.assertEqual(store.request(dict(action='read', id=record['experimentId'])), record)
+            else:
+                with self.assertRaises(ValueError):
+                    store.request(create)
+
     def test_disk_roundtrip_backup_edit_delete(self):
         created = store.request(dict(action='create', data=note()))
         key = created['experimentId']

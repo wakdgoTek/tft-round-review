@@ -257,7 +257,7 @@ const ExperimentView = (() => {
           }
           if ((u.itemIds?.length || 0) < 3)
             items.append(
-              picker(prefix + '장비 추가', [['', '＋ 장비 선택'], ...gear], '', (v) => {
+              picker(prefix + '장비 추가', [['', '＋ 장비 선택'], ...gear.filter(([id]) => !Gear19.conflicts(u.itemIds || [], id))], '', (v) => {
                 if (!v) return;
                 (u.itemIds ??= []).push(v);
                 render();

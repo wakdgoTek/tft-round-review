@@ -62,6 +62,9 @@ def check(browser, folder):
         expect(button(p, '확정하고 실험하기')).to_be_disabled()
         for b in reversed(button(p, '장비 없음').all()):
             b.click()
+        for _ in range(2):
+            loc('.xp-edit select[aria-label$="장비 추가"]').first.select_option('DA_InfinityEdge')
+        expect(button(p, '무한의 대검 ×')).to_have_count(2)
         for b in loc('.xp-edit input').all():
             b.check()
         button(p, '확정하고 실험하기').click()

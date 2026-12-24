@@ -107,7 +107,7 @@ const Lab = (() => {
     if (!item?.equipable) { message.textContent = '도감에서만 볼 수 있는 아이템입니다.'; return; }
     if (!target?.id) { message.textContent = '배치된 챔피언 위에 아이템을 놓아 주세요.'; return; }
     if (origin === target || (source.team !== undefined && origin?.items?.[source.index] !== source.item)) return;
-    if(Gear19.conflicts(target.items||[],source.item)) {message.textContent='도적의 장갑은 혼자 3칸을 사용합니다. 기존 장비를 먼저 해제하세요.';return;}
+    if(Gear19.conflicts(target.items||[],source.item)) {message.textContent=target.items?.includes(source.item)?'이 아이템은 중복 장착할 수 없습니다.':'도적의 장갑은 혼자 3칸을 사용합니다. 기존 장비를 먼저 해제하세요.';return;}
     if (target.items?.length >= 3) { message.textContent = '장착 칸이 가득 찼습니다. 아이템을 우클릭해 해제하세요.'; return; }
     checkpoint();
     if (origin) origin.items.splice(source.index, 1);
@@ -1336,7 +1336,7 @@ const Lab = (() => {
     if(item.equipable) {
       const info=Gear19.describe(item,!!ruleRevision(),byId('battle-traits').checked);
       const conflict=Gear19.conflicts(draftItems,item.id);
-      text.append(element('b',conflict?'도적의 장갑은 단독 장착만 가능':'모의전투 · '+info.text,'item-mode '+(conflict?'base':info.status)));
+      text.append(element('b',conflict?(draftItems.includes(item.id)?'중복 장착 불가':'도적의 장갑은 단독 장착만 가능'):'모의전투 · '+info.text,'item-mode '+(conflict?'base':info.status)));
     }
     preview.append(text);
   }

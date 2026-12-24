@@ -52,13 +52,20 @@ def validate_team(team):
             require(type(u[key]) is int and 1 <= u[key] <= high)
         positions.add((u['row'], u['column']))
         ids = u['itemIds']
-        require(isinstance(ids, list) and len(set(ids)) == len(ids) <= 3)
+        require(isinstance(ids, list) and len(ids) <= 3)
         for code in [u['unitId'], *ids]:
             require(re.fullmatch(r'[A-Za-z0-9_]{1,100}', code))
     require(len(positions) == len(team))
 
 
-def validate(data):
+@lru_cache(maxsize=1)
+def repeatable_items():
+    return {item['id'] for item in json.loads(armory.BUNDLED.read_bytes())['items']
+            if item['kind'] in ('normal', 'radiant') and item.get('equipable')
+            and 'ThiefsGloves' not in item['id'] and item['id'] != 'DA_RadiantLuckyItemChest'}
+
+
+def validate(data, *, creating=False):
     require(set(data) == {'version', 'source', 'teams', 'variant', 'seedSet', 'before', 'after',
                           'carry', 'note', 'settings', 'restrictions'})
     require(data['settings'] == {'spells': True, 'traits': True, 'choices': [{}, {}]})
@@ -81,6 +88,11 @@ def validate(data):
     changed = variant['own']
     for team in (own, enemy, changed):
         validate_team(team)
+        if creating:
+            for unit in team:
+                ids = unit['itemIds']
+                require(len(ids) < 2 or not any('ThiefsGloves' in code for code in ids))
+                require(all(ids.count(code) == 1 or code in repeatable_items() for code in ids))
     require(type(data['carry']) is int and 0 <= data['carry'] < len(own))
     require(type(variant['index']) is int and 0 <= variant['index'] < len(own))
     require(len(own) == len(changed) and variant['kind'] in ('manual', 'carry', 'front', 'gear'))
@@ -170,7 +182,7 @@ def request(payload):
                 return {'notes': sorted(rows, key=lambda r: r['createdAt'], reverse=True), 'skipped': skipped}
             if action == 'create':
                 data = payload['data']
-                validate(data)
+                validate(data, creating=True)
                 identifier = uuid.uuid4().hex
                 record = {'schemaVersion': 1, 'experimentId': identifier,
                           'createdAt': datetime.now(timezone.utc).isoformat(), 'data': data}

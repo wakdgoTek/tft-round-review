@@ -90,7 +90,9 @@ const Gear19 = (() => {
     return id === 'DA_ThiefsGloves' || id === 'DA_ThiefsGlovesRadiant';
   }
   function conflicts(ids, id) {
-    return ids.length > 0 && (isGlove(id) || ids.some(isGlove));
+    if (isGlove(id) || ids.some(isGlove)) return ids.length > 0;
+    // Set 19 crafted and radiant items may repeat. Passive stacking is handled by plan().
+    return ids.includes(id) && !lookup(id);
   }
   function fixedSlot(slot) {
     if (!slot.equipment || slot.equipment.length < 2) return slot;
