@@ -416,7 +416,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         return {}
     enemy_vision.complete_openings(groups, cast_counts, roster, gallery, paused)
     import pose_classifier
-    pose_classifier.complete(groups, roster, data, paused)
+    pose_classifier.complete(groups, roster, data, paused,
+                             before_hints=lambda: verify_rematches(groups, tracks, roster, paused))
     for row in groups.values():
         row.pop('_readings', None)
         row.pop('_opponents', None)
@@ -518,7 +519,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 11
+CACHE_REVISION = 12
 
 
 def stable_items(items):
@@ -774,11 +775,14 @@ def corroborate_gloves(rows, targets):
             h.pop('unitId')
 
 
+def witness_point(row, anchor):
+    return dict(index=row['index'], stage=row['stage'], capture=row['gear']['capture'],
+                aspect=row['gear']['aspect'], x=anchor['x'], y=anchor['y'])
+
+
 def attach_witness(holder, row, anchor):
     if 'index' in row:
-        holder['witness'] = dict(index=row['index'], stage=row['stage'],
-                                 capture=row['gear']['capture'], aspect=row['gear']['aspect'],
-                                 x=anchor['x'], y=anchor['y'])
+        holder['witness'] = witness_point(row, anchor)
 
 
 def revisit_opponents(rows, targets, boards):
@@ -1050,6 +1054,133 @@ def track_opponents(groups, links, paused):
             row['teams'][1].append(dict(id=uid, source=TRACK_SOURCE))
         h.update(unitId=uid, unitSource=TRACK_SOURCE)
         attach_witness(h, origin, anchor)
+
+
+# Only independent observations can serve as references. In particular,
+# neither track_opponents nor this pass can turn a guess into another vote.
+OPENING_SOURCES = frozenset((body_vision.SOURCE, '외형·시작 마나 대조', '외형·명단 대조',
+                             '교전 스킬·마나·위치 추정', '외형·마나·위치 추정'))
+
+
+def same_body(current, h, other, a):
+    def features(row, rack):
+        poses = [p for p in row.get('_opponents', ()) if body_vision.holder(row, p) is rack]
+        if len(poses) == 1:
+            return body_vision.unit_vectors(poses[0].features)
+    left, right = features(current, h), features(other, a)
+    if left is None or right is None:
+        return False
+    return cv2.gemm(left, right, 1, None, 0, flags=cv2.GEMM_2_T).max() >= .55
+
+
+def reading(row, holder):
+    # None means a measured but obscured gauge. Missing/ambiguous positions
+    # must fail the shape check, even for champions with zero starting mana.
+    values = [v for x, y, v in row.get('_readings', ())
+              if opening_mana.same_point(holder, x, y, row['gear']['aspect'])]
+    return values[0] if len(values) == 1 else -1
+
+
+def rematch_support(rows, i, h, links, roster, casters):
+    """Recheck the current rack against other fights with a shared spell actor."""
+    current = rows[i]
+    items = finished(h)
+    fill = reading(current, h)
+    votes = {}
+    names = set()
+    for j, actors, _, common in links:
+        other = rows[j]
+        if not actors or other['stage'] == current['stage']:
+            continue
+        racks = [a for a in other['gear']['holders'] if a['team'] and
+                 shared(items, finished(a)) and consistent_racks(h, a)]
+        if len(racks) != 1:
+            continue
+        a = racks[0]
+        uid = a.get('unitId')
+        if not uid or abs(h['x']-a['x'])*current['gear']['aspect'] > .025 or abs(h['y']-a['y']) > .025:
+            continue
+        names.add(uid)
+        if (uid not in roster or a.get('unitSource') not in OPENING_SOURCES or
+                h.get('badge') and a.get('badge') and (h['badge']-a['badge'])*(i-j) < 0):
+            continue
+        stats = roster[uid]['stats']
+        before = reading(other, a)
+        if not enemy_vision.shape_fits(stats, a['y'], before):
+            continue
+        count = shared(items, finished(a))
+        # Require a second shared item for positive mana. Missing readings
+        # and empty bars require a matching pair on this exact rack.
+        if fill is not None and not enemy_vision.shape_fits(stats, h['y'], fill):
+            continue
+        gauge = fill is not None and fill >= .18 and abs(fill-before) <= .045 and common >= 2
+        if not gauge:
+            if count < 2:
+                continue
+            if fill is None and (uid not in actors or uid not in casters):
+                continue
+            if fill is not None and uid not in actors and not same_body(current, h, other, a):
+                continue
+        votes.setdefault(other['stage'], (uid, j, a, gauge, count))
+    if len(names) != 1 or not votes:
+        return
+    support = list(votes.values())
+    uid = support[0][0]
+    # One observation needs an independently identified local caster and
+    # positive mana. Otherwise require two distinct stages and matching racks.
+    if len(support) < 2 and not (uid in casters and support[0][3]):
+        return
+    selected = sorted(support, key=lambda v: (-v[4], abs(i-v[1])))[:2]
+    if not any(v[3] for v in selected):
+        common_items = Counter(items)
+        for _, _, a, _, _ in selected:
+            common_items &= Counter(finished(a))
+        if sum(common_items.values()) < 2:
+            return
+    return uid, selected
+
+
+def verify_rematches(groups, links, roster, paused):
+    rows = list(groups.values())
+    proposals = []
+    for i, rivals in links.items():
+        if paused():
+            return
+        row = rows[i]
+        team = row['teams'][1]
+        known = Counter(u['id'] for u in team)
+        casters = {u['id'] for u in team if u.get('source') == '교전 스킬 추정'}
+        racks = [h for h in row['gear']['holders'] if h['team']]
+        marks = [m for key in ('bodyMatches', 'positionMatches') for m in row.get(key, ()) if m['team']]
+        used = {a.get('unitId') for a in racks} | {m['id'] for m in marks}
+        choices = []
+        for h in racks:
+            items = finished(h)
+            if (h.get('unitId') or not items or
+                    any(shared(items, finished(a)) == len(items) for a in racks if a is not h) or
+                    any(opening_mana.same_point(m, h['x'], h['y'], row['gear']['aspect']) for m in marks)):
+                continue
+            result = rematch_support(rows, i, h, rivals, roster, casters)
+            if not result:
+                continue
+            uid, votes = result
+            if uid not in used and known[uid] <= 1 and (known[uid] or 1 not in row.get('confirmed', ())):
+                choices.append((uid, h, votes))
+        counts = Counter(c[0] for c in choices)
+        room = len(team) + len(counts.keys() - known.keys()) <= row['bars'][1]
+        for uid, h, votes in choices:
+            if counts[uid] == 1 and (known[uid] or room):
+                proposals.append((row, h, uid, votes, known[uid]))
+    for row, h, uid, votes, present in proposals:
+        if not present:
+            row['teams'][1].append(dict(id=uid, source=TRACK_SOURCE))
+        h.update(unitId=uid, unitSource=TRACK_SOURCE)
+        fill = reading(row, h)
+        if fill is not None:
+            h['openingMana'] = round(fill*100)
+        for key, (_, j, a, _, count) in zip(('witness', 'secondWitness'), votes):
+            h[key] = witness_point(rows[j], a)
+            h[key]['sharedItems'] = count
 
 
 def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):

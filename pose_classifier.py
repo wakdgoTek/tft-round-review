@@ -170,15 +170,18 @@ def suggest(row, roster, models):
             point['suggestions'] = [dict(id=uid, basis=basis) for _,uid,basis in sorted(candidates)[:3]]
 
 
-def complete(groups, roster, data, paused):
+def complete(groups, roster, data, paused, *, before_hints=None):
     models = load(data.get('set'), data.get('dataVersion'))
-    if models:
+    for step in (enrich, suggest):
+        if step is suggest and before_hints:
+            before_hints()
+        if not models:
+            continue
         for row in groups.values():
             if paused():
                 return
             try:
-                enrich(row, roster, models)
-                suggest(row, roster, models)
+                step(row, roster, models)
             except (KeyError, IndexError, ValueError, TypeError, AttributeError, cv2.error):
                 # A damaged optional feature block must not discard the other rounds.
                 continue

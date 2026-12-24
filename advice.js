@@ -381,6 +381,10 @@ const GearAdvice = (() => {
     return view;
   }
 
+  function witnessStages(holder) {
+    return [holder.witness,holder.secondWitness].filter(Boolean).map(w=>w.stage).join(' · ');
+  }
+
   function evidenceCrop(source,point,caption) {
     const url=source.image(point.capture,point.index,point.frame);
     if (!url || !point.aspect) return null;
@@ -478,8 +482,8 @@ const GearAdvice = (() => {
     }
     const tracked=holders.filter(h=>h.reason==='재대결 기물 추적' && h.witness && h.unit);
     if (tracked.length) {
-      const matches=tracked.map(h=>h.unit.label+' ('+h.witness.stage+')').join(', ');
-      root.append(element('p','재대결 추정 · '+matches+' — 같은 상대의 장비와 위치를 대조했습니다. 장비를 누르면 두 장면을 볼 수 있어요.','fine'));
+      const matches=tracked.map(h=>h.unit.label+' ('+witnessStages(h)+')').join(', ');
+      root.append(element('p','재대결 추정 · '+matches+' — 장비를 누르면 현재 교전과 같은 상대가 등장한 것으로 추정되는 장면을 비교할 수 있어요.','fine'));
     }
     const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
       '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했습니다. '+
@@ -683,7 +687,7 @@ const GearAdvice = (() => {
           if (h.unit && gear.portraits?.[h.unit.id]) head.append(face(gear,h.unit));
           head.append(element('strong',h.unit?(h.team?'상대 · ':'아군 · ')+h.unit.label:h.location));
           if (h.unit) {
-            const witness=h.witness && !changes[i]?' · '+h.witness.stage+' 대조':'';
+            const witness=h.witness && !changes[i]?' · '+witnessStages(h)+' 대조':'';
             head.append(element('span',h.reason+' · '+h.location+witness,'recognized-basis'));
           }
           const badges=element('span','','advice-icons');
@@ -726,8 +730,11 @@ const GearAdvice = (() => {
               const here=evidenceCrop(source,{...observed,x:h.x,y:h.y},'현재 교전');
               if (here) inspect.append(here);
               if (h.witness && h.unit && !changes[i]) {
-                const there=evidenceCrop(source,h.witness,h.witness.stage+(h.team?' 재대결 후보':' 아군 배치 대조'));
-                if (there) inspect.append(there);
+                for (const ref of [h.witness,h.secondWitness].filter(Boolean)) {
+                  const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
+                  const there=evidenceCrop(source,ref,ref.stage+label);
+                  if (there) inspect.append(there);
+                }
               }
               if (h.unit && !changes[i]) {
                 const stats=h.unit.stats;

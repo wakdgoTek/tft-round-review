@@ -264,7 +264,7 @@ def shape_fits(stats, y, fill):
 
 
 def complete_openings(groups, cast_counts, roster, samples, paused):
-    """Terminal pass: never train on or propagate these suggestions."""
+    """Local observations only. Do not add these estimates to the training gallery."""
     gallery = paired_gallery(samples)
     for key, row in groups.items():
         if paused():

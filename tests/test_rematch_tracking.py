@@ -89,3 +89,76 @@ class RematchTracking(unittest.TestCase):
         self.assertFalse(ue.track_pairs(rows, [None]*2, lambda: True))
         ue.track_opponents(dict(enumerate(rows)), ue.track_pairs(rows, [None]*2), lambda: True)
         self.assertNotIn('unitId', first(rows[1]))
+
+
+def opening(index, uid=None, fill=.4, **kwargs):
+    row = fight(index, uid, **kwargs)
+    h = first(row)
+    row['_readings'] = [(h['x'], h['y'], fill)]
+    if uid:
+        h['unitSource'] = '외형·시작 마나 대조'
+    return row
+
+
+class OpeningRecheck(unittest.TestCase):
+    def recheck(self, *rows, mana=40, paused=False):
+        roster = {k: dict(stats=dict(range=1, startMana=mana, maxMana=100)) for k in ('A', 'B')}
+        links = ue.track_pairs(rows, [None]*len(rows))
+        ue.verify_rematches(dict(enumerate(rows)), links, roster, lambda: paused)
+
+    def test_single_anchor_requires_independent_cast_and_matching_gauge(self):
+        for known in (False, True):
+            row = opening(1, known=known)
+            self.recheck(row, opening(2, 'A', fill=.42))
+            self.assertEqual(first(row).get('unitId'), 'A' if known else None)
+            if known:
+                self.assertEqual(first(row)['openingMana'], 40)
+                self.assertNotIn('secondWitness', first(row))
+
+    def test_two_rounds_are_attached_without_copying_items_or_raw_events(self):
+        row = opening(1, known=False)
+        self.recheck(row, opening(2, 'A', items=('a','b','c')), opening(3, 'A'))
+        h = first(row)
+        self.assertEqual(h['unitId'], 'A')
+        self.assertEqual(len(h['items']), 2)
+        self.assertEqual([h[k]['stage'] for k in ('witness', 'secondWitness')], ['3-2','3-3'])
+        self.assertEqual(h['secondWitness']['sharedItems'], 2)
+        self.assertEqual(set(h['witness']), {'index','stage','capture','aspect','x','y','sharedItems'})
+
+    def test_hidden_gauge_needs_two_observations_of_same_actor_and_permanent_pair(self):
+        for count in (1, 2):
+            row = opening(1, fill=None, items=('a','a','b'))
+            witnesses = [opening(i+2, 'A', items=('a','a')) for i in range(count)]
+            self.recheck(row, *witnesses)
+            self.assertEqual(first(row).get('unitId'), 'A' if count==2 else None)
+            self.assertNotIn('openingMana', first(row))
+        for pair in (('a',), ('a','b'), ('DA_ThiefsGloves','a','a')):
+            row = opening(1, fill=None, items=('a','a','b'))
+            self.recheck(row, opening(2, 'A', items=pair), opening(3, 'A', items=('a','a')))
+            self.assertNotIn('unitId', first(row))
+
+    def test_no_cast_overlap_no_votes_or_cascading_estimates(self):
+        for change in ('repeat', 'tracked', 'otherActor', 'contradict', 'wrongLane', 'wrongMana', 'moved',
+                       'demotion', 'full', 'closed', 'ambiguous', 'missing', 'paused'):
+            row = opening(1, known=False)
+            a, b = opening(2, 'A'), opening(3, 'A')
+            if change == 'repeat': b['stage'] = a['stage']
+            if change == 'tracked': first(b)['unitSource'] = ue.TRACK_SOURCE
+            if change == 'otherActor': b['_casts'] = {(11, 'A')}
+            if change == 'contradict': first(b)['unitId'] = 'B'
+            if change == 'wrongLane': first(b)['y'] = .08
+            if change == 'wrongMana': row['_readings'] = [(.5,.22,.23)]
+            if change == 'moved': b = opening(3, 'A', x=.55)
+            if change == 'demotion': first(b)['badge'] = 1
+            if change == 'full': row['bars'][1] = 0
+            if change == 'closed': row['confirmed'] = [1]
+            if change == 'ambiguous': row['gear']['holders'].append(first(opening(1, x=.45)))
+            if change == 'missing': del row['_readings']
+            self.recheck(row, a, b, paused=change == 'paused')
+            self.assertNotIn('unitId', first(row), change)
+
+    def test_empty_bar_alone_does_not_support_an_unknown_name(self):
+        row = opening(1, fill=0, known=False)
+        a, b = opening(2, 'B', fill=0), opening(3, 'B', fill=0)
+        self.recheck(row, a, b, mana=0)
+        self.assertNotIn('unitId', first(row))

@@ -46,6 +46,7 @@ def check_first_run(browser, folder):
         page.set_viewport_size({'width':1366,'height':768})
         loc = page.locator
         expect(loc('#capture-state')).to_have_text('자동 기록 켜짐')
+        check_rematch_evidence(page)
         expect(loc('#share-stats')).not_to_be_checked()
         expect(loc('#ai-provider')).to_have_value('builtin')
         loc('#capture-state').click()
@@ -116,6 +117,39 @@ def check_history(browser, folder):
         expect(loc('.capture-viewer')).to_have_attribute('data-round', newest.id + '/1')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors, errors
+
+
+def check_rematch_evidence(page):
+    page.evaluate("""async () => {
+        const {units,items,gear,roster}=await GearAdvice.data();
+        const id=units.keys().next().value;
+        const point={team:1,x:.5,y:.22,aspect:1.8,capture:1};
+        const holder={...point,unitId:id,unitSource:'재대결 기물 추적',openingMana:40,
+          items:[{id:items.keys().next().value,similarity:.9}],
+          witness:{...point,index:6,stage:'4-2',sharedItems:1},
+          secondWitness:{...point,index:9,stage:'5-1',sharedItems:1}};
+        const row={teams:[[],[{id,source:holder.unitSource}]],bars:[4,4],
+          gear:{...point,version:gear.version,patch:roster.patchAtSync,holders:[holder],points:[point]}};
+        const root=document.createElement('div');
+        root.id='check-rematch';
+        document.body.append(root);
+        await GearAdvice.review(root,{},{
+          image:(capture,index)=>'/review-mascot.webp?group='+(index||0),
+          recognize:async()=>({row})
+        });
+    }""")
+    entry = page.locator('#check-rematch .advice-entry')
+    entry.locator('summary').click()
+    crops = entry.locator('.gear-zoom')
+    expect(crops).to_have_count(3)
+    expect(crops.nth(1)).to_contain_text('4-2 · 장비 1개 일치')
+    expect(crops.nth(2)).to_contain_text('5-1 · 장비 1개 일치')
+    assert 'group=9' in crops.nth(2).locator('div').get_attribute('style')
+    entry.locator('.advice-edit select').select_option('?')
+    expect(crops).to_have_count(1)
+    entry.locator('.gear-reset').click()
+    expect(crops).to_have_count(3)
+    page.locator('#check-rematch').evaluate('root=>root.remove()')
 
 
 def check(browser, folder):
