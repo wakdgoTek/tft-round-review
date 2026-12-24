@@ -115,7 +115,7 @@ test('hybrid coefficients match the pinned tooltip at every star and every linke
       }
     }
   assert.equal(champions, 36);
-  assert.equal(count, 48 * 3);
+  assert.equal(count, 49 * 3);
 });
 test('attack, spell power and max health contribute only to their respective terms', () => {
   const actor = (name) => ({
@@ -2515,4 +2515,108 @@ test('movement experiments validate ranges, isolate sides and disappear when spe
   assert.deepEqual(Battle.difference(r, Battle.compare(team, team, true)).issues, ['상대 스킬 실험 설정']);
   assert.deepEqual(Battle.compare(team, team, false, { choices: [settings, settings] }).choices, [{}, {}]);
   assert.deepEqual(rules.spellChoices([dummyAt(2)], settings), {});
+});
+
+const splitReport = (fragments, foes = edmLine(), caster = chargedCaster('아펠리오스', 0)) =>
+  Battle.compare([caster], foes, true, { traits: false, choices: [{ fragments }] });
+test('Aphelios picks the three nearest enemies, then fans out sixteen projectiles with piercing and no self-origin hits', () => {
+  const r = splitReport('shared');
+  const targets = r.frames[0].units.slice(1);
+  assert.deepEqual(
+    targets.map((t) => t.emitted),
+    [6, 5, 5, undefined],
+  );
+  assert.deepEqual(
+    targets.map((t) => t.damage),
+    [565, 649.75, 734.5, 254.25],
+  );
+  assert.equal(targets[3].shards['3/3'], 1);
+  assert.equal(targets[2].shards['3/3'], 1);
+  for (const t of targets) assert.equal(t.shards?.[t.y + '/' + t.x], undefined);
+  assert.equal(statLine(r, 0, 'primaryShots').total, 60);
+  assert.equal(statLine(r, 0, 'shards').total, 320);
+  assert.equal(statLine(r, 0, 'shardHits').total, 120);
+  roughly(r.average[0][0].shardDamage, 508.5);
+  const solo = splitReport('shared', [dummyAt(4)]);
+  assert.equal(solo.frames[0].units[1].emitted, 16);
+  assert.equal(statLine(solo, 0, 'shardHits').total, 0);
+  assert.equal(solo.frames[0].units[1].damage, 565);
+  assert.deepEqual(r.frames, Battle.replay(r, 0).frames);
+});
+test('split counts are bounded, compatible with favorite weapons and independent of traits', () => {
+  const each = splitReport('each'),
+    off = splitReport('off');
+  assert.equal(statLine(each, 0, 'shards').total, 960);
+  assert.equal(off.average[0][0].shardDamage, 0);
+  assert.equal(statLine(off, 0, 'primaryShots').total, 60);
+  const diff = Battle.difference(off, each);
+  roughly(diff.delta.shardDamage, 1610.25);
+  assert.deepEqual(diff.settings, [{ key: 'fragments', from: 'off', to: 'each' }]);
+  const c = chargedCaster('아펠리오스', 0);
+  for (const fragments of ['__proto__', 16, ['off'], null])
+    assert.equal(rules.spellChoices([c], { fragments }).fragments, 'shared');
+  const s = rules.battleSkill(Battle.abilityFor(c.unit, 2), { favorite: 'Aphelios' }, { fragments: 'each' });
+  assert.equal(s.startWeapons, 5);
+  assert.equal(s.fragmentMode, 'each');
+  const team = [c];
+  const battle = (n) => Battle.compare(team, team, true, { choices: [{}, { fragments: n }] });
+  assert.deepEqual(Battle.difference(battle('each'), battle('shared')).issues, ['상대 스킬 실험 설정']);
+  assert.deepEqual(Battle.compare(team, team, false).choices, [{}, {}]);
+});
+test('Aphelios fragment coefficients follow both AD and AP of the primary hit, changing ratio at three stars', () => {
+  for (const [stars, ratio] of [
+    [1, 0.15],
+    [2, 0.15],
+    [3, 1],
+    [4, 1],
+  ]) {
+    const c = chargedCaster('아펠리오스', 0);
+    const a = { skill: Battle.abilityFor(c.unit, stars), stars, ap: 1.7, adScale: 1.3, maxHp: 1500 };
+    roughly(rules.amount(a, 'p3'), rules.amount(a, 'p2') * ratio);
+  }
+});
+test('Aphelios primary targets are ranked from the caster instead of the first victim', () => {
+  const r = splitReport('off', [dummyAt(4), dummyAt(5, 2), dummyAt(5, 3), dummyAt(2)]);
+  assert.deepEqual(
+    r.frames[0].units.slice(1).map((t) => t.damage || 0),
+    [565, 565, 0, 565],
+  );
+});
+test('Kayn sweeps only the two forward hexes and lands only if a destination is unoccupied', () => {
+  const cast = chargedCaster('케인', 0);
+  const line = soloSkills([cast], edmLine());
+  assert.deepEqual(
+    line.frames[0].units.slice(1).map((t) => t.damage || 0),
+    [185, 185, 0, 0],
+  );
+  assert.equal(line.frames[0].landing, undefined);
+  assert.equal(statLine(line, 0, 'sweepDashes').total, 0);
+  const open = soloSkills([cast], [dummyAt(4), dummyAt(6)]);
+  assert.deepEqual(open.frames[0].sweep.path, ['3/3', '2/4']);
+  assert.equal(open.frames[0].landing, '2/4');
+  assert.equal(statLine(open, 0, 'sweepHits').total, 20);
+  assert.equal(statLine(open, 0, 'sweepDashes').total, 20);
+  assert.equal(open.frames[0].units[2].hits, undefined);
+});
+test('favorite Kayn briefly leaves the target pool once after crossing 70% health, then returns', () => {
+  const kayn = stationary('케인', 4, { hp: 500 });
+  const delayed = chargedCaster('바루스', 4, 5, 8);
+  delayed.unit.stats.as = 4;
+  const run = (favorite1) =>
+    Battle.compare(
+      [kayn, stationary('세트', 1), stationary('크산테', 2)],
+      [chargedCaster('바루스', 0), delayed],
+      true,
+      { choices: [{ favorite1 }] },
+    );
+  const active = run(kayn.unit.id),
+    normal = run('');
+  assert.equal(statLine(active, 0, 'shadowCount').total, 20);
+  assert.equal(Battle.replay(active, 0).teams[0][0].shadowAt, 0.25);
+  assert.equal(Battle.replay(normal, 0).teams[0][0].shadowAt, null);
+  assert.equal(active.frames[1].time, 0.25);
+  assert.ok(normal.frames[1].units[0].damage > 0);
+  assert.equal(active.frames[1].units[0].damage, undefined);
+  assert.ok(active.frames[1].units[2].damage > 0);
+  assert.ok(active.frames[2].units[0].damage > 0);
 });

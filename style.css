@@ -845,3 +845,8 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .gear-edits {color:#b0c7e3;background:#1d283a;border-radius:7px;padding:8px 10px;line-height:1.55}
 .gear-edited {font-size:11px;color:#93eee4;background:#163d40;border-radius:5px;padding:3px 6px}
 .advice-edit .gear-reset {font-size:12px;background:#292c45;color:#dcd5ff;border:1px solid #554e79;padding:5px 9px}
+
+.shard-source button {padding:5px 8px;border-radius:6px;color:#9deded;background:#163d4d;font-size:12px}
+.shard-source button:is(:hover,:focus-visible) {outline:2px solid #8ee5ff}
+.cast-map .cast-hex.shard-start {background:#7af2ed}
+.cast-map .cast-hex.snip.landing {background:#057b8c}

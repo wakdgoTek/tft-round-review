@@ -551,9 +551,9 @@ const Lab = (() => {
   }
 
   const rockStages={2:'2스테이지',3:'3스테이지',4:'4스테이지',5:'5스테이지',6:'6스테이지 이상'};
-  const choiceLists={dashRange:Set19.moveRanges,blinkRange:Set19.moveRanges,gifts:Set19.giftModes,missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
+  const choiceLists={fragments:Set19.fragmentModes,dashRange:Set19.moveRanges,blinkRange:Set19.moveRanges,gifts:Set19.giftModes,missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
-  const choiceNames={dashRange:'그웬 · 돌진 거리 가정',blinkRange:'오로라 · 점멸 거리 가정',gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={fragments:'아펠리오스 · 분열탄 가정',dashRange:'그웬 · 돌진 거리 가정',blinkRange:'오로라 · 점멸 거리 가정',gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   function choiceLabel(key,value) {
     if(value===undefined) return '비활성';
     if(key==='mixMode')return mixNames[value];
@@ -794,6 +794,7 @@ const Lab = (() => {
         byId('lab-boards').children[team].querySelector('[data-choice="'+key+'"]')?.focus({preventScroll:true});
       };
       label.append(select);
+      if(key==='fragments')label.append(element('small','가까운 적 최대 3명에게 발사 · 착탄점에서 방사형 관통 가정','favorite-effect'));
       if(key==='blinkRange')label.append(element('small','대상에서 멀어지는 빈칸에서 발사 후 즉시 복귀','favorite-effect'));
       if(key==='dashRange')label.append(element('small','첫 대상과 새 대상에 한 번씩 접근 · 인접하면 정지','favorite-effect'));
       if(key==='gifts')label.append(element('small','4초마다 생존 멤버 전원 · 중첩 여부 미제공','favorite-effect'));
@@ -1082,6 +1083,8 @@ const Lab = (() => {
       if(modeled.nails)mode.push('4칸 안의 가장 먼 대상까지 이동 · 표식마다 해당 적에게 피해 +15%');
       if(modeled.tumble)mode.push('구르기 2초간 내구력 40% × 주문력 배율 · 재사용 4초 · 3회 강화 공격');
       if(modeled.execute)mode.push('체력이 '+format.format(100*modeled.execute[Math.min(3,selectedStars)-1])+'% × 주문력 배율 미만으로 떨어지면 추가 시전 · X 범위 처형');
+      if(modeled.sweep)mode.push('2칸 직선 휩쓸기 · 최애는 체력 70% 이하에서 그림자 암살자 변신');
+      if(modeled.fragments)mode.push('가까운 적 최대 3명 · 분열탄은 첫 탄환의 '+(selectedStars>=3?'100%':'15%')+' · 4초간 공격 속도 +75%');
       if(modeled.cone)mode.push('대상이 쓰러지면 다음 대상에게 갈고리');
       if(modeled.slash) mode.push('탱커 베기 +50% · 시전 중 내구력 +30% · 기본 공격 대상 지정 불가 · 반경 2칸 폭탄 분배');
       if(modeled.landing) mode.push('충전 중 내구력 +15%');
@@ -1101,7 +1104,7 @@ const Lab = (() => {
       const label=ref=>({p:'물리 피해',m:'마법 피해',s:'보호막',h:'체력 회복'}[ref[0]]+' '+ref.slice(1));
       for(const [ref,f] of Object.entries(modeled.scaling)) {
         const parts=[];
-        if(f.from) parts.push(label(f.from)+' × '+format.format(f.ratio));
+        if(f.from) parts.push(label(f.from)+' × '+format.format(Array.isArray(f.ratio)?f.ratio[index]:f.ratio));
         if(f.ad) parts.push('공격력 '+f.ad[index]+'%');
         if(f.ap) parts.push('주문력 '+f.ap[index]+'%');
         if(f.hp) parts.push('최대 체력 '+format.format((Array.isArray(f.hp)?f.hp[index]:f.hp)*100)+'%');
@@ -1504,6 +1507,7 @@ const Lab = (() => {
       ['hp','내 남은 체력','%',1],['enemyHp','상대 남은 체력','%',-1],
       ['dealt','내 피해량',''],['healed','내 회복량',''],['blocked','내 보호막 흡수',''],['seconds','전투 시간','초'],
       ['hype','획득 열광',''],['score','획득 8비트 점수',''],
+      ['sweepCoverage','케인 시전당 적중','명'],['shardDamage','아펠리오스 분열탄 피해',''],
       ['blastCoverage','오로라 시전당 적중','명'],['snipCoverage','그웬 시전당 적중','명'],
       ['giftHealing','Ionic Spark 선물 회복',''],['beamDamage','잭스 광선 피해',''],['viHealing','바이 스킬 회복',''],
       ['gearDamage','장비 피해',''],['sparkTime','파쇄 범위 누적','초'],['shroudTime','파열 범위 누적','초'],
@@ -1512,6 +1516,7 @@ const Lab = (() => {
       ['idolHp','우상 최대 체력','',1],['idolDamage','우상 피해량','',1],['idolHeal','우상 회복량','',1],
       ['mix','일류 비트 기대 골드','G',1],['bling','블링 변동','',1],['playerHp','플레이어 체력 회복','',1],['xp','획득 경험치','',1]
     ]) {
+      if(key==='shardDamage'&&!baseline.result.choices[0].fragments&&!result.choices[0].fragments)continue;
       if(key.endsWith('Coverage')&&!d.before[key]&&!d.after[key])continue;
       if(key==='giftHealing'&&!baseline.result.choices[0].gifts&&!result.choices[0].gifts)continue;
       if((key==='beamDamage'||key==='viHealing')&&!d.before[key]&&!d.after[key])continue;
@@ -1607,6 +1612,48 @@ const Lab = (() => {
     return group;
   }
 
+  function shardPaths(frame,cells,actors) {
+    const group=element('div','','edm-paths shard-paths');
+    group.append(element('small','착탄 위치를 선택하세요. 민트색은 발사 지점, 흰색은 분열탄이 맞은 기물입니다.'));
+    let clear;
+    for(const origin of frame.units.filter(u=>u.emitted>0)){
+      const key=origin.y+'/'+origin.x;
+      const targets=frame.units.filter(u=>u.shards?.[key]);
+      const row=element('div','','edm-path shard-source');
+      const label=actors[origin.index].name+' · '+(origin.y+1)+'행 '+(origin.x+1)+'칸';
+      const button=element('button',label+' · '+origin.emitted+'발');
+      button.type='button';
+      const highlight=on=>{
+        cells.get(key).classList.toggle('shard-start',on);
+        for(const u of targets)cells.get(u.y+'/'+u.x).classList.toggle('highlight',on);
+      };
+      const activate=()=>{
+        clear?.();
+        highlight(true);
+        clear=()=>highlight(false);
+      };
+      button.onfocus=button.onmouseenter=activate;
+      button.onblur=button.onmouseleave=()=>highlight(false);
+      button.onclick=()=>{button.focus();activate();};
+      row.append(button);
+      if(!targets.length)row.append(element('small','추가 적중 없음'));
+      const desc=[];
+      for(const u of targets){
+        const target=actors[u.index];
+        const badge=element('span');
+        if(portraits[target.id])badge.append(icon(portraits[target.id],'sim-face'));
+        else badge.append(element('b',target.name.slice(0,2)));
+        badge.append(element('strong',u.shards[key]+'회'));
+        badge.title=target.name+' · '+(u.y+1)+'행 '+(u.x+1)+'칸 · '+u.shards[key]+'회';
+        desc.push(badge.title);
+        row.append(badge);
+      }
+      button.setAttribute('aria-label',button.textContent+' · '+(desc.join(', ')||'추가 적중 없음'));
+      group.append(row);
+    }
+    return group;
+  }
+
   function castViewer(result,drill) {
     const panel=element('details','',drill?'sim-explain trial-cast':'sim-explain cast-view');
     const actors=result.average.flat();
@@ -1652,12 +1699,19 @@ const Lab = (() => {
         if((cls==='landing'&&!f.landing)||(cls==='paint'&&!f.paint))continue;
         keys.append(element('span',text,cls));
       }
+      if(f.sweep)keys.append(element('span','휩쓸기 경로','snip'));
       if(f.blast?.origin)keys.append(element('span','점멸 → 복귀','blink'));
       if(f.snip)keys.append(element('span','가위질 범위','snip'));
       const log=element('div','','cast-log');
       info.replaceChildren(title,keys,log);
       let note='';
-      if(f.blast){
+      if(f.fragmentMode){
+        const first=f.units.filter(u=>u.emitted!==undefined);
+        const hits=f.units.reduce((n,u)=>n+Object.values(u.shards||{}).reduce((s,x)=>s+x,0),0);
+        note=Set19.fragmentModes[f.fragmentMode]+' · 첫 탄환 '+first.length+'발 · 분열탄 '+first.reduce((s,u)=>s+u.emitted,0)+'발 · 관통 포함 '+hits+'회 적중';
+      }else if(f.sweep){
+        note='직선 2칸 · '+(f.landing?'빈칸으로 이동':'제자리')+(f.sweep.shadow?' · 그림자 암살자 추가 마법 피해 35%':'');
+      }else if(f.blast){
         const v=f.blast, hits=f.units.filter(u=>u.blastTier);
         const place=v.origin?.split('/').map(n=>Number(n)+1);
         const where=place?place[0]+'행 '+place[1]+'칸에서 발사 후 복귀':v.range?'후퇴할 빈칸이 없어 제자리 발사':'점멸 끔 · 제자리 발사';
@@ -1675,6 +1729,7 @@ const Lab = (() => {
           const key=y+'/'+x;
           const tile=element('span','','cast-hex');
           if(f.paint?.includes(key))tile.classList.add('paint');
+          if(f.sweep?.path.includes(key))tile.classList.add('snip');
           if(f.snip?.row===y)tile.classList.add('snip');
           if(f.blast?.origin===key){
             tile.classList.add('blink');
@@ -1712,6 +1767,8 @@ const Lab = (() => {
           if(u.hits>direct)parts.push('추가 타격 '+(u.hits-direct)+'회');
         }
         if(u.charmed)parts.push('매료 상태');
+        if(u.emitted!==undefined)parts.push('첫 탄환 대상');
+        if(u.shards)parts.push('분열탄 '+Object.values(u.shards).reduce((s,n)=>s+n,0)+'회 포함');
         if(u.blastTier)parts.push(u.blastTier==='primary'?'강화 폭발':'일반 폭발');
         const metrics=[['damage','피해'],['transferred','분담'],['absorbed','흡수'],['heal','회복'],['shield','보호막']];
         for(const [k,text] of metrics) if(u[k]>0)parts.push(text+' '+format.format(Math.round(u[k]*10)/10));
@@ -1731,6 +1788,7 @@ const Lab = (() => {
         log.append(line);
         tile.title+=' · '+parts.join(' · ');
       }
+      if(f.units.some(u=>u.emitted>0))info.insertBefore(shardPaths(f,cells,actors),log);
       if(f.units.some(u=>u.beams)){
         info.insertBefore(beamPaths(f,cells,actors,result.choices[side(f.actor)].edmLoss),log);
       }

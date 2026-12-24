@@ -90,7 +90,11 @@ const Set19 = (() => {
     Ziggs: { onHit: 'm1', hit: 'm2', splash: 'm3', projectile: true },
     Katarina: { area: 'm1', hit: 'm2', spin: true, charm: 8 },
     Kennen: { flatReduction: 13, aura: 'm1' },
-    Kayn: { area: 'p1', radius: 2, limit: 2 },
+    Kayn: {
+      sweep: 'p1',
+      reach: 2,
+      uncertain: '대상 방향 2칸 직선 · 빈칸에만 착지 · 폭은 중심선 양옆 반 칸 가정',
+    },
     Kobuko: { regen: 'h1', seconds: 8 },
     Taric: { shield: 's1', friendShield: 's1', friends: 1 },
     Gragas: { regen: 'h1', buffShot: 'm1', seconds: 5, kdaBoost: 0.12 },
@@ -325,10 +329,11 @@ const Set19 = (() => {
       seconds: 4,
       buffAS: 0.75,
       weapons: 'p1',
-      uncertain: '탄환 분열 경로 생략',
-      area: 'p2',
+      uncertain: '착탄점에서 방사형으로 분열 · 탄환 폭은 양옆 반 칸 가정',
+      primaryShot: 'p2',
+      fragments: 'p3',
+      count: 16,
       limit: 3,
-      radius: 9,
       projectile: true,
     },
     Janna: { area: 'm1', radius: 9, limit: 3, storm: 'm2', projectile: true },
@@ -469,7 +474,7 @@ const Set19 = (() => {
     },
     MissFortune: { p1: hybrid([150, 225, 1337], [15, 25, 908]) },
     AkaliKDA: { p1: hybrid([70, 105, 5000], [10, 15, 999]), p2: { from: 'p1', ratio: 3.25 } },
-    Aphelios: { p2: hybrid([315, 475, 8000], [60, 90, 300]) },
+    Aphelios: { p2: hybrid([315, 475, 8000], [60, 90, 300]), p3: { from: 'p2', ratio: [0.15, 0.15, 1] } },
     Zeri: { p1: hybrid([125, 190, 1000], [30, 45, 500]) },
   };
   // Keep base 100% separate, so a stat multiplier never compounds every tick.
@@ -494,8 +499,9 @@ const Set19 = (() => {
           : powerScale(a);
       return (a.skill.effects[ref] || 0) * power;
     }
-    if (formula.from) return amount(a, formula.from) * formula.ratio;
     const i = Math.min(3, a.stars) - 1;
+    if (formula.from)
+      return amount(a, formula.from) * (Array.isArray(formula.ratio) ? formula.ratio[i] : formula.ratio);
     if (formula.resists) return (a.armor + a.mr) * formula.resists[i];
     const health = Array.isArray(formula.hp) ? formula.hp[i] : formula.hp || 0;
     const value =
@@ -701,8 +707,8 @@ const Set19 = (() => {
     Ezreal: { text: '폭발 피해 +25% · 3회마다 반경 2칸', skill: { explosion: 1.25 } },
     Yone: { text: '연속 타격 2회 추가 · 스킬 방어력 30% 무시', skill: { hits: 12, pierce: 0.3 } },
     Kayn: {
-      text: '체력 70% 이하부터 추가 마법 피해 35%',
-      skill: { shadow: 0.35, uncertain: '그림자 암살자 대상 지정 불가 시간 생략' },
+      text: '체력 70% 이하에서 한 번 0.5초간 대상 지정 제외 가정 · 이후 추가 마법 피해 35%',
+      skill: { shadow: 0.35, shadowSeconds: 0.5 },
     },
     Alune: { text: '주 대상에게 추가 투사체 5발', skill: { extraVolley: 'm3' } },
     Aphelios: { text: '투척 무기 5개로 시작', skill: { startWeapons: 5 } },
@@ -720,12 +726,15 @@ const Set19 = (() => {
     return typeof value === 'string' && Object.hasOwn(missileCounts, value) ? value : '1';
   }
   const moveRanges = Object.freeze({ 0: '이동 끄기', 1: '최대 1칸', 2: '최대 2칸 · 기본값', 3: '최대 3칸' });
-  const spellSettings = Object.freeze(['missiles', 'blinkRange', 'dashRange']);
+  const fragmentModes = Object.freeze({ shared: '총 16발 분배', each: '대상마다 16발', off: '분열 끄기' });
+  const fragmentChoice = (v) => (typeof v === 'string' && Object.hasOwn(fragmentModes, v) ? v : 'shared');
+  const spellSettings = Object.freeze(['missiles', 'blinkRange', 'dashRange', 'fragments']);
   const rangeChoice = (value) =>
     typeof value === 'string' && Object.hasOwn(moveRanges, value) ? value : '2';
   function spellChoices(slots, requested = {}) {
     const units = new Set(slots.map((s) => key(s.unit.id)));
     const result = {};
+    if (units.has('Aphelios')) result.fragments = fragmentChoice(requested.fragments);
     if (units.has('Jinx')) result.missiles = missileChoice(requested.missiles);
     if (units.has('Aurora')) result.blinkRange = rangeChoice(requested.blinkRange);
     if (units.has('Gwen')) result.dashRange = rangeChoice(requested.dashRange);
@@ -750,7 +759,12 @@ const Set19 = (() => {
       };
     }
     const upgrade = favorites[bonus.favorite]?.skill;
-    return skill && upgrade ? { ...skill, ...upgrade } : skill;
+    const selected = skill && upgrade ? { ...skill, ...upgrade } : skill;
+    if (skill?.fragments) {
+      const mode = fragmentChoice(choices?.fragments);
+      return { ...selected, fragmentMode: mode, uncertain: fragmentModes[mode] + ' · ' + skill.uncertain };
+    }
+    return selected;
   }
   const hypeFactors = [0, 1, 1.5, 2.5, 3];
   const highScores = [50000, 80000, 125000, 175000, 275000, 500000, 700000, 1000000];
@@ -1522,6 +1536,14 @@ const Set19 = (() => {
     )
       fields.charms = '매료 적용·연장';
     if (bonus.gifts) fields.giftPulses = '선물 수령';
+    if (skill?.fragments)
+      Object.assign(fields, {
+        primaryShots: '첫 탄환 발사',
+        shards: '분열탄 발사',
+        shardHits: '분열탄 적중',
+      });
+    if (skill?.sweep) Object.assign(fields, { sweepHits: '휩쓸기 적중', sweepDashes: '휩쓸기 이동' });
+    if (skill?.shadow) fields.shadowCount = '그림자 암살자 변신';
     if (skill?.flame) fields.flames = '원뿔 화염 적중';
     if (skill?.web) fields.webBlocks = '거미줄 가로막힘';
     if (skill?.deathMana) fields.manaEvents = '적 탈락 마나 회복';
@@ -1681,7 +1703,21 @@ const Set19 = (() => {
     if (a.bonus.producer === 'Heartsteel') result.push('HEARTSTEEL · 아군 회복·보호막 기본 +5%');
     if (a.bonus.favorite && (a.skill || a.bonus.favorite === 'Emblem'))
       result.push('최애 · ' + favorites[a.bonus.favorite].text);
-    if (a.shadow) result.push('그림자 암살자 발동');
+    if (a.sweepHits) result.push('휩쓸기 적중 ' + a.sweepHits + '명 · 이동 ' + (a.sweepDashes || 0) + '회');
+    if (a.primaryShots)
+      result.push(
+        '첫 탄환 ' +
+          a.primaryShots +
+          '발 · 분열 ' +
+          (a.shards || 0) +
+          '발 · 관통 포함 ' +
+          (a.shardHits || 0) +
+          '회 적중',
+      );
+    if (a.shadow)
+      result.push(
+        '그림자 암살자 발동 · ' + a.shadowAt + '초 · ' + a.skill.shadowSeconds + '초 대상 지정 제외 가정',
+      );
     if (a.weaponCount) result.push('투척 무기 ' + a.weaponCount + '개');
     if (a.bonus.mogul)
       result.push('음반계 거물 · 이전 체력 +' + a.bonus.recordHp + ' · 이번 전투 +' + (a.recordGain || 0));
@@ -1773,6 +1809,7 @@ const Set19 = (() => {
     indieForms,
     moveRanges,
     spellSettings,
+    fragmentModes,
     edmLosses,
     missileCounts,
     spellChoices,

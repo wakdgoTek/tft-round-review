@@ -145,6 +145,7 @@ const Battle = (() => {
       beamDamage: 0,
       viHealing: 0,
       giftHealing: 0,
+      shardDamage: 0,
       healed: 0,
       overheal: 0,
       blocked: 0,
@@ -510,7 +511,12 @@ const Battle = (() => {
       a.converted = Math.max(0, rules.attackScale(a) - 1) + Math.max(0, bonusSpeed(a, time));
       a.maxConverted = Math.max(a.maxConverted || 0, a.converted);
     }
-    if (s?.shadow && a.hp <= 0.7 * a.maxHp) a.shadow = true;
+    if (s?.shadow && !a.shadow && a.hp <= 0.7 * a.maxHp) {
+      a.shadow = true;
+      a.shadowAt = time;
+      a.shadowCount = 1;
+      a.hiddenUntil = time + s.shadowSeconds;
+    }
     if (s?.finish && a.buffEnd && a.buffEnd <= time) {
       const t = ordered(a, enemies)[0];
       for (const other of enemies.filter((e) => distance(e, t) <= 2)) hit(q, a, other, s.finish);
@@ -729,6 +735,42 @@ const Battle = (() => {
       occupied,
     );
   }
+  // Uniform radial directions, with angle zero pointing along the incoming
+  // shot. A projectile can pierce multiple victims, never its own origin.
+  function fragmentHits(a, origin, victims, count, q, multiplier) {
+    const cx = (u) => u.x + (u.y % 2) * 0.5;
+    const sy = Math.sqrt(0.75);
+    const start = Math.atan2((origin.y - a.y) * sy, cx(origin) - cx(a));
+    for (let i = 0; i < count; i++) {
+      const angle = start + (i * 2 * Math.PI) / count;
+      const dx = Math.cos(angle),
+        dy = Math.sin(angle);
+      for (const t of victims) {
+        if (t === origin) continue;
+        const x = cx(t) - cx(origin),
+          y = (t.y - origin.y) * sy;
+        if (x * dx + y * dy <= 0 || Math.abs(x * dy - y * dx) > 0.5 + 1e-9) continue;
+        hit(q, a, t, a.skill.fragments, multiplier, { shard: positionKey(origin) });
+      }
+    }
+  }
+  function splitShots(a, target, candidates, enemies, q, multiplier) {
+    const s = a.skill;
+    const aims = ordered(a, [target, ...candidates.filter((t) => t !== target)]).slice(0, s.limit);
+    a.primaryShots = (a.primaryShots || 0) + aims.length;
+    const counts = aims.map((_, i) =>
+      s.fragmentMode === 'off'
+        ? 0
+        : s.fragmentMode === 'each'
+          ? s.count
+          : Math.floor(s.count / aims.length) + Number(i < s.count % aims.length),
+    );
+    for (const [i, t] of aims.entries()) hit(q, a, t, s.primaryShot, multiplier, { emitted: counts[i] });
+    for (const [i, t] of aims.entries()) {
+      a.shards = (a.shards || 0) + counts[i];
+      if (counts[i]) fragmentHits(a, t, enemies, counts[i], q, multiplier);
+    }
+  }
   function castFoxFire(a, target, nearby, q, multiplier) {
     const { flow, fox, heart } = a.skill;
     const count = Math.min(flow.max, flow.start + flow.gain * (a.casts - 1));
@@ -793,6 +835,22 @@ const Battle = (() => {
       for (const [i, t] of targets.entries()) hit(q, a, t, 'm1', rules.rock.decay ** i);
       heal(a, a, amount(a, 'h2'));
       a.beamHits = (a.beamHits || 0) + targets.length;
+      return;
+    }
+    if (s.sweep) {
+      const path = ray(a, target, boardCells).filter((c) => distance(a, c) <= s.reach);
+      const victims = ray(a, target, enemies).filter((t) => distance(a, t) <= s.reach);
+      for (const t of victims) hit(q, a, t, s.sweep);
+      a.sweepHits = (a.sweepHits || 0) + victims.length;
+      a.sweepPath = path.map(positionKey);
+      if (
+        relocate(
+          a,
+          path.reverse().find((c) => !occupied.has(positionKey(c))),
+          occupied,
+        )
+      )
+        a.sweepDashes = (a.sweepDashes || 0) + 1;
       return;
     }
     if (s.skate) return skate(a, target, candidates, enemies, q, occupied);
@@ -923,6 +981,7 @@ const Battle = (() => {
         a.recovery = { target, perStep: (amount(a, s.totalHeal) * STEP) / s.seconds, nextArea: time + 1 };
       if (s.zone) a.zone = { x: target.x, y: target.y };
     }
+    if (s.fragments) return splitShots(a, target, candidates, enemies, q, multiplier);
     if (s.shield && !a.mounted) shield(a, amount(a, s.shield), time + (s.shieldTime || 4));
     if (s.rage && a.rageAD > 0) {
       a.rageSpeedStart = time;
@@ -1307,6 +1366,10 @@ const Battle = (() => {
         if (event.depth) a.edmPierced = (a.edmPierced || 0) + 1;
         a.beamDamage += effective;
       }
+      if (event.shard) {
+        a.shardHits = (a.shardHits || 0) + 1;
+        a.shardDamage = (a.shardDamage || 0) + effective;
+      }
       if (event.missile) a.missileHits = (a.missileHits || 0) + 1;
       if (event.punch) a.punches = (a.punches || 0) + 1;
       if (event.punchSplash) a.splashHits = (a.splashHits || 0) + 1;
@@ -1324,6 +1387,10 @@ const Battle = (() => {
             scale: event.scale,
             damage: effective - redirected,
           });
+        if (event.shard && !event.bounce) {
+          const sources = (row.shards ??= {});
+          sources[event.shard] = (sources[event.shard] || 0) + 1;
+        }
         if (event.missile && !event.bounce) row.missiles = (row.missiles || 0) + 1;
         if (event.punch && !event.bounce) row.punches = (row.punches || 0) + 1;
         if (event.punchSplash && !event.bounce) row.splash = true;
@@ -1430,6 +1497,8 @@ const Battle = (() => {
     });
     const first = queue.length;
     return () => {
+      if (a.skill.sweep) frame.sweep = { path: a.sweepPath, shadow: !!a.shadow };
+      if (a.skill.fragments) frame.fragmentMode = a.skill.fragmentMode;
       if (a.skill.blast) frame.blast = { origin: a.blinkCell, range: a.skill.moveRange };
       if (a.skill.snip)
         frame.snip = {
@@ -1449,6 +1518,8 @@ const Battle = (() => {
         if (event.paintFloor) frame.paint = [...event.cells];
         else if (event.actor === a) {
           event.rows = rows;
+          if (event.emitted !== undefined && rows.has(event.target))
+            rows.get(event.target).emitted = event.emitted;
           if (event.blastTier && rows.has(event.target)) rows.get(event.target).blastTier = event.blastTier;
         }
       }
@@ -1730,6 +1801,8 @@ const Battle = (() => {
         beamDamage: total('beamDamage'),
         viHealing: total('viHealing'),
         giftHealing: total('giftHealing'),
+        shardDamage: total('shardDamage'),
+        sweepCoverage: hitsPerCast('sweepHits'),
         blastCoverage: hitsPerCast('blastHits'),
         snipCoverage: hitsPerCast('snipped'),
         sparkTime: total('sparkTime'),
@@ -1793,6 +1866,7 @@ const Battle = (() => {
           column: slot.column,
           items: (slot.equipment || []).map((item) => item.id).filter(Boolean),
           firstCast: a.firstCast ?? null,
+          shadowAt: a.shadowAt ?? null,
           rageAt: a.rageStart ?? null,
           dragonAt: a.dragonAt ?? null,
           defeated: a.hp > 0 ? null : a.defeatedAt,
@@ -1855,6 +1929,7 @@ const Battle = (() => {
         spellDamage: 0,
         beamDamage: 0,
         viHealing: 0,
+        shardDamage: 0,
         giftHealing: 0,
         healed: 0,
         overheal: 0,
@@ -1891,6 +1966,7 @@ const Battle = (() => {
             'spellDamage',
             'beamDamage',
             'viHealing',
+            'shardDamage',
             'giftHealing',
             'healed',
             'overheal',
