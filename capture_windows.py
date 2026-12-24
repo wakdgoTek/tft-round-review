@@ -9,10 +9,15 @@ from ctypes import wintypes
 from game_window import find_tft_window, window_session
 
 from PIL import Image, ImageOps
-from windows_capture import WindowsCapture
-from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
-from winrt.windows.media.ocr import OcrEngine
-from winrt.windows.storage.streams import Buffer
+import round_hud
+
+try:
+    from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+    from winrt.windows.media.ocr import OcrEngine
+    from winrt.windows.storage.streams import Buffer
+except (ImportError, OSError, RuntimeError):
+    # A missing Windows OCR language or runtime must not disable capture.
+    OcrEngine = None
 
 
 FRAME_INTERVAL = 1.15
@@ -22,6 +27,7 @@ COUNTDOWN = re.compile(r'(?<!\d)0\s*([0-9](?:\s*[0-9])?)\s*[\^⌃]')
 
 class WindowFrames:
     def __init__(self, hwnd):
+        from windows_capture import WindowsCapture
         self.queue = queue.Queue(maxsize=1)
         self.ended = threading.Event()
         self.hwnd = hwnd
@@ -91,17 +97,28 @@ def round_strip(image):
 class StageReader:
     def __init__(self):
         try:
-            self.engine = OcrEngine.try_create_from_user_profile_languages()
-        except OSError:
+            self.engine = OcrEngine.try_create_from_user_profile_languages() if OcrEngine else None
+        except (OSError, RuntimeError, ValueError):
             self.engine = None
-        self.loop = asyncio.new_event_loop()
+        self.loop = asyncio.new_event_loop() if self.engine else None
 
     async def _read(self, bitmap):
         return (await self.engine.recognize_async(bitmap)).text
 
     def read(self, image):
-        if not self.engine:
-            return None, None
+        stage, remaining = None, None
+        if self.engine:
+            try:
+                stage, remaining = self._ocr(image)
+            except (OSError, RuntimeError, ValueError, ImportError):
+                pass
+        if not stage:
+            stage = round_hud.stage_number(image)
+        if remaining is None and stage:
+            remaining = round_hud.countdown(image, stage)
+        return stage, remaining
+
+    def _ocr(self, image):
         compact = self._region_text(round_strip(image))
         # A small horizontal dash can be returned as a centered dot.
         stage = stage_text(compact.replace('•', '-').replace('·', '-'))
@@ -133,4 +150,5 @@ class StageReader:
             bitmap.close()
 
     def close(self):
-        self.loop.close()
+        if self.loop:
+            self.loop.close()

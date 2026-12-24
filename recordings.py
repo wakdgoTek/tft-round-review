@@ -556,7 +556,7 @@ class Recorder:
             last_frame = start
             with self.lock:
                 self.active = True
-                self.message = '' if stage_reader.engine else '윈도우 OCR을 사용하지 못해 시간 구간으로 기록합니다.'
+                self.message = '' if stage_reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
             while self.enabled and not self.shutdown.is_set():
                 if self.lifecycle:
                     phase, observed_start = self.lifecycle.poll(session)

@@ -71,6 +71,9 @@ def smoke_test():
         assert json.loads(read_route(url, 'api/recordings')) == {'available': False}
         assert json.loads(read_route(url, 'api/tft/overview?platform=KR'))['examples']['decks']
         if getattr(sys, 'frozen', False):
+            # Capture is lazy so the HUD reader can run on its own.
+            from windows_capture import WindowsCapture
+            assert callable(WindowsCapture)
             from capture_windows import StageReader
             engine = StageReader()
             engine.close()
