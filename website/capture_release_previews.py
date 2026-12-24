@@ -88,7 +88,7 @@ def capture(output):
                 page.route('**/api/catalog/refresh', lambda route: route.fulfill(json=catalog))
                 page.goto(f'http://127.0.0.1:{server.server_port}/', wait_until='domcontentloaded')
                 page.locator('#demo').click()
-                page.locator('#report .hex-cell').first.wait_for()
+                page.locator('#report .arena-grid[data-ready] .local-face').first.wait_for()
                 save_preview(page, output / 'hexnote-review.png')
 
                 page.locator('#experiment-example').click()

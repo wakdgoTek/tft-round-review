@@ -206,14 +206,21 @@ const RecordingView = (() => {
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
-    const current = match.groups.findIndex((item) => item.index === round.index);
-    const back = button('‹', () => showRound(selectedMatch.groups[current - 1]));
-    const next = button('›', () => showRound(selectedMatch.groups[current + 1]));
-    back.setAttribute('aria-label', '이전 라운드');
-    next.setAttribute('aria-label', '다음 라운드');
-    back.disabled = current === 0;
-    next.disabled = current === match.groups.length - 1;
-    navigation.append(back, element('span', (current + 1) + ' / ' + match.groups.length), next);
+    const resultOf = item => item.review ? item.review.verdict : 'pending';
+    if(activeFilter && resultOf(round)!==activeFilter) filterRounds('');
+    function refreshNav() {
+      const rounds=selectedMatch.groups.filter(item=>!activeFilter || resultOf(item)===activeFilter);
+      const current=rounds.findIndex(item=>item.index===round.index);
+      const back=button('‹',()=>showRound(rounds[current-1]));
+      const next=button('›',()=>showRound(rounds[current+1]));
+      back.setAttribute('aria-label','이전 라운드');
+      next.setAttribute('aria-label','다음 라운드');
+      back.disabled=current<=0;
+      next.disabled=current<0 || current===rounds.length-1;
+      navigation.replaceChildren(back,element('span',(current+1)+' / '+rounds.length),next);
+    }
+    navigation.addEventListener('round-filter',refreshNav);
+    refreshNav();
     evidence.append(navigation);
     if (!round.review) {
       const running = currentState?.analysis?.match === match.id && currentState.analysis.round === round.index;
@@ -313,7 +320,7 @@ const RecordingView = (() => {
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false, {
-        ...source,
+        ...source, evidence, navigation,
         recognize: () => recognize(selectedMatch, round),
         read: async () => {
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
@@ -327,12 +334,55 @@ const RecordingView = (() => {
           return frame ? frameUrl(selectedMatch,group,frame) : null;
         }
       });
-      if (['local', 'cloud'].includes(round.review.analysisProvider)) (report.querySelector('.gear-review') || report.firstElementChild).after(evidence);
-      else report.append(evidence);
+      // The original viewer remains mounted while switching review tabs.
+      listSelection();
     } else {
       report.replaceChildren(evidence);
     }
-    if (focus) report.focus();
+    if (focus) report.focus({preventScroll:true});
+    if (focus && report.getBoundingClientRect().top < 0) report.scrollIntoView({block:'start'});
+  }
+
+  const filters = byId('round-filter');
+  let activeFilter = '';
+  function listSelection() {
+    const list=byId('recording-rounds');
+    const active=list.querySelector('[aria-pressed="true"]');
+    if(!active || active.hidden)return;
+    const diff=active.getBoundingClientRect().top-list.getBoundingClientRect().top;
+    if(diff<0 || diff+active.offsetHeight>list.clientHeight)
+      list.scrollTop+=diff-list.clientHeight/2+active.offsetHeight/2;
+  }
+  function filterRounds(filter,select=false) {
+    activeFilter=filter;
+    const list=byId('recording-rounds');
+    for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.filter===filter));
+    let shown=0;
+    for(const chip of list.querySelectorAll('button')){
+      chip.hidden=!!filter && chip.dataset.result!==filter;
+      if(!chip.hidden)shown++;
+    }
+    list.querySelector('p')?.remove();
+    if(!shown)list.append(element('p','해당하는 라운드가 없습니다.','fine'));
+    const nav=report.querySelector('.round-navigation');
+    if(nav && report.querySelector('.recording-evidence'))nav.dispatchEvent(new Event('round-filter'));
+    if(select && shown && !list.querySelector('button[aria-pressed="true"]:not([hidden])')) {
+      list.querySelector('button:not([hidden])').click();
+    }
+    listSelection();
+  }
+  for(const b of filters.children)b.onclick=()=>filterRounds(b.dataset.filter,true);
+  document.addEventListener('keydown',event=>{
+    if(event.altKey||event.ctrlKey||event.shiftKey||event.metaKey||byId('review-view').hidden ||
+       event.target.closest('input,textarea,select,dialog,[contenteditable]'))return;
+    const direction=event.key==='ArrowLeft'?'이전':event.key==='ArrowRight'?'다음':null;
+    if(!direction)return;
+    const btn=report.querySelector('.round-navigation button[aria-label="'+direction+' 라운드"]');
+    if(btn&&!btn.disabled){event.preventDefault();btn.click();}
+  });
+  function resetFilter(){
+    activeFilter='';
+    filters.hidden=true;
   }
 
   async function showMatch() {
@@ -340,6 +390,7 @@ const RecordingView = (() => {
     const matchId = matchSelect.value;
     byId('coach-focus').hidden = true;
     if (!matchId) {
+      resetFilter();
       list.replaceChildren();
       analyzeMatch.hidden = true;
       analysisStatus.textContent = '';
@@ -351,7 +402,7 @@ const RecordingView = (() => {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (matchId !== matchSelect.value) return;
-      if (match?.id !== data.id) activeIndex = null;
+      if (match?.id !== data.id) {activeIndex = null;resetFilter();}
       match = data;
       const highlight = match.groups.find(r => r.review?.coachFocus);
       const focus = byId('coach-focus');
@@ -375,12 +426,14 @@ const RecordingView = (() => {
         const name = round.stage || '구간 ' + round.index;
         const chip = button(name, () => showRound(round));
         chip.dataset.index = round.index;
+        chip.dataset.result = round.review ? round.review.verdict : 'pending';
         chip.title = name + ' · ' + (round.review ? '복기 열기' : '캡처 보기');
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) {
           const streak = round.review.endStreak;
-          chip.append(element('span', streak ? ' ' + streak : ' ✓'));
+          const verdict=round.review.verdict;
+          chip.append(element('span', [verdict==='승리'||verdict==='패배'?verdict:'복기',streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
           if (streak) {
             chip.title = name + ' · ' + streak + ' 추정 · 복기 열기';
             chip.setAttribute('aria-label', chip.title);
@@ -391,8 +444,11 @@ const RecordingView = (() => {
           chip.append(element('span', ' !'));
           chip.setAttribute('aria-label', name + ' · AI 분석 실패, 오류 보기');
         }
+        if(!round.review && !round.error) chip.append(element('span','캡처'));
         list.append(chip);
       }
+      filters.hidden=!match.groups.length;
+      if(match.groups.length) filterRounds(activeFilter);
       if (!activeIndex && report.querySelector('.empty') && match.status !== 'recording') {
         const initial = highlight || match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);

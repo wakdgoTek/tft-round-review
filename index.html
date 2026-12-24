@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="/experiment.css">
   <script src="/experiment-core.js" defer></script>
   <script src="/advice.js" defer></script>
+  <link rel="stylesheet" href="/review-board.css">
+  <script src="/review-board.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/trial-review.js" defer></script>
   <script src="/lab.js" defer></script>
@@ -92,6 +94,12 @@
           <button id="recorder-analyze-match" class="secondary" type="button" hidden>남은 라운드 AI 분석</button>
           <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
           <button id="coach-focus" class="secondary" type="button" hidden></button>
+          <div class="round-filter" id="round-filter" hidden>
+            <button type="button" aria-pressed="true" data-filter="">전체</button>
+            <button type="button" aria-pressed="false" data-filter="승리">승리</button>
+            <button type="button" aria-pressed="false" data-filter="패배">패배</button>
+            <button type="button" aria-pressed="false" data-filter="pending">미분석</button>
+          </div>
           <div id="recording-rounds" class="recording-rounds"></div>
         </section>
         <details id="manual-entry" class="panel manual-entry">

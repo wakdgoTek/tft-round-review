@@ -5,7 +5,7 @@ import os
 import re
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _HTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -20,6 +20,11 @@ import gear_evidence
 from tft_stats import RiotError
 from public_data import create_tft_stats
 from recordings import FRAME_NAMES, MAX_GROUPS, analysis_error
+
+
+class ThreadingHTTPServer(_HTTPServer):
+    # WebView loads multiple bundled scripts and style sheets concurrently.
+    request_queue_size = 64
 
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +49,8 @@ ASSETS = {
     '/style.css': ('style.css', 'text/css; charset=utf-8'),
     '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
+    '/review-board.js': ('review-board.js', 'text/javascript; charset=utf-8'),
+    '/review-board.css': ('review-board.css', 'text/css; charset=utf-8'),
     '/ui.js': ('ui.js', 'text/javascript; charset=utf-8'),
     '/demo.json': ('demo.json', 'application/json; charset=utf-8'),
     '/battle-set19.js': ('battle-set19.js', 'text/javascript; charset=utf-8'),

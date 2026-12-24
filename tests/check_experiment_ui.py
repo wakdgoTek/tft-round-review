@@ -74,7 +74,32 @@ def check(browser, folder):
         button(p, '이 교전 실험하기').press('Enter')
         expect(loc('#xp-status')).to_contain_text('일치하지 않아')
         button(p, '복기로 돌아가기').click()
+        # Estimated coordinates and unlocated skills must never be conflated.
+        p.evaluate('''async () => {
+            const sample=await (await fetch('/demo.json')).json();
+            const {roster,gear}=await GearAdvice.data();
+            const [a,b]=roster.units.filter(u=>gear.portraits[u.id]);
+            sample.analysisProvider='cloud';
+            sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+            delete sample.catalogRevision;
+            const row={
+                gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,holders:[]},
+                teams:[[{id:b.id,source:'교전 스킬 추정'}],[{id:a.id,source:'기물 외형 추정'}]],
+                bars:[2,3],bodyMatches:[{id:a.id,team:1,x:.5,y:.239,equipped:false}]
+            };
+            renderReport(sample,null,false,{status:'complete',frames:[],patch:roster.patchAtSync,
+                recognize:async()=>({row}),image:()=>null});
+        }''')
+        expect(loc('.enemy .occupied[data-row="1"][data-column="4"] .local-face')).to_have_count(1)
+        expect(loc('.ally .occupied')).to_have_count(0)
+        expect(loc('.arena-reserve .reserve-unit')).to_have_count(1)
+        loc('.enemy .occupied').click()
+        expect(loc('.arena-inspect')).to_contain_text('1열 4칸')
+        button(p, '기물·장비').click()
+        expect(loc('#report .gear-review')).to_be_visible()
+        button(p, '배치').click()
         loc('#demo').click()
+        expect(loc('.arena-grid .board-portrait')).to_have_count(13)
         expect(loc('#report .hex-cell')).to_have_count(56)
         button(p, '이 교전 실험하기').press('Enter')
         expect(button(p, '확정하고 실험하기')).to_be_disabled()
@@ -164,6 +189,30 @@ def check(browser, folder):
         p.once('dialog', lambda dialog: dialog.accept())
         button(p, '삭제').click()
         expect(loc('#xp-content h2')).to_contain_text('노트 · 0')
+        assert not errors, errors
+
+    # Match selection, keyboard steps and the native recording path use the
+    # same report as an upload. Exercise them against a synthetic recording.
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=3)
+        groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
+                  for i, v in enumerate(['승리', '패배', '승리'], 1)]
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
+        p.route('**/api/recordings/saved', lambda route: route.fulfill(json=dict(meta, groups=groups)))
+        p.evaluate("()=>RecordingView.open('saved')")
+        p.locator('#round-filter [data-filter="승리"]').click()
+        expect(p.locator('#recording-rounds button:visible')).to_have_count(2)
+        p.keyboard.press('ArrowRight')
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','3')
+        button(p, '원본 캡처').click()
+        expect(p.locator('.recording-evidence')).to_be_visible()
+        p.keyboard.press('ArrowLeft')
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','1')
+        expect(p.locator('.arena-grid .board-portrait')).to_have_count(13)
+        button(p, '덱 연구실로').click()
+        expect(p.locator('#lab-boards .occupied')).to_have_count(13)
         assert not errors, errors
 
 

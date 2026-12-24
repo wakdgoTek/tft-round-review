@@ -539,8 +539,8 @@ const GearAdvice = (() => {
     root.textContent='녹화 화면에서 기물과 장비 대조 중…';
     try {
       const result=await source?.recognize?.().catch(()=>null);
-      const observed=result?.row?.gear || review.gear || await source?.read();
-      if (!observed || (!result?.row && !observed.holders?.length)) {
+      const observed=result?.row?.gear || review.gear || await source?.read?.();
+      if (!observed || (!result?.row && !observed.holders?.length && !observed.points?.length)) {
         root.textContent='아군 아이템을 식별할 근거가 부족해 배분 판단을 보류했습니다.';
         return;
       }
@@ -578,6 +578,7 @@ const GearAdvice = (() => {
           return {...h,unit,stars,index:i,reason,profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
+        source?.onFormation?.({row:result?.row, holders, observed, gear, roster, units, items});
         if (result?.row) rosterEvidence(root,result,holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
@@ -685,6 +686,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits};
+  return {data,drawTeam,review,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

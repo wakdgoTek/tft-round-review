@@ -116,8 +116,10 @@ def inspect(image, data, number, *, bars=None):
         img = cv2.resize(img, (round(image.width * scale), 804), interpolation=cv2.INTER_AREA)
     holders = []
     counts = [0] * 6
+    points = []
     for side, markers in enumerate(bars or board_cues.markers(image, equipment=True)):
         for x, y in markers[:15]:
+            points.append(dict(team=side, x=round(x/image.width, 4), y=round(y/image.height, 4)))
             matches = _icons(img, round(x*scale), round(y*scale), keys, matrix)
             if not matches:
                 continue
@@ -143,7 +145,7 @@ def inspect(image, data, number, *, bars=None):
                     counts[2] += int((back and classes == ['Tank']) or
                                      (not back and item['id'] in ('DA_RabadonsDeathcap', 'DA_ArchangelsStaff', 'DA_LastWhisper')))
     return dict(capture=number, version=version, patch=data['patchAtSync'], holders=holders,
-                counts=counts, aspect=round(image.width/image.height, 4))
+                counts=counts, points=points, aspect=round(image.width/image.height, 4))
 
 
 def _extra_markers(rgb):

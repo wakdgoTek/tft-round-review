@@ -219,7 +219,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const metrics = element('div', '', 'metrics');
   for (const [key, label] of Object.entries({health: '체력', gold: '골드', level: '레벨'})) {
     const metric = element('div', '', 'metric');
-    metric.append(element('small', label), element('strong', data.state[key] || '미확인'));
+    metric.append(element('small', label), element('strong', String(data.state[key] ?? '미확인')));
     metrics.append(metric);
   }
   if (data.streak && data.streak !== '미확인') {
@@ -263,24 +263,6 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
     });
     note.append(remove);
     heading.append(note);
-  }
-
-  const boards = section('전투 시작 배치', 'board-section');
-  boards.append(element('p', '양쪽 모두 1열이 최전열입니다. 빗금은 확인하지 못한 칸입니다.', 'fine'));
-  const pair = element('div', '', 'board-pair');
-  pair.append(renderBoard('내 덱', data.boards.own), renderBoard('상대 덱', data.boards.opponent, true));
-  boards.append(pair);
-  const experimentButton=element('button','이 교전 실험하기','primary');
-  experimentButton.type='button';
-  experimentButton.onclick=()=>ExperimentView.review(data,entry,example,gearSource);
-  boards.append(experimentButton,element('small','  관찰한 양쪽 배치와 장비를 확인한 뒤 복사합니다.'));
-  if (entry || data.catalogRevision) {
-    const labActions = element('div', '', 'battle-actions');
-    const toLab = element('button', '이 배치를 연구실에서 열기', 'secondary');
-    toLab.type = 'button';
-    toLab.addEventListener('click', () => Lab.importReview(data));
-    labActions.append(toLab);
-    boards.append(labActions);
   }
 
   const factors = section(compact ? '배치 실험 · 확인할 점' : '승패 요인');
@@ -328,34 +310,38 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   for (const item of data.unknowns) evidenceList.append(element('li', `추가 확인 · ${item}`));
   if (!evidenceList.children.length) evidenceList.append(element('li', '확인된 정보가 없습니다.'));
   evidence.append(evidenceList);
-  const shortcuts = element('nav', '', 'report-jumps');
-  shortcuts.setAttribute('aria-label', '분석 항목으로 이동');
-  if (compact) {
-    for (const metric of [...metrics.children]) {
-      if (metric.lastChild.textContent === '미확인') metric.remove();
-    }
-    if (!metrics.children.length) metrics.remove();
-    const verify = element('div', '', 'battle-actions');
-    verify.append(experimentButton, element('small', '시작 배치·착용자 미확인 · 원본과 대조해 직접 입력하세요.'));
-    heading.append(verify);
-    report.replaceChildren(heading, factors, economy, evidence);
-    if (data.gear || (gearSource && data.factors?.length)) {
-      const gearPanel = element('section', '', 'panel gear-review');
-      heading.after(gearPanel);
-      GearAdvice.review(gearPanel, data, gearSource);
-    }
-    return;
+  const info = section('핵심 복기', 'round-brief');
+  for (const child of [...heading.children]) {
+    if (child!==header && child!==metrics) info.append(child);
   }
-  for (const [name, target] of [['배치', boards], ['승패 요인', factors], ['덱 전환', decks], ['골드 운용', economy]]) {
-    const button = element('button', name, 'secondary');
-    button.type = 'button';
-    button.addEventListener('click', () => { target.tabIndex = -1; target.focus(); target.scrollIntoView({block:'start'}); });
-    shortcuts.append(button);
+  for (const metric of [...metrics.children]) {
+    if (metric.lastChild.textContent==='미확인') metric.remove();
   }
-  heading.append(shortcuts);
-  report.replaceChildren(heading, boards, factors, decks, economy);
-  if (data.adjustments?.length) report.append(next);
-  report.append(evidence);
+  if(!metrics.children.length) metrics.remove();
+  if(data.economy.best!=='판단 보류') info.append(line('골드 운용',data.economy.best));
+  const sections = [[compact?'배치 조언':'승패 요인',factors]];
+  if(!compact || data.decks.length) sections.push(['덱 전환',decks]);
+  sections.push(['골드 운용',economy]);
+  if(data.adjustments?.length) sections.push(['다음 선택',next]);
+  sections.push(['분석 근거',evidence]);
+  let nav=gearSource?.navigation;
+  if(entry?.match){
+    const rounds=archive.filter(r=>r.match===entry.match).sort((a,b)=>roundOrder(a.review)-roundOrder(b.review));
+    const i=rounds.indexOf(entry);
+    if(i>=0 && rounds.length>1){
+      nav=element('div','','round-navigation');
+      for(const delta of [-1,1]){
+        const btn=element('button',delta<0?'‹':'›','secondary');
+        btn.type='button';
+        btn.setAttribute('aria-label',delta<0?'이전 라운드':'다음 라운드');
+        btn.disabled=!rounds[i+delta];
+        btn.onclick=()=>selectRound(rounds[i+delta]);
+        if(delta>0)nav.append(element('span',(i+1)+' / '+rounds.length));
+        nav.append(btn);
+      }
+    }
+  }
+  ReviewBoard.mount(report,data,{entry,example,source:gearSource,heading,info,nav,sections});
 }
 
 function showEmpty() {

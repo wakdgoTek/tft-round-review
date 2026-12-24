@@ -1,0 +1,112 @@
+/* Keep the matchup and the next action visible together on desktop. */
+#review-view {margin-bottom:18px}
+#review-view .review-intro {margin:12px 0;padding:9px 18px;min-height:64px;border-radius:15px;gap:7px}
+.review-intro .intro-copy {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#review-view .intro-copy h1 {font-size:1.32rem;letter-spacing:-.04em;margin-right:12px}
+#review-view .intro-copy button {margin:0;font-size:13px;padding:7px 11px}
+#review-view .intro-copy p {display:none}
+#review-view .review-mascot {height:84px;width:114px;margin:-20px 12px -20px 0}
+#review-view .layout {gap:14px;grid-template-columns:clamp(230px,20vw,310px) minmax(0,1fr)}
+#review-view .panel {border-radius:14px;padding:14px}
+#review-view aside {gap:10px}
+#review-view aside .fine {font-size:12px;line-height:1.5}
+#review-view aside h2 {font-size:15px}
+#review-view .recorder-panel {gap:8px}
+#review-view .recorder-panel select {width:100%;min-width:0;text-overflow:ellipsis}
+#review-view .recorder-panel>* {min-width:0}
+#review-view .recorder-panel>p:empty {display:none}
+.round-filter {display:flex;gap:3px;padding:3px;background:#141922;border-radius:9px}
+.round-filter button {flex:1;background:transparent;border:0;padding:5px 0;font-size:12px;color:var(--muted);border-radius:7px}
+.round-filter button[aria-pressed=true] {background:#393451;color:#eee9ff}
+#recording-rounds {max-height:clamp(184px,39vh,560px);grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:4px;scrollbar-width:thin}
+#recording-rounds button {display:flex;align-items:center;justify-content:space-between;gap:3px;padding:7px 6px;background:#191e29;border-radius:7px;font-weight:650}
+#recording-rounds button[aria-pressed=true] {border-color:#c3afff;background:#41375c;color:white}
+#recording-rounds span {font-size:10px;color:#9ea8ba;letter-spacing:-.03em}
+#recording-rounds [data-result="승리"] span {color:var(--own)}
+#recording-rounds [data-result="패배"] span {color:var(--opp)}
+#recording-rounds p {grid-column:1/-1}
+#report {container:report / inline-size;gap:10px;align-content:start;outline:none}
+.review-top {display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:4px 0 10px}
+#report .review-top>.panel {display:flex;flex:1;flex-wrap:wrap;gap:10px;align-items:center;border:0;padding:0;background:none;box-shadow:none}
+#report .report-head {align-items:center;gap:10px;flex-wrap:wrap}
+#report .report-head h2 {font-size:19px}
+#report .metrics {display:flex;flex-wrap:wrap;gap:6px;margin:0 0 0 auto}
+#report .metric {display:flex;align-items:center;gap:7px;padding:5px 10px;border:0;border-radius:7px;background:#232936;font-size:13px}
+#report .metric small {font-size:11px}
+#report .metric:nth-child(1) strong {color:#ff9ba8}
+#report .metric:nth-child(2) strong {color:#ffdc88}
+#report .round-navigation {margin:0;flex:none}
+.review-tabs {display:flex;gap:4px;flex-wrap:wrap}
+.review-tabs button {padding:6px 12px;border-color:transparent;background:transparent;color:#bdc3d5;font-size:13px;border-radius:8px}
+.review-tabs button:hover {background:#222737}
+.review-tabs [aria-pressed=true] {background:#37314f;border-color:#524770;color:#e6dfff}
+#report .arena-layout {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(250px,1fr);align-items:start;gap:12px}
+#report .arena {background:linear-gradient(170deg,#222534,#191e29 54%,#1a2630);padding:12px 16px 14px}
+.arena-title,.arena-team,.arena-tools,.arena-buttons,.inspect-head {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.arena-title,.arena-team {justify-content:space-between}
+#report .arena-title h2 {font-size:15px}
+.arena-title small,.arena-legend {font-size:11px;color:#b1b7ca}
+.arena-grid {width:min(100%,clamp(340px,56vh,640px));margin:auto;font-variant-numeric:tabular-nums}
+.arena-side {--team:#8ce7c7;--empty-hex:#273c42;--stripe:#31494b;--tile:#386365}
+.arena-side.enemy {--team:#ffacb0;--empty-hex:#40313f;--stripe:#513948;--tile:#744452;border-bottom:1px dashed #656375;margin-bottom:4px;padding-bottom:4px}
+.arena-team {color:var(--team);font-size:13px;justify-content:start;padding:6px 0}
+.arena-team span,.arena-team small {font-size:11px}
+.arena-team small {margin-left:auto}
+.arena-grid .hex-row {grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:0;padding:0 6.3% 0 15px;position:relative}
+.arena-grid .hex-row+.hex-row {margin-top:2px}
+.arena-grid .hex-row:nth-of-type(even) {padding:0 0 0 calc(6.3% + 15px)}
+.arena-grid .hex-row>small {font-size:10px;color:var(--team);opacity:.72;position:absolute;left:0}
+.arena-grid .hex-cell {width:100%;aspect-ratio:1.14;container-type:inline-size;clip-path:polygon(23% 1%,77% 1%,100% 50%,77% 99%,23% 99%,0 50%)}
+.arena-grid button.hex-cell {border:0;clip-path:none;background:none;isolation:isolate;position:relative;min-height:0;overflow:visible;transition:filter .13s}
+.arena-grid .occupied::before,.arena-grid .board-portrait {position:absolute;clip-path:polygon(23% 1%,77% 1%,100% 50%,77% 99%,23% 99%,0 50%)}
+.arena-grid .occupied::before {content:'';inset:0;background:var(--cost-color);z-index:-2}
+.arena-grid .board-portrait {inset:4%;width:92%;height:92%;opacity:1;z-index:-1}
+.arena-grid .occupied:not(:has(.board-portrait))::before {background:var(--tile)}
+.arena-grid .occupied:is(:hover,:focus-visible,[aria-pressed=true]) {filter:drop-shadow(0 0 5px #d6beff);z-index:3}
+.arena-grid .occupied:is(:hover,[aria-pressed=true])::before {background:#fff}
+.arena-grid .occupied:not(:has(.board-portrait)):hover::before {background:#67538a}
+.arena-grid .lab-cell .cell-label {position:absolute;bottom:5%;max-width:90%;padding:1px 3px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(9px,17cqi,13px);border-radius:4px;background:#101322e0;color:white;line-height:1.18}
+.arena-grid .lab-cell:not(:has(.board-portrait)) .cell-label {bottom:32%}
+.arena-grid .occupied:not(:has(.board-portrait)) .cell-label {font-size:clamp(9px,22cqi,15px)}
+.arena-original {width:100%}
+.arena-original img {width:100%;display:block;border-radius:6px;margin-bottom:6px}
+.arena-grid .board-cost {right:1%;top:5%;font-size:clamp(8px,16cqi,12px);padding:1px 2px;border-radius:4px}
+.arena-grid .board-rank {top:-5%;font-size:clamp(8px,18cqi,14px)}
+.arena-grid .board-gear {bottom:-3%}
+.arena-grid .gear-icon {cursor:pointer;width:27%}
+.arena-grid .lab-cell:has(.gear-icon) .cell-label {bottom:26%}
+.arena-legend {text-align:center;white-space:pre-wrap;padding:6px 0 10px}
+.arena-buttons {flex:1}
+.arena-buttons button {flex:1;font-size:13px;padding:8px 6px;white-space:nowrap}
+.arena-insights {display:grid;gap:10px;min-width:0}
+#report .round-brief,.arena-inspect,.arena-reserve {font-size:13px;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6}
+#report .round-brief h2 {color:#d0c0ff;font-size:15px}
+.round-brief .summary {margin:6px 0 10px}
+.round-brief .analysis-notice {margin:10px 0;padding:9px 11px}
+.round-brief details {margin:7px 0;font-size:12px}
+.round-brief .report-note {padding:0;margin-top:7px}
+.report-note button {font-size:11px;padding:4px 6px}
+.arena-inspect,.arena-reserve {border:1px solid #373e50;border-radius:14px;padding:13px;background:#1c212d}
+.arena-inspect p {margin:5px 0;color:var(--muted)}
+.arena-inspect .arena-buttons:not(:empty) {margin-top:9px}
+.inspect-head small {display:block;font-size:11px}
+.inspect-head .board-portrait,.reserve-unit .board-portrait {width:40px;height:40px;position:static;display:block;z-index:auto;border-radius:8px;opacity:1;flex:none}
+.reserve-row {display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.reserve-row small {flex-basis:100%}
+.reserve-unit {display:grid;text-align:center;border:0;gap:3px;background:transparent;font-size:10px;padding:0}
+.reserve-unit[aria-pressed=true] {color:var(--accent)}
+.reserve-unit span:last-child {max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container report (max-width:660px){
+  #report .arena-layout {grid-template-columns:1fr}
+  #report .metrics {margin-left:0}
+  .review-top {flex-wrap:wrap}
+  .review-tabs button {padding:5px 7px}
+}
+@media(max-width:760px){
+  #review-view .layout {grid-template-columns:1fr}
+  #review-view .review-mascot {display:none}
+  #review-view .intro-copy h1 {width:100%}
+  #review-view aside {grid-template-columns:1fr}
+  #review-view .history:has(.history-list:empty){display:none}
+  #recording-rounds {max-height:120px}
+}
