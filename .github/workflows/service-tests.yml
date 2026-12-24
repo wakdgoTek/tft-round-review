@@ -7,6 +7,8 @@ on:
       - public_data.py
       - tier_collection.py
       - tft_stats.py
+      - recordings.py
+      - recognition_stats.py
       - Dockerfile
       - .dockerignore
       - docs/**
@@ -47,8 +49,8 @@ jobs:
         shell: bash
         run: |
           docker build -t tft-review-service .
-          container=$(docker run --init --rm -d -p 127.0.0.1::8080 tft-review-service)
-          trap 'docker logs "$container"; docker stop "$container" >/dev/null' EXIT
+          container=$(docker run --init -d -p 127.0.0.1::8080 tft-review-service)
+          trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
           address=$(docker port "$container" 8080/tcp)
           curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 1 --max-time 5 "http://$address/healthz" | jq -e '.ok'
           curl --fail --silent --show-error "http://$address/api/v1/status" | jq -e '.history == false and .tierPlatforms == []'
