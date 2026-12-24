@@ -41,6 +41,27 @@ def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
         loc = p.locator
+        # An unarmed body match should be inspectable without loading the
+        # capture until the user expands the local evidence.
+        p.evaluate('''async () => {
+            const root = document.createElement('aside');
+            root.id = 'pose-test';
+            document.body.prepend(root);
+            const data = await (await fetch('/api/catalog')).json();
+            const row = {
+                gear:{version:data.dataVersion,patch:data.patchAtSync,holders:[],capture:1,aspect:2},
+                teams:[[], [{id:data.units[0].id,source:'기물 외형 추정'}]], bars:[3,3],
+                bodyMatches:[{id:data.units[0].id,team:1,x:.45,y:.12,equipped:false}]
+            };
+            await GearAdvice.review(root, {}, {
+                recognize: async () => ({row}), image: () => '/TFT-Round-Review.ico'
+            });
+        }''')
+        expect(loc('#pose-test .gear-zoom')).to_have_count(0)
+        loc('#pose-test .body-evidence summary').click()
+        expect(loc('#pose-test .gear-zoom')).to_have_count(1)
+        expect(loc('#pose-test .gear-zoom')).to_contain_text('상대')
+        loc('#pose-test').evaluate('(el)=>el.remove()')
         # The compact cloud/local path has no guaranteed opening positions.
         p.evaluate('''async () => {
             const sample = await (await fetch('/demo.json')).json();

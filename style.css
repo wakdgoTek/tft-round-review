@@ -492,6 +492,9 @@ textarea { resize: vertical; }
 .recognized-team .advice-title { font-size:.86rem; margin:0 0 8px; color:var(--own); }
 .recognized-team + .recognized-team .advice-title { color:#ffb3ac; }
 .recognized-list { display:flex; flex-wrap:wrap; gap:5px; }
+.body-evidence { margin:8px 0; padding:9px 12px; border:1px solid #49485f; border-radius:10px; }
+.body-evidence summary { font-size:13px; cursor:pointer; font-weight:600; }
+.body-evidence .gear-compare { flex-wrap:wrap; margin-top:8px; }
 .recognized-tile { position:relative; padding:4px 2px; width:76px; display:flex; flex-direction:column; align-items:center; gap:3px; font-size:12px; text-align:center; }
 .recognized-tile > .advice-art { width:42px; height:42px; border-radius:9px; box-shadow:0 0 0 1px #7d8195; }
 .recognized-tile small { font-size:10px; color:var(--muted); }

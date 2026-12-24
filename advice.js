@@ -395,15 +395,18 @@ const GearAdvice = (() => {
     return {racks,total,linked,unknown};
   }
 
-  function rosterEvidence(root,result,holders,gear,units,items) {
+  function rosterEvidence(root,result,holders,gear,units,items,source) {
     const row=result.row;
     const head=element('div','','advice-title');
     const checked=row.confirmed?.length===2;
     head.append(element('h2','교전 기물'),element('small',checked?'마지막 교전 · 결과 대조':'자동 추정 · 일부 누락 가능'));
     root.append(head);
     const sides=row.teams.map((_,i)=>allocation(holders,i));
+    const poses=(row.bodyMatches||[]).filter(m=>!m.equipped ||
+      holders.some(h=>h.team===m.team && h.unit?.id===m.id && h.reason==='기물 외형 추정'));
     const teams=row.teams.map((entries,side)=>{
-      const visible=new Map(entries.map(u=>[u.id,{...u}]));
+      const visible=new Map(entries.filter(u=>u.source!=='기물 외형 추정' ||
+        poses.some(m=>m.team===side && m.id===u.id)).map(u=>[u.id,{...u}]));
       const extra=[];
       for (const h of sides[side].racks) {
         if (!h.unit) continue;
@@ -426,6 +429,8 @@ const GearAdvice = (() => {
     sides.forEach(({total,linked,unknown},i)=>{
       const team=view.children[i];
       const stats=team.querySelector('.advice-title small');
+      const bodies=poses.filter(m=>m.team===i).length;
+      if (bodies) stats.textContent+=' · 외형 추정 '+bodies+'명';
       stats.textContent+=total?' · 착용자 연결 '+linked+'/'+total+'개':' · 장비 미감지';
       stats.title='캡처에서 읽은 장비 중 착용자를 연결한 개수입니다. 정답률과 다릅니다.';
       team.querySelectorAll('.recognized-tile').forEach(tile=>{
@@ -446,9 +451,24 @@ const GearAdvice = (() => {
       team.append(pending);
     });
     root.append(view);
+    if (poses.length && source?.image && row.gear?.aspect) {
+      const detail=element('details','','body-evidence');
+      detail.append(element('summary','외형으로 찾은 기물 '+poses.length+'명 · 원본 확인'));
+      detail.ontoggle=()=>{
+        if (!detail.open || detail.childElementCount>1) return;
+        const strip=element('div','','gear-compare');
+        for (const m of poses) {
+          const label=(m.team?'상대':'아군')+' · '+(units.get(m.id)?.label||'미확인');
+          const crop=evidenceCrop(source,{...row.gear,x:m.x,y:m.y},label);
+          if (crop) strip.append(crop);
+        }
+        detail.append(strip,element('small','체력바 아래의 윤곽과 색을 대조한 추정입니다. 기물이 겹치면 잘못 연결될 수 있습니다.','fine'));
+      };
+      root.append(detail);
+    }
     const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
       '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했습니다. '+
-      '스킬과 장비, 재대결 화면을 대조한 후보라서 가림이나 장비 이동으로 틀릴 수 있습니다. 장비가 있는 기물이나 미확인 아이콘을 누르면 근거를 볼 수 있어요.';
+      '외형·스킬·장비와 재대결 화면을 대조한 후보라서 가림이나 장비 이동으로 틀릴 수 있습니다. 장비가 있는 기물이나 미확인 아이콘을 누르면 근거를 볼 수 있어요.';
     root.append(element('p',text,'fine'));
     if (row.recoveredFrom) root.append(element('p',
       '캡처 '+row.recoveredFrom+'에서 장비가 다 보이지 않아 같은 교전의 캡처 '+row.gear.capture+'로 다시 읽었습니다.','fine'));
@@ -550,7 +570,7 @@ const GearAdvice = (() => {
           return {...h,unit,stars,index:i,reason,profile:gear.profiles?.[unit?.id],location,
             items:h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>items.get(m.id)).filter(Boolean)};
         });
-        if (result?.row) rosterEvidence(root,result,holders,gear,units,items);
+        if (result?.row) rosterEvidence(root,result,holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');

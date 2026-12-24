@@ -15,6 +15,8 @@ from PIL import Image
 
 import armory
 import board_cues
+import body_vision
+import catalog
 import gear_evidence
 import opening_mana
 from recordings import FRAME_NAMES, compact_shop_button, read_json, write_json
@@ -347,7 +349,8 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             else:
                 h['badge'] = badges.get((round(h['x']*image.width),round(h['y']*image.height)))
         ranks = Counter(int(y >= image.height*.39) for _,y in bars[0])
-        row = dict(_strip=combat_strip(image), _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
+        row = dict(_bodies=body_vision.scan(image, bars), _strip=combat_strip(image),
+                    _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
         if retry is None and slot in ('before-bars','both-bars','opening','opening-alt','opening-late'):
@@ -382,6 +385,14 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
     final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
                       roster, eligible_last=eligible_last)
+    if paused():
+        return {}
+    samples = body_vision.load(catalog.DATA_DIR / 'body-library.json', data, roster)
+    body_vision.identify(groups, samples, paused)
+    for row in groups.values():
+        row.pop('_bodies', None)
+    if paused():
+        return {}
     return dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
 
 def clean_boards(players, data):
@@ -476,7 +487,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 5
+CACHE_REVISION = 6
 
 
 def stable_items(items):
@@ -994,8 +1005,14 @@ def cached(recorder, identifier, data, snapshot_only=False):
         cache = directory/'postgame-units.json'
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
+        try:
+            library_stamp = (catalog.DATA_DIR / 'body-library.json').stat().st_mtime_ns
+        except OSError:
+            library_stamp = 0
         existing = read_json(cache, {})
-        if (existing.get('revision') == CACHE_REVISION and existing.get('version') == data['dataVersion']
+
+        if (existing.get('revision') == CACHE_REVISION and existing.get('bodyLibrary') == library_stamp
+                and existing.get('version') == data['dataVersion']
                 and existing.get('catalogRevision') == data.get('dataRevision')
                 and existing.get('patch') == data['patchAtSync']
                 and existing.get('indices') == fingerprint):
@@ -1011,8 +1028,8 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         result = analyze(directory, record, data, logs, boards, paused)
         if result and not paused():
-            result.update(revision=CACHE_REVISION, indices=fingerprint, patch=data['patchAtSync'],
-                          catalogRevision=data.get('dataRevision'))
+            result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint,
+                          patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
             write_json(cache, result)
             return result
         return {}
