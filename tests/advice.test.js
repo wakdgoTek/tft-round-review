@@ -163,3 +163,52 @@ test('rejecting a visual name does not keep it as an inferred piece',()=>{
   assert.equal(result.teams[0].length,0);
   assert.equal(result.bodyMatches.length,0);
 });
+
+test('manual loadout survives marker reordering but not a changed location, side or equipment',()=>{
+  const a=rack(1,.4), b=rack(1,.6,'DA_InfinityEdge');
+  const load={ids:['DA_InfinityEdge','DA_InfinityEdge'],stars:2,unit:'DA_Lillia19'};
+  const edit=coach.bindEdits([a,b],null,names,items);
+  edit.changes['load:0']=load;
+  edit.changes[0]='DA_Lillia19';
+  const saved=JSON.parse(JSON.stringify(edit.snapshot().data));
+  const again=coach.bindEdits([b,a],saved,names,items);
+  assert.deepEqual(again.changes,{'load:1':load,1:'DA_Lillia19'});
+  for(const rows of [[a,a],[{...a,team:0}],[{...a,x:.46}],[rack(1,.4,'DA_Deathblade')]]) {
+    const missing=coach.bindEdits(rows,saved,names,items);
+    assert.deepEqual(missing.changes,{});
+    assert.equal(missing.snapshot().skipped,1);
+  }
+  for(const row of [{...load,stars:7},{...load,unit:'bad'},{...load,ids:['nope']},{...load,ids:3},
+    {...load,ids:['DA_ThiefsGloves','DA_InfinityEdge']},{...load,ids:Array(4).fill('DA_InfinityEdge')}]) {
+    const bad=structuredClone(saved);
+    bad.records[0].load=row;
+    assert.deepEqual(coach.bindEdits([a],bad,names,items).changes,{});
+  }
+  assert.equal(coach.validEquipment([],items),true);
+  assert.equal(coach.validEquipment(['DA_ThiefsGloves'],items),true);
+  assert.equal(coach.validEquipment([armory.items.find(i=>!i.equipable).id],items),false);
+});
+
+test('new items stay with the observed point and manual stars cannot follow a different champion',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const point={team:1,x:.5,y:.239};
+  const gear={holders:[],points:[point],aspect:2};
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  const [a,b]=roster.units;
+  const row={gear,bodyMatches:[{...point,id:a.id}],teams:[[],[{id:a.id}]]};
+  const original=structuredClone(row);
+  const load={stars:3,unit:a.id,ids:['DA_InfinityEdge','DA_InfinityEdge']};
+  const render=(changes,r=row)=>coach.displayedHolders(anchors,lookup,gear,r,changes,{units,items,gear:armory});
+  const [direct]=render({'load:0':load});
+  assert.equal(direct.unit.id,a.id);
+  assert.equal(direct.stars,3);
+  assert.deepEqual(direct.items.map(i=>i.id),load.ids);
+  const [other]=render({'load:0':load,0:b.id});
+  assert.equal(other.stars,undefined);
+  assert.equal(other.unit.id,b.id);
+  const [late]=render({'load:0':load},{...row,bodyMatches:[{...point,id:a.id,frame:'opening-alt'}]});
+  assert.equal(late.unit,undefined);
+  assert.equal(late.stars,undefined);
+  assert.deepEqual(row,original);
+  assert.deepEqual(render({}),[]);
+});

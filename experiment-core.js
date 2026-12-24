@@ -46,7 +46,7 @@ const Experiment = (() => {
         stars: u.stars || 0,
         // Empty arrays in legacy AI reports may mean the model saw nothing.
         itemIds:
-          Array.isArray(u.items) && u.items.length && u.items.length >= (u.itemNames?.length || 0)
+          Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true) && u.items.length >= (u.itemNames?.length || 0)
             ? [...u.items]
             : null,
       }));

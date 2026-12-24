@@ -33,12 +33,14 @@ const ReviewBoard = (() => {
       const found = new Map(), conflicts = new Set();
       const unplaced = [];
       const entries = row?.teams?.[team] || [];
-      function add(point,id,items,detail,entry) {
+      function add(point,id,items,detail,entry,holder) {
         const pos = project(point,observed.aspect);
         const unit = units.get(id);
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
           items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
+        if(holder?.manualStars)piece.stars=holder.stars;
+        if(holder?.manualGear)piece.gearConfirmed=true;
         if (!pos) {if (unit || items.length) unplaced.push(piece);return;}
         const k=pos.row*10+pos.column, old=found.get(k);
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
@@ -51,8 +53,8 @@ const ReviewBoard = (() => {
       for (const h of holders) {
         // Removing the last incorrect item must not clear an independently
         // corrected name at this marker.
-        if (h.team!==team || (!h.items.length && !h.manualName)) continue;
-        add(h,h.unit?.id,h.items.map(i=>i.id),h.reason||'장비 아이콘',h.index);
+        if (h.team!==team || (!h.items.length && !h.manualName && !h.manualGear && !h.manualStars)) continue;
+        add(h,h.unit?.id,h.items.map(i=>i.id),h.reason||'장비 아이콘',h.index,h);
       }
       for (const m of row?.bodyMatches||[]) {
         if (m.team!==team || m.equipped || !units.has(m.id)) continue;
@@ -198,6 +200,182 @@ const ReviewBoard = (() => {
       if(!undo && id!==edit.value)note.append(button('되돌리기',()=>applyName(team,u,edit,edit.value,true)));
       detail.prepend(note);
     }
+    function applyLoad(team,u,edit,next,undo=false) {
+      const saved=edit.setLoad(next);
+      if(saved===undefined)return;
+      jumpTo(team,u);
+      const note=element('p',saved ? (next?'장비·성급 저장됨':'장비·성급 수정 취소됨') : '현재 화면에만 적용됨','edit-feedback');
+      note.setAttribute('role','status');
+      if(!undo)note.append(button('되돌리기',()=>applyLoad(team,u,edit,edit.load,true)));
+      detail.prepend(note);
+    }
+
+    function loadDialog(u,team,edit) {
+      // Keep the draft separate until confirmation. Mount inside this report
+      // so a change of round cannot write through a stale modal.
+      const modal=element('dialog','','rack-dialog');
+      modal.setAttribute('aria-label','장비·성급 수정');
+      const close=()=>modal.close();
+      modal.addEventListener('close',()=>modal.remove(),{once:true});
+      const heading=element('header');
+      const portrait=face(context.units.get(u.unitId));
+      const evidence=crop(u);
+      if(portrait)heading.append(portrait);
+      if(evidence)heading.append(evidence);
+      const title=element('div');
+      title.append(element('strong',u.name),element('small',titles[team]+' · '+u.row+'열 '+u.column+'칸 · 이 라운드만 수정'));
+      heading.append(title,button('닫기',close));
+
+      const {items}=context;
+      const glove=u.items.find(id=>Gear19.isGlove(id));
+      const draft=glove ? [glove] : [...u.items];
+      let selectedSlot=draft.length<3 ? draft.length : 0;
+      let changed=false, stars=edit.load?.unit===u.unitId ? edit.load.stars : null;
+      const rank=element('div','','rack-stars');
+      rank.append(element('strong','성급'));
+      if(u.unitId) {
+        const buttons=[null,1,2,3,4].map(n=>button(n ? '★'.repeat(n) : '자동',()=>{
+          stars=n;
+          updateStars();
+        }));
+        function updateStars() {
+          buttons.forEach((b,i)=>{
+            b.setAttribute('aria-label',i ? i+'성' : '자동 성급');
+            b.setAttribute('aria-pressed',String(i===(stars||0)));
+          });
+        }
+        updateStars();
+        rank.append(...buttons);
+      } else rank.append(element('small','이름을 먼저 지정하면 성급도 고칠 수 있어요.'));
+
+      const rack=element('div','','rack-slots');
+      const note=element('small','','rack-message');
+      note.setAttribute('role','status');
+      const query=element('input');
+      query.type='search';
+      query.placeholder='전체 아이템 검색';
+      query.setAttribute('aria-label','복기 아이템 검색');
+      const search=element('div','','rack-search');
+      let page=0;
+      const prev=button('‹',()=>list(page-1));
+      const next=button('›',()=>list(page+1));
+      prev.setAttribute('aria-label','이전 아이템 목록');
+      next.setAttribute('aria-label','다음 아이템 목록');
+      const count=element('small');
+      count.setAttribute('aria-live','polite');
+      search.append(query,prev,count,next);
+      const filters=element('div','','rack-filters');
+      const results=element('div','','rack-results');
+      const categories={normal:'완성',basic:'재료',radiant:'찬란한',artifact:'유물',emblem:'상징',other:'기타'};
+      let kind='normal';
+      for(const [id,label] of Object.entries(categories)){
+        const b=button(label,()=>{kind=id;query.value='';list();});
+        b.dataset.kind=id;
+        filters.append(b);
+      }
+      function icon(b,item){
+        if(item?.icon){
+          const img=element('img');
+          img.alt='';
+          img.onerror=()=>img.remove();
+          img.src=item.icon;
+          b.append(img);
+        }
+        b.append(element('span',item?.name||'＋ 추가'));
+      }
+      function choose(item) {
+        const next=[...draft];
+        next[selectedSlot]=item.id;
+        if(!GearAdvice.validEquipment(next,items)){
+          note.textContent=next.some(Gear19.isGlove) ? '도적의 장갑은 단독으로 장착합니다. 다른 장비를 먼저 빼세요.' : '중복 착용할 수 없는 조합입니다.';
+          return;
+        }
+        const adding=selectedSlot===draft.length;
+        draft[selectedSlot]=item.id;
+        changed=true;
+        if(adding)selectedSlot=Math.min(draft.length,2);
+        slots();
+      }
+      function slots(){
+        rack.replaceChildren();
+        for(let i=0;i<3;i++) {
+          const item=items.get(draft[i]);
+          const cell=element('div');
+          const b=button('',()=>{selectedSlot=i;slots();},'rack-slot');
+          b.setAttribute('aria-pressed',String(i===selectedSlot));
+          b.setAttribute('aria-label',(i+1)+'번 장비 · '+(item?.name||'추가'));
+          b.disabled=i>draft.length;
+          if(!b.disabled)icon(b,item);
+          else b.textContent='—';
+          cell.append(b);
+          if(item){
+            const remove=button('×',()=>{
+              draft.splice(i,1);
+              changed=true;
+              selectedSlot=Math.min(i,draft.length);
+              slots();
+            },'rack-remove');
+            remove.setAttribute('aria-label',item.name+' 빼기');
+            cell.append(remove);
+          }
+          rack.append(cell);
+        }
+        note.textContent=draft.some(Gear19.isGlove) ? '도적의 장갑은 고정 장비만 표시합니다.' :
+          changed&&!draft.length ? '고정 장비 없음으로 반영합니다.' :
+          (selectedSlot+1)+'번 칸에 넣을 아이템을 선택하세요.';
+      }
+      function list(requested=0){
+        const text=query.value.toLowerCase().replaceAll(' ','');
+        for(const b of filters.children)b.setAttribute('aria-pressed',String(!text&&kind===b.dataset.kind));
+        const matching=[...items.values()].filter(item=>{
+          const category=Object.hasOwn(categories,item.kind)?item.kind:'other';
+          return item.equipable && (text ? (item.name+item.id).toLowerCase().replaceAll(' ','').includes(text) : category===kind);
+        });
+        const size=(innerWidth<=560?4:6)*(innerHeight<=670?2:3);
+        const pages=Math.max(1,Math.ceil(matching.length/size));
+        page=Math.min(pages-1,Math.max(0,requested));
+        prev.disabled=page===0;
+        next.disabled=page===pages-1;
+        count.textContent=(page+1)+' / '+pages;
+        results.replaceChildren();
+        for(const item of matching.slice(page*size,(page+1)*size)){
+          const category=Object.hasOwn(categories,item.kind)?item.kind:'other';
+          const b=button('',()=>choose(item),'rack-item');
+          b.dataset.item=item.id;
+          b.setAttribute('aria-label',item.name);
+          b.title=item.name+' · '+(item.passive||categories[category]);
+          icon(b,item);
+          results.append(b);
+        }
+        if(!results.childElementCount)results.append(element('small','검색 결과가 없습니다.'));
+        results.scrollTop=0;
+      }
+      query.oninput=()=>list();
+      query.onkeydown=e=>{
+        if(e.key==='Enter'&&!e.isComposing&&prev.disabled&&next.disabled&&results.querySelectorAll('button').length===1)results.querySelector('button').click();
+      };
+      const footer=element('footer');
+      const reset=button('장비·성급 복원',()=>{close();applyLoad(team,u,edit,null);});
+      reset.hidden=!edit.load;
+      const empty=button('장비 없음',()=>{draft.length=0;selectedSlot=0;changed=true;slots();});
+      const save=button('이 라운드에 적용',()=>{
+        const ids=changed ? draft.slice() : edit.load?.ids??null;
+        if(ids!==null && !GearAdvice.validEquipment(ids,items)){
+          note.textContent='함께 장착할 수 없는 장비를 먼저 빼세요.';
+          return;
+        }
+        const next=ids!==null||stars ? {ids,stars,unit:stars?u.unitId:null} : null;
+        close();
+        if(JSON.stringify(next)!==JSON.stringify(edit.load))applyLoad(team,u,edit,next);
+      },'primary');
+      footer.append(reset,empty,save);
+      slots();
+      list();
+      modal.append(heading,rank,rack,note,search,filters,results,footer);
+      shell.append(modal);
+      modal.showModal();
+      query.focus({preventScroll:true});
+    }
     function endDrag() {
       dragging=null;
       for(const tile of grid.querySelectorAll('.can-link,.link-focus'))tile.classList.remove('can-link','link-focus');
@@ -315,8 +493,8 @@ const ReviewBoard = (() => {
       if(portrait)head.append(portrait);
       const holder=inferred && u.entry!=null ? context.holders[u.entry] : null;
       const comparison=holder && GearAdvice.boardComparison(holder,context.observed,source);
-      const original=!comparison && unit && crop(u);
-      if(original)head.append(original);
+      const evidence=!comparison && unit && crop(u);
+      if(evidence)head.append(evidence);
       const identity=element('div');
       identity.append(element('strong',u.name),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
         unit?unit.cost+'코스트':'',u.stars?u.stars+'성':'성급 미확인'].filter(Boolean).join(' · ')));
@@ -324,7 +502,7 @@ const ReviewBoard = (() => {
       detail.replaceChildren(head);
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
       const names=u.itemNames?.length ? u.itemNames : known;
-      detail.append(element('p',names.length?names.join(' · '):'장비 미확인'));
+      detail.append(element('p',names.length?names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
       if(u.detail)detail.append(element('small',u.detail));
       if(comparison)detail.append(comparison);
       const tools=element('div','','arena-buttons');
@@ -334,8 +512,13 @@ const ReviewBoard = (() => {
         const rack=gearPanel.querySelectorAll('.advice-entry')[u.entry];
         if(rack){rack.open=true;rack.scrollIntoView({block:'nearest'});}
       }));
+      const edit=inferred && teams[team].units!==original[team].units && context.editor?.(team,u);
+      if(edit) {
+        const open=button('장비·성급 수정',()=>loadDialog(u,team,edit),'open-rack');
+        if(edit.load)open.dataset.edited='true';
+        tools.prepend(open);
+      }
       detail.append(tools);
-      const edit=inferred && context.editor?.(team,u);
       if(edit)detail.append(editPanel(u,team,edit));
       if(links[team].sources.includes(u) && links[team].targets.length)detail.append(linkChoices(team,u));
       if (detail.getBoundingClientRect().top>window.innerHeight-90) detail.scrollIntoView({block:'nearest'});
@@ -361,7 +544,10 @@ const ReviewBoard = (() => {
         const half=element('div','','arena-side '+(team?'enemy':'ally'));
         const tag=element('header','','arena-team');
         tag.append(element('strong',titles[team]),element('span',counts[team]+'명 식별'));
-        const edited=editable ? side.units.filter(p=>context.editor(team,p)?.value) : [];
+        const edited=editable ? side.units.filter(p=>{
+          const edit=context.editor(team,p);
+          return edit?.value || edit?.load;
+        }) : [];
         if(edited.length){
           const next=button('수정 '+edited.length+' ›',()=>{
             const index=edited.findIndex(p=>tileAt(team,p)===selected);

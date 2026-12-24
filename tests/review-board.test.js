@@ -81,3 +81,15 @@ test('ignoring every item keeps an explicit name on its observed marker',()=>{
   assert.equal(unlinked.units[0].unitId,'');
   assert.equal(unlinked.unplaced[0].unitId,'a');
 });
+
+test('explicit empty gear and corrected stars survive board import without changing original evidence',()=>{
+  const p={team:1,x:.5,y:.239};
+  const row={teams:[[],[{id:'a',stars:1}]],bodyMatches:[{...p,id:'a'}]};
+  const [own,opponent]=infer({units,row,observed:{aspect:2,points:[p]},holders:[{...p,unit:units.get('a'),
+    items:[],manualGear:true,manualStars:true,stars:2,index:0}]});
+  const draft=require('../experiment-core.js').reviewDraft({boards:{own,opponent}});
+  assert.equal(draft[1].length,1);
+  assert.equal(draft[1][0].stars,2);
+  assert.deepEqual(draft[1][0].itemIds,[]);
+  assert.equal(row.teams[1][0].stars,1);
+});
