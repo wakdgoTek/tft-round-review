@@ -375,7 +375,7 @@ const GearAdvice = (() => {
   }
 
   function evidenceCrop(source,point,caption) {
-    const url=source.image(point.capture,point.index);
+    const url=source.image(point.capture,point.index,point.frame);
     if (!url || !point.aspect) return null;
     const box=element('div','','gear-zoom');
     const crop=element('div');
@@ -453,15 +453,18 @@ const GearAdvice = (() => {
     root.append(view);
     if (poses.length && source?.image && row.gear?.aspect) {
       const detail=element('details','','body-evidence');
-      detail.append(element('summary','외형으로 찾은 기물 '+poses.length+'명 · 원본 확인'));
+      const recovered=poses.filter(m=>m.frame).length;
+      const after=recovered?' · 배너 후 '+recovered+'명':'';
+      detail.append(element('summary','외형으로 찾은 기물 '+poses.length+'명'+after+' · 원본 확인'));
       detail.ontoggle=()=>{
         if (!detail.open || detail.childElementCount>1) return;
         const strip=element('div','','gear-compare');
         for (const m of poses) {
           const label=(m.team?'상대':'아군')+' · '+(units.get(m.id)?.label||'미확인');
-          const crop=evidenceCrop(source,{...row.gear,x:m.x,y:m.y},label);
+          const crop=evidenceCrop(source,{...row.gear,x:m.x,y:m.y,frame:m.frame},label+(m.frame?' · 배너 후':''));
           if (crop) strip.append(crop);
         }
+        if (recovered) detail.append(element('p','배너가 사라진 뒤 같은 교전에서 확인한 이름입니다. 이동했을 수 있어 시작 위치와 장비는 연결하지 않았습니다.','fine'));
         detail.append(strip,element('small','체력바 아래의 윤곽과 색을 대조한 추정입니다. 기물이 겹치면 잘못 연결될 수 있습니다.','fine'));
       };
       root.append(detail);

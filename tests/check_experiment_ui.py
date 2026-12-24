@@ -51,16 +51,17 @@ def check(browser, folder):
             const row = {
                 gear:{version:data.dataVersion,patch:data.patchAtSync,holders:[],capture:1,aspect:2},
                 teams:[[], [{id:data.units[0].id,source:'기물 외형 추정'}]], bars:[3,3],
-                bodyMatches:[{id:data.units[0].id,team:1,x:.45,y:.12,equipped:false}]
+                bodyMatches:[{id:data.units[0].id,team:1,x:.45,y:.12,equipped:false,frame:'opening-late'}]
             };
             await GearAdvice.review(root, {}, {
-                recognize: async () => ({row}), image: () => '/TFT-Round-Review.ico'
+                recognize: async () => ({row}), image: (_,__,slot) => slot==='opening-late' ? '/TFT-Round-Review.ico' : null
             });
         }''')
         expect(loc('#pose-test .gear-zoom')).to_have_count(0)
         loc('#pose-test .body-evidence summary').click()
         expect(loc('#pose-test .gear-zoom')).to_have_count(1)
         expect(loc('#pose-test .gear-zoom')).to_contain_text('상대')
+        expect(loc('#pose-test .gear-zoom')).to_contain_text('배너 후')
         loc('#pose-test').evaluate('(el)=>el.remove()')
         # The compact cloud/local path has no guaranteed opening positions.
         p.evaluate('''async () => {

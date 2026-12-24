@@ -13,7 +13,7 @@ WIDTH, HEIGHT = 64, 56
 DIM = 10 * 12 * 6
 OFFSETS = ((2, 2), (1, 2), (3, 2), (2, 1), (2, 3), (1, 1), (1, 3), (3, 1), (3, 3), (2, 4), (1, 4), (3, 4))
 SCHEMA = 1
-MAX_REFERENCES = 240
+MAX_REFERENCES = 440
 
 
 @dataclass(eq=False)
@@ -79,9 +79,9 @@ def encode(samples, data):
                          for side, uid, vector in samples])
 
 
-def load(path, data, roster):
+def load(path, data, roster, dimension=DIM):
     try:
-        if path.stat().st_size > 320_000:
+        if path.stat().st_size > (320_000 if dimension == DIM else 810_000):
             return []
         obj = json.loads(path.read_bytes())
         if (obj['schema'] != SCHEMA or obj['season'] != data['set'] or
@@ -92,7 +92,7 @@ def load(path, data, roster):
             if type(side) is not int or side not in (0, 1) or uid not in roster:
                 continue
             v = np.frombuffer(base64.b64decode(text, validate=True), np.int8)
-            if v.size == DIM and 400 <= np.linalg.norm(v.astype(np.float32)) <= 540:
+            if v.size == dimension and 400 <= np.linalg.norm(v.astype(np.float32)) <= 540:
                 samples.append((side, uid, v))
         return samples
     except (KeyError, OSError, TypeError, ValueError, RecursionError):

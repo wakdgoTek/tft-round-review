@@ -320,8 +320,9 @@ const RecordingView = (() => {
           if (!res.ok) throw new Error();
           return res.json();
         },
-        image: (n,index) => {
+        image: (n,index,slot) => {
           const group=index==null ? round : selectedMatch.groups.find(g=>g.index===index);
+          if (slot) return group?.frames?.includes(slot) ? frameUrl(selectedMatch,group,slot) : null;
           const frame=group?.reviewFrames?.[n-1];
           return frame ? frameUrl(selectedMatch,group,frame) : null;
         }

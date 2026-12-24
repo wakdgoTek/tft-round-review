@@ -17,6 +17,7 @@ import armory
 import board_cues
 import body_vision
 import catalog
+import enemy_vision
 import gear_evidence
 import opening_mana
 from recordings import FRAME_NAMES, compact_shop_button, read_json, write_json
@@ -353,7 +354,11 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
                     _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
-        if retry is None and slot in ('before-bars','both-bars','opening','opening-alt','opening-late'):
+        covered = slot in enemy_vision.OPENINGS and enemy_vision.banner(image)
+        row['_opponents'] = enemy_vision.scan(image, bars, covered)
+        if covered:
+            row['_openingScene'] = (slot, image.size, bars)
+        if retry is None and slot in enemy_vision.OPENINGS:
             row['_opening'] = opening_mana.scan(image, bars[1])
             row['_size'] = image.size
         if retry is None and loading_racks(image, bars[1]):
@@ -379,6 +384,9 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         except (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error):
             continue
         if row:
+            if paused():
+                return {}
+            enemy_vision.supplement(directory, g, row, captured, combat_strip)
             previous = {u['id'] for u in row['teams'][0]}
             row.update(index=g['index'], stage=g['stage'])
             groups[str(g['index'])] = row
@@ -389,7 +397,13 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         return {}
     samples = body_vision.load(catalog.DATA_DIR / 'body-library.json', data, roster)
     body_vision.identify(groups, samples, paused)
+    if paused():
+        return {}
+    opponents = body_vision.load(catalog.DATA_DIR / 'opponent-library.json', data, roster, enemy_vision.DIM)
+    enemy_vision.identify(groups, opponents, paused)
     for row in groups.values():
+        row.pop('_opponents', None)
+        row.pop('_uncovered', None)
         row.pop('_bodies', None)
     if paused():
         return {}
@@ -487,7 +501,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 6
+CACHE_REVISION = 7
 
 
 def stable_items(items):
@@ -1005,10 +1019,12 @@ def cached(recorder, identifier, data, snapshot_only=False):
         cache = directory/'postgame-units.json'
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
-        try:
-            library_stamp = (catalog.DATA_DIR / 'body-library.json').stat().st_mtime_ns
-        except OSError:
-            library_stamp = 0
+        library_stamp = []
+        for name in ('body-library.json', 'opponent-library.json'):
+            try:
+                library_stamp.append((catalog.DATA_DIR / name).stat().st_mtime_ns)
+            except OSError:
+                library_stamp.append(0)
         existing = read_json(cache, {})
 
         if (existing.get('revision') == CACHE_REVISION and existing.get('bodyLibrary') == library_stamp
