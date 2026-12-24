@@ -36,3 +36,17 @@ test('a collision does not move either unit onto an adjacent tile',()=>{
   assert.equal(team.units.length,0);
   assert.equal(team.unplaced.length,2);
 });
+
+
+test('mana evidence locates a caster without moving or duplicating a manually assigned holder',()=>{
+  const p={team:1,x:.5,y:.239};
+  const row={teams:[[],[{id:'a'}]],positionMatches:[{...p,id:'a',openingMana:54,source:'스킬 추정'}]};
+  const observed={aspect:2,points:[p]};
+  const [,team]=infer({units,row,observed,holders:[]});
+  assert.equal(team.units[0].unitId,'a');
+  assert.match(team.units[0].detail,/54%/);
+  assert.equal(team.unplaced.length,0);
+  const [,edited]=infer({units,row,observed,holders:[{...p,x:.5535,unit:units.get('a'),items:[{id:'x'}]}]});
+  assert.equal(edited.units.filter(u=>u.unitId==='a').length,1);
+  assert.deepEqual(edited.units.find(u=>u.unitId==='a').items,['x']);
+});

@@ -8,6 +8,7 @@ from PIL import Image
 
 import body_vision as body
 import board_cues
+import opening_mana as mana
 from recordings import compact_shop_button
 
 DIM = 13 * 11 * 9
@@ -209,3 +210,138 @@ def resolve(row, poses, slot, bank, gallery, labels):
             evidence['frame'] = slot
             evidence['behindBanner'] = abs(pose.x-.5)*row['gear']['aspect'] <= 157/804
         row.setdefault('bodyMatches', []).append(evidence)
+
+
+def central_vectors(features):
+    """Balance edges, contrast and colour, discarding the equipment-heavy top."""
+    a = np.asarray(features, np.float32).reshape(-1, 13, 11, 9)[:, 2:12, 1:10]
+    colour = a[..., 6:]
+    colour = colour - colour.mean((1, 2), keepdims=True)
+    def normalize(v):
+        return body.unit_vectors(v.reshape(len(v), -1))
+    return np.concatenate([normalize(a[..., :3])*.5, normalize(a[..., 3:6])*.5,
+                           normalize(colour)*np.sqrt(np.float32(.5))], axis=1)
+
+
+def paired_gallery(samples):
+    refs = [(uid, v) for side, uid, v in samples if side == 1]
+    if len({uid for uid, _ in refs}) < 10:
+        return None
+    labels, vectors = zip(*refs)
+    return np.array(labels), body.unit_vectors(vectors), central_vectors(vectors)
+
+
+def consistent_shape(pose, gallery):
+    """Both the original and masked descriptors must vote for the same label."""
+    labels, original, central = gallery
+    full = np.einsum('ij,kj->ik', body.unit_vectors(pose.features), original).max(axis=0)
+    copies = full > .9999
+    full[copies] = -1
+    j = full.argmax()
+    uid = str(labels[j])
+    others = labels != uid
+    if full[j] < .43 or copies[others].any() or full[j]-full[others].max() < .01:
+        return
+    features = central_vectors(pose.features)
+    masked = np.einsum('ij,kj->ik', features, central).max(axis=0)
+    masked[copies] = -1
+    lead = masked[~others].max()
+    if lead >= .53 and lead-masked[others].max() >= .09:
+        return uid, round(float(lead), 3)
+
+
+def shape_fits(stats, y, fill):
+    band = mana.lane(y)
+    distance = stats.get('range') or 0
+    if not distance or not band or fill is None:
+        return False
+    if (band == 'rear' and distance < 4) or (band == 'front' and distance > 2):
+        return False
+    ratio = mana.expected(stats)
+    if stats.get('maxMana') == 0:
+        return fill == 0
+    return ratio is not None and abs(fill-ratio) <= .04
+
+
+def complete_openings(groups, cast_counts, roster, samples, paused):
+    """Terminal pass: never train on or propagate these suggestions."""
+    gallery = paired_gallery(samples)
+    for key, row in groups.items():
+        if paused():
+            return
+        readings = row.get('_readings')
+        if not readings:
+            continue
+        enrich(row, cast_counts[key], readings, roster, gallery)
+
+
+def enrich(row, casts, readings, roster, gallery):
+    gear = row['gear']
+    aspect = gear['aspect']
+    team = row['teams'][1]
+    known = {u['id'] for u in team}
+    spells = {u['id'] for u in team if u['source'] == '교전 스킬 추정'}
+    racks = [h for h in gear['holders'] if h['team']]
+    marks = [m for m in row.get('bodyMatches', ()) if m['team']]
+    used = {h.get('unitId') for h in racks} | {m['id'] for m in marks}
+    poses = row.get('_opponents', ())
+    choices = []
+    for x, y, fill in readings:
+        here = [h for h in racks if mana.same_point(h, x, y, aspect)]
+        if len(here) > 1 or any(h.get('unitId') for h in here):
+            continue
+        if any(not m.get('frame') and mana.same_point(m, x, y, aspect) for m in marks):
+            continue
+        rack = here[0] if here else None
+        votes = {}
+        similarity = None
+        if rack:
+            items = [it['id'] for it in rack['items'] if it['similarity'] >= .80]
+            if not items:
+                continue
+            # The exclusive horn changes Bard's mana cost from 80 to 210.
+            horn = max((it['similarity'] for it in rack['items'] if it['id'] == 'DA_Bard19_UniqueItem'), default=0)
+            if 'DA_Bard19' in roster and (horn >= .80 or
+                    (horn >= .72 and len(items) >= 2 and fill is not None and abs(fill-20/210) < .025)):
+                votes['DA_Bard19'] = '전용 장비 대조'
+            elif (not horn and (fill != 0 or len(items) >= 2)
+                  and not any(it['id'].endswith('_Emblem') for it in rack['items'])):
+                for uid in spells:
+                    if mana.spell_match(uid, roster, casts, readings, y, fill):
+                        votes[uid] = '교전 스킬·마나·위치 추정'
+        elif fill and fill >= .18 and all(v is not None for _, sy, v in readings if mana.lane(sy) == mana.lane(y)):
+            for uid in spells:
+                if mana.spell_match(uid, roster, casts, readings, y, fill):
+                    votes[uid] = '교전 스킬·마나·위치 추정'
+        if gallery and fill is not None:
+            body_here = [p for p in poses if abs(p.x-x)*aspect < .006 and abs(p.y-y) < .006]
+            if len(body_here) == 1:
+                visual = consistent_shape(body_here[0], gallery)
+                if visual and shape_fits(roster[visual[0]]['stats'], y, fill):
+                    uid, similarity = visual
+                    votes.setdefault(uid, '외형·마나·위치 추정')
+        if len(votes) != 1:
+            continue
+        uid, source = next(iter(votes.items()))
+        if uid in used or casts[uid] > 1 or (uid not in known and 1 in row.get('confirmed', ())):
+            continue
+        choices.append((uid, source, rack, x, y, fill, similarity))
+    counts = Counter(c[0] for c in choices)
+    room = len(team) + sum(n == 1 and u not in known for u, n in counts.items()) <= row['bars'][1]
+    for uid, source, rack, x, y, fill, score in choices:
+        if counts[uid] != 1:
+            continue
+        if uid not in known:
+            if not room:
+                continue
+            team.append(dict(id=uid, source=source))
+        if rack:
+            rack.update(unitId=uid, unitSource=source)
+            if fill is not None and source != '전용 장비 대조':
+                rack['openingMana'] = round(fill*100)
+        if not rack and score is None:
+            row.setdefault('positionMatches', []).append(dict(team=1, id=uid, x=round(x,5), y=round(y,5),
+                openingMana=round(fill*100), source=source))
+        if score is not None:
+            row.setdefault('bodyMatches', []).append(dict(team=1, id=uid, x=round(x,5), y=round(y,5),
+                equipped=bool(rack), similarity=score, source=source))

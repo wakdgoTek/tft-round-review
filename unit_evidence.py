@@ -358,9 +358,12 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         row['_opponents'] = enemy_vision.scan(image, bars, covered)
         if covered:
             row['_openingScene'] = (slot, image.size, bars)
-        if retry is None and slot in enemy_vision.OPENINGS:
-            row['_opening'] = opening_mana.scan(image, bars[1])
-            row['_size'] = image.size
+        if slot in enemy_vision.OPENINGS:
+            rear = opening_mana.scan(image, bars[1])
+            row['_readings'] = opening_mana.snapshot(image, bars[1], rear)
+            if retry is None:
+                row['_opening'] = rear
+                row['_size'] = image.size
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
@@ -391,6 +394,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
             row.update(index=g['index'], stage=g['stage'])
             groups[str(g['index'])] = row
     eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
+    # Keep the actor IDs local to reconciliation. The final pass only needs counts.
+    cast_counts = {key: Counter(uid for _, uid in r['_casts']) for key, r in groups.items()}
     tracks = {}
     final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
                       roster, eligible_last=eligible_last, tracks=tracks, paused=paused)
@@ -402,11 +407,16 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         return {}
     opponents = body_vision.load(catalog.DATA_DIR / 'opponent-library.json', data, roster, enemy_vision.DIM)
     extra = body_vision.load(catalog.DATA_DIR / 'opponent-extra.json', data, roster, enemy_vision.DIM)
-    enemy_vision.identify(groups, (opponents + extra)[:body_vision.MAX_REFERENCES], paused)
+    gallery = (opponents + extra)[:body_vision.MAX_REFERENCES]
+    enemy_vision.identify(groups, gallery, paused)
     if paused():
         return {}
     track_opponents(groups, tracks, paused)
+    if paused():
+        return {}
+    enemy_vision.complete_openings(groups, cast_counts, roster, gallery, paused)
     for row in groups.values():
+        row.pop('_readings', None)
         row.pop('_opponents', None)
         row.pop('_uncovered', None)
         row.pop('_bodies', None)
@@ -506,7 +516,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 8
+CACHE_REVISION = 9
 
 
 def stable_items(items):

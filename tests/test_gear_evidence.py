@@ -30,3 +30,21 @@ class GearTest(unittest.TestCase):
         self.assertIsNone(gear.inspect(image, {'set': season, 'dataVersion': 'unknown'}, 2))
         self.assertIsNone(gear.inspect(image, {'set': season+1, 'dataVersion': version}, 2))
         self.assertTrue(set(keys).issubset(items))
+
+    def test_two_clear_anchors_can_rescue_a_faint_trailing_icon(self):
+        _, _, keys, matrix, _ = gear._index()
+        features = json.loads(Path(gear.__file__).with_name('item-signatures.json').read_bytes())['features']
+        ids = ['DA_Component_TearOfTheGoddess', 'DA_GuinsoosRageblade', 'DA_Bard19_UniqueItem']
+        image = np.zeros((100, 200, 3), dtype=np.uint8)
+        for j, uid in enumerate(ids):
+            icon = np.frombuffer(base64.b64decode(features[uid]), np.uint8).reshape(8, 8, 3)
+            x = 69 + 20*j
+            image[58:74, x:x+16] = icon.repeat(2, axis=0).repeat(2, axis=1)
+        image[58:60, 109:125] = 170
+        first = gear._icons(image, 100, 50, keys, matrix)
+        self.assertEqual([m['id'] for m in first], ids[:2])
+        resolved = gear._icons(image, 100, 50, keys, matrix, bridge=True)
+        self.assertEqual([m['id'] for m in resolved], ids)
+        self.assertEqual(first, resolved[:2])
+        image[58:74, 109:125] = 0
+        self.assertEqual(gear._icons(image, 100, 50, keys, matrix, bridge=True), first)

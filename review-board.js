@@ -50,7 +50,11 @@ const ReviewBoard = (() => {
       }
       for (const m of row?.bodyMatches||[]) {
         if (m.team!==team || m.equipped || !units.has(m.id)) continue;
-        add(m,m.id,[],m.frame?'배너 이후 외형 추정':'기물 외형 추정');
+        add(m,m.id,[],m.source || (m.frame?'배너 이후 외형 추정':'기물 외형 추정'));
+      }
+      for (const m of row?.positionMatches||[]) {
+        if (m.team!==team || !units.has(m.id) || holders.some(h=>h.team===team && h.unit?.id===m.id)) continue;
+        add(m,m.id,[],m.source+' · 시작 마나 '+m.openingMana+'%');
       }
       for (const p of observed.points||[]) {
         if (p.team!==team) continue;

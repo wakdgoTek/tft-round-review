@@ -83,21 +83,24 @@ def _icons(img, x, y, keys, matrix, *, bridge=False):
                 match = cv2.gemm(centers,core.T,1,None,0).max(axis=0)
                 if match[first] >= .81 and (match.max()-match[first]) < .015:
                     matches.append((int(dx+c-39),int(dy+r-1),keys[first],round(value,2)))
-        if (bridge and 37 <= right[0]-left[0] <= 41 and abs(left[1]-right[1]) <= 1
+        gap = right[0]-left[0]
+        trailing = 18 <= gap <= 21
+        if (bridge and (37 <= gap <= 41 or trailing) and abs(left[1]-right[1]) <= 1
                 and min(left[3], right[3]) >= .82 and -27 <= left[0] <= -19):
-            # Two sharp outer icons fix the scale, baseline and center of the
-            # occluded slot. Require both the full icon and inner texture to win.
-            col = round((left[0]+right[0])/2)+37
+            # Two anchors constrain a missing middle or right slot. Extrapolating
+            # the last slot requires a stronger independent texture match.
+            col = (left[0]+39 if trailing else round((left[0]+right[0])/2))+37
             row = left[1]
             region = (slice(row-1, row+2), slice(col-2, col+3))
             full = scores.reshape(-1, width, len(keys))[region].max(axis=(0, 1))
             a, b = np.argsort(-full)[:2]
-            if full[a] >= .64 and full[a]-full[b] >= .10:
+            if full[a] >= (.72 if trailing else .64) and full[a]-full[b] >= (.16 if trailing else .10):
                 block = patches.reshape(-1, width, 8, 8, 3)[region]
                 core = _features(block.reshape(-1, 8, 8, 3)[:, 1:-1, 1:-1], minimum=1)
                 refs = _features(matrix.T.reshape(-1, 8, 8, 3)[:, 1:-1, 1:-1], minimum=1e-6)
                 inner = cv2.gemm(core, refs.T, 1, None, 0).max(axis=0)
-                if inner[a] >= .74 and inner[a]-np.partition(inner, -2)[-2] >= .08:
+                if (inner[a] >= (.76 if trailing else .74)
+                        and inner[a]-np.partition(inner, -2)[-2] >= (.14 if trailing else .08)):
                     matches.append((col-37, row, keys[a], round(float(full[a]), 2)))
     # Slots move with the bar, but their spacing and baseline are fixed.
     return [dict(id=key, similarity=score) for dx, dy, key, score in sorted(matches)
@@ -187,5 +190,10 @@ def recover_opponents(image, gear, markers):
         if h['team'] and len(h['items']) == 2:
             # Never move an existing item to a different correction slot.
             expanded = _icons(bgr, round(h['x']*width), round(h['y']*804), keys, matrix, bridge=True)
-            if len(expanded) == 3 and [expanded[i]['id'] for i in (0, 2)] == [m['id'] for m in h['items']]:
+            if len(expanded) != 3:
+                continue
+            existing = [m['id'] for m in h['items']]
+            if [m['id'] for m in expanded[:2]] == existing:
+                h['items'] = h['items'] + [expanded[2]]
+            elif [expanded[i]['id'] for i in (0, 2)] == existing:
                 h['items'] = h['items'] + [expanded[1]]

@@ -410,9 +410,9 @@ const GearAdvice = (() => {
     root.append(head);
     const sides=row.teams.map((_,i)=>allocation(holders,i));
     const poses=(row.bodyMatches||[]).filter(m=>!m.equipped ||
-      holders.some(h=>h.team===m.team && h.unit?.id===m.id && h.reason==='기물 외형 추정'));
+      holders.some(h=>h.team===m.team && h.unit?.id===m.id && h.reason===(m.source||'기물 외형 추정')));
     const teams=row.teams.map((entries,side)=>{
-      const visible=new Map(entries.filter(u=>u.source!=='기물 외형 추정' ||
+      const visible=new Map(entries.filter(u=>!['기물 외형 추정','외형·마나·위치 추정','전용 장비 대조'].includes(u.source) ||
         poses.some(m=>m.team===side && m.id===u.id)).map(u=>[u.id,{...u}]));
       const extra=[];
       for (const h of sides[side].racks) {

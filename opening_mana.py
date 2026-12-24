@@ -76,3 +76,66 @@ def assign(row, roster):
             updates.append((h,uid,round(value*100)))
     for holder, uid, percent in updates:
         holder.update(unitId=uid, unitSource='스킬·시작 마나 추정', openingMana=percent)
+
+
+def snapshot(image, bars, rear):
+    """Reuse the rear readings. Keep uncertain bars as competitors, never as zero."""
+    read = {(x, y): f for x, y, f in rear}
+    return [(x/image.width, y/image.height, read[x, y] if (x, y) in read else fraction(image, x, y))
+            for x, y in bars[:15] if .05 <= y/image.height <= .305]
+
+
+def lane(y):
+    if .065 <= y <= .16:
+        return 'rear'
+    if .185 <= y <= .30:
+        return 'front'
+
+
+def expected(stats):
+    total = stats.get('maxMana')
+    if total and total >= 10 and stats.get('startMana') is not None:
+        return stats['startMana']/total
+
+
+def same_point(point, x, y, aspect):
+    return abs(point['x']-x)*aspect < .006 and abs(point['y']-y) < .006
+
+
+def spell_match(uid, roster, casts, samples, y, fill):
+    """Require a unique observed caster AND a unique compatible bar in its lane."""
+    band = lane(y)
+    if not band or fill is None or casts[uid] != 1:
+        return False
+    state = roster[uid]['stats']
+    ranged = band == 'rear'
+    ratio = expected(state)
+    if ratio is None or abs(ratio-fill) > .035 or not state.get('range'):
+        return False
+    if (ranged and state['range'] < 4) or (not ranged and state['range'] > 2):
+        return False
+    rivals = []
+    for other in casts:
+        if other == uid:
+            continue
+        stats = roster[other]['stats']
+        if not stats.get('range'):
+            return False
+        if (stats['range'] >= 4 and not ranged) or (stats['range'] <= 2 and ranged):
+            continue
+        other_ratio = expected(stats)
+        if stats.get('maxMana') == 0 and fill >= .20:
+            continue
+        if other_ratio is None or abs(other_ratio-fill) <= .075:
+            return False
+        rivals.append(other)
+    values = [v for _, sy, v in samples if lane(sy) == band]
+    if sum(v is not None and abs(v-ratio) <= .065 for v in values) != 1:
+        return False
+    missing = values.count(None)
+    if ratio >= .20:
+        return missing <= 1 and len(values) >= 2
+    # Zero is common. Require an isolated ranged caster, multiple other actors,
+    # and a fully readable back line with no competing empty or near-empty bar.
+    return (ratio == fill == 0 and ranged and not rivals and len(casts) >= 3 and
+            not missing and 1 <= len(values) <= 2 and all(v == 0 or v >= .18 for v in values))
