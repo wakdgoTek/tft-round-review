@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -84,7 +84,8 @@ def summarize_match(match):
             'captures': sum(len(group['frames']) for group in groups),
             'analyzed': sum(bool(group['review']) for group in groups),
             'identified': sum(bool(group['stage']) for group in groups),
-            'autoPending': match.get('autoPending', False), 'analysisError': match.get('analysisError', '')}
+            'autoPending': match.get('autoPending', False), 'analysisError': match.get('analysisError', ''),
+            'recoveredEnd': match.get('recoveredEnd') is True}
 
 
 def opposing_bar_candidate(image):
@@ -243,6 +244,8 @@ class MatchCapture:
         self.group_started = self.manifest.get('roundStarted', 0.0)
         self.last_known = self.manifest.get('lastKnown', 0.0)
         self.candidate = None
+        self.missing_sample = None
+        self.view_changed = False
         self.previous_sample = None
         self.compact = False
         self.opening_at = None
@@ -279,24 +282,60 @@ class MatchCapture:
         elif name in limited:
             limited.remove(name)
 
+    def _observe_view(self, group, stamp, compact):
+        if compact:
+            self.previous_sample = None
+            if not self.compact and group:
+                breaks = group.setdefault('viewBreaks', [])
+                if len(breaks) < 96:
+                    breaks.append(round(stamp - self.group_started, 1))
+                    self.view_changed = True
+        self.compact = compact
+
+    def _resolve_candidate(self):
+        # A short scout switch can coincide with a provisional OCR result.
+        # Assign the switch to the right interval even if no JPEG was retained.
+        if self.candidate:
+            group = self.groups[-1] if self.groups else None
+            _, stamp, image = self.candidate
+            self._observe_view(group, stamp, compact_shop_button(image))
+            if self.missing_sample:
+                self._observe_view(group, *self.missing_sample)
+        self.candidate = self.missing_sample = None
+
     def frame(self, stage, stamp, image, remaining=None):
         current = self.groups[-1]['stage'] if self.groups else None
         # The round-HUD scroller can show past rounds while the actual game keeps moving.
         if stage and current and tuple(map(int, stage.split('-'))) < tuple(map(int, current.split('-'))):
+            self._resolve_candidate()
             stage, remaining = None, None
         image.thumbnail((1920, 1080))
+        if self.candidate:
+            expected, first_stamp, _ = self.candidate
+            age = stamp - first_stamp
+            # Keep one missing reading as metadata only. Still require two
+            # distinct, matching readings and never bridge a conflicting label.
+            if not stage and not self.missing_sample and 0 < age <= 4:
+                self.missing_sample = (stamp, compact_shop_button(image))
+                return
+            if (stage != expected or not 0 < age <= (6 if self.missing_sample else 8)
+                    or (self.missing_sample and self.missing_sample[0] >= stamp)):
+                self._resolve_candidate()
         if stage and stage != current:
-            if not self.candidate or self.candidate[0] != stage or stamp - self.candidate[1] > 8:
+            if not self.candidate:
                 self.candidate = (stage, stamp, image)
+                if self.view_changed:
+                    self.write()
                 return
             _, first_stamp, first_image = self.candidate
             group = self._group(stage, first_stamp)
             self.last_known = stamp
             if group:
                 self._save(group, 'first', first_stamp, first_image)
-            self.candidate = None
+                if self.missing_sample:
+                    group['stageRechecked'] = True
+            self._resolve_candidate()
         else:
-            self.candidate = None
             if stage:
                 self.last_known = stamp
             if not stage and stamp - self.last_known > 65:
@@ -309,11 +348,7 @@ class MatchCapture:
         # Six HUD pixels on the existing sample. Retain only the time of a
         # transition, even if the rolling JPEG slot is overwritten later.
         compact = compact_shop_button(image)
-        if compact and not self.compact:
-            breaks = group.setdefault('viewBreaks', [])
-            if len(breaks) < 96:
-                breaks.append(round(elapsed, 1))
-        self.compact = compact
+        self._observe_view(group, stamp, compact)
         if 'first' not in frames:
             self._save(group, 'first', stamp, image)
             self.write()
@@ -357,7 +392,7 @@ class MatchCapture:
             self._save(group, 'middle', stamp, image)
         elif elapsed - frames.get('last', -3) >= 3 and (stage or not current or stamp - self.last_known <= 9):
             self._save(group, 'last', stamp, image)
-        elif not extra_saved:
+        elif not extra_saved and not self.view_changed:
             return
         self.write()
 
@@ -365,6 +400,7 @@ class MatchCapture:
         if not self.groups and self.candidate:
             _, stamp, image = self.candidate
             self._save(self._group(None, stamp), 'first', stamp, image)
+        self._resolve_candidate()
         if not self.groups:
             return
         self.manifest['ended'] = now_label() if complete else None
@@ -374,6 +410,7 @@ class MatchCapture:
     def write(self):
         self.manifest.update(roundStarted=self.group_started, lastKnown=self.last_known)
         write_json(self.directory / 'match.json', self.manifest)
+        self.view_changed = False
         if self.manifest['ended']:
             write_json(self.directory / 'summary.json', summarize_match(self.manifest))
 
@@ -410,6 +447,7 @@ class Recorder:
         self.active = False
         self.current_match_id = None
         self.lifecycle = None
+        self.checked_result = None
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.analysis_wake = threading.Event()
         self.analysis_worker = threading.Thread(target=self._review_queue, daemon=True)
@@ -530,7 +568,9 @@ class Recorder:
                     if not valid_recording(record, identifier):
                         unreadable += 1
                         continue
-                    cached = (signature, summarize_match(record), bool(record.get('ended')))
+                    session = record.get('captureSession')
+                    cached = (signature, summarize_match(record), bool(record.get('ended')),
+                              session if isinstance(session, str) and len(session) <= 160 else None)
                 entries[identifier] = cached
             self._summaries = entries
         with self.lock:
@@ -538,7 +578,7 @@ class Recorder:
         ordered = sorted(entries.values(), key=lambda entry: entry[1]['started'], reverse=True)
         rows = [{**row, 'status': 'complete' if ended else
                  'recording' if row['id'] == current else 'interrupted'}
-                for _, row, ended in ordered[:limit]]
+                for _, row, ended, _ in ordered[:limit]]
         return dict(matches=rows, total=len(ordered), unreadable=unreadable)
 
     def matches(self):
@@ -591,6 +631,7 @@ class Recorder:
             session = backend.window_session(hwnd)
             phase, game_start = self.lifecycle.poll(session) if self.lifecycle else (None, None)
             if phase == 'lobby':
+                self._recover_result(session, game_start, getattr(self.lifecycle, 'result', None))
                 return
             source = backend.WindowFrames(hwnd)
             stage_reader = backend.StageReader()
@@ -605,6 +646,9 @@ class Recorder:
                     if phase == 'lobby' or (game_start and observed_start and game_start != observed_start):
                         complete = True
                         break
+                    if match and session and observed_start and not game_start:
+                        # The first capture may precede the first readable log line.
+                        match.manifest['captureSession'] = f'{session}/{observed_start}'
                     game_start = observed_start or game_start
                 sample = source.read(timeout=1)
                 if sample:
@@ -620,6 +664,8 @@ class Recorder:
                                                  (self.processing and self.processing[0] == previous['id'])):
                                     previous = None
                                 match = MatchCapture(self.root, self.get_patch(), record_session, previous)
+                                match.manifest['resumeReview'] = ('builtin' if self.auto_analyze
+                                                                  and self.provider == 'builtin' else 'manual')
                                 self.current_match_id = match.id
                         stage, remaining = stage_reader.read(frame)
                         match.frame(stage, stamp, frame, remaining)
@@ -639,6 +685,8 @@ class Recorder:
             try:
                 # Persist the ending before releasing capture and OCR handles.
                 if match:
+                    if complete or not self.enabled:
+                        match.manifest.pop('resumeReview', None)
                     match.finish(complete, self.auto_analyze)
             finally:
                 if source:
@@ -666,14 +714,58 @@ class Recorder:
         except (ImportError, OSError, ValueError, KeyError, AttributeError, TypeError, RuntimeError, IndexError, OverflowError):
             return {}
 
+    def _recover_result(self, session, game_start, result):
+        # Only the same, still-open client and a matching explicit game result
+        # can seal an interrupted recording. Never guess the end from file dates.
+        if not session or not isinstance(game_start, str) or not game_start or not isinstance(result, str):
+            return
+        key = f'{session}/{game_start}'
+        if self.checked_result == key:
+            return
+        match = self._unfinished_session(key)
+        if not match or match.get('resumeReview') not in ('builtin', 'manual'):
+            self.checked_result = key
+            return
+        try:
+            start = datetime.strptime(game_start, '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
+            end = datetime.strptime(result, '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
+            recorded = datetime.fromisoformat(match['started'])
+            if (not recorded.tzinfo or not 0 < (end-start).total_seconds() <= 10800
+                    or (recorded-start).total_seconds() < -30 or recorded > end
+                    or not -5 <= time.time()-end.timestamp() <= 21600):
+                return
+        except (ValueError, OverflowError, OSError):
+            return
+        identifier = match['id']
+        directory = self.root / identifier
+        with self.lock:
+            if (not self.enabled or self.shutdown.is_set() or identifier in self.pending
+                    or (self.processing and self.processing[0] == identifier)):
+                return
+            # A manual review could have finished while looking up the session.
+            if read_json(directory / 'match.json', None) != match:
+                return
+            auto = (match.pop('resumeReview') == 'builtin' and self.auto_analyze
+                    and self.provider == 'builtin' and bool(auto_targets(match)) and not match.get('analysisError'))
+            match.update(ended=end.astimezone().isoformat(), recoveredEnd=True, autoPending=auto)
+            write_json(directory / 'match.json', match)
+            self.checked_result = key
+            write_json(directory / 'summary.json', summarize_match(match))
+        self.analysis_wake.set()
+
     def _unfinished_session(self, session):
-        if session:
-            for summary in self.matches():
-                if summary['status'] == 'interrupted':
-                    match = read_json(self.root / summary['id'] / 'match.json', {})
-                    if valid_recording(match, summary['id']) and match.get('captureSession') == session:
-                        return match
-        return None
+        if not session:
+            return None
+        recent = self.matches()
+        # Never resume an arbitrary fragment when two folders claim a game.
+        # Retain the session key only in the private in-memory index.
+        with self._index_lock:
+            ids = [key for key, entry in self._summaries.items() if entry[3] == session]
+        if len(ids) != 1 or not any(r['id'] == ids[0] and r['status'] == 'interrupted' for r in recent):
+            return None
+        match = read_json(self.root / ids[0] / 'match.json', {})
+        if valid_recording(match, ids[0]) and not match.get('ended') and match.get('captureSession') == session:
+            return match
 
     def _reopen(self, backend, session):
         deadline = time.monotonic() + RECONNECT_GRACE
@@ -729,7 +821,9 @@ class Recorder:
                         del self.pending[identifier]
                     self.processing = identifier, index
             if not identifier and self.auto_analyze and (self.provider != 'openai' or self.get_key()):
-                identifier = next((row['id'] for row in reversed(self.matches()) if row['autoPending'] and row['status'] == 'complete'), None)
+                identifier = next((row['id'] for row in reversed(self.matches())
+                                   if row['autoPending'] and row['status'] == 'complete'
+                                   and (not row.get('recoveredEnd') or self.provider == 'builtin')), None)
                 if identifier:
                     match = self.match(identifier)
                     if not valid_recording(match, identifier) or match['status'] != 'complete':
@@ -739,6 +833,8 @@ class Recorder:
                     index = batch[0] if batch else None
                     key = ''
                     with self.lock:
+                        if not self.auto_analyze or (match.get('recoveredEnd') and self.provider != 'builtin'):
+                            continue
                         self.processing = identifier, index
             if not identifier:
                 self.analysis_wake.wait(3)

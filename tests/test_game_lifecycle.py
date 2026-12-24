@@ -3,12 +3,13 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from datetime import datetime
 
 from PIL import Image
 
 from game_lifecycle import MatchLifecycle
-from recordings import Recorder
+from recordings import MatchCapture, Recorder
 
 
 def transition(context, second, phase):
@@ -55,3 +56,149 @@ class LifecycleTests(unittest.TestCase):
             recorder._capture(backend, 10)
             backend.WindowFrames.assert_called_once()
             self.assertEqual(len(recorder.matches()), 1)
+
+
+class RecoveryTests(unittest.TestCase):
+    START = '2026.12.23-15.00.02:000'
+    END = '2026.12.23-15.00.44:000'
+    RECORD = '2026-12-23T15:00:04+00:00'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.log = self.folder/'TFT.log'
+        self.log.write_bytes(transition('Client', 2, 'InGame'))
+        self.backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=Mock(), StageReader=Mock())
+        self.now = datetime.fromisoformat('2026-12-23T15:01:00+00:00').timestamp()
+        clock = patch('recordings.time.time', return_value=self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.recorder = self.restart()
+
+    def restart(self):
+        recorder = Recorder(self.folder, lambda: '19.2', Mock(return_value={'verdict':'미확인'}))
+        recorder.lifecycle = MatchLifecycle(self.log)
+        recorder.unit_review = Mock()
+        return recorder
+
+    def interrupted(self, mode='builtin'):
+        capture = MatchCapture(self.recorder.root, '19.2', '12:900/' + self.START)
+        capture.manifest['started'] = self.RECORD
+        if mode:
+            capture.manifest['resumeReview'] = mode
+        for stamp in (100,102):
+            capture.frame('3-2', stamp, Image.new('RGB', (640,360), 'white'))
+        capture.finish(False)
+        return capture
+
+    def test_restart_after_capture_error_recovers_only_existing_frames_and_runs_builtin(self):
+        source = self.backend.WindowFrames.return_value
+        source.closed.return_value = False
+        now = time.monotonic()
+        source.read.side_effect = [(now+s, Image.new('RGB', (640,360), 'white')) for s in (0,2)] + [OSError()]
+        self.backend.StageReader.return_value.read.return_value = ('3-2', 20)
+        # The game log becomes available only after the first real sample.
+        self.recorder.lifecycle = Mock()
+        self.recorder.lifecycle.poll.side_effect = [(None,None)]*2 + [('game', self.START)]*2
+        with patch('recordings.now_label', return_value=self.RECORD), self.assertRaises(OSError):
+            self.recorder._capture(self.backend, 1)
+        row, = self.recorder.matches()
+        self.assertEqual(row['status'], 'interrupted')
+        original = self.recorder.match(row['id'])
+        self.assertEqual(original['captureSession'], '12:900/' + self.START)
+        with self.log.open('ab') as file:
+            file.write(transition('Client', 44, 'EndOfGameSummary') + transition('Client', 49, 'Frontend'))
+        resumed = self.restart()
+        resumed._capture(self.backend, 1)
+        resumed._capture(self.backend, 1)
+        self.backend.WindowFrames.assert_called_once()
+        resumed.unit_review.assert_not_called()
+        result = resumed.match(row['id'])
+        self.assertEqual(result['groups'], original['groups'])
+        self.assertTrue(result['autoPending'] and result['recoveredEnd'])
+        self.assertEqual(datetime.fromisoformat(result['ended']).timestamp(), self.now-16)
+        self.assertNotIn('resumeReview', result)
+        resumed.analysis_worker.start()
+        try:
+            deadline = time.monotonic()+3
+            while resumed.match(row['id'])['autoPending']:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+            resumed.analyze.assert_called_once()
+            payload, key = resumed.analyze.call_args.args
+            self.assertTrue(payload['builtin'] and payload['local'])
+            self.assertFalse(payload['cloud'] or key)
+        finally:
+            resumed.stop()
+            resumed.analysis_worker.join(timeout=2)
+
+    def test_no_recovery_from_unrelated_old_or_ambiguous_results(self):
+        capture = self.interrupted()
+        path = capture.directory/'match.json'
+        initial = path.read_bytes()
+        for args in [('other',self.START,self.END), ('12:900','other',self.END),
+                     ('12:900',self.START,None), ('12:900',self.START,'bad'),
+                     ('12:900',self.START,self.START), ('12:900',self.START,'2026.12.23-15.02.00:000')]:
+            self.recorder._recover_result(*args)
+        with patch('recordings.time.time',return_value=self.now+86400):
+            self.recorder._recover_result('12:900',self.START,self.END)
+        with self.log.open('ab') as stream:
+            stream.write(transition('Client',44,'Frontend'))
+        self.recorder._capture(self.backend, 1)
+        self.assertEqual(initial, path.read_bytes())
+        self.backend.WindowFrames.assert_not_called()
+        self.recorder.unit_review.assert_not_called()
+
+    def test_preexisting_manifests_and_manual_or_external_review_are_not_auto_queued(self):
+        for mode, provider, auto in [(None,'builtin',True), ('manual','builtin',True), ('builtin','cloud',True),
+                                     ('builtin','openai',True), ('builtin','builtin',False)]:
+            with self.subTest(mode=mode, provider=provider, auto=auto), tempfile.TemporaryDirectory() as tmp:
+                self.folder = Path(tmp)
+                self.recorder = self.restart()
+                cap = self.interrupted(mode)
+                self.recorder.provider, self.recorder.auto_analyze = provider, auto
+                self.recorder._recover_result('12:900', self.START, self.END)
+                m = self.recorder.match(cap.id)
+                self.assertEqual(m['status'], 'complete' if mode else 'interrupted')
+                self.assertFalse(m['autoPending'])
+                self.recorder.analyze.assert_not_called()
+
+    def test_in_flight_review_is_not_overwritten(self):
+        cap = self.interrupted()
+        rec = self.recorder
+        rec.processing = cap.id, 1
+        rec._recover_result('12:900', self.START, self.END)
+        self.assertEqual(rec.match(cap.id)['status'], 'interrupted')
+        rec.processing = None
+        rec.pending[cap.id] = {1:''}
+        rec._recover_result('12:900', self.START, self.END)
+        self.assertEqual(rec.match(cap.id)['status'], 'interrupted')
+        rec.pending.clear()
+        rec._recover_result('12:900', self.START, self.END)
+        self.assertEqual(rec.match(cap.id)['status'], 'complete')
+
+    def test_duplicate_session_ids_cannot_resume_or_claim_the_result(self):
+        a,b = self.interrupted(), self.interrupted()
+        rec = self.recorder
+        self.assertIsNone(rec._unfinished_session('12:900/' + self.START))
+        rec._recover_result('12:900', self.START, self.END)
+        for row in rec.matches():
+            self.assertIn(row['id'], (a.id,b.id))
+            self.assertNotIn('captureSession', row)
+            self.assertEqual(row['status'], 'interrupted')
+
+    def test_recovery_queued_before_provider_switch_never_uses_remote_review(self):
+        rec = self.recorder
+        cap = self.interrupted()
+        rec._recover_result('12:900', self.START, self.END)
+        self.assertTrue(rec.match(cap.id)['autoPending'])
+        rec.configure(True, True, '', provider='cloud')
+        rec.analysis_wake.clear()
+        def stop(*_):
+            rec.shutdown.set()
+        with patch.object(rec, '_cloud_batch', side_effect=stop) as remote, \
+                patch.object(rec.analysis_wake, 'wait', side_effect=stop):
+            rec._review_queue()
+        remote.assert_not_called()
+        rec.analyze.assert_not_called()

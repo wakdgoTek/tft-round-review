@@ -32,6 +32,55 @@ class CaptureEvidenceTests(unittest.TestCase):
             self.assertLessEqual(len(review_frames(group)), 5)
             self.assertIn('both-bars', review_frames(group))
 
+    def test_two_readings_can_bridge_one_missing_hud_without_moving_a_scout(self):
+        clear = Image.new('RGB', (800, 450), '#272735')
+        scout = clear.copy()
+        with tempfile.TemporaryDirectory() as tmp, patch('recordings.compact_shop_button', side_effect=lambda im: im is scout):
+            match = MatchCapture(Path(tmp), '19.2')
+            match.frame('3-1', 100, clear)
+            match.frame('3-1', 102, clear)
+            first = json.loads(json.dumps(match.groups[0]))
+            match.frame('3-2', 150, clear)
+            match.frame(None, 152, scout)
+            self.assertEqual(match.groups, [first])
+            match.frame('3-2', 154, clear)
+            match.finish(True, auto_analyze=True)
+            before, after = match.groups
+            self.assertEqual(before, first)
+            self.assertTrue(match.manifest['autoPending'])
+            self.assertTrue(after['stageRechecked'])
+            self.assertEqual((after['stage'], after['viewBreaks']), ('3-2', [2]))
+            self.assertEqual(after['frameTimes'], {'first':0, 'last':4})
+
+    def test_scout_marker_survives_rejected_provisional_stage_and_breaks_frame_pair(self):
+        clear = Image.new('RGB', (800, 450), '#272735')
+        scout, fight = clear.copy(), clear.copy()
+        with tempfile.TemporaryDirectory() as tmp, patch('recordings.compact_shop_button', side_effect=lambda im: im is scout), \
+                patch('recordings.opposing_bar_candidate', side_effect=lambda im: im is fight):
+            match = MatchCapture(Path(tmp), '19.2')
+            for t in (100, 102, 124):
+                match.frame('3-2', t, clear)
+            match.frame('3-3', 125, scout)
+            match.frame('3-2', 126, fight)
+            group, = json.loads((match.directory/'match.json').read_bytes())['groups']
+            self.assertEqual(group['viewBreaks'], [25])
+            self.assertIn('both-bars', group['frames'])
+            self.assertNotIn('before-bars', group['frames'])
+            self.assertEqual(group['stage'], '3-2')
+
+    def test_stage_confirmation_requires_distinct_samples_and_no_contradictions(self):
+        clear = Image.new('RGB', (800, 450), '#272735')
+        for tail in ([(100,'3-2')], [(101,None),(102,None),(103,'3-2')],
+                     [(102,None),(108,'3-2')], [(101,'3-3'),(102,'3-2')]):
+            with self.subTest(tail=tail), tempfile.TemporaryDirectory() as tmp:
+                match = MatchCapture(Path(tmp), '19.2')
+                match.frame('3-2', 100, clear)
+                for stamp, stage in tail:
+                    match.frame(stage, stamp, clear)
+                match.finish(True, auto_analyze=True)
+                self.assertFalse(match.manifest['autoPending'])
+                self.assertFalse(any(g['stage'] for g in match.groups))
+
     def test_old_frames_keep_chronological_ai_numbers(self):
         group = {'frames': ['first', 'last', 'middle']}
         self.assertEqual(review_frames(group), ['first', 'middle', 'last'])

@@ -404,7 +404,9 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
             previous = {u['id'] for u in row['teams'][0]}
             row.update(index=g['index'], stage=g['stage'])
             groups[str(g['index'])] = row
-    eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
+    # An interrupted capture can end several fights before the logged result.
+    eligible_last = bool(groups and not match.get('recoveredEnd')
+                         and str(match['groups'][-1]['index']) == next(reversed(groups)))
     # Keep the actor IDs local to reconciliation. The final pass only needs counts.
     cast_counts = {key: Counter(uid for _, uid in r['_casts']) for key, r in groups.items()}
     tracks = {}
@@ -468,6 +470,8 @@ def clean_boards(players, data):
 
 def result_boards(logs, match, data):
     # A later game replaces this file. Reject ties to the wrong session.
+    if match.get('recoveredEnd'):
+        return []
     start, end = times(match)
     file = logs/'TFTEoGStats.json'
     try:
@@ -1410,11 +1414,13 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return existing
         if paused():
             return {}
-        boards = read_json(snapshot, [])
-        if not boards:
-            boards = result_boards(logs, record, data)
-            if boards:
-                write_json(snapshot, boards)
+        boards = []
+        if not record.get('recoveredEnd'):
+            boards = read_json(snapshot, [])
+            if not boards:
+                boards = result_boards(logs, record, data)
+                if boards:
+                    write_json(snapshot, boards)
         if snapshot_only or not fingerprint:
             return {}
         result = analyze(directory, record, data, logs, boards, paused)

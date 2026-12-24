@@ -91,6 +91,12 @@ class HudTests(unittest.TestCase):
             self.assertEqual([g['stage'] for g in match.groups], ['3-2'])
             self.assertTrue(match.manifest['autoPending'])
 
+    def test_ocr_ignores_invalid_round_numbers_and_conflicts(self):
+        for value in ('1-5', '3-8', '7-9', '1-4 3-8', '2-2 2-3'):
+            self.assertIsNone(capture_windows.stage_text(value))
+        self.assertEqual(capture_windows.stage_text('2-7 2-7'), '2-7')
+        self.assertEqual(capture_windows.stage_text('1-4'), '1-4')
+
     def test_ocr_preferred_fallback_for_partial_or_failed_read(self):
         with patch.object(capture_windows, 'OcrEngine') as engine:
             engine.try_create_from_user_profile_languages.return_value = object()

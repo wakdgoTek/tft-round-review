@@ -70,7 +70,10 @@ class WindowFrames:
 
 def stage_text(value):
     stages = {f'{left}-{right}' for left, right in STAGE.findall(value)}
-    return next(iter(stages)) if len(stages) == 1 else None
+    if len(stages) == 1:
+        stage, = stages
+        if stage[-1] <= ('4' if stage[0] == '1' else '7'):
+            return stage
 
 
 def countdown_text(value):

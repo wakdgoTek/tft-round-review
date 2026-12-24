@@ -418,13 +418,13 @@ def check(browser, folder):
     # same report as an upload. Exercise them against a synthetic recording.
     with session(browser, folder, errors) as p:
         sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
-        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5)
+        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5, recoveredEnd=True)
         groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
                   for i, v in enumerate(['승리', '패배', '승리'], 1)]
         groups[0].update(frames=['opening','both-bars','middle','last'], reviewFrames=['both-bars','middle'],
                          unreadableFrames=['last'],
                          compactShopFrames=['opening'], frameTimes={'opening':20,'both-bars':22,'middle':35},
-                         viewBreaks=[20])
+                         viewBreaks=[20], stageRechecked=True)
         groups[0]['review']['factors'] = [dict(sample['factors'][0], captureNumber=1)]
         groups[0]['review']['perspectives'] = [
             dict(number=1,view='내 실제 교전',basis='양쪽 체력 막대'),
@@ -443,6 +443,9 @@ def check(browser, folder):
         p.evaluate("()=>RecordingView.open('saved')")
         button(p, '원본 캡처').click()
         viewer = p.locator('.capture-viewer')
+        expect(p.locator('#recording-match option:checked')).to_contain_text('종료 복구')
+        expect(p.locator('#recording-analysis-status')).to_contain_text('기록 중단 전')
+        expect(viewer.locator('.frame-shortcuts')).to_contain_text('라운드 번호 재확인')
         expect(p.locator('.skipped-frames')).to_contain_text('캡처 1장')
         expect(viewer.locator('.capture-strip button')).to_have_count(3)
         expect(viewer.locator('[data-frame="last"]')).to_have_count(0)

@@ -119,7 +119,8 @@ const RecordingView = (() => {
           const started = Date.parse(match.started);
           const date = Number.isFinite(started) ? savedDate.format(started) : '시간 미확인';
           const captureCount = Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
-          matchSelect.add(new Option(`${date} · ${matchStates[match.status]} · ${match.rounds}구간${captureCount}`, match.id));
+          const state = match.recoveredEnd ? '종료 복구' : matchStates[match.status];
+          matchSelect.add(new Option(`${date} · ${state} · ${match.rounds}구간${captureCount}`, match.id));
         }
         matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
       }
@@ -350,6 +351,11 @@ const RecordingView = (() => {
       mark.title = '구간 시작 후 처음 감지한 시각입니다. 정찰 또는 공동 선택 중일 수 있습니다.';
       shortcuts.append(mark);
     }
+    if (round.stageRechecked) {
+      const mark = element('small', '라운드 번호 재확인');
+      mark.title = '번호가 한 번 가려져 앞뒤 두 장의 일치 여부를 확인했습니다.';
+      shortcuts.append(mark);
+    }
     function markBasis(number) {
       const name = round.reviewFrames?.[number-1];
       if (!names.includes(name) || flagged.has(name)) return;
@@ -538,8 +544,9 @@ const RecordingView = (() => {
       const progress = labeled.filter(r => r.review).length + '/' + labeled.length + ' 구간 확인';
       const pending = currentState?.analysis?.match === match.id ? '복기 진행 중' :
         currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
-      const waitingForKey = match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
-      analysisStatus.textContent = [progress, pending, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
+      const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
+      const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
+      analysisStatus.textContent = [progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
       analyzeMatch.hidden = match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);

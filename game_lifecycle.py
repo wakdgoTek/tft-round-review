@@ -15,7 +15,7 @@ class MatchLifecycle:
     def __init__(self, path):
         self.path = Path(path)
         self.session = self.file_id = None
-        self.state = self.start = None
+        self.state = self.start = self.result = None
         self.offset = 0
         self.partial = b''
         self.next_check = 0.0
@@ -39,7 +39,7 @@ class MatchLifecycle:
                 self.file_id = identity
                 self.offset = max(0, stat.st_size - 8 * 1024 * 1024)
                 self.partial = b''
-                self.state = self.start = None
+                self.state = self.start = self.result = None
             if stat.st_size != self.offset:
                 with self.path.open('rb') as stream:
                     stream.seek(self.offset)
@@ -55,10 +55,13 @@ class MatchLifecycle:
                                 if phase == b'InGame':
                                     if self.state != 'game':
                                         self.start = stamp.decode('ascii')
+                                        self.result = None
                                     self.state = 'game'
                                 elif phase in LOBBY:
+                                    if self.state == 'game' and phase in (b'EndOfGameInterstitial', b'EndOfGameSummary'):
+                                        self.result = stamp.decode('ascii')
                                     self.state = 'lobby'
                         self.offset = stream.tell()
         except OSError:
-            self.state = self.start = self.file_id = None
+            self.state = self.start = self.result = self.file_id = None
         return self.state, self.start

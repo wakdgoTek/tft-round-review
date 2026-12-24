@@ -41,6 +41,7 @@ class RecognitionTests(unittest.TestCase):
             end = units.times(self.match)[1]
             os.utime(file, (end, end-5))
             self.assertEqual(len(units.result_boards(logs,self.match,self.data)), 2)
+            self.assertFalse(units.result_boards(logs,dict(self.match,recoveredEnd=True),self.data))
             os.utime(file, (end, end+45))
             self.assertFalse(units.result_boards(logs,self.match,self.data))
             file.write_text(json.dumps({'statsBlock': {'gameLengthSeconds': 110, 'players':self.players}}))
