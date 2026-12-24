@@ -2128,5 +2128,19 @@ const Lab = (() => {
     byId('lab-import').textContent = `${deck.title}을(를) 내 덱으로 가져왔습니다. 배치는 연구용으로 배정했습니다.${missing ? ` 현재 세트에서 찾을 수 없는 기물 ${missing}개가 있습니다.` : ''}`;
   }
 
-  return {importReview, openUnit, loadDeck};
+  function experimentDraft(teams,version) {
+    if(!catalogData || Set19.assess(catalogData,combatRevision).state!=='ready' ||
+       version.catalogRevision!==catalogData.dataRevision || version.itemRevision!==combatRevision)
+      throw Error('현재 연구실의 패치와 달라 적용할 수 없습니다.');
+    checkpoint();
+    updateView(true);
+    applyState({boards:teams.map(team=>new Map(team.map(({unitId,row,column,stars,itemIds})=>
+      [slotId(row,column),{id:unitId,row,column,stars,items:[...itemIds]}]))),
+      selected:{team:0,row:1,column:1},modifiers:[{},{}],spells:true,traits:true});
+    byId('lab-import').textContent='교전 실험 변경안을 복사했습니다. 실행 취소로 이전 초안을 복원할 수 있습니다.';
+  }
+  function experimentDetail(current,base){
+    return trialReview(current,base,{castViewer,portraits,icon,teamNames,format,itemLookup});
+  }
+  return {importReview, openUnit, loadDeck,experimentDraft,experimentDetail};
 })();

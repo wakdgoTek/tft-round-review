@@ -69,6 +69,10 @@ def smoke_test():
             engine = StageReader()
             engine.close()
         assert json.loads(read_route(url, 'demo.json'))['boards']['own']['units']
+        context = json.loads(read_route(url, 'api/experiment/example'))
+        example = json.loads(read_route(url, 'experiment-demo.json'))
+        assert context['rulesRevision'] and context['armory']['combatRevision'] == example['itemRevision']
+        assert context['catalog']['dataRevision'] == example['catalogRevision']
     finally:
         server.shutdown()
         server.server_close()

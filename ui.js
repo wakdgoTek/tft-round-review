@@ -2,7 +2,8 @@
 
 const byId = (id) => document.getElementById(id);
 function selectAppView(name) {
-  for (const section of ['review', 'lab', 'hub']) {
+  if(name!=='experiment') window.dispatchEvent(new Event('leave-experiment'));
+  for (const section of ['review', 'lab', 'hub', 'experiment']) {
     byId(`${section}-view`).hidden = section !== name;
     byId(`${section}-tab`).setAttribute('aria-pressed', String(section === name));
   }
@@ -192,6 +193,9 @@ function renderBoard(title, board, opponent = false) {
     }
     if (unit.stars) row.append(document.createTextNode(` ${unit.stars}성`));
     if (unit.itemNames?.length) row.append(document.createTextNode(` · ${unit.itemNames.join(', ')}`));
+    if (!unit.unitId || !unit.stars) row.append(element('small',' · 기물 또는 성급 미확인'));
+    if (!unit.items?.length || unit.items.length < (unit.itemNames?.length || 0))
+      row.append(element('small',' · 장비 미확인'));
     if (unit.detail) row.append(document.createTextNode(` · ${unit.detail}`));
     legend.append(row);
   }
@@ -266,6 +270,10 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const pair = element('div', '', 'board-pair');
   pair.append(renderBoard('내 덱', data.boards.own), renderBoard('상대 덱', data.boards.opponent, true));
   boards.append(pair);
+  const experimentButton=element('button','이 교전 실험하기','primary');
+  experimentButton.type='button';
+  experimentButton.onclick=()=>ExperimentView.review(data,entry,example,gearSource);
+  boards.append(experimentButton,element('small','  관찰한 양쪽 배치와 장비를 확인한 뒤 복사합니다.'));
   if (entry || data.catalogRevision) {
     const labActions = element('div', '', 'battle-actions');
     const toLab = element('button', '이 배치를 연구실에서 열기', 'secondary');
@@ -327,6 +335,9 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
       if (metric.lastChild.textContent === '미확인') metric.remove();
     }
     if (!metrics.children.length) metrics.remove();
+    const verify = element('div', '', 'battle-actions');
+    verify.append(experimentButton, element('small', '시작 배치·착용자 미확인 · 원본과 대조해 직접 입력하세요.'));
+    heading.append(verify);
     report.replaceChildren(heading, factors, economy, evidence);
     if (data.gear || (gearSource && data.factors?.length)) {
       const gearPanel = element('section', '', 'panel gear-review');

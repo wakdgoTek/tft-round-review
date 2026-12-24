@@ -16,7 +16,7 @@ try {
 
     & $Python (Join-Path $PSScriptRoot 'overlay_portraits.py')
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare deck guide portraits.' }
-    $bundle = @('index.html', 'style.css', 'review-mascot.webp', 'ui.js', 'battle-set19.js', 'battle-items19.js', 'battle.js', 'trial-review.js', 'lab.js', 'advice.js', 'item-signatures.json', 'trait-signatures.json', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'overlay-portraits.png', 'TFT-Round-Review.ico', 'VERSION')
+    $bundle = @('index.html', 'style.css', 'review-mascot.webp', 'ui.js', 'battle-set19.js', 'battle-items19.js', 'battle.js', 'trial-review.js', 'lab.js', 'experiment-demo.json', 'experiment-core.js', 'experiment-worker.js', 'experiment.js', 'experiment.css', 'advice.js', 'item-signatures.json', 'trait-signatures.json', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'overlay-portraits.png', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
         '--collect-submodules', 'winrt',
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)

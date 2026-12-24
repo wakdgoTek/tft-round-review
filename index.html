@@ -9,10 +9,13 @@
   <script src="/battle-set19.js" defer></script>
   <script src="/battle-items19.js" defer></script>
   <script src="/battle.js" defer></script>
+  <link rel="stylesheet" href="/experiment.css">
+  <script src="/experiment-core.js" defer></script>
   <script src="/advice.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/trial-review.js" defer></script>
   <script src="/lab.js" defer></script>
+  <script src="/experiment.js" defer></script>
   <script src="/app-update.js" defer></script>
   <script src="/recording.js" defer></script>
   <script src="/hub.js" defer></script>
@@ -23,6 +26,7 @@
     <nav class="view-nav" aria-label="보기 선택">
       <button id="hub-tab" class="secondary" type="button" aria-pressed="false"><span aria-hidden="true">▤</span> 전적·메타</button>
       <button id="review-tab" class="secondary" type="button" aria-pressed="true"><span aria-hidden="true">◫</span> 라운드 복기</button>
+      <button id="experiment-tab" class="secondary" type="button" aria-pressed="false"><span aria-hidden="true">◇</span> 교전 실험</button>
       <button id="lab-tab" class="secondary" type="button" aria-pressed="false"><span aria-hidden="true">⬡</span> 덱 연구실</button>
     </nav>
   </header>
@@ -49,6 +53,7 @@
       <div class="intro-copy">
         <h1>라운드 복기</h1>
         <p>전투 배치, 덱 전환, 골드 운용을 돌아보세요.</p>
+        <button id="experiment-example" class="primary" type="button">60초 예시 실험</button>
         <button id="demo" class="secondary" type="button">예시 분석 보기</button>
       </div>
       <img class="review-mascot" src="/review-mascot.webp" width="768" height="576" alt="">
@@ -127,6 +132,15 @@
       </aside>
       <section id="report" class="report" aria-label="라운드 분석 결과" tabindex="-1"></section>
     </div>
+  </main>
+  <main id="experiment-view" hidden>
+    <div class="xp-actions xp-header">
+      <h1>교전 실험</h1>
+      <button type="button" class="secondary" id="xp-demo">60초 예시 실험</button>
+      <button type="button" class="secondary" id="xp-notes">실험 노트</button>
+    </div>
+    <p role="status" id="xp-status"></p>
+    <div id="xp-content"></div>
   </main>
   <main id="hub-view" hidden>
     <section class="intro hub-intro">

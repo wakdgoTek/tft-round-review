@@ -53,6 +53,8 @@ const RecordingView = (() => {
       const data = await response.json();
       if (!data.available) return;
       currentState = data;
+      if (data.active || data.matches.some(m=>m.status==='recording'))
+        window.dispatchEvent(new Event('experiment-recording'));
       panel.hidden = false;
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
@@ -297,11 +299,21 @@ const RecordingView = (() => {
       analyze.disabled = !!busy();
       actions.append(analyze);
     }
+    const source = {
+      patch:selectedMatch.patch, status:selectedMatch.status, key:selectedMatch.id + '.' + round.index,
+      frames:names.map(name=>({name:frameLabels[name]||name, url:frameUrl(selectedMatch,round,name)}))
+    };
     if (names.length) actions.append(manual);
+    if (!round.review && names.length && selectedMatch.status === 'complete') {
+      const unknown = () => ({coverage:'미확인',units:[]});
+      actions.append(button('이 교전 실험하기', () => ExperimentView.review({
+        boards:{own:unknown(),opponent:unknown()}, state:{stage:round.stage||label}, verdict:'미확인'
+      },null,false,source)));
+    }
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
       renderReport(round.review, null, false, {
-        key: selectedMatch.id + '.' + round.index,
+        ...source,
         recognize: () => recognize(selectedMatch, round),
         read: async () => {
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
