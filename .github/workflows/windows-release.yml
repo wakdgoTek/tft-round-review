@@ -85,6 +85,9 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'tft-setup.log'
           $setup = Start-Process -FilePath './dist/TFT-Round-Review-Setup.exe' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + $log + '"')) -Wait -PassThru -WindowStyle Hidden
           if ($setup.ExitCode -ne 0) { throw "Setup failed ($($setup.ExitCode))." }
+          if (-not (Select-String -LiteralPath $log -SimpleMatch 'HexNote desktop shortcut refresh requested' -Quiet)) {
+            throw 'Desktop shortcut refresh skipped.'
+          }
           if ((Get-ItemPropertyValue -LiteralPath 'HKCU:/Software/TFT-Round-Review' -Name InstallPath) -ne $install) { throw 'Install path was not registered.' }
           foreach ($folder in $shortcutFolders) {
             $location = $shell.SpecialFolders.Item($folder)

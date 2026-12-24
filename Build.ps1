@@ -2,12 +2,36 @@ param(
     [string]$Python = 'python',
     [string]$OutDir = (Join-Path $PSScriptRoot 'dist'),
     [string]$WorkDir = (Join-Path $PSScriptRoot 'build'),
-    [switch]$Installer
+    [switch]$Installer,
+    [ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningThumbprint,
+    [uri]$TimestampUrl
 )
 
 $ErrorActionPreference = 'Stop'
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 $WorkDir = [System.IO.Path]::GetFullPath($WorkDir)
+
+# Opt in with a code-signing certificate in the builder's CurrentUser store.
+# Never export private key material into the source tree or distribution.
+if ($PSBoundParameters.ContainsKey('SigningThumbprint') -or $PSBoundParameters.ContainsKey('TimestampUrl')) {
+    if (-not $SigningThumbprint -or -not $TimestampUrl -or -not $TimestampUrl.IsAbsoluteUri -or
+        $TimestampUrl.Scheme -notin @('http', 'https')) { throw 'Provide both SigningThumbprint and an RFC 3161 TimestampUrl.' }
+    $certificate = Get-ChildItem -Path Cert:\CurrentUser\My -CodeSigningCert |
+        Where-Object { $_.Thumbprint -eq $SigningThumbprint -and $_.HasPrivateKey }
+    if (-not $certificate -or -not $certificate.Verify()) { throw 'Valid trusted signing certificate with private key required.' }
+    $signTool = (Get-Command signtool.exe -CommandType Application -ErrorAction Stop).Source
+}
+
+function Set-HexNoteSignature([string]$FilePath) {
+    if (-not $SigningThumbprint) { return }
+    & $signTool sign /sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $FilePath
+    if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing or timestamping failed.' }
+    & $signTool verify /pa /all /tw $FilePath
+    if ($LASTEXITCODE -ne 0) { throw 'Authenticode verification failed.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $FilePath
+    if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or
+        $signature.SignerCertificate.Thumbprint -ne $SigningThumbprint) { throw 'Unexpected signer or timestamp.' }
+}
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -25,6 +49,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build the application.' }
 
     $binary = Join-Path $OutDir 'TFT-Round-Review.exe'
+    Set-HexNoteSignature $binary
     $version = (Get-Content -Raw VERSION).Trim()
     $verification = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -PassThru -Wait -WindowStyle Hidden
     if ($verification.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($verification.ExitCode)." }
@@ -49,7 +74,9 @@ try {
         if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup 6 is required to build the installer.' }
         & $compiler "/DAppVersion=$version" "/DBuildDir=$OutDir" "/O$OutDir" (Join-Path $PSScriptRoot 'Setup.iss')
         if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed to build the installer.' }
-        $artifacts += Join-Path $OutDir 'TFT-Round-Review-Setup.exe'
+        $setupFile = Join-Path $OutDir 'TFT-Round-Review-Setup.exe'
+        Set-HexNoteSignature $setupFile
+        $artifacts += $setupFile
     }
 
     $checksums = foreach ($artifact in $artifacts) {

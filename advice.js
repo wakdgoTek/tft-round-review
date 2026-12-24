@@ -469,6 +469,11 @@ const GearAdvice = (() => {
       };
       root.append(detail);
     }
+    const tracked=holders.filter(h=>h.reason==='재대결 기물 추적' && h.witness && h.unit);
+    if (tracked.length) {
+      const matches=tracked.map(h=>h.unit.label+' ('+h.witness.stage+')').join(', ');
+      root.append(element('p','재대결 추정 · '+matches+' — 같은 상대의 장비와 위치를 대조했습니다. 장비를 누르면 두 장면을 볼 수 있어요.','fine'));
+    }
     const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
       '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했습니다. '+
       '외형·스킬·장비와 재대결 화면을 대조한 후보라서 가림이나 장비 이동으로 틀릴 수 있습니다. 장비가 있는 기물이나 미확인 아이콘을 누르면 근거를 볼 수 있어요.';

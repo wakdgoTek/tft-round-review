@@ -391,8 +391,9 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
             row.update(index=g['index'], stage=g['stage'])
             groups[str(g['index'])] = row
     eligible_last = bool(groups and str(match['groups'][-1]['index']) == next(reversed(groups)))
+    tracks = {}
     final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
-                      roster, eligible_last=eligible_last)
+                      roster, eligible_last=eligible_last, tracks=tracks, paused=paused)
     if paused():
         return {}
     samples = body_vision.load(catalog.DATA_DIR / 'body-library.json', data, roster)
@@ -400,7 +401,11 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     if paused():
         return {}
     opponents = body_vision.load(catalog.DATA_DIR / 'opponent-library.json', data, roster, enemy_vision.DIM)
-    enemy_vision.identify(groups, opponents, paused)
+    extra = body_vision.load(catalog.DATA_DIR / 'opponent-extra.json', data, roster, enemy_vision.DIM)
+    enemy_vision.identify(groups, (opponents + extra)[:body_vision.MAX_REFERENCES], paused)
+    if paused():
+        return {}
+    track_opponents(groups, tracks, paused)
     for row in groups.values():
         row.pop('_opponents', None)
         row.pop('_uncovered', None)
@@ -501,7 +506,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 7
+CACHE_REVISION = 8
 
 
 def stable_items(items):
@@ -934,7 +939,108 @@ def bind_equipment(row, side, roster, board=None, previous=()):
                 entries.append(dict(id=unit, source=source))
 
 
-def reconcile(rows, boards, roster, *, eligible_last=False):
+TRACK_SOURCE = '재대결 기물 추적'
+
+
+def track_pairs(rows, targets, paused=lambda: False):
+    '''Snapshot only independently supported matches before removing spell data.'''
+    links = {}
+    inventory = [{k for h in r['gear']['holders'] if h['team'] for k in finished(h)} for r in rows]
+    for i, row in enumerate(rows):
+        if paused():
+            return {}
+        for j in range(i+1, min(len(rows), i+13)):
+            other = rows[j]
+            left, right = targets[i], targets[j]
+            both = left is not None and right is not None
+            if both and left != right:
+                continue
+            actors = row.get('_casts', set()) & other.get('_casts', set())
+            if not actors and not both:
+                continue
+            common = len(inventory[i] & inventory[j])
+            if not common or not (actors or common >= 2 and both):
+                continue
+            if not rematch(row, other):
+                continue
+            for current, origin in ((i, j), (j, i)):
+                links.setdefault(current, []).append((origin, {u for _, u in actors}, both, common))
+    return links
+
+
+def track_opponents(groups, links, paused):
+    '''Vote once per distinct fight. Do not propagate a tracked label.'''
+    rows = list(groups.values())
+    proposals = []
+    for i, rivals in links.items():
+        if paused():
+            return
+        row = rows[i]
+        team = row['teams'][1]
+        known = {u['id'] for u in team}
+        racks = [h for h in row['gear']['holders'] if h['team']]
+        used = {h.get('unitId') for h in racks}
+        choices = []
+        for h in racks:
+            items = set(finished(h))
+            if h.get('unitId') or not items or any(items <= set(finished(o)) for o in racks if o is not h):
+                continue
+            if any(m['team'] and not m.get('frame') and abs(h['x']-m['x']) < .006 and
+                   abs(h['y']-m['y']) < .006 for m in row.get('bodyMatches', ())):
+                continue
+            votes = {}
+            for j, actors, same_board, common in rivals:
+                source = rows[j]
+                candidates = [a for a in source['gear']['holders'] if a['team'] and
+                              items & set(finished(a)) and consistent_racks(h, a)]
+                if len(candidates) != 1:
+                    continue
+                anchor = candidates[0]
+                uid = anchor.get('unitId')
+                if not uid or uid in used or (common < 2 and uid not in actors):
+                    continue
+                if abs(h['x']-anchor['x'])*row['gear']['aspect'] > .04 or abs(h['y']-anchor['y']) > .04:
+                    continue
+                if h.get('badge') and anchor.get('badge') and (h['badge']-anchor['badge'])*(i-j) < 0:
+                    continue
+                shared_pair = len(items & set(finished(anchor))) >= 2
+                direct = anchor.get('unitSource') in body_vision.DIRECT
+                visual = anchor.get('unitSource') == body_vision.SOURCE
+                if not (direct or visual or same_board and anchor.get('unitSource') == '재대결 장비·배치 추정'):
+                    continue
+                current_cast = any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in team)
+                strong = (uid in actors or uid in known and shared_pair or
+                          current_cast and bool(actors) and common >= 2) and (visual or direct)
+                votes.setdefault(uid, []).append((strong, shared_pair, same_board, direct, j, anchor))
+            if len(votes) != 1:
+                continue
+            uid, support = next(iter(votes.items()))
+            # A single shared tank item is insufficient to invent an unseen name.
+            strong = any(v[0] for v in support)
+            if not strong and not (len(support) >= 2 and (
+                    all(v[1] for v in support) or
+                    all(v[2] for v in support) and any(v[3] for v in support))):
+                continue
+            if uid in {m['id'] for m in row.get('bodyMatches', ()) if m['team']}:
+                continue
+            if uid not in known and (1 in row.get('confirmed', ()) or not (
+                    any(v[1] for v in support) or len(support) >= 2)):
+                continue
+            best = max(support, key=lambda v: (v[0], v[3], -abs(i-v[4])))
+            choices.append((uid, h, rows[best[4]], best[5]))
+        counts = Counter(v[0] for v in choices)
+        room = len(team) + len(set(counts)-known) <= row['bars'][1]
+        for uid, h, origin, anchor in choices:
+            if counts[uid] == 1 and (uid in known or room):
+                proposals.append((row, h, uid, origin, anchor, uid in known))
+    for row, h, uid, origin, anchor, present in proposals:
+        if not present:
+            row['teams'][1].append(dict(id=uid, source=TRACK_SOURCE))
+        h.update(unitId=uid, unitSource=TRACK_SOURCE)
+        attach_witness(h, origin, anchor)
+
+
+def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):
     if not rows:
         return {}
     recent = list(rows.values())[-3:]
@@ -949,6 +1055,8 @@ def reconcile(rows, boards, roster, *, eligible_last=False):
     prior = None
     ordered = list(rows.values())
     targets = rival_boards(ordered, boards, own)
+    if tracks is not None:
+        tracks.update(track_pairs(ordered, targets, paused))
     for row, opponent in zip(ordered, targets):
         if prior and not consecutive(prior, row):
             previous = []
@@ -1020,7 +1128,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
         snapshot = directory/'end-boards.json'
         fingerprint = [g['index'] for g in record['groups'] if (g.get('review') or {}).get('factors')]
         library_stamp = []
-        for name in ('body-library.json', 'opponent-library.json'):
+        for name in ('body-library.json', 'opponent-library.json', 'opponent-extra.json'):
             try:
                 library_stamp.append((catalog.DATA_DIR / name).stat().st_mtime_ns)
             except OSError:

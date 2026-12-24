@@ -38,6 +38,23 @@ Root: HKCU; Subkey: "Software\TFT-Round-Review"; ValueType: string; ValueName: "
 Filename: "{app}\TFT-Round-Review.exe"; Description: "헥스노트 실행"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure NotifyShell(EventId: Integer; Flags: Cardinal; Path: string; Unused: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure RefreshDesktopShortcut;
+var
+  LinkPath: string;
+begin
+  LinkPath := ExpandConstant('{userdesktop}\헥스노트.lnk');
+  if FileExists(LinkPath) then
+  begin
+    { SHCNE_UPDATEITEM and SHCNE_UPDATEDIR, Unicode paths, asynchronous flush. }
+    NotifyShell($2000, $2005, LinkPath, 0);
+    NotifyShell($1000, $2005, ExtractFileDir(LinkPath), 0);
+    Log('HexNote desktop shortcut refresh requested');
+  end;
+end;
+
 procedure RemoveOwnedLegacyShortcut(const LinkPath: string);
 var
   Shell, Shortcut: Variant;
@@ -63,5 +80,6 @@ begin
   begin
     RemoveOwnedLegacyShortcut(ExpandConstant('{userdesktop}\TFT 라운드 복기.lnk'));
     RemoveOwnedLegacyShortcut(ExpandConstant('{userprograms}\TFT 라운드 복기.lnk'));
+    RefreshDesktopShortcut;
   end;
 end;

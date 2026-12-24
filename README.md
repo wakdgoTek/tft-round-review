@@ -224,3 +224,19 @@ node --test free_service/worker.test.mjs
 - 일반 전투 처리는 `battle.js`, 패치별 수치와 효과 매핑은 `battle-set19.js`, 아이템 고유 효과는 `battle-items19.js`에 있습니다. `armory.combat_revision`은 일반·찬란한 장비의 고유 효과 설명 변경도 감지합니다. 변경된 문구를 수치·조건과 대조한 뒤 `combatRevision`을 갱신하세요. `catalog.json`의 sources.stats와 같은 버전의 traits 응답으로 필요한 별 등급·임계값·스킬 발동 조건을 검토하세요. m은 마법, p는 물리, h는 체력, s는 보호막입니다. 숫자는 비율을 제외한 같은 유형의 등장 순서입니다. 세트, patchAtSync, dataVersion, dataRevision을 함께 확인하고 검토 후 supports와 notesRevision을 갱신하세요. 저장된 데이터가 규칙과 맞지 않으면 일반 공격 모델로 전환합니다. 공지만 앞서면 저장된 데이터의 패치와 경고를 표시합니다.
 - 배포 전 `node --test tests/battle.test.js tests/advice.test.js coach_service/worker.test.mjs`와 `python -m unittest discover -s tests`를 실행하세요. 새 시즌은 규칙 파일과 테스트, index.html, app.py, Build.ps1의 등록을 함께 교체합니다.
 - 복기에서 시작 마나 대조는 전투 시작 시점에 후열 체력 막대와 원거리 스킬 기록이 일대일로 일치할 때만 적용합니다. 동일 마나 후보나 가려진 막대는 제외합니다.
+
+### 재대결 기물 추적
+
+경기 종료 후 저장된 교전에서 최대 12교전 거리 안의 상대를 대조합니다. 같은 상대라는 단서와 완성 장비, 위치, 성급이 맞을 때만 착용자 후보를 표시합니다. 다른 교전에서 추적한 결과는 다음 추적의 근거로 쓰지 않습니다. 복기에서 해당 장비를 누르면 비교에 사용한 교전의 이미지도 확인할 수 있습니다. 기물 교체나 장비 이동으로 추정이 틀릴 수 있습니다.
+
+외형 표본은 로컬 데이터 폴더의 선택 파일입니다. `body-library.json`은 기본 외형, `opponent-library.json`과 `opponent-extra.json`은 상대 기물 전용입니다. 상대 전용 표본은 두 파일 합계 최대 440개로 제한하며 세트와 데이터 버전이 일치할 때만 사용합니다. 개인 표본은 공개 설치 파일에 포함되지 않습니다.
+
+### Windows 코드 서명
+
+공인 코드 서명 인증서와 개인 키를 Windows 빌드 계정의 CurrentUser\My 저장소에서 사용할 수 있고 Windows SDK의 signtool.exe가 PATH에 있으면 다음 명령으로 앱과 설치 프로그램을 함께 서명합니다. 실제 인증서 지문과 발급사가 제공한 RFC 3161 서버 주소를 사용합니다.
+
+```powershell
+./Build.ps1 -Installer -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl
+```
+
+앱을 먼저 서명해 설치 프로그램에 포함하고 설치 프로그램도 서명한 뒤 최종 SHA-256 파일을 생성합니다. 서명 요청 시 인증서, 타임스탬프 또는 검증에 오류가 있으면 빌드가 중단됩니다. 키나 인증서 파일은 저장소에 올리지 마세요. 서명 옵션을 지정하지 않는 기본 개발 빌드와 현재 GitHub Actions 빌드는 서명되지 않습니다.
