@@ -38,11 +38,33 @@ try {
     & $Python -c "import platform,sys; assert sys.platform == 'win32' and platform.machine().upper() == 'AMD64' and sys.maxsize > 2**32, 'Use Windows x64 Python'"
     if ($LASTEXITCODE -ne 0) { throw 'Windows x64 Python is required.' }
 
+    $version = (Get-Content -Raw VERSION).Trim()
+    if ($version -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
+        ($version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
+        throw 'VERSION must contain three Windows version numbers from 0 to 65535.'
+    }
+    $null = New-Item -ItemType Directory -Path $WorkDir -Force
+    $versionFile = Join-Path $WorkDir 'hexnote-version.txt'
+    $numbers = $version.Replace('.', ',') + ',0'
+    $resource = @"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($numbers), prodvers=($numbers), mask=63, flags=0,
+                    OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904B0', [
+    StringStruct('ProductName', 'HexNote'),
+    StringStruct('CompanyName', 'wakdgoTek'),
+    StringStruct('FileDescription', 'HexNote Windows Desktop'),
+    StringStruct('OriginalFilename', 'TFT-Round-Review.exe'),
+    StringStruct('FileVersion', '$version'),
+    StringStruct('ProductVersion', '$version')
+  ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+"@
+    [IO.File]::WriteAllText($versionFile, $resource, [Text.Encoding]::ASCII)
     & $Python (Join-Path $PSScriptRoot 'overlay_portraits.py')
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare deck guide portraits.' }
     $bundle = @('index.html', 'style.css', 'review-mascot.webp', 'ui.js', 'battle-set19.js', 'battle-items19.js', 'battle.js', 'trial-review.js', 'lab.js', 'experiment-demo.json', 'experiment-core.js', 'experiment-worker.js', 'experiment.js', 'experiment.css', 'advice.js', 'item-signatures.json', 'trait-signatures.json', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'overlay-portraits.png', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
-        '--collect-submodules', 'winrt',
+        '--collect-submodules', 'winrt', '--version-file', $versionFile,
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)
     foreach ($file in $bundle) { $arguments += @('--add-data', "$(Join-Path $PSScriptRoot $file):.") }
     & $Python -m PyInstaller @arguments (Join-Path $PSScriptRoot 'desktop.py')
@@ -50,7 +72,6 @@ try {
 
     $binary = Join-Path $OutDir 'TFT-Round-Review.exe'
     Set-HexNoteSignature $binary
-    $version = (Get-Content -Raw VERSION).Trim()
     $verification = Start-Process -FilePath $binary -ArgumentList @('--smoke-test', '--expected-version', $version) -PassThru -Wait -WindowStyle Hidden
     if ($verification.ExitCode -ne 0) { throw "EXE smoke test failed with exit code $($verification.ExitCode)." }
 
@@ -80,6 +101,10 @@ try {
     }
 
     $checksums = foreach ($artifact in $artifacts) {
+        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($artifact)
+        if ($info.ProductName -cne 'HexNote' -or $info.ProductVersion -cne $version -or $info.FileVersion -cne $version) {
+            throw "Unexpected product name or version in $artifact"
+        }
         $hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $(Split-Path $artifact -Leaf)"
     }

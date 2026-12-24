@@ -220,7 +220,7 @@ def cleanup_stage(target, name, attempts=90):
 
 
 class Updater:
-    def __init__(self, target, version, port, message='', browser_mode=False, auto_install_on_start=False):
+    def __init__(self, target, version, port, message='', browser_mode=False, auto_install_on_start=False, store=False):
         self.target = target
         self.version = version
         self.port = port
@@ -231,6 +231,10 @@ class Updater:
         self.state = {'version': version, 'phase': ('error' if message else 'idle') if target else 'disabled',
                       'message': message, 'latest': None, 'progress': 0, 'automatic': False,
                       'autoInstallOnStart': auto_install_on_start, 'lastChecked': None}
+
+        if store:
+            self.state.update(phase='store', autoInstallOnStart=False,
+                              message='앱 업데이트는 Microsoft Store에서 관리합니다.')
 
     def snapshot(self):
         with self.lock:
@@ -246,7 +250,7 @@ class Updater:
         # Do not delay starting the recorder behind a network check mid-match.
         hold = self.install_hold() if install_automatically and self.install_hold else ''
         with self.lock:
-            if self.state['phase'] in ('disabled', 'checking', 'downloading', 'restarting'):
+            if self.state['phase'] in ('disabled', 'store', 'checking', 'downloading', 'restarting'):
                 return False
             self.startup_hold = hold
             self.state.update(phase='checking', automatic=install_automatically and not hold,

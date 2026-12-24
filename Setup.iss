@@ -2,6 +2,12 @@
 AppId=TftRoundReview.Desktop
 AppName=헥스노트
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductName=HexNote
+VersionInfoProductVersion={#AppVersion}.0
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoDescription=HexNote Windows Installer
 AppPublisher=wakdgoTek
 AppPublisherURL=https://app.hexnote.workers.dev/
 AppUpdatesURL=https://github.com/wakdgoTek/tft-round-review/releases/latest

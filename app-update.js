@@ -26,6 +26,11 @@
     if (result.phase !== 'downloading' && result.phase !== 'restarting') installFrom = null;
     document.getElementById('app-update-version').textContent = `앱 v${result.version}`;
     status.textContent = result.phase === 'downloading' ? `${result.message} ${result.progress}%` : result.message;
+    if (result.phase === 'store') {
+      metadata.textContent = 'Microsoft Store · 라이브러리에서 업데이트 확인';
+      button.hidden = true;
+      return;
+    }
     const mode = result.autoInstallOnStart ? '시작 시 자동 설치' : '새 버전 직접 설치';
     const checked = result.lastChecked ? new Date(result.lastChecked * 1000).toLocaleString('ko-KR') : '확인 대기';
     metadata.textContent = `${mode} · 실행 중 30분마다 확인 · 최근 확인 ${checked}`;
@@ -45,7 +50,7 @@
   function schedule() {
     clearTimeout(timer);
     const busy = installFrom || state?.automatic || state?.phase === 'checking';
-    if (state?.phase !== 'disabled') timer = setTimeout(poll, busy ? 800 : 15_000);
+    if (!['store', 'disabled'].includes(state?.phase)) timer = setTimeout(poll, busy ? 800 : 15_000);
   }
 
   async function poll() {

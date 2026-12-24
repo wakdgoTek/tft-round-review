@@ -1,4 +1,5 @@
 import argparse
+import ctypes
 import json
 import sys
 import threading
@@ -107,10 +108,21 @@ def update_hold(recorder):
     return '경기 종료를 확인할 수 없어 설치를 미뤘어요. TFT를 닫고 다시 시도해 주세요.'
 
 
+def packaged_install():
+    # Query the running process, not the install path or a user-editable flag.
+    if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
+        return False
+    size = ctypes.c_uint32()
+    result = ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(size), None)
+    # Only APPMODEL_ERROR_NO_PACKAGE authorizes the classic self-updater.
+    return result != 15700
+
+
 def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False, activation=None):
-    auto_install = bool(target and is_installed(target))
+    store = packaged_install()
+    auto_install = bool(target and not store and is_installed(target))
     updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
-                      auto_install_on_start=auto_install)
+                      auto_install_on_start=auto_install, store=store)
     def review_recording(payload, key):
         local, cloud = payload.get('local', False), payload.get('cloud', False)
         tiers = None if local or cloud else server.tft_stats.tiers('KR')
@@ -147,7 +159,7 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     server.activation = activation
     updater.port = server.server_port
     try:
-        if target and not previous_error:
+        if target and not store and not previous_error:
             updater.check(install_automatically=auto_install)
         if target and not browser_mode:
             try:
@@ -192,7 +204,8 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
         update_button = ttk.Button(panel, text='업데이트 확인', command=updater.check)
         if recorder:
             ttk.Label(panel, textvariable=update_text, wraplength=320).grid(row=4, columnspan=2, sticky='w', pady=(12, 5))
-            update_button.grid(row=5, columnspan=2, sticky='w')
+            if updater.snapshot()['phase'] != 'store':
+                update_button.grid(row=5, columnspan=2, sticky='w')
             overlay.settings_button(panel).grid(row=6, columnspan=2, sticky='w', pady=(8, 0))
 
         def periodic_check():
@@ -242,7 +255,8 @@ def launch_once(target, args):
     while True:
         with windows_instance.Signal(name) as activation:
             if not activation.existing:
-                set_app_identity()
+                if not packaged_install():
+                    set_app_identity()
                 return run_desktop(args.port, target, args.update_error, not args.no_browser,
                                    args.browser, activation)
             if time.monotonic() >= deadline:
@@ -269,6 +283,8 @@ def main():
         smoke_test()
         return 0
     target = Path(sys.executable).resolve() if getattr(sys, 'frozen', False) else None
+    if packaged_install() and (args.apply_update or args.cleanup_update):
+        return 1
     if args.apply_update and target:
         try:
             name = windows_instance.signal_name(app.catalog.DATA_DIR, 'desktop')

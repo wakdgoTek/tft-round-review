@@ -2,6 +2,11 @@ name: Windows build and release
 
 on:
   workflow_dispatch:
+    inputs:
+      store_version:
+        description: 'Optional Partner Center package version, e.g. 1.0.0.0. Leave empty for preview.'
+        required: false
+        type: string
   push:
     tags:
       - 'v*.*.*'
@@ -44,6 +49,28 @@ jobs:
       - name: Build and verify the Windows executable and installer
         shell: pwsh
         run: ./Build.ps1 -Installer
+      - name: Build an isolated Store package
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          STORE_VERSION: ${{ inputs.store_version }}
+          STORE_IDENTITY: ${{ vars.STORE_IDENTITY }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+          STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
+        run: |
+          if ($env:STORE_VERSION) {
+            ./store/Build-Msix.ps1 -Name $env:STORE_IDENTITY -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_NAME -DisplayName $env:STORE_APP_NAME -PackageVersion $env:STORE_VERSION
+          } else {
+            ./store/Build-Msix.ps1 -Preview
+          }
+      - name: Keep unsigned MSIX out of the public EXE release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HexNote-Unsigned-MSIX
+          path: dist/HexNote-*.msix
+          if-no-files-found: error
       - name: Verify duplicate launch and cancellation in the packaged EXE
         run: python -m tests.check_frozen_instance dist/TFT-Round-Review.exe
       - name: Capture the website previews for this build
