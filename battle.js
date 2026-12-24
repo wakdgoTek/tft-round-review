@@ -1749,7 +1749,8 @@ const Battle = (() => {
     if (
       base.context !== current.context ||
       base.revision !== current.revision ||
-      base.trials !== current.trials
+      base.trials !== current.trials ||
+      JSON.stringify(base.seedSet) !== JSON.stringify(current.seedSet)
     )
       issues.push('패치 또는 실험 조건');
     if (base.spells !== current.spells) issues.push('스킬 설정');
@@ -1947,7 +1948,7 @@ const Battle = (() => {
       example,
       exampleSeconds;
     for (let trial = 0; trial < TRIALS; trial++) {
-      const outcome = runTrial(prepared, trialSeed(trial), trial === 0 ? frames : undefined);
+      const outcome = runTrial(prepared, trialSeed(trial), trial === 0 ? frames : undefined, !!options.timing);
       totals[outcome.result]++;
       outcomes.push(outcome.result);
       time += outcome.time;
@@ -1956,6 +1957,12 @@ const Battle = (() => {
         progressRuns[i].push(rules.trialProgress(profiles[i], team, outcome.teams[1 - i]));
         team.forEach((a, j) => {
           if (a.hp > 0) average[i][j].survived++;
+          if (options.timing) {
+            const row = average[i][j];
+            row.lifetime = (row.lifetime || 0) + (a.hp > 0 ? outcome.time : a.defeatedAt ?? outcome.time) / TRIALS;
+            row.castTrials = (row.castTrials || 0) + Number(a.firstCast != null);
+            row.firstCastTotal = (row.firstCastTotal || 0) + (a.firstCast ?? 0);
+          }
           for (const c of average[i][j].counters) {
             const n = a[c.key] || 0;
             c.total += n;
@@ -2008,6 +2015,7 @@ const Battle = (() => {
     }
     const report = {
       trials: TRIALS,
+      seedSet: Array.from({length: TRIALS}, (_, i) => trialSeed(i)),
       choices: profiles.map((p) => p.choices || {}),
       progress: profiles.map((p, i) => rules.summarizeProgress(p, progressRuns[i])),
       revision,
@@ -2089,6 +2097,10 @@ const Battle = (() => {
     difference,
     boardOrder,
     replay,
+    // Transfer only the prepared lineup across the local worker boundary.
+    // Never persist the replay cache with an experiment.
+    replayInput: report => replayInputs.get(report),
+    attachReplay: (report, input) => replayInputs.set(report, input),
     transferTargets,
     transferTrial,
   };

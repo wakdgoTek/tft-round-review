@@ -1,0 +1,22 @@
+{
+  "set": 19, "patch": "19.2", "dataVersion": "16.24.1",
+  "catalogRevision": "4d2133ad3abc5e9c", "itemRevision": "7241145fe49aebf7",
+  "skillRevision": "eb9630d440da2b24", "traitRevision": "6a8d8866ce0e357a",
+  "notesRevision": "dda8ebcd93a118e2",
+  "teams": [
+    [
+      {"unitId":"DA_Braum19","row":1,"column":3,"stars":2,"itemIds":["DA_GargoyleStoneplate"]},
+      {"unitId":"DA_Taric19","row":1,"column":5,"stars":2,"itemIds":["DA_WarmogsArmor"]},
+      {"unitId":"DA_Sett19","row":2,"column":4,"stars":2,"itemIds":[]},
+      {"unitId":"DA_Lulu19","row":4,"column":3,"stars":2,"itemIds":["DA_SpearOfShojin"]},
+      {"unitId":"DA_Vayne19","row":4,"column":2,"stars":2,"itemIds":["DA_GuinsoosRageblade","DA_InfinityEdge"]}
+    ],
+    [
+      {"unitId":"DA_Gragas19","row":1,"column":2,"stars":2,"itemIds":["DA_WarmogsArmor"]},
+      {"unitId":"DA_Leona19","row":1,"column":5,"stars":2,"itemIds":["DA_BrambleVest"]},
+      {"unitId":"DA_Vi19","row":2,"column":6,"stars":2,"itemIds":[]},
+      {"unitId":"DA_Zoe19","row":4,"column":3,"stars":2,"itemIds":["DA_SpearOfShojin"]},
+      {"unitId":"DA_Draven19","row":4,"column":7,"stars":1,"itemIds":["DA_InfinityEdge","DA_GuinsoosRageblade"]}
+    ]
+  ]
+}
