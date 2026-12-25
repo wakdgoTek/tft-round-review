@@ -1802,7 +1802,16 @@ const Battle = (() => {
         if (gap > (casting && s.reach ? s.reach : a.range) && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
           const reach=casting && s.reach ? s.reach : a.range;
-          const next=stepToward(a,target,reach,occupied);
+          let next=stepToward(a,target,reach,occupied);
+          // A surrounded target may have no reachable attack hex at all.
+          // Try another legal target before spending a full movement tick idle.
+          if(!next&&!casting&&candidates.length>1){
+            for(const other of ordered(a,candidates)){
+              if(other===target)continue;
+              next=stepToward(a,other,reach,occupied);
+              if(next){a.focus=other;break;}
+            }
+          }
           if (next) {
             occupied.delete(positionKey(a));
             Object.assign(a, next);

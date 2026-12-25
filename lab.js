@@ -46,6 +46,7 @@ const Lab = (() => {
   let draftItems = [];
   let dragSource;
   const boards = [new Map(), new Map()];
+  let partial=false;
   let modifiers=[{},{}];
   const slotId = (row, column) => `${row}/${column}`;
   const percent = (value) => `${format.format(value * 100)}%`;
@@ -120,7 +121,7 @@ const Lab = (() => {
   const history = [], redo = [];
   const pieceAt = slot => boards[slot.team].get(slotId(slot.row, slot.column));
   function snapshot() {
-    return {boards: structuredClone(boards), modifiers:structuredClone(modifiers), selected: {...selected},
+    return {boards: structuredClone(boards), modifiers:structuredClone(modifiers), selected: {...selected},partial,
       spells:byId('battle-spells').checked, traits:byId('battle-traits').checked};
   }
   function updateHistory() {
@@ -1719,10 +1720,14 @@ const Lab = (() => {
         const validStars = HexNoteCore.validStars(stars) ? stars : 0;
         if (!unit || !validStars) unknown += 1;
         const items = sameRevision ? (position.items || []).slice(0, 3) : [];
-        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, items, unresolved: unit ? '' : name});
+        const badgeStars=!validStars&&[2,3].includes(position.badgeStars)?position.badgeStars:undefined;
+        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, badgeStars,items, unresolved: unit ? '' : name});
       }
     }
     const reminders = [];
+    partial=!!(unknown||missingBoards||!sameRevision||Object.values(review.boards).some(b=>
+      b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
+    if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');
     if (unknown) reminders.push(`기물 또는 별 등급 ${unknown}칸을 확인해 주세요.`);
@@ -1739,6 +1744,7 @@ const Lab = (() => {
   }
 
   function applyState(state) {
+    partial=state.partial===true;
     boards.splice(0,2,...state.boards);
     modifiers=state.modifiers;
     byId('battle-spells').checked=state.spells;
@@ -2220,12 +2226,13 @@ const Lab = (() => {
       ? showcase : [[fronts[0], fronts[2], backs[0], backs[2]], [fronts[1], fronts[3], backs[1], backs[3]]];
     checkpoint();
     modifiers=[{},{}];
+    partial=false;
     example.forEach((team, index) => {
       boards[index].clear();
       team.forEach((unit, i) => {
         const row = i < 2 ? 1 : 4;
         const column = i % 2 ? 5 : 3;
-        boards[index].set(slotId(row, column), {id: unit.id, row, column, stars: 2});
+        boards[index].set(slotId(row, column), {id: unit.id, row, column, stars: 2,items:[]});
       });
     });
     selectSlot({team: 0, row: 1, column: 3});

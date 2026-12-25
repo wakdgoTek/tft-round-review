@@ -362,6 +362,15 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             events = []
         teams = identify_teams(roster, panel, events, start, end, previous, len(bars[0]))
         badges = {(x,y): star_badge(image,x,y) for x,y in bars[0]}
+        # A badge belongs to this health bar in this frame, never to a name
+        # carried over from another round. Keep it as an estimate only.
+        rival_badges = {(x,y): star_badge(image,x,y) for x,y in bars[1]}
+        for pt in gear.get('points', ()):
+            pt.pop('badge', None)
+            key = (round(pt['x']*image.width), round(pt['y']*image.height))
+            rank = (rival_badges if pt['team'] else badges).get(key)
+            if rank:
+                pt['badge'] = rank
         for h in gear['holders']:
             h['_patch'] = appearance(image, h)
             if h['team']:
@@ -734,7 +743,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 17
+CACHE_REVISION = 18
 
 
 def stable_items(items):

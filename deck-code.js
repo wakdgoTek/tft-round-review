@@ -21,6 +21,7 @@ const DeckCode = (() => {
         check(!seen.has(pos),'한 칸에 두 기물이 있습니다.');
         seen.add(pos);
         const out={row:u.row,column:u.column,stars:u.stars,items:[]};
+        if(!u.stars&&[2,3].includes(u.badgeStars))out.badgeStars=u.badgeStars;
         if (u.id) {
           check(ctx.units.has(u.id),'현재 시즌에 없는 기물입니다.');
           out.id=u.id;
@@ -54,7 +55,7 @@ const DeckCode = (() => {
     const t=s.selected;
     const selected=t&&bounded(t.team,0,1)&&bounded(t.row,1,4)&&bounded(t.column,1,7)
       ? {team:t.team,row:t.row,column:t.column} : {team:0,row:1,column:1};
-    return {boards,modifiers,selected,spells:s.spells,traits:s.traits};
+    return {boards,modifiers,selected,spells:s.spells,traits:s.traits,...(s.partial===true?{partial:true}:{})};
   }
   function encode(data,ctx) {
     const s=validate(data.current,ctx,true);

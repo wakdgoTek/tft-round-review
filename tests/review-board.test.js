@@ -2,6 +2,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {project,infer} = require('../review-board.js');
 const units = new Map(['a','b'].map(id=>[id,{id,label:id}]));
+test('badge evidence is frame-local and cannot override an identified rank or a correction',()=>{
+  const p={team:1,x:.5,y:.239,badge:2};
+  const read=(holder={},points=[p],stars=0)=>infer({units,observed:{aspect:2,points},
+    row:{teams:[[],[{id:'a',stars}]]},
+    holders:[{...p,unit:units.get('a'),items:[{id:'x'}],...holder}]})[1].units[0];
+  assert.equal(read().badgeStars,2);
+  assert.equal(read().stars,0);
+  assert.equal(read({frame:'later'}).badgeStars,undefined);
+  assert.equal(read({badge:3}).badgeStars,undefined);
+  assert.equal(read({},[p,p]).badgeStars,undefined);
+  assert.equal(read({},[p],1).badgeStars,undefined);
+  assert.equal(read({manualStars:true,stars:3}).stars,3);
+});
 test('both halves count from the frontline, without mirroring the columns',()=>{
   for(const aspect of [16/9, 21/9, 32/9]) {
     assert.deepEqual(project({team:0,x:.5-.113*.5/aspect,y:.313},aspect),{row:1,column:4});

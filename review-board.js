@@ -40,6 +40,15 @@ const ReviewBoard = (() => {
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
           items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
         if(holder?.manualStars)piece.stars=holder.stars;
+        if(unit&&!piece.stars&&!point.frame){
+          const matching=(observed.points||[]).filter(p=>p.team===team&&
+            Math.abs(p.x-point.x)<.001&&Math.abs(p.y-point.y)<.001);
+          const rank=matching.length===1?matching[0].badge:null;
+          if((!rank||!holder?.badge||rank===holder.badge)&&matching.length<=1){
+            const hint=rank||holder?.badge;
+            if([2,3].includes(hint))piece.badgeStars=hint;
+          }
+        }
         if(holder?.manualGear)piece.gearConfirmed=true;
         if (!pos) {if (unit || items.length) unplaced.push(piece);return;}
         const k=pos.row*10+pos.column, old=found.get(k);
@@ -173,7 +182,7 @@ const ReviewBoard = (() => {
     }
     function describe(u) {
       const itemNames=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
-      return [u.name,u.stars?u.stars+'성':'성급 미확인',...(itemNames.length?itemNames:u.itemNames||[]),u.detail].filter(Boolean).join(' · ');
+      return [u.name,u.stars?u.stars+'성':u.badgeStars?'표식 '+u.badgeStars+'성 추정':'성급 미확인',...(itemNames.length?itemNames:u.itemNames||[]),u.detail].filter(Boolean).join(' · ');
     }
     function face(unit) {
       if (!unit || !context?.gear.portraits?.[unit.id]) return null;

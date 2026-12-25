@@ -71,6 +71,7 @@ def check(browser, folder):
         L('#deck-study select').first.select_option('coach')
         button(p,'비교 시작').click()
         expect(L('.study-coach')).to_have_count(2,timeout=45000)
+        expect(L('.coach-trust')).to_contain_text('코칭 신뢰도')
         expect(L('.study-coach').first).to_contain_text('재검증')
         expect(L('.study-coach:not(.recommended) button')).to_have_count(0)
         for mode in ('saved','meta','unit','item','combo','move','augment'):
@@ -90,6 +91,19 @@ def check(browser, folder):
         expect(L('.deck-entry')).to_have_count(1)
         button(p,'열기').click()
         expect(L('#lab-boards .occupied')).to_have_count(8)
+        p.evaluate("""async () => {
+          const roster=await (await fetch('/api/catalog')).json();
+          const team={coverage:'일부 확인',units:[1,2].map(column=>({
+            column,row:1,unitId:'DA_Sett19',stars:0,items:[],badgeStars:column===1?2:undefined
+          }))};
+          await Lab.importReview({boards:{own:team,opponent:team},catalogRevision:roster.dataRevision});
+        }""")
+        L('#deck-study-open').click()
+        button(p,'비교 시작').click()
+        expect(L('.coach-trust')).to_contain_text('추천 보류',timeout=20000)
+        expect(L('#deck-study')).to_contain_text('성급 표식 추정 2개')
+        expect(L('#deck-study')).to_contain_text('2성 가정')
+        expect(L('.study-coach button')).to_have_count(0)
         assert not errors, errors
         print('PASS deck storage, history, sharing and comparisons')
 

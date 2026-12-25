@@ -72,8 +72,8 @@ function deckStudy({capture,context,restore,sources}){
       const add=(label,change)=>{
         const s=structuredClone(state);
         change(s,s.boards[0][i]);
-        DeckCode.validate(s,ctx,true);
-        cases.push(s);names.push(label);
+        const checked=DeckCode.validate(s,ctx,type!=='coach');
+        cases.push(type==='coach'?checked:s);names.push(label);
       };
       if(!batch)add('현재 배치',()=>{});
       if(type==='move')for(let k=0;k<28;k++){
@@ -139,11 +139,17 @@ function deckStudy({capture,context,restore,sources}){
         if(r.progress){progress.max=r.progress.total;progress.value=r.progress.done;return;}
         if(r.advice){
           finish();
-          out.append(element('p',r.advice.note,'study-legend'));
+          out.append(element('strong','코칭 신뢰도 · '+r.advice.confidence,'coach-trust'),element('p',r.advice.note,'study-legend'));
+          for(const line of r.advice.lines||[])out.append(element('p',line));
+          if(r.advice.partial&&state.partial&&state.boards.flat().every(u=>u.id&&u.stars)){
+            const confirm=element('button','양쪽 배치·성급·장비를 확인했어요 · 다시 비교','secondary');
+            confirm.onclick=()=>{state.partial=false;run.click();};
+            out.append(confirm);
+          }
           for(const v of r.advice.results){
             const card=element('div','','study-coach'+(v.accepted?' recommended':''));
             const kind=v.kind==='move'?'배치':'아이템 재분배';
-            card.append(element('strong',kind+' · '+(v.accepted?'추천':'보류')+' · '+v.count+'개 후보'));
+            card.append(element('strong',kind+' · '+v.confidence+' · '+v.count+'개 후보'));
             if(v.count){
               card.append(element('b',v.title),element('span',v.score),element('span',v.reason));
               for(const line of v.lines)card.append(element('small',line));

@@ -5,6 +5,27 @@ const B = require('../battle.js'),G=require('../battle-items19.js');
 const D=require('../deck-code.js'),planner=require('../planner19.js');
 const study=require('../battle-study.js');
 const coach=require('../battle-coach.js');
+test('capture uncertainty survives restore and only permits a sensitivity comparison',()=>{
+  const data={...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision};
+  const unit=(column,stars)=>({id:'DA_Sett19',stars,row:1,column,items:[]});
+  const state={partial:true,boards:[[unit(1,2),unit(3,1)],[{...unit(2,0),badgeStars:3},unit(4,0)]],
+    traits:true,spells:true,modifiers:[{},{}]};
+  const saved=D.validate(state,ctx);
+  assert.equal(saved.partial,true);
+  assert.equal(saved.boards[1][0].badgeStars,3);
+  const result=coach.run(saved,data);
+  assert.equal(result.partial,true);
+  assert.deepEqual(result.results,[]);
+  assert.equal(saved.boards[1][0].stars,0);
+  for(const [name,ranks] of [['primary',[3,1]],['alternative',[2,2]]]){
+    const copy=structuredClone(saved);
+    copy.boards[1].forEach((u,i)=>u.stars=ranks[i]);
+    const trials=[2,3,4].flatMap(b=>study.simulate(copy,data,b).outcomes);
+    assert.deepEqual(result[name],[0,1,2].map(n=>trials.filter(v=>v===n).length));
+  }
+  state.boards[1][1].id='';
+  assert.equal(coach.run(state,data).primary,undefined);
+});
 test('coaching holds the enemy, item inventory and seed pairs fixed, with separate verification',()=>{
   const data={...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision};
   const own=[{id:'DA_Braum19',stars:2,row:1,column:4,items:['DA_InfinityEdge']},
@@ -19,6 +40,8 @@ test('coaching holds the enemy, item inventory and seed pairs fixed, with separa
   assert.equal(events.at(-1).done,events.at(-1).total);
   for(const pick of a.results){
     assert.ok(pick.accepted&&pick.count<=12);
+    assert.ok(pick.extra.delta>0&&pick.extra.gains.every(n=>n>=0));
+    assert.equal(pick.confidence,pick.extra.gains.every(n=>n>=2)?'반복 확인':'조건부');
     assert.deepEqual(pick.own.flatMap(u=>u.items),['DA_InfinityEdge']);
     const changed=study.simulate({...s,boards:[pick.own,enemy]},data,1);
     assert.deepEqual(study.summary(changed,verify),pick.verified);
