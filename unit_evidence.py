@@ -631,18 +631,18 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     for row in groups.values():
         locate_rear(row, roster)
     silhouettes.complete(groups, linked, cast_counts, roster, data, paused, equipment_fits)
-    for row in groups.values():
-        for field in ('_partial', '_gauges', '_trackable', '_stationary'):
-            row.pop(field, None)
     if paused():
         return {}
-    # Additive review hints only. Keep old caches usable after log rotation.
+    # Finish all cross-round evidence before adding local visual estimates.
     shared_caster_hints(groups, tracks, cast_counts, roster, paused)
+    import opponent_ai
+    opponent_ai.complete(groups, cast_counts, roster, data, paused)
+    if paused():
+        return {}
     for row in groups.values():
-        row.pop('_readings', None)
-        row.pop('_opponents', None)
-        row.pop('_uncovered', None)
-        row.pop('_bodies', None)
+        for field in ('_partial', '_gauges', '_trackable', '_stationary',
+                      '_readings', '_opponents', '_uncovered', '_bodies'):
+            row.pop(field, None)
     if paused():
         return {}
     import round_augments
@@ -743,7 +743,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 18
+CACHE_REVISION = 19
 
 
 def stable_items(items):

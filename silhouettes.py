@@ -55,9 +55,9 @@ def capture(image, row, bars, covered):
         if covered and abs(x-image.width/2) <= 157*scale and y < 144*scale:
             continue
         crop = image.crop((x-34*scale, y+8*scale, x+34*scale, y+76*scale))
-        features = enemy.describe(np.asarray(crop.convert('RGB')))
-        if features is not None:
-            extra.append(body.Body(1,a,b,features))
+        pose = enemy.opponent_pose(np.asarray(crop.convert('RGB')), a, b)
+        if pose is not None:
+            extra.append(pose)
     row['_partial'] = extra
     if '_readings' not in row:
         row['_gauges'] = mana.snapshot(image,bars[1],[])

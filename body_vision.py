@@ -22,6 +22,7 @@ class Body:
     x: float
     y: float
     features: np.ndarray
+    detail: int | None = None
 
 
 def describe(pixels):

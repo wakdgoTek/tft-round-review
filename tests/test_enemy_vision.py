@@ -19,8 +19,9 @@ class OpponentTest(unittest.TestCase):
         draw.line((636, 150, 805, 150), fill='cyan', width=3)
         self.assertTrue(ev.banner(im))
         self.assertIsNone(ev.describe(np.zeros((68, 68, 3), np.uint8)))
-        with patch.object(ev, 'describe', return_value=True):
+        with patch.object(ev, '_descriptor', return_value=(True, 173)):
             bars = ([], [(716, 109), (903, 110), (820, 152), (823, 182)])
+            self.assertEqual([p.detail for p in ev.scan(im, bars, True)], [173, 173])
             self.assertEqual([round(p.x*1440) for p in ev.scan(im, bars, True)], [903, 823])
             self.assertEqual([round(p.x*1440) for p in ev.scan(im, bars, later=True)], [716, 903])
 

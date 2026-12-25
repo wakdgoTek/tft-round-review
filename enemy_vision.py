@@ -28,6 +28,16 @@ def banner(image):
 
 
 def describe(pixels):
+    return _descriptor(pixels)[0]
+
+
+def opponent_pose(pixels, x, y):
+    features, detail = _descriptor(pixels)
+    if features is not None:
+        return body.Body(1, x, y, features, detail)
+
+
+def _descriptor(pixels):
     """Match small top-facing models whose heads fall above the normal crop."""
     p = cv2.resize(pixels, (34, 34), interpolation=cv2.INTER_AREA).astype(np.float32)
     gray = cv2.cvtColor(p, cv2.COLOR_RGB2GRAY)
@@ -35,7 +45,7 @@ def describe(pixels):
     dy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, scale=.125)
     edge = cv2.magnitude(dx, dy)
     if np.count_nonzero(edge[4:28, 6:28] > 12) < 60:
-        return None
+        return None, 0
     local = p - cv2.GaussianBlur(p, (15, 15), 4)
     mask = np.clip(cv2.GaussianBlur(edge, (5, 5), 1)/20, 0, 1)
     color = (p - p.mean(2, keepdims=True))*mask[:, :, None]
@@ -47,7 +57,7 @@ def describe(pixels):
     views *= weights[None, None, :, None]
     views -= views.mean((1, 2), keepdims=True)
     vectors = body.unit_vectors(views.reshape(len(views), -1))
-    return np.clip(np.rint(vectors * 508), -127, 127).astype(np.int8)
+    return np.clip(np.rint(vectors * 508), -127, 127).astype(np.int8), int(np.count_nonzero(edge[5:26, 8:26] > 12))
 
 
 def scan(image, bars, covered=False, later=False):
@@ -61,9 +71,9 @@ def scan(image, bars, covered=False, later=False):
         if any(abs(a-x) < 41*scale and 7*scale < b-y < 62*scale for group in bars for a,b in group):
             continue
         patch = image.crop((x-34*scale, y+8*scale, x+34*scale, y+76*scale))
-        features = describe(np.asarray(patch.convert('RGB')))
-        if features is not None:
-            result.append(body.Body(1, x/image.width, y/image.height, features))
+        pose = opponent_pose(np.asarray(patch.convert('RGB')), x/image.width, y/image.height)
+        if pose is not None:
+            result.append(pose)
     return result
 
 
