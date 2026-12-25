@@ -81,7 +81,7 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 .arena-grid .occupied:has(.sprite-crop):before {background:#ffca68}
 .arena-insights>.panel:first-child {background:linear-gradient(140deg,#332b65,#1b203d 80%);border-color:#554c89}
 .arena-insights>.panel h3 {color:#d0c4ff}
-.arena-inspect {border:1px solid #364364;background:#111931}
+.arena-inspect,.arena-drill {border:1px solid #364364;background:#111931}
 .inspect-head .sprite-crop {width:76px;height:76px;border-radius:12px;border:1px solid #ffcd74}
 #report .arena-legend {margin:4px 0}
 #report .arena-tools {gap:5px}

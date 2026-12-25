@@ -154,7 +154,7 @@ const ReviewBoard = (() => {
     const arena=element('section','','panel arena');
     const grid=element('div','','arena-grid');
     const aside=element('div','','arena-insights');
-    const detail=element('section','','arena-inspect');
+    const detail=element('section','','arena-inspect arena-detail');
     const tabs=element('nav','','review-tabs');
     tabs.setAttribute('aria-label','복기 항목');
     const toolbar=element('div','','arena-tools');
@@ -190,7 +190,7 @@ const ReviewBoard = (() => {
     const top=element('div','','review-top');
     if(nav) top.append(nav);
     top.append(heading);
-    const drill=element('section','','arena-inspect');
+    const drill=element('section','','arena-drill');
     aside.append(info,drill,detail);
     arena.append(label,grid,legend,toolbar);
     shell.append(arena,aside);

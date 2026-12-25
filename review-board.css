@@ -86,15 +86,15 @@
 .arena-buttons {flex:1}
 .arena-buttons button {flex:1;font-size:13px;padding:8px 6px;white-space:nowrap}
 .arena-insights {display:grid;gap:10px;min-width:0}
-#report .round-brief,.arena-inspect,.arena-reserve {font-size:13px;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6}
+#report .round-brief,.arena-inspect,.arena-drill,.arena-reserve {font-size:13px;word-break:keep-all;overflow-wrap:anywhere;line-height:1.6}
 #report .round-brief h2 {color:#d0c0ff;font-size:15px}
 .round-brief .summary {margin:6px 0 10px}
 .round-brief .analysis-notice {margin:10px 0;padding:9px 11px}
 .round-brief details {margin:7px 0;font-size:12px}
 .round-brief .report-note {padding:0;margin-top:7px}
 .report-note button {font-size:11px;padding:4px 6px}
-.arena-inspect,.arena-reserve {border:1px solid #373e50;border-radius:14px;padding:13px;background:#1c212d}
-.arena-inspect p {margin:5px 0;color:var(--muted)}
+.arena-inspect,.arena-drill,.arena-reserve {border:1px solid #373e50;border-radius:14px;padding:13px;background:#1c212d}
+.arena-inspect p,.arena-drill p {margin:5px 0;color:var(--muted)}
 .arena-inspect .arena-buttons:not(:empty) {margin-top:9px}
 .inspect-head small {display:block;font-size:11px}
 .inspect-head .board-portrait,.reserve-unit .board-portrait {width:40px;height:40px;position:static;display:block;z-index:auto;border-radius:8px;opacity:1;flex:none}
