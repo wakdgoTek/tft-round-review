@@ -398,6 +398,8 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             row['_trackable'] = True
             silhouettes.capture(image, row, bars, covered)
             silhouettes.stationary(directory, group, slot, image, bars, row, data, combat_strip)
+        import opening_tracks
+        row['_scene'] = opening_tracks.remember(group, slot, image, bars, row['_strip'], gear)
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
@@ -637,11 +639,13 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     shared_caster_hints(groups, tracks, cast_counts, roster, paused)
     import opponent_ai
     opponent_ai.complete(groups, cast_counts, roster, data, paused)
+    import track_ai
+    track_ai.complete(directory, match, groups, cast_counts, roster, data, paused, captured, combat_strip)
     if paused():
         return {}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
-                      '_readings', '_opponents', '_uncovered', '_bodies'):
+                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene'):
             row.pop(field, None)
     if paused():
         return {}
@@ -743,7 +747,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 19
+CACHE_REVISION = 20
 
 
 def stable_items(items):
