@@ -797,7 +797,14 @@ const GearAdvice = (() => {
         const point=(observed.points||[]).find(p=>p.team===team && lookup(team,p)===index);
         const key='load:'+index;
         const load=changes[key]||null;
-        return {value:changes[index]||'', load, suggestions:point?.suggestions||[],
+        // A cross-round hint is only meaningful while its original
+        // comparison survives the camera checks and this rack's edits.
+        const suggestions=(point?.suggestions||[]).filter(hint=>{
+          if(hint.peer==null)return true;
+          const ref=holders.find(h=>h.anchorIndex===index)?.comparison;
+          return ref?.index===hint.peer && source?.image?.(ref.capture,ref.index);
+        });
+        return {value:changes[index]||'', load, suggestions,
           setLoad(next) {
             if(next!==null && !validLoadout(next,units,items))return;
             if(next)changes[key]=next;

@@ -333,7 +333,10 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         if not isinstance(gear, dict) or gear.get('capture') != number:
             gear = gear_evidence.inspect(image, data, number, bars=bars)
         if gear:
-            gear = {**gear, 'holders': [dict(h) for h in gear['holders']]}
+            # Hints belong to this pass only, not the original capture.
+            gear = {**gear, 'holders': [dict(h) for h in gear['holders']],
+                    'points': [{k: v for k, v in p.items() if k != 'suggestions'}
+                               for p in gear.get('points', ())]}
         if not gear or gear['version'] != data['dataVersion']:
             return
         gear_evidence.recover_opponents(image, gear, bars[1])
@@ -434,6 +437,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         paired_openings(groups, tracks, roster, cast_counts, model, paused)
 
     pose_classifier.complete(groups, roster, data, paused, before_hints=check_openings)
+    # Additive review hints only. Keep old caches usable after log rotation.
+    shared_caster_hints(groups, tracks, cast_counts, roster, paused)
     for row in groups.values():
         row.pop('_readings', None)
         row.pop('_opponents', None)
@@ -1420,6 +1425,75 @@ def compare_unresolved(rows, observations, links, paused):
             overlap, _, j, peer, gauge = max(matches, key=lambda v: (v[0], v[1], -abs(i-v[2])))
             h['comparison'] = dict(witness_point(rows[j], peer), sharedItems=overlap,
                                    openingMana=round(gauge*100), currentMana=round(fill*100))
+
+
+def shared_caster_hints(groups, links, casts, roster, paused):
+    """A repeated spell can narrow manual choices, never identify a wearer.
+
+    Use the same pair of crops that passed compare_unresolved. This runs
+    after all placement and pose votes, so hints cannot train or vote.
+    """
+    rows = list(groups.values())
+    by_index = {r['index']: i for i, r in enumerate(rows)}
+    counters = [casts[key] for key in groups]
+
+    def available(i, uid):
+        row = rows[i]
+        team = [u for u in row['teams'][1] if u['id'] == uid]
+        # In a mirror, require a separately observed owned actor. The
+        # opponent count excludes every purchased actor for that champion.
+        own = [u for u in row['teams'][0] if u['id'] == uid]
+        return (len(team) == 1 and team[0].get('source') == '교전 스킬 추정'
+                and counters[i][uid] == 1
+                and (not own or (len(own) == 1 and own[0].get('source') == '스킬·보유 기록'))
+                and not any(h['team'] and h.get('unitId') == uid for h in row['gear']['holders'])
+                and not any(m['team'] and m['id'] == uid for field in ('bodyMatches', 'positionMatches')
+                            for m in row.get(field, ())))
+
+    for i, row in enumerate(rows):
+        if paused():
+            return
+        gear = row['gear']
+        proposals = []
+        for h in gear['holders']:
+            ref = h.get('comparison')
+            if not h['team'] or h.get('unitId') or not ref or not ref.get('sharedItems'):
+                continue
+            j = by_index.get(ref['index'])
+            if j is None or i == j or rows[j]['stage'] != ref['stage']:
+                continue
+            actors = next((a for n, a, _, _ in links.get(i, ()) if n == j), ())
+            candidates = [uid for uid in actors if uid in roster and available(i, uid) and available(j, uid)]
+            if len(candidates) != 1:
+                continue
+            uid = candidates[0]
+            stats = roster[uid]['stats']
+            # Empty or very short gauges are not evidence of identity.
+            # Only use these readings to veto contradictory candidates.
+            expected = 0 if stats.get('startMana') == 0 else opening_mana.expected(stats)
+            if expected is None or any(abs(v/100 - expected) > .05 for v in
+                                       (ref['currentMana'], ref['openingMana'])):
+                continue
+            peer = rows[j]['gear']
+            others = [a for a in peer['holders'] if a['team'] and
+                      opening_mana.same_point(a, ref['x'], ref['y'], peer['aspect'])]
+            if len(others) != 1 or others[0].get('unitId'):
+                continue
+            # A nearby crop alone is insufficient. The other rack must
+            # independently pick this exact spot as its best comparison.
+            back = others[0].get('comparison')
+            if not back or back['index'] != row['index'] or not opening_mana.same_point(
+                    back, h['x'], h['y'], gear['aspect']):
+                continue
+            points = [p for p in gear.get('points', ()) if p['team'] and
+                      opening_mana.same_point(p, h['x'], h['y'], gear['aspect'])]
+            if len(points) == 1 and not points[0].get('suggestions'):
+                proposals.append((points[0], uid, ref['index']))
+
+        counts = Counter(uid for _, uid, _ in proposals)
+        for point, uid, index in proposals:
+            if counts[uid] == 1:
+                point['suggestions'] = [dict(id=uid, basis='공통 스킬·장비', peer=index)]
 
 
 def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):

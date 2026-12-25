@@ -371,6 +371,20 @@ def check_rematch_evidence(page):
         sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
         window.showThree=()=>renderReport(sample,null,false,source);
         window.showBroken=()=>renderReport(sample,null,false,{...source,image:()=>'/api/recordings/synthetic/1/middle.jpg'});
+        window.showHint=(mode)=>{
+          const shot=structuredClone(row);
+          const rack=shot.gear.holders[0];
+          delete rack.unitId;
+          delete rack.unitSource;
+          delete rack.rearCheck;
+          rack.comparison={...point,index:6,stage:'4-2',sharedItems:1,currentMana:0,openingMana:0};
+          shot.gear.points[0].suggestions=mode==='three'
+            ? Array.from(units.keys()).slice(0,3).map(id=>({id,basis:'명단·마나'}))
+            : [{id,basis:'공통 스킬·장비',peer:6}];
+          const image=(n,index)=>['blocked','three'].includes(mode) && index ? null :
+            mode==='broken' && index ? '/api/recordings/synthetic/6/last.jpg' : source.image(n,index);
+          renderReport(sample,null,false,{...source,image,recognize:async()=>({row:shot})});
+        };
         window.showRear=()=>{
           holder.unitSource='후열 스킬·장비·마나 추정';
           holder.openingMana=0;
@@ -464,8 +478,48 @@ def check_rematch_evidence(page):
     button(page,'미확인').click()
     expect(page.locator('.arena-inspect')).not_to_contain_text('원거리 후보')
     expect(comparison).to_have_count(0)
+    page.set_viewport_size({'width':1024, 'height':640})
+    tile = page.locator('.arena-grid .enemy .occupied').first
+    page.evaluate('window.showHint("linked")')
+    tile.click()
+    expect(tile.locator('.local-face')).to_have_count(0)
+    expand.click()
+    pick = modal.locator('.original-pick')
+    expect(pick).to_have_count(1)
+    expect(pick).to_be_enabled()
+    expect(pick).to_contain_text('공통 스킬·장비')
+    expect(modal).to_contain_text('현재 칸에만')
+    assert modal.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight')
+    pick.click()
+    expect(tile).to_have_attribute('title',re.compile('직접 선택'))
+    expect(tile.locator('.gear-icon')).to_have_count(1)
+    expect(comparison).to_have_count(0)
+    page.locator('.edit-feedback button').click()
+    expect(tile.locator('.local-face')).to_have_count(0)
+    expect(comparison).to_have_count(1)
+    page.evaluate('window.showHint("blocked")')
+    tile.click()
+    expand.click()
+    expect(loaded).to_have_count(1)
+    expect(pick).to_have_count(0)
+    page.keyboard.press('Escape')
+    page.evaluate('window.showHint("three")')
+    tile.click()
+    expand.click()
+    expect(pick).to_have_count(3)
+    expect(loaded).to_have_count(1)
+    expect(pick.first).to_be_enabled()
+    assert modal.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight')
+    page.keyboard.press('Escape')
+    page.set_viewport_size(original_size)
     page.unroute(pattern)
     page.route(pattern,lambda r:r.fulfill(content_type='image/webp',body=b'damaged'))
+    page.evaluate('window.showHint("broken")')
+    tile.click()
+    expand.click()
+    expect(modal).to_contain_text('원본을 읽지 못했어요')
+    expect(pick).to_be_disabled()
+    page.keyboard.press('Escape')
     page.evaluate('window.showBroken()')
     page.locator('.arena-grid .enemy .occupied').first.click()
     expand.click()

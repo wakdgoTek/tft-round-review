@@ -222,3 +222,81 @@ class RearCaster(unittest.TestCase):
                 self.assertNotIn('unitId',self.identify(deepcopy(self.row)))
         with patch.dict(self.roster['B']['stats'],{'range':4}):
             self.assertNotIn('unitId',self.identify(deepcopy(self.row)))
+
+class SharedCasterHints(unittest.TestCase):
+    def setUp(self):
+        self.roster = {k: dict(stats=dict(range=1, startMana=0, maxMana=40)) for k in 'ABC'}
+        self.a, self.b = (sample(n, fill=0, items=('a',)) for n in (1, 2))
+        for row in (self.a, self.b):
+            row['teams'][1] = [dict(id='A', source='교전 스킬 추정')]
+            row['gear']['points'] = [dict(team=1, x=.5, y=.24)]
+        self.links = {0: [(1, {'A'}, False, 1)], 1: [(0, {'A'}, False, 1)]}
+        run(self.a, self.b, links=self.links, mana=0)
+        self.links.pop(1)
+        self.assertIn('comparison', rack(self.a))
+
+    def hints(self, paused=False):
+        groups = {'a': self.a, 'b': self.b}
+        ue.shared_caster_hints(groups, self.links, {k: r['_casts'] for k, r in groups.items()},
+                               self.roster, lambda: paused)
+        return self.a['gear']['points'][0].get('suggestions', [])
+
+    def test_same_caster_only_adds_a_review_choice_and_never_a_wearer(self):
+        before = deepcopy(self.a['gear'])
+        original = deepcopy(self.a['teams'])
+        expected = [dict(id='A', basis='공통 스킬·장비', peer=2)]
+        self.assertEqual(self.hints(), expected)
+        self.assertEqual(self.hints(), expected)
+        self.a['gear']['points'][0].pop('suggestions')
+        self.assertEqual(self.a['gear'], before)
+        self.assertEqual(self.a['teams'], original)
+        self.assertNotIn('unitId', rack(self.b))
+        self.assertNotIn('suggestions', self.b['gear']['points'][0])
+
+    def test_shared_cast_is_not_a_team_label(self):
+        for change in ('own', 'repeated', 'indirect', 'occupied', 'peerNamed', 'otherSpell',
+                       'differentMana', 'ambiguous', 'duplicatePoint', 'wrongSpot', 'oneWay', 'noLink', 'paused'):
+            with self.subTest(change=change):
+                self.setUp()
+                if change == 'own': self.b['teams'][0].append(dict(id='A'))
+                if change == 'repeated': self.a['_casts']['A'] += 1
+                if change == 'indirect': self.b['teams'][1][0]['source'] = ue.TRACK_SOURCE
+                if change == 'occupied': self.b['positionMatches'] = [dict(id='A', team=1)]
+                if change == 'peerNamed': rack(self.b)['unitId'] = 'B'
+                if change == 'otherSpell': self.b['_casts'].clear()
+                if change == 'differentMana': self.roster['A']['stats']['startMana'] = 20
+                if change == 'ambiguous':
+                    self.links[0][0][1].add('B')
+                    for row in (self.a, self.b):
+                        row['_casts']['B'] = 1
+                        row['teams'][1].append(dict(id='B', source='교전 스킬 추정'))
+                if change == 'duplicatePoint': self.a['gear']['points'] *= 2
+                if change == 'wrongSpot': rack(self.b)['comparison']['x'] = .65
+                if change == 'oneWay': rack(self.b).pop('comparison')
+                if change == 'noLink': self.links.clear()
+                self.assertEqual(self.hints(paused=change == 'paused'), [])
+
+    def test_preserves_existing_visual_candidates_and_limit(self):
+        point = self.a['gear']['points'][0]
+        for ids in ('BCA', 'BCD', 'A'):
+            original = [dict(id=k, basis='마나·외형') for k in ids]
+            point['suggestions'] = deepcopy(original)
+            self.assertEqual(self.hints(), original)
+        point['suggestions'] = [dict(id='C', basis='명단·마나')]
+        self.assertEqual([v['id'] for v in self.hints()], ['C'])
+
+    def test_owned_mirror_requires_independent_cast_records(self):
+        self.a['teams'][0].append(dict(id='A', source='특성·보유 기록'))
+        self.assertFalse(self.hints())
+        self.a['teams'][0][0]['source'] = '스킬·보유 기록'
+        self.assertEqual(self.hints()[0]['id'], 'A')
+        self.assertNotIn('unitId', rack(self.a))
+
+    def test_two_equally_unresolved_locations_cannot_claim_the_same_cast(self):
+        for row in (self.a, self.b):
+            second = deepcopy(rack(row))
+            second['x'] = second['comparison']['x'] = .65
+            row['gear']['holders'].append(second)
+            row['gear']['points'].append(dict(team=1, x=.65, y=.24))
+        self.assertFalse(self.hints())
+        self.assertNotIn('suggestions', self.a['gear']['points'][1])

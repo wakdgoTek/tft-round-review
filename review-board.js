@@ -257,6 +257,32 @@ const ReviewBoard = (() => {
       heading.append(title,controls,button('닫기',close));
       const strip=element('div','','original-strip');
       let lens=1;
+      // Manual picks never change the reference round. Don't offer an
+      // unavailable peer as evidence, even if its URL was valid at first.
+      const picks=element('div','','original-picks');
+      const choices=[];
+      if(edit && !edit.value && !u.unitId){
+        const placed=new Set(teams[team].units.map(piece=>piece.unitId));
+        for(const hint of edit.suggestions.slice(0,3)){
+          const unit=context.units.get(hint.id);
+          const peer=hint.peer==null?0:views.findIndex(v=>v.point.index===hint.peer);
+          if(!unit || placed.has(hint.id) || peer<0)continue;
+          const pick=button('',()=>{
+            close();
+            applyName(team,u,edit,hint.id);
+          },'original-pick');
+          const portrait=face(unit);
+          if(portrait)pick.append(portrait);
+          const label=element('span');
+          label.append(element('strong',unit.label),element('small',hint.basis));
+          pick.append(label);
+          pick.title=unit.label+' · '+hint.basis+' 후보를 현재 칸에만 적용';
+          pick.setAttribute('aria-label',pick.title);
+          pick.disabled=true;
+          picks.append(pick);
+          choices.push({pick,peer});
+        }
+      }
       // Load only on demand. Switching lenses redraws the same local images.
       const panes=views.map(({point,label,url,mana},i)=>{
         const card=element('figure');
@@ -295,13 +321,16 @@ const ReviewBoard = (() => {
           marker.hidden=false;
           canvas.dataset.ready='true';
           status.hidden=true;
+          for(const {pick,peer} of choices){
+            pick.disabled=!(panes[0].canvas.dataset.ready && panes[peer].canvas.dataset.ready);
+          }
         };
         image.onload=draw;
         image.onerror=()=>{status.textContent='원본을 읽지 못했어요';};
         frame.append(canvas,marker,status);
         card.append(frame,caption);
         strip.append(card);
-        return {draw,image,url};
+        return {draw,image,url,canvas};
       });
       function zoom(i){
         lens=i;
@@ -319,7 +348,13 @@ const ReviewBoard = (() => {
         if(panel?.hidden)detail.querySelector('.move-name')?.click();
         panel?.querySelector('input')?.focus();
       }),button('장비·성급 수정',()=>{close();loadDialog(u,team,edit);},'primary'));
-      modal.append(heading,strip,footer);
+      modal.append(heading,strip);
+      if(choices.length){
+        picks.prepend(element('small','후보 선택'));
+        modal.append(picks);
+        if(choices.some(v=>v.peer))footer.firstChild.textContent='두 교전의 스킬 기록과 장비가 겹쳐요. 실제 착용자를 확인한 뒤 현재 칸에만 적용하세요.';
+      }
+      modal.append(footer);
       modal.addEventListener('close',()=>{
         for(const {image} of panes){
           image.onload=image.onerror=null;
