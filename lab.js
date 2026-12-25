@@ -703,7 +703,9 @@ const Lab = (() => {
   const choiceLists={fragments:Set19.fragmentModes,dashRange:Set19.moveRanges,blinkRange:Set19.moveRanges,gifts:Set19.giftModes,missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
   const choiceNames={fragments:'아펠리오스 · 분열탄 가정',dashRange:'그웬 · 돌진 거리 가정',blinkRange:'오로라 · 점멸 거리 가정',gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  Battle.augmentKeys.forEach((key,i)=>choiceNames[key]='증강 '+(i+1));
   function choiceLabel(key,value) {
+    if(Battle.augmentKeys.includes(key))return Battle.augments[value]?.[0]||'없음';
     if(value===undefined) return '비활성';
     if(key==='mixMode')return mixNames[value];
     if(key==='mixStage')return value===5?'5 이후':'2~4';
@@ -861,6 +863,43 @@ const Lab = (() => {
     controls.append(box);
   }
   const settingsOpen = [false,false];
+  function augmentControls(team,placed) {
+    const chosen=modifiers[team];
+    const active=Battle.augmentKeys.map(k=>chosen[k]).filter(Boolean);
+    const panel=element('details','','augment-controls');
+    panel.append(element('summary','전투 증강　'+active.length+'/3　'+active.map(id=>Battle.augments[id][0]).join(' · ')));
+    const front=placed.filter(s=>s.row<=2).length;
+    panel.append(element('small','전방 1~2열 '+front+'명 · 전투 효과만 계산 · 미지원 증강과 보상 제외'));
+    for(const key of Battle.augmentKeys){
+      const label=element('label',choiceNames[key]);
+      const field=element('select');
+      field.setAttribute('aria-label',teamNames[team]+' '+choiceNames[key]);
+      field.dataset.augment=key;
+      field.add(new Option('없음',''));
+      for(const [id,[name]] of Object.entries(Battle.augments)){
+        const option=new Option(name,id);
+        option.disabled=active.includes(id) && chosen[key]!==id;
+        field.add(option);
+      }
+      field.value=chosen[key]||'';
+      field.onchange=()=>{
+        checkpoint();
+        if(field.value)chosen[key]=field.value;
+        else delete chosen[key];
+        drawBoards();
+        const next=byId('lab-boards').children[team].querySelector('.augment-controls');
+        if(next){next.open=true;next.querySelector('[data-augment="'+key+'"]').focus({preventScroll:true});}
+      };
+      label.append(field);
+      if(field.value){
+        const note=field.value==='DA_TwinGuardians' && front!==2?'조건 미충족 · ':field.value==='DA_BoxingLessons'?'체력 +'+front*30+' · ':'';
+        label.append(element('small',note+Battle.augments[field.value][1]));
+      }
+      panel.append(label);
+    }
+    return panel;
+  }
+
   function traitControls(side,team,board,{choices,copies,artists,mix,idol}) {
     const controls=element('div','','sim-controls');
     if(mix)mixerControls(controls,team,mix);
@@ -1091,6 +1130,7 @@ const Lab = (() => {
           // Preserve B-side inputs while comparing A. Only active settings reach results.
           const prior=modifiers[team];
           modifiers[team]={...profile.choices,...spellChoices};
+          for(const key of Battle.augmentKeys)if(Object.hasOwn(Battle.augments,prior[key]))modifiers[team][key]=prior[key];
           if(profile.choices.side==='A'){
             if(prior.losses!==undefined)modifiers[team].losses=prior.losses;
             if(prior.freestyle!==undefined&&placed.some(s=>s.unit.id==='DA_Akali_TrueDamage19'))
@@ -1101,6 +1141,7 @@ const Lab = (() => {
           for(const slot of board.values()) delete slot.contract;
         }
         side.append(traitChips(profile.summary,true));
+        if(placed.length)side.append(augmentControls(team,placed));
         const settings=byId('battle-traits').checked?{...profile,choices:{...profile.choices}}:{choices:{}};
         if(byId('battle-spells').checked)Object.assign(settings.choices,spellChoices);
         else delete settings.choices.edmLoss;

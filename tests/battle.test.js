@@ -2722,3 +2722,30 @@ test('radiant gear and duplicate slots move just one item with spells and traits
     [ie38, item, ie38],
   );
 });
+
+test('set 19 augment deltas respect the chosen army, patch, slots, and starting rows',()=>{
+  const a=[slot('릴리아',1),slot('레넥톤',2),slot('럭스',4)];
+  const b=[slot('릴리아',3)];
+  const run=(choices,revision=rules.revision)=>Battle.compare(a,b,false,{traits:false,revision,choices:[choices,{}]});
+  const get=r=>r.average.map(t=>t.map(u=>Math.round(u.maxHp)));
+  const base=run({});
+  const both=run({augment1:'DA_BoxingLessons',augment2:'DA_TwinGuardians',augment3:'DA_TonsOfStatsI'});
+  assert.deepEqual(get(both)[0].map((v,i)=>v-get(base)[0][i]),[204,204,104]);
+  assert.deepEqual(get(both)[1],get(base)[1]);
+  assert.equal(both.choices[0].augment2,'DA_TwinGuardians');
+  assert.throws(()=>run({augment1:'DA_BoxingLessons',augment3:'DA_BoxingLessons'}));
+  assert.throws(()=>run({augment1:'unsupported'}));
+  assert.deepEqual(get(run({augment1:'DA_BoxingLessons'},'other')),get(run({},'other')));
+  a[1].row=3;
+  assert.deepEqual(get(run({augment1:'DA_TwinGuardians'})),get(run({})));
+  a[0].equipment=[armory.items.find(i=>i.id==='DA_Component_ChainVest')];
+  assert.equal(Math.round(run({augment1:'DA_SweetTreats'}).average[0][0].maxHp-run({}).average[0][0].maxHp),16);
+});
+test('timed augment effects require a long fight and persist across identical seeds',()=>{
+  const a=[slot('릴리아',3)],b=[slot('릴리아',4)];
+  const run=id=>Battle.compare(a,b,false,{traits:false,choices:[id?{augment1:id}:{},{}]});
+  const base=run(), boosted=run('DA_Ascension');
+  assert.ok(boosted.average[0][0].dealt>base.average[0][0].dealt);
+  assert.deepEqual(run('DA_Ascension').average,boosted.average);
+  assert.ok(run('DA_ThatsThatEspresso').average[0][0].dealt>base.average[0][0].dealt);
+});

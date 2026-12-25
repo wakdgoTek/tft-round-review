@@ -1466,6 +1466,47 @@ const Battle = (() => {
 
   // These inputs stay constant across all seeds. Ascension is a combat effect,
   // so never overwrite the star rank saved in the original comparison board.
+  // Data Dragon 16.24.1, set 19. Only deterministic combat effects.
+  // Rows 1–2 count as the front. Summons are not deployed champions.
+  const augments = Object.freeze({
+    DA_BoxingLessons: ['권투 교습','전방 1명당 아군 체력 +30'],
+    DA_TwinGuardians: ['쌍둥이 수호자','전방이 정확히 2명이면 두 명의 체력 +100, 양 저항력 +35'],
+    DA_SweetTreats: ['달콤한 간식','각자 장착한 아이템당 체력 +16 · 모루 보상 제외'],
+    DA_TonsOfStatsI: ['엄청나게 이로운 효과!','아군 체력 +44, 공격력·주문력·공속 +4%, 방어력·마저·마나 +4'],
+    DA_TonsOfStatsII: ['엄청나게! 이로운! 효과!','아군 체력 +88, 공격력·주문력·공속 +8%, 방어력·마저·마나 +8'],
+    DA_Ascension: ['초월','12초 후 피해 증폭 +35%'],
+    DA_ThatsThatEspresso: ['에스프레소','공격 속도 +10%, 12초부터 +30% · 곡궁 지급 제외'],
+  });
+  const augmentKeys=['augment1','augment2','augment3'];
+  function applyAugments(board, profile, settings) {
+    const ids=augmentKeys.map(k=>settings?.[k]).filter(Boolean);
+    if (!ids.length) return;
+    if (new Set(ids).size!==ids.length || ids.some(id=>!Object.hasOwn(augments,id)))
+      throw new Error('서로 다른 지원 증강만 선택해 주세요.');
+    const front=board.filter(s=>s.row<=2).length;
+    profile.choices={...profile.choices};
+    ids.forEach((id,i)=>profile.choices[augmentKeys[i]]=id);
+    for (const [index,slot] of board.entries()) {
+      const bonus={...profile.bonuses[index]};
+      const add=(key,n)=>{bonus[key]=(bonus[key]||0)+n;};
+      for(const id of ids) {
+        if(id==='DA_BoxingLessons')add('health',front*30);
+        if(id==='DA_TwinGuardians' && front===2 && slot.row<=2) {
+          add('health',100); add('armor',35); add('magicResist',35);
+        }
+        if(id==='DA_SweetTreats')add('health',16*(slot.equipment?.length||0));
+        if(id==='DA_TonsOfStatsI'||id==='DA_TonsOfStatsII'){
+          const n=id==='DA_TonsOfStatsI'?4:8;
+          add('health',11*n);
+          for(const key of ['attackDamage','abilityPower','attackSpeed','armor','magicResist','mana'])add(key,n);
+        }
+        if(id==='DA_Ascension')bonus.augmentAscend=true;
+        if(id==='DA_ThatsThatEspresso'){add('attackSpeed',10);bonus.espresso=true;}
+      }
+      profile.bonuses[index]=bonus;
+    }
+  }
+
   function prepare(slots, profiles, spells, revision) {
     return slots.map((team, i) =>
       team.map((original, j) => {
@@ -1582,6 +1623,10 @@ const Battle = (() => {
       const queue = [];
       for (const a of actors) {
         if (a.gear?.plate || a.gear?.shroud) items.resist(a, alive[1 - a.team], time);
+        if(time===12){
+          if(a.bonus.augmentAscend)a.amp+=.35;
+          if(a.bonus.espresso)a.speed+=.20;
+        }
         a.missing = 1 - a.hp / a.maxHp;
         pulse(a, alive[a.team], alive[1 - a.team], time, queue);
       }
@@ -1902,6 +1947,7 @@ const Battle = (() => {
       if (valid && spells)
         profile.choices = { ...profile.choices, ...rules.spellChoices(boards[i], options.choices?.[i]) };
       else if (profile.choices) delete profile.choices.edmLoss;
+      if(valid)applyAugments(boards[i],profile,options.choices?.[i]);
     }
     const slots = boards.map((team, i) => team.concat(profiles[i].summons || []));
     const prepared = prepare(slots, profiles, spells, revision);
@@ -2094,6 +2140,7 @@ const Battle = (() => {
     position,
     distance,
     abilityFor,
+    augments, augmentKeys,
     compare,
     difference,
     boardOrder,

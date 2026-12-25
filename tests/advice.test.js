@@ -308,3 +308,18 @@ test('legacy edits migrate once, stay on their frame after renumbering, and surv
   storage.setItem('opening.24',JSON.stringify({format:2,records:[]}));
   assert.deepEqual(coach.readEdits(storage,'opening.24','old.1').records,[]);
 });
+
+test('round synthesis separates conditional income, confirmed results and randomized rewards',()=>{
+  const enemy={...wearer('DA_Draven19','Deathblade','InfinityEdge'),team:1};
+  const row={stage:'4-2',augments:[{id:'DA_CalculatedLoss',name:'계산된 패배'},{id:'DA_Kingslayer',name:'국왕시해자'},{id:'DA_CallToChaos',name:'혼돈의 부름',since:'4-2'}]};
+  const packet={row,items,holders:[wearer('DA_Lillia19','WarmogsArmor'),enemy],observed:{priority:'R'}};
+  const r={factors:[{}],verdict:'패배'};
+  const plan=coach.roundPlan(packet,r);
+  assert.match(plan.title,/드레이븐/);
+  assert.match(plan.proof,/방어력/);
+  assert.match(plan.economics.join(' '),/무료 새로고침/);
+  assert.doesNotMatch(plan.economics.join(' '),/6골드/);
+  assert.match(coach.roundPlan(packet,{...r,verdict:'승리'}).economics.join(' '),/6골드/);
+  assert.equal(coach.roundPlan(packet,{...r,verdict:'판단 보류'}).economics.length,1);
+  assert.equal(coach.roundPlan(packet,{...r,viewBlocked:true}),null);
+});

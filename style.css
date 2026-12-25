@@ -895,3 +895,9 @@ button.recognized-tile:hover, .unbound-rack:hover {
 .transfer-pairs .draw {background:#494067;color:#eee1ff}
 @container (max-width:760px) {.transfer-pairs {grid-template-columns:repeat(10,minmax(0,1fr))}}
 @container (max-width:365px) {.transfer-pairs {grid-template-columns:repeat(5,minmax(0,1fr))}}
+.augment-controls{border:1px solid var(--line);border-radius:9px;margin:6px 0;padding:6px 10px;font-size:12px;min-width:0}
+.augment-controls summary{color:var(--accent);font-weight:700;cursor:pointer}
+.augment-controls label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;align-items:center;margin-top:7px}
+.augment-controls label small{grid-column:2}
+.augment-controls small{color:var(--muted)}
+.augment-controls select{min-width:0;width:100%;padding:5px}

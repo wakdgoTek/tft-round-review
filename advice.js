@@ -142,7 +142,7 @@ const GearAdvice = (() => {
       if (picks.some(p=>!p)) continue;
       add('B',holderTitle(carry)+' · '+tag+' 공급원 확인',
         roleName(carry.profile.role)+' 중심이라면 '+tag+'가 중요합니다. 확인한 아군 장비에서는 찾지 못했습니다.',
-        '원거리에서 '+picks[0].name+'로 직접 적용하거나, 전열이 붙어서 '+picks[1].name+'로 적용하는 안을 비교하세요.',
+        '원거리 딜러에게 '+picks[0].name+', 전열 탱커에게 '+picks[1].name+' 중 하나를 주고 어느 쪽이 주 공격 대상에게 먼저 '+tag+' 효과를 거는지 비교하세요.',
         '이미 특성이나 스킬로 충분히 적용 중이라면 중복보다 다른 장비를 우선하세요.');
     }
     for (const h of ours) {
@@ -211,6 +211,78 @@ const GearAdvice = (() => {
     const order = key => key==='M' ? 0 : key==='D' ? 1 : key===priority ? 2 : key==='F' && options.some(p=>p.title.includes('정의의 손길')) ? 3 : 4;
     return options.sort((a,b)=>order(a.key)-order(b.key));
   }
+  // Keep the model's positional drill as an alternative. Match the saved
+  // evidence again on every edit, without a second network request.
+  function roundPlan({row,holders,items,observed},review) {
+    if(!row || review.viewBlocked || !review.factors?.length)return null;
+    const stable=holders.filter(h=>!hasGloves(h) && h.items.length);
+    const ours=stable.filter(h=>!h.team);
+    const foes=stable.filter(h=>h.team);
+    const priority=holders.some(h=>h.manualGear || h.manualName) ? null : observed.priority;
+    const options=buildPlan(holders,items,priority);
+    const mismatch=ours.some(h=>h.items.some(i=>assess(i,h)?.value<0));
+    const plan=options.find(p=>p.key!=='M' || mismatch);
+    const pierce=options.find(p=>p.key==='B' && p.title.includes('공급원'));
+    const durable=foes.find(h=>h.unit && classOf(h.profile).includes('Tank') && h.items.length>=2);
+    const heal=foes.find(h=>h.unit && h.items.some(i=>purpose(i)==='회복'));
+    const wounds=ours.find(h=>h.items.some(i=>purpose(i)==='상처'));
+    const byGear=(a,b)=>b.items.length-a.items.length;
+    const threat=foes.filter(h=>h.unit && !classOf(h.profile).includes('Tank')).sort(byGear)[0];
+    const tank=ours.filter(h=>h.unit && classOf(h.profile).includes('Tank')).sort(byGear)[0];
+    const carry=ours.filter(h=>h.unit && !classOf(h.profile).includes('Tank')).sort(byGear)[0];
+    const kit=h=>h.items.map(x=>x.name).join(' · ');
+    const spell=h=>h.unit.ability?.name || '첫 스킬';
+    const augments=(row.augments||[]).map(a=>a.name);
+    const has=id=>(row.augments||[]).some(a=>a.id===id);
+    const economics=[];
+    if(has('DA_CalculatedLoss') && review.verdict==='패배')
+      economics.push('계산된 패배로 패배 시 +2골드와 무료 새로고침 1회. 유료 리롤 전에 무료 횟수부터 확인하세요.');
+    if(has('DA_Kingslayer') && review.verdict==='승리')
+      economics.push('국왕시해자 승리 보상은 상대 체력이 더 높았다면 6골드, 아니면 1골드입니다. 체력 비교 전에는 6골드를 예산에 넣지 마세요.');
+    if(has('DA_CallToChaos') && row.augments.some(a=>a.id==='DA_CallToChaos' && a.since===row.stage))
+      economics.push('혼돈의 부름은 실제 보상을 확인한 뒤 반영하세요. 무작위 보상은 합산하지 않았습니다.');
+    const first=review.adjustments?.[0];
+    let title=first?.action, proof=first?.condition || first?.reason;
+    const role=classOf(threat?.profile);
+    const phys=role.startsWith('Attack'),magic=role.startsWith('Magic');
+    const danger=threat && (phys || magic) && threat.items.length>=2;
+    if(plan && ['M','D'].includes(plan.key)){
+      title=plan.title;
+      proof=plan.proof+' '+plan.advice;
+    } else if(heal && wounds && review.verdict==='패배'){
+      title=holderTitle(heal)+' 회복 억제 · 상처 적용 시점';
+      proof=kit(heal)+' 확인. '+holderTitle(wounds)+'의 '+wounds.items.find(i=>purpose(i)==='상처').name+' 효과가 적의 첫 회복보다 빨리 적용되는지 확인하세요. 닿지 않으면 같은 측면으로 옮겨 첫 회복 전후의 체력을 비교하세요.';
+    } else if(durable && pierce && review.verdict!=='패배'){
+      title=holderTitle(durable)+' 돌파 · '+pierce.title;
+      proof='상대 장비 추정 '+kit(durable)+'. '+pierce.advice+' '+pierce.test;
+    } else if(danger && tank && (priority==='R' || review.verdict!=='승리' || !carry)){
+      const resist=phys?'방어력':'마법 저항력';
+      const answer=items.get(phys?'DA_BrambleVest':'DA_DragonsClaw');
+      title=holderTitle(threat)+' 상대 · '+holderTitle(tank)+'의 첫 시전 확인';
+      proof='상대 '+spell(threat)+' · '+kit(threat)+'. 실제 주력 피해가 '+(phys?'물리':'마법')+'라면 '+holderTitle(tank)+'의 '+resist+' 보강안('+(answer?.name||resist)+')과 현재 장비를 비교하세요. '+spell(tank)+' 시전 전에 쓰러지는지 확인하세요.';
+    } else if(plan && (priority==='C' || priority==='R') && plan.key===priority){
+      title=plan.title; proof=plan.proof+' '+plan.advice;
+    } else if(carry && tank && carry.unit?.stats?.maxMana>0){
+      const gap=Math.max(0,carry.unit.stats.maxMana-(carry.unit.stats.startMana||0));
+      title=holderTitle(carry)+' · '+spell(carry)+' 시전 기회'+(threat?' / 상대 '+holderTitle(threat):'');
+      proof=kit(carry)+' 장착 추정. 기본 마나 기준 첫 시전까지 '+gap+'이 필요합니다. 장비·특성 보정 전 수치예요. '+holderTitle(tank)+' 위치만 한 칸 바꿔 후열이 공격받기 전 시전 횟수를 비교하세요.';
+    } else if(plan){
+      title=plan.title; proof=plan.proof+' '+plan.advice;
+    } else if(threat){
+      title=holderTitle(threat)+' · '+spell(threat)+' 대응';
+      proof=kit(threat)+' 확인. 상대 첫 시전 때 주 딜러가 맞는다면 후열만 반대편으로 옮겨 피해 대상이 달라지는지 비교하세요.';
+    } else if(row.bars?.every(n=>n>0)){
+      const points=observed.points||[];
+      const front=points.filter(p=>p.team===0 && p.y<.39);
+      const enemy=points.filter(p=>p.team===1 && p.y>.16);
+      const center=a=>a.reduce((n,p)=>n+p.x,0)/a.length;
+      const delta=(center(enemy)-center(front))*observed.aspect;
+      title=Number.isFinite(delta) && Math.abs(delta)>.1?'전열 중심을 '+(delta>0?'오른쪽':'왼쪽')+'으로 한 칸 이동':'전열 간격과 첫 타깃 비교';
+      proof='아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개 체력바 기준입니다. '+(first?.condition||'전열이 쓰러지기 전 후열의 시전 횟수를 확인하세요.');
+    }
+    return title?{title,proof,augments,economics}:null;
+  }
+
   function picks(h, catalog) {
     const role=classOf(h.profile);
     if (!role || hasGloves(h)) return [];
@@ -958,6 +1030,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
+  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

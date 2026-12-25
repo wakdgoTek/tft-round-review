@@ -339,6 +339,12 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
                                for p in gear.get('points', ())]}
         if not gear or gear['version'] != data['dataVersion']:
             return
+        # Cached reports can predate the player-bar and rack-edge filter.
+        # Preserve holder indices, drop only unbacked empty markers.
+        if gear.get('points'):
+            gear['points'] = [pt for pt in gear['points'] if any(
+                abs(x/image.width-pt['x']) < .003 and abs(y/image.height-pt['y']) < .004
+                for x, y in bars[pt['team']])]
         gear_evidence.recover_opponents(image, gear, bars[1])
         panel = trait_panel(image)
         start = path.stat().st_mtime
@@ -366,11 +372,11 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
                     _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
-        covered = slot in enemy_vision.OPENINGS and enemy_vision.banner(image)
+        covered = (slot in enemy_vision.OPENINGS or slot == 'planning') and enemy_vision.banner(image)
         row['_opponents'] = enemy_vision.scan(image, bars, covered)
         if covered:
             row['_openingScene'] = (slot, image.size, bars)
-        if slot in enemy_vision.OPENINGS:
+        if slot in enemy_vision.OPENINGS or covered:
             rear = opening_mana.scan(image, bars[1])
             row['_readings'] = opening_mana.snapshot(image, bars[1], rear)
             if retry is None:
@@ -379,6 +385,173 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
+
+
+def locate_rear(row, roster):
+    """A single unresolved rear cast can only go on a single compatible empty bar."""
+    if not row.get('_readings') or len(row['teams'][1])<3:
+        return
+    used = [p for k in ('bodyMatches', 'positionMatches') for p in row.get(k, ()) if p['team']]
+    racks = [h for h in row['gear']['holders'] if h['team']]
+    known = {m.get('unitId',m.get('id')) for m in used+racks}
+    ranged = [u['id'] for u in row['teams'][1] if u['id'] not in known and u['id'] in roster
+              and (roster[u['id']]['stats'].get('range') or 0)>=4]
+    if len(ranged)!=1 or not any(u['id']==ranged[0] and u['source']=='교전 스킬 추정' for u in row['teams'][1]):
+        return
+    free = [(x,y,f) for x,y,f in row['_readings'] if y<=.16 and not any(
+        opening_mana.same_point(a,x,y,row['gear']['aspect']) for a in racks+used)]
+    if len(free)!=1:
+        return
+    x,y,f=free[0]
+    if enemy_vision.shape_fits(roster[ranged[0]]['stats'], y, f):
+        row.setdefault('positionMatches', []).append(dict(team=1,id=ranged[0],x=x,y=y,
+            source='후열 잔여 칸·스킬 추정',openingMana=round(100*f)))
+
+
+def check_adjacent(directory, group, row, data, paused):
+    """Look for an extra rack under a banner. Never replace the original position."""
+    if (not row.get('_openingScene') or group.get('compactShopFrames') or view_breaks(group)
+            or group.get('unreadableFrames') or group.get('captureGaps')):
+        return
+    slot = combat_slot(group, row['gear']['capture'])
+    times = group.get('frameTimes', {})
+    if slot not in times:
+        return
+    tried = set()
+    for name in ('opening', 'opening-alt', 'opening-late', 'both-bars'):
+        if paused():
+            return
+        t = times.get(name)
+        if t is None or t in tried or not 1 <= t-times[slot] <= 4.65 or len(tried) >= 2:
+            continue
+        slots = group.get('reviewFrames') or []
+        if name in slots and combat_slot(group, slots.index(name)+1) != name:
+            continue
+        path = captured(directory, group, name)
+        if not path:
+            continue
+        tried.add(t)
+        try:
+            with Image.open(path) as im:
+                if compact_shop_button(im) or abs(im.width/im.height-row['gear']['aspect']) > .002:
+                    continue
+                import round_hud
+                if round_hud.stage_number(im) not in (None, group['stage']):
+                    continue
+                bars = board_cues.markers(im, equipment=True)
+                if min(map(len,bars)) < 2 or len(bars[1]) <= row['bars'][1]:
+                    continue
+                gear = gear_evidence.inspect(im, data, 1, bars=bars)
+                if not gear:
+                    continue
+                gear_evidence.recover_opponents(im, gear, bars[1])
+                peer = dict(gear=gear, bars=list(map(len,bars)), _strip=combat_strip(im), _augment=augment_patch(im))
+                if not same_fight(row, peer):
+                    continue
+                before = [h for h in row['gear']['holders'] if h['team']]
+                extra = [h for h in gear['holders'] if h['team'] and len(finished(h)) >= 2
+                         and all(shared(finished(h), finished(a)) < min(2, len(finished(h)))
+                                 and (not shared(finished(h), finished(a)) or any(
+                                     peer is not h and peer['team'] and
+                                     shared(finished(peer), finished(a)) == len(finished(a))
+                                     for peer in gear['holders'])) for a in before)]
+                if extra:
+                    row['_later'] = (name, extra)
+                    return
+        except (ValueError, OSError, cv2.error):
+            continue
+
+
+def resolve_hidden(row, board):
+    later = row.pop('_later', None)
+    if not later or not board:
+        return
+    name, extra = later
+    for h in extra:
+        items = finished(h)
+        match = [u for u in board if shared(items, stable_items(u['items'])) >= 2
+                 and equipment_fits([m['id'] for m in h['items']], stable_items(u['items']))]
+        if not match:
+            # A completed pair may survive a third-slot replacement. Require
+            # a cast in this fight as well, and do not attribute the third item.
+            spells = {uid for _, uid in row.get('_casts', ())}
+            match = [u for u in board if u['id'] in spells and shared(items,stable_items(u['items'])) >= 2]
+            if len(match)==1:
+                items = list((Counter(items) & Counter(match[0]['items'])).elements())
+        if len(match) != 1 or any(a.get('unitId') == match[0]['id'] for a in row['gear']['holders']):
+            continue
+        uid = match[0]['id']
+        if any(a['id']==uid for a in row.get('followup', ())):
+            continue
+        row.setdefault('followup', []).append(dict(id=uid, items=items, frame=name))
+        # Keep these separate from opening coordinates and correction indices.
+
+
+def repeated_lineup(rows, targets, boards, roster):
+    """Resolve identical frontline copies via precise mana and a second fight.
+    Add a name once, never infer a unique slot for indistinguishable twins.
+    """
+    for row, target in zip(rows, targets):
+        if target is None or 1 in row.get('confirmed', ()) or not row.get('_readings'):
+            continue
+        names = {u['id'] for u in row['teams'][1]}
+        peers = {u['id'] for other, rival in zip(rows, targets) if rival == target and other is not row
+                 for u in other['teams'][1] if u['source']=='교전 스킬 추정'}
+        candidates = {p['id'] for p in boards[target] if p['id'] in roster}
+        if not names & candidates or not peers or len(names)>=row['bars'][1]:
+            continue
+        front = [(x,y,f) for x,y,f in row['_readings'] if y>=.18 and f and .2<=f<=.7]
+        for i, (x,y,f) in enumerate(front):
+            if not any(abs(v-f)<.01 and abs(y-b)<.008 and .03<abs(x-a)<.09 for a,b,v in front[i+1:]):
+                continue
+            fits = [uid for uid in candidates if (roster[uid]['stats'].get('range') or 9)<=2
+                    and abs((opening_mana.expected(roster[uid]['stats']) or 0)-f) < .012]
+            if len(fits)==1 and fits[0] in peers and fits[0] not in names and len(names)<row['bars'][1]:
+                row['teams'][1].append(dict(id=fits[0],source='같은 전열 마나·재대결 스킬 추정'))
+                names.add(fits[0])
+
+
+def resolve_opening(row, roster, board, boards):
+    """Check lane, full opening mana, combat voices and independent equipment clues."""
+    casts = Counter(k for _,k in row['_casts'])
+    rear = [(x,y,f) for x,y,f in row['_readings'] if y <= .16]
+    racks = [h for h in row['gear']['holders'] if h['team']]
+    known = {u['id'] for u in row['teams'][1]}
+    ranged = [k for k in casts if k in known and k in roster and (roster[k]['stats'].get('range') or 0)>=4]
+    for h in racks:
+        items = finished(h)
+        if h.get('unitId') or not items or h['y'] > .16 or len(items)!=len(set(items)):
+            continue
+        reads = [f for x,y,f in rear if abs(x-h['x'])<.003 and abs(y-h['y'])<.005]
+        if len(reads)!=1 or reads[0] is None:
+            continue
+        candidates = [k for k in ranged if casts[k]==1 and opening_mana.expected(roster[k]['stats']) is not None
+                      and abs(opening_mana.expected(roster[k]['stats'])-reads[0])<=.04]
+        if not candidates or len(rear)>len(ranged):
+            continue
+        source = '후열 스킬·시작 마나 추정'
+        pick = None
+        if len(rear)==len(ranged)==1 and len(casts)>=2 and len(candidates)==1:
+            pick = candidates[0]
+        elif len(rear)==len(ranged)==2 and (len(items)>=2 or len(racks)>=3):
+            # A specific completed item on a caster that also appears in a result
+            # board. Require an independently identified opponent or a second
+            # casting unit AND a separate matching item pair in that lineup.
+            matches = []
+            for team in ([board] if board else boards):
+                if not board and (len(set(casts) & {u['id'] for u in team}) < 2
+                                  or not any(other is not h and shared(finished(other), stable_items(u['items']))>=2
+                                             for other in racks for u in team)):
+                    continue
+                for u in team:
+                    if u['id'] in candidates and shared(items,stable_items(u['items'])) and not any(
+                            h2 is not h and shared(finished(h2),stable_items(u['items'])) for h2 in racks):
+                        matches.append(u['id'])
+            if len(matches)==1:
+                pick = matches[0]
+                source = '후열 스킬·장비 이력 추정'
+        if pick and not any(a.get('unitId')==pick for a in racks):
+            h.update(unitId=pick, unitSource=source, openingMana=round(100*reads[0]))
 
 
 def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
@@ -401,6 +574,7 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         if row:
             if paused():
                 return {}
+            check_adjacent(directory, g, row, data, paused)
             enemy_vision.supplement(directory, g, row, captured, combat_strip)
             previous = {u['id'] for u in row['teams'][0]}
             row.update(index=g['index'], stage=g['stage'])
@@ -437,6 +611,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         paired_openings(groups, tracks, roster, cast_counts, model, paused)
 
     pose_classifier.complete(groups, roster, data, paused, before_hints=check_openings)
+    for row in groups.values():
+        locate_rear(row, roster)
     # Additive review hints only. Keep old caches usable after log rotation.
     shared_caster_hints(groups, tracks, cast_counts, roster, paused)
     for row in groups.values():
@@ -446,6 +622,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         row.pop('_bodies', None)
     if paused():
         return {}
+    import round_augments
+    round_augments.attach(directory, match, groups, data, paused)
     return dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
 
 def clean_boards(players, data):
@@ -542,7 +720,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 15
+CACHE_REVISION = 16
 
 
 def stable_items(items):
@@ -1548,11 +1726,15 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                 if len(extra) + len(row['teams'][1]) <= row['bars'][1]:
                     row['teams'][1].extend(dict(id=uid, source='교전 스킬·상대 덱 대조') for uid in sorted(extra))
         opening_mana.assign(row, roster)
+        if row.get('_readings') and row.get('_casts'):
+            resolve_opening(row, roster, boards[target] if target is not None else None, boards)
+        resolve_hidden(row, boards[target] if target is not None else None)
         row.pop('_opening', None)
         row.pop('_size', None)
         row.pop('_strip', None)
         row.pop('_augment', None)
         row.pop('_casts', None)
+    repeated_lineup(ordered, targets, boards, roster)
     carry_links(rows)
     final = {}
     if own is not None:

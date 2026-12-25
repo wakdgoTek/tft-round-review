@@ -86,6 +86,17 @@ def markers(image, equipment=False):
                 x = (start+end)//2
                 if not mask[y+1, x]:
                     continue
+                # A player HP bar is taller than a unit's red/green stripe.
+                # A reddish arena edge just under an item rack is also too tall.
+                if equipment and y < h*.145:
+                    tail = y + max(4, round(h * .0075))
+                    head = max(0, y - round(h*.006))
+                    band = mask[head:tail+1, start:end].mean(axis=1)
+                    if (band >= .67).sum() >= max(5, round(h*.0075)):
+                        continue
+                    if any(abs(px-x-left) < h*.015 and h*.022 < y-py < h*.043
+                           for px, py in points):
+                        continue
                 inset = (end-start)//4 if equipment else 4
                 probes = [start+inset, x, end-1-inset]
                 required = 2 if equipment else 3

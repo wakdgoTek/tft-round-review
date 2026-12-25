@@ -55,16 +55,44 @@ def prepare(stage, start, outcome, front, back, rivals, options, risks, number):
     return row, options, risks, number
 
 
+def contextualize(row, pick, base):
+    """Turn an AI drill into a measurable test without assuming a damage log."""
+    _, streak, outcome, front, rear, rival, spread, n, _ = row[:9]
+    action, check = base
+    if pick == 'A' and min(front, rival) >= 0 and abs(front-rival) >= 10:
+        direction = '오른쪽' if rival > front else '왼쪽'
+        action = f'주 탱커만 {direction}으로 한 칸 옮겨 보세요.'
+        check = '상대 중심 쪽으로 이동한 뒤 첫 피격 대상과 후열 첫 시전까지 버티는 시간을 비교하세요.'
+    elif pick == 'B' and len(row)==15 and row[10] >= 2 and not row[9]:
+        action = '후열 장비를 유지하고 전열 한 명만 먼저 맞게 배치해 보세요.'
+        check = '전열 완성템은 화면에서 확인되지 않았습니다. 첫 탱커가 쓰러지기 전 주 딜러의 시전 횟수를 비교하세요.'
+    elif pick == 'B' and len(row)==15 and row[9]>=row[10]+3:
+        action = '전열의 장비를 유지하고 후열 딜러의 첫 공격 대상을 확인하세요.'
+        check = '상대 주 탱커에 오래 묶인다면 딜러를 반대편으로 옮겨 첫 처치 시간을 비교하세요.'
+    elif pick == 'C' and n>=2:
+        check = f'후열 막대 {n}개가 모였습니다. 간격을 한 칸 늘린 뒤 한 번의 광역기에 맞는 아군 수를 비교하세요.'
+    elif pick == 'D' and rear >= 0:
+        check = ('왼쪽' if rear<50 else '오른쪽')+' 후열이 먼저 공격받는다면 보호 기물을 한 칸 붙이고 첫 시전까지 생존하는지 확인하세요.'
+    if streak>=2 and outcome==-1:
+        check += f' {streak}연승이 끊긴 교전이므로 같은 장비에서 배치만 먼저 비교하세요.'
+    elif streak<=-2 and outcome==-1:
+        check += ' 연패가 이어졌다면 리롤 전후에 실제로 줄일 수 있는 잔존 적 수와 이자 손실을 비교하세요.'
+    return action, check
+
+
 def complete(reports):
     pending = [(r, r.pop('_coach')) for r in reports if '_coach' in r]
     if not pending:
         return
     picks, focus = predict([info[0] for _, info in pending])
-    for i, ((report, (_, options, risks, number)), pick) in enumerate(zip(pending, picks)):
+    for i, ((report, (signals, options, risks, number)), pick) in enumerate(zip(pending, picks)):
         name = DRILLS[pick[0]]
         if len(pick) == 2:
             report['gear']['priority'] = pick[1]
-        action, check = options[name]
+        action, check = contextualize(signals, pick[0], options[name])
         report['factors'] = [dict(captureNumber=number, title=name, explanation=check, confidence='낮음')]
-        report['adjustments'] = [dict(action=action, reason='확인할 위험 · ' + risks[name], condition=check)]
+        fact = ''
+        if len(signals) == 15:
+            fact = f'확인된 완성템 전열 {signals[9]}개 · 후열 {signals[10]}개 / '
+        report['adjustments'] = [dict(action=action, reason=fact+'확인할 위험 · ' + risks[name], condition=check)]
         report['coachFocus'] = len(pending) > 1 and i == focus

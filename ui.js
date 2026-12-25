@@ -256,6 +256,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const firstAction = data.adjustments?.[0];
   if (firstAction) {
     const takeaway = element('div', '', 'analysis-notice');
+    takeaway.dataset.roundAdvice='true';
     takeaway.append(element('strong', '다음 라운드 · ' + firstAction.action), element('p', firstAction.reason));
     heading.append(takeaway);
   }
@@ -308,6 +309,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   economy.append(econGrid);
 
   const next = section('다음 라운드에서 바꿀 점');
+  next.dataset.roundActions='true';
   for (const advice of data.adjustments || []) {
     const tile = element('article', '', 'tile');
     tile.append(element('h3', advice.action), element('p', advice.reason), line('적용 조건', advice.condition));

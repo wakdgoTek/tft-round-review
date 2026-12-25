@@ -107,7 +107,7 @@ def check_recognition_refresh(browser, folder):
                 return
             idx = 0 if len(calls)<4 else 1
             uid = info['ids'][idx]
-            row = dict(gear=dict(version=info['version'],patch=info['patch'],aspect=2,capture=1,
+            row = dict(augments=[dict(id='DA_CalculatedLoss',name='계산된 패배')],gear=dict(version=info['version'],patch=info['patch'],aspect=2,capture=1,
                                  holders=[],points=[dict(x=.5,y=.239,team=1)]),
                        teams=[[],[dict(id=uid,source='교전 스킬 추정')]],bars=[2,2],
                        bodyMatches=[dict(id=uid,team=1,x=.5,y=.239,equipped=False)])
@@ -140,6 +140,7 @@ def check_recognition_refresh(browser, folder):
         button(p,'기물 다시 확인').click()
         tile=p.locator('.arena-grid .enemy .occupied')
         expect(tile.locator('.local-face')).to_have_count(1)
+        expect(p.locator('.round-brief [data-round-advice]')).to_contain_text('계산된 패배')
         previous=tile.get_attribute('title')
         p.locator('#recording-rounds [data-index="1"]').click()
         expect(tile.locator('.local-face')).to_have_count(1)
@@ -613,6 +614,7 @@ def check(browser, folder):
             sample.analysisProvider='local';
             delete sample.catalogRevision;
             sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+            row.augments=[{id:'DA_CalculatedLoss',name:'계산된 패배'}];
             window.renderEdits=()=>renderReport(sample,null,false,{key:'check.1',status:'complete',
                 patch:roster.patchAtSync,frames:[],recognize:async()=>({row}),
                 image:()=>'/api/recordings/check/1/both-bars.jpg'});
@@ -1014,6 +1016,15 @@ def check(browser, folder):
         expect(p.locator('#lab-boards .occupied')).to_have_count(16)
         p.locator('#lab-undo').click()
         expect(p.locator('#lab-boards .occupied')).to_have_count(15)
+        controls = p.locator('#lab-boards .augment-controls')
+        expect(controls).to_have_count(2)
+        controls.first.locator('summary').click()
+        controls.first.locator('select').first.select_option('DA_BoxingLessons')
+        expect(controls.first.locator('summary')).to_contain_text('권투 교습')
+        expect(controls.last.locator('summary')).to_contain_text('0/3')
+        expect(controls.first.locator('select').nth(1).locator('option[value="DA_BoxingLessons"]')).to_be_disabled()
+        p.locator('#lab-undo').click()
+        expect(controls.first.locator('summary')).to_contain_text('0/3')
         assert not errors, errors
 
 

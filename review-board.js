@@ -964,6 +964,36 @@ const ReviewBoard = (() => {
         if(!root.contains(shell)||original.every(b=>b.coverage!=='미확인' && b.units.length))return;
         if(source?.patch && ![packet.roster.patchAtSync,packet.roster.dataVersion].includes(source.patch))return;
         if(review.catalogRevision && review.catalogRevision!==packet.roster.dataRevision)return;
+        const plan=GearAdvice.roundPlan(packet,review);
+        if(plan && (review.adjustments?.length || plan.augments.length || packet.row.followup?.length)) {
+          let box=info.querySelector('[data-round-advice]');
+          if(!box){
+            box=element('div','','analysis-notice');
+            box.dataset.roundAdvice='true';
+            info.append(box);
+          }
+          const page=root.querySelector('[data-round-actions]');
+          const render=target=>{
+            target.replaceChildren(element('strong','교전 복기 · '+plan.title),element('p',plan.proof));
+            if(plan.augments.length)target.append(element('small','내 증강 추정　'+plan.augments.join(' · '),'round-augments'));
+            for(const line of plan.economics)target.append(element('p',line,'round-economy'));
+            for(const extra of packet.row.followup||[]){
+              const url=source?.image?.(packet.observed.capture,null,extra.frame);
+              const unit=packet.units.get(extra.id);
+              if(!url || !unit)continue;
+              const a=element('a','배너 이후 · '+unit.label+' 추정　'+extra.items.map(id=>packet.items.get(id)?.name||id).join(' · ')+' ↗','round-later');
+              a.href=url;a.target='_blank';a.rel='noopener';
+              target.append(a);
+            }
+            target.append(element('small','교전·장비 추정과 패치 규칙으로 보완한 연습안 · 이동 전 위치와 승패 원인은 미확정','fine'));
+          };
+          render(box);
+          if(page){
+            let extra=page.querySelector('.round-synthesis');
+            if(!extra){extra=element('article','','tile round-synthesis');page.querySelector('h2,h3')?.after(extra);}
+            render(extra);
+          }
+        }
         context=packet;
         source?.onCapture?.(packet.observed.capture);
         inferred=true;

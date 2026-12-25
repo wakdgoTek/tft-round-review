@@ -209,7 +209,7 @@
 }
 
 /* Assign unlocated names to one observed marker on the same team. */
-.arena-reserve:has([draggable=true]) {background:#1e2341;border-color:#504879}
+.arena-reserve:has([draggable=true]) {order:-1;background:#1e2341;border-color:#504879}
 .reserve-unit .reserve-cost {position:absolute;right:-1px;top:0;background:var(--cost-color);color:#11172c;border-radius:4px;padding:0 3px;font-weight:800;line-height:1.35;font-size:10px;z-index:1}
 .arena-reserve .reserve-unit[draggable=true] {position:relative;cursor:grab;justify-items:center;color:#e4e7ff}
 .reserve-unit[draggable=true] .board-portrait {border:2px solid var(--cost-color)}
@@ -370,3 +370,8 @@
 .original-pick small {font-size:11px}
 .original-picks>small {white-space:nowrap}
 .original-picks:has(button:nth-of-type(3))>small {display:none}
+.round-augments,.round-later,.round-economy{display:block;margin-top:5px;line-height:1.55}
+.round-augments,.round-later{color:var(--accent);font-weight:700}
+.round-economy{font-size:13px}
+.review-top [data-round-advice]{flex:1 1 380px;min-width:0;overflow-wrap:anywhere}
+.review-top [data-round-advice] .fine{display:block;font-size:11px;margin-top:4px}

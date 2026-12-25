@@ -536,6 +536,18 @@ class MatchCapture:
                 self.signal_gap(self.group_started + after, stamp)
         self.last_sample = stamp
         current = self.groups[-1]['stage'] if self.groups else None
+        # Two identical OCR errors can otherwise lock out real rounds for 65s.
+        # Recheck a multi-round leap on the smaller HUD, only while the
+        # previous stage is fresh. Never synthesize an expected round.
+        if stage and current and stage != current and 0 <= stamp - self.last_known < 20:
+            def ordinal(label):
+                major, minor = map(int, label.split('-'))
+                return (major-1)*7 + minor - (3 if major > 1 else 0)
+            if ordinal(stage) - ordinal(current) > 1:
+                import round_hud
+                fallback = round_hud.stage_number(image)
+                stage = fallback if fallback and 0 <= ordinal(fallback)-ordinal(current) <= 1 else None
+                remaining = None
         # The round-HUD scroller can show past rounds while the actual game keeps moving.
         if stage and current and tuple(map(int, stage.split('-'))) < tuple(map(int, current.split('-'))):
             self._resolve_candidate()
