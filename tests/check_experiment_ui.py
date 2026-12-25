@@ -39,6 +39,40 @@ def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
 
 
+def check_capture_signal(browser, folder):
+    errors = []
+    with session(browser, folder, errors) as p:
+        p.set_viewport_size({'width':1024, 'height':640})
+        meta = dict(id='record', status='recording', started='2026-01-02T00:00:00Z',
+                    rounds=2, captures=12, patch='19.2')
+        state = dict(available=True, enabled=True, active=True, autoAnalyze=True, provider='builtin', matches=[])
+        p.route('**/api/recordings', lambda r:r.fulfill(json=state))
+        p.route('**/api/recordings/record',lambda r:r.fulfill(json=dict(meta, groups=[])))
+        badge = p.locator('#capture-state')
+        for signal, age, received, label in [
+            ('waiting', 1, False, 'TFT 감지'),
+            ('stalled', 10, False, '화면 수신 지연'),
+            ('receiving', 1, True, '화면 수신 중'),
+            ('stalled', 13, True, '화면 수신 지연'),
+            ('reconnecting', 21, True, '캡처 재연결 중'),
+            ('receiving', 1, True, '기록 중 · 12장')
+        ]:
+            if received and age > 8:
+                state['matches'] = [meta]
+            state['captureSignal'] = dict(state=signal, seconds=age, received=received)
+            p.evaluate("()=>RecordingView.open('refresh-only')")
+            expect(badge).to_have_text(label)
+            assert badge.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            if age > 8:
+                expect(badge).to_have_attribute('data-mode','warning')
+                expect(p.locator('#recorder-status')).to_contain_text(str(age)+'초 경과')
+                if received:
+                    expect(p.locator('#recorder-status')).to_contain_text('12장 저장')
+            else:
+                expect(p.locator('#recorder-status')).not_to_contain_text('초 경과')
+        assert not errors, errors
+
+
 def check_recognition_refresh(browser, folder):
     errors, calls = [], []
     with session(browser, folder, errors) as p:
@@ -825,6 +859,7 @@ if __name__ == '__main__':
         folder = Path(temp)
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
+            check_capture_signal(browser, folder / 'signal')
             check_recognition_refresh(browser, folder / 'recognition')
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')

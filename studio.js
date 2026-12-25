@@ -41,18 +41,42 @@ window.Studio = (()=>{
     version.classList.toggle('available',r.phase==='available');
   }
   let last;
+  function captureInfo(data,streaming){
+    const signal=data.active && data.captureSignal;
+    const saved=streaming ? streaming.rounds+'구간 · 캡처 '+streaming.captures+'장 저장' : '';
+    if(signal && ['stalled','reconnecting'].includes(signal.state)){
+      const reconnect=signal.state==='reconnecting';
+      const label=reconnect?'캡처 재연결 중':'화면 수신 지연';
+      const age=signal.received?'마지막 화면 수신 후 ':'첫 화면 대기 ';
+      const hint=age+signal.seconds+'초 경과. TFT 창이 최소화됐다면 다시 열어 주세요.';
+      return {mode:'warning',label,hint,title:reconnect?'게임 창에 다시 연결하고 있어요':'게임 화면을 기다리고 있어요',
+              detail:[label,hint,saved].filter(Boolean).join(' · ')};
+    }
+    if(streaming) return {mode:'live',label:'기록 중 · '+streaming.captures+'장',detail:'기록 중 · '+saved,
+      title:'지금 경기를 기록하고 있어요',hint:'경기가 끝나면 왼쪽에서 저장된 라운드를 선택하세요.'};
+    if(data.active){
+      const pending=signal?.state==='receiving';
+      const hint=pending?'화면을 받고 있어요. 첫 구간을 확인하고 있습니다.':'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.';
+      return {mode:'live',label:pending?'화면 수신 중':'TFT 감지',detail:hint,title:'첫 구간을 확인하고 있어요',hint};
+    }
+    if(data.enabled) return {mode:'ready',label:'자동 기록 켜짐',detail:'다음 TFT 경기를 기다리는 중입니다.',
+      title:'첫 경기를 기다리고 있어요',hint:'헥스노트를 켜 두고 TFT를 플레이하세요. 게임 창의 캡처는 이 PC에 저장됩니다.'};
+    return {mode:'off',label:'자동 기록 꺼짐',detail:'자동 기록이 꺼져 있습니다.',
+      title:'자동 기록이 꺼져 있어요',hint:'왼쪽에서 자동 기록을 켜거나 저장해 둔 캡처를 직접 추가하세요.'};
+  }
   function state(data,streaming){
     last=[data,streaming];
     btn.hidden=false;
-    const live=data.active||streaming;
-    btn.dataset.mode=live?'live':data.enabled?'ready':'off';
-    btn.textContent=streaming?'기록 중 · '+streaming.captures+'장':live?'TFT 감지':data.enabled?'자동 기록 켜짐':'자동 기록 꺼짐';
+    const info=captureInfo(data,streaming);
+    btn.dataset.mode=info.mode;
+    btn.textContent=info.label;
+    btn.title=info.detail+' · 자동 기록 설정';
     const title=get('welcome-title');
-    if (!title) return;
-    title.textContent=live?'지금 경기를 기록하고 있어요':data.enabled?'첫 경기를 기다리고 있어요':'자동 기록이 꺼져 있어요';
-    get('welcome-hint').textContent=live?'경기가 끝나면 왼쪽에서 저장된 라운드를 선택하세요.':
-      data.enabled?'헥스노트를 켜 두고 TFT를 플레이하세요. 게임 창의 캡처는 이 PC에 저장됩니다.':
-      '왼쪽에서 자동 기록을 켜거나 저장해 둔 캡처를 직접 추가하세요.';
+    if(title){
+      title.textContent=info.title;
+      get('welcome-hint').textContent=info.hint;
+    }
+    return info.detail;
   }
   function welcome(root){
     root.classList.remove('panel');
@@ -81,6 +105,8 @@ window.Studio = (()=>{
   }
   function unavailable(){
     btn.dataset.mode='off';
+    last=null;
+    btn.title='자동 기록 설정';
     btn.textContent='기록 상태 확인 중';
     if(get('welcome-title')){
       get('welcome-title').textContent='기록 상태 확인 중';

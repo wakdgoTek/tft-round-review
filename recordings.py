@@ -23,6 +23,8 @@ MAX_GROUPS = 48
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'middle', 'last', 'before-bars', 'both-bars', 'combat-sample')
 RECONNECT_GRACE = 20
+SIGNAL_WARNING = 8
+SIGNAL_REOPEN = 18
 ANALYSIS_ERRORS = {
     401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
     403: '이 OpenAI API 키에 모델 사용 권한이 없습니다.',
@@ -59,6 +61,15 @@ def write_json(path, data):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     temp.replace(path)
+
+
+def has_frame_content(frame):
+    # An illuminated RGB pixel inside the original crop proves it is not
+    # blank. Preserve the full check for dark scenes and other pixel modes.
+    w, h = frame.size
+    if frame.mode == 'RGB' and min(w, h) >= 4 and any(frame.getpixel((w // 2, h // 2))):
+        return True
+    return bool(frame.crop((w // 4, h // 4, w * 3 // 4, h * 3 // 4)).getbbox())
 
 
 def now_label():
@@ -583,6 +594,9 @@ class Recorder:
             except (OSError, UnicodeError):
                 self.message = 'Windows에 저장한 OpenAI API 키를 읽지 못했습니다.'
         self.active = False
+        self.signal_since = None
+        self.signal_received = False
+        self.reconnecting = False
         self.current_match_id = None
         self.lifecycle = None
         self.checked_result = None
@@ -612,12 +626,25 @@ class Recorder:
     def get_key(self):
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
 
+    def _signal(self):
+        # Called under self.lock. Never persist timing or expose game state.
+        if not self.active or self.signal_since is None:
+            return None
+        age = max(0, int(time.monotonic() - self.signal_since))
+        if self.reconnecting:
+            state = 'reconnecting'
+        elif age >= SIGNAL_WARNING:
+            state = 'stalled'
+        else:
+            state = 'receiving' if self.signal_received else 'waiting'
+        return {'state': state, 'seconds': age, 'received': self.signal_received}
+
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
                     'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
-                    'message': self.message,
+                    'message': self.message, 'captureSignal': self._signal(),
                     'analysis': {'match': self.processing[0], 'round': self.processing[1],
                                  'builtin': self.processing[0] in self.builtin_runs or self.provider == 'builtin'}
                                 if self.processing else None,
@@ -791,6 +818,8 @@ class Recorder:
             last_frame = start
             with self.lock:
                 self.active = True
+                self.signal_since = start
+                self.signal_received = self.reconnecting = False
                 self.message = '' if stage_reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
             while self.enabled and not self.shutdown.is_set():
                 if self.lifecycle:
@@ -805,8 +834,7 @@ class Recorder:
                 sample = source.read(timeout=1)
                 if sample:
                     stamp, frame = sample
-                    band = frame.crop((frame.width // 4, frame.height // 4, frame.width * 3 // 4, frame.height * 3 // 4))
-                    if band.getbbox():
+                    if has_frame_content(frame):
                         last_frame = stamp
                         if match is None:
                             record_session = f'{session}/{game_start}' if session and game_start else session
@@ -821,8 +849,14 @@ class Recorder:
                                 self.current_match_id = match.id
                         stage, remaining = stage_reader.read(frame)
                         match.frame(stage, stamp, frame, remaining)
+                        with self.lock:
+                            self.signal_since = stamp
+                            self.signal_received = True
+                            self.reconnecting = False
                 # An invisible standalone window or a stalled capture also needs recovery.
-                if source.closed() or time.monotonic() - last_frame >= 18:
+                if source.closed() or time.monotonic() - last_frame >= SIGNAL_REOPEN:
+                    with self.lock:
+                        self.reconnecting = True
                     with contextlib.suppress(OSError, RuntimeError):
                         source.close()
                     replacement = self._reopen(backend, session)
@@ -849,6 +883,8 @@ class Recorder:
                         stage_reader.close()
                 with self.lock:
                     self.active = False
+                    self.signal_since = None
+                    self.signal_received = self.reconnecting = False
                     self.current_match_id = None
                 if match and complete:
                     self.unit_review(match.id, snapshot_only=True)

@@ -25,6 +25,18 @@ STAGE = re.compile(r'(?<!\d)([1-9])\s*[-‐‑–]\s*([1-9])(?!\d)')
 COUNTDOWN = re.compile(r'(?<!\d)0\s*([0-9](?:\s*[0-9])?)\s*[\^⌃]')
 
 
+def frame_rgb(frame):
+    # Decode into independent PIL storage while the native frame is valid.
+    # Avoid a second full-size BGRA copy unless rows contain padding.
+    view = memoryview(frame.frame_buffer)
+    if not view.c_contiguous:
+        # windows-capture exposes a NumPy H×W×4 view. Copy rows natively,
+        # avoiding memoryview.tobytes() walking every strided pixel.
+        view = memoryview(frame.frame_buffer.copy())
+    raw = view.cast('B')
+    return Image.frombytes('RGB', (frame.width, frame.height), raw, 'raw', 'BGRX')
+
+
 class WindowFrames:
     def __init__(self, hwnd):
         from windows_capture import WindowsCapture
@@ -44,7 +56,7 @@ class WindowFrames:
             if frame.width < 640 or frame.height < 360:
                 return
             self.last_frame = now
-            image = Image.frombytes('RGB', (frame.width, frame.height), frame.frame_buffer.tobytes(), 'raw', 'BGRX')
+            image = frame_rgb(frame)
             self.queue.put_nowait((now, image))
 
         @capture.event
@@ -104,22 +116,47 @@ class StageReader:
         except (OSError, RuntimeError, ValueError):
             self.engine = None
         self.loop = asyncio.new_event_loop() if self.engine else None
+        self.confirmed = None
+        self.confirmations = 0
+        self.last_check = 0
+        self.last_clock = None
 
     async def _read(self, bitmap):
         return (await self.engine.recognize_async(bitmap)).text
 
     def read(self, image):
-        stage, remaining = None, None
-        if self.engine:
-            try:
-                stage, remaining = self._ocr(image)
-            except (OSError, RuntimeError, ValueError, ImportError):
-                pass
-        if not stage:
-            stage = round_hud.stage_number(image)
-        if remaining is None and stage:
-            remaining = round_hud.countdown(image, stage)
-        return stage, remaining
+        label = round_hud.stage_number(image)
+        timer = round_hud.countdown(image, label) if label else None
+        if not self.engine:
+            return label, timer
+
+        # Read both fields afresh. Only skip OS OCR inside an established
+        # round, after two independent agreements. Recheck transitions,
+        # missing digits, timer jumps, window changes and long gaps.
+        now = time.monotonic()
+        key = (label, image.size)
+        if (label and self.confirmations >= 2 and self.confirmed == key
+                and now - self.last_check < 8 and timer is not None
+                and self.last_clock is not None and 0 <= self.last_clock - timer <= 3):
+            self.last_clock = timer
+            return label, timer
+
+        try:
+            stage, remaining = self._ocr(image)
+        except (OSError, RuntimeError, ValueError, ImportError):
+            stage, remaining = None, None
+        if stage and stage == label and (remaining is None or remaining == timer):
+            consecutive = self.confirmed == key and now - self.last_check < 8
+            self.confirmations = min(2, self.confirmations + 1) if consecutive else 1
+            self.confirmed = key
+        else:
+            self.confirmations = 0
+            self.confirmed = None
+        self.last_check = now
+        self.last_clock = timer
+        if remaining is None:
+            remaining = round_hud.countdown(image, stage) if stage and stage != label else timer
+        return stage or label, remaining
 
     def _ocr(self, image):
         compact = self._region_text(round_strip(image))

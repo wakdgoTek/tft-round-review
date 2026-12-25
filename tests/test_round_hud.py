@@ -91,6 +91,32 @@ class HudTests(unittest.TestCase):
             self.assertEqual([g['stage'] for g in match.groups], ['3-2'])
             self.assertTrue(match.manifest['autoPending'])
 
+    def test_repeat_reads_require_agreement_and_a_fresh_countdown(self):
+        with patch.object(capture_windows, 'OcrEngine'):
+            reader = capture_windows.StageReader()
+        self.addCleanup(reader.close)
+        with patch.object(capture_windows.time, 'monotonic') as now, patch.object(reader, '_ocr') as ocr:
+            for stamp, counter, calls in [(1, 30, 1), (2, 29, 2), (4, 27, 2), (5, 26, 2),
+                                          (6, 20, 3), (7, 25, 4), (8, 24, 4), (15, 23, 5)]:
+                now.return_value = stamp
+                ocr.return_value = '3-2', counter
+                self.assertEqual(reader.read(sample(timer=counter)), ('3-2', counter))
+                self.assertEqual(ocr.call_count, calls)
+
+    def test_transition_missing_digits_or_changed_resolution_force_recheck(self):
+        for image in (sample(timer=29, right=3), sample(timer=29, dash=False), sample(),
+                      sample(timer=29, image=Image.new('RGB', (1600, 804)))):
+            with patch.object(capture_windows, 'OcrEngine'):
+                reader = capture_windows.StageReader()
+            self.addCleanup(reader.close)
+            with patch.object(reader, '_ocr', side_effect=[
+                    ('3-2', 30), ('3-2', 30), ('3-4', 19), OSError()]) as ocr:
+                reader.read(sample(timer=30))
+                reader.read(sample(timer=30))
+                self.assertEqual(reader.read(image), ('3-4', 19))
+                self.assertEqual(reader.read(sample(dash=False)), (None, None))
+                self.assertEqual(ocr.call_count, 4)
+
     def test_ocr_ignores_invalid_round_numbers_and_conflicts(self):
         for value in ('1-5', '3-8', '7-9', '1-4 3-8', '2-2 2-3'):
             self.assertIsNone(capture_windows.stage_text(value))

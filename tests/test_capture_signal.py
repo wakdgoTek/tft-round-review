@@ -1,0 +1,72 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import numpy as np
+from PIL import Image
+
+from capture_windows import frame_rgb
+from recordings import Recorder, has_frame_content
+
+
+class CaptureSignalTests(unittest.TestCase):
+    def test_packed_and_padded_frame_outlive_native_buffer(self):
+        for stride in (5, 8):
+            raw = np.arange(3 * stride * 4, dtype=np.uint8).reshape(3, stride, 4)
+            buf = raw[:, :5, :]
+            expected = Image.frombytes('RGB', (5, 3), buf.tobytes(), 'raw', 'BGRX')
+            result = frame_rgb(SimpleNamespace(width=5, height=3, frame_buffer=buf))
+            raw.fill(0)
+            self.assertEqual(result.tobytes(), expected.tobytes())
+
+    def test_black_and_dark_frames_keep_the_original_bounds(self):
+        for point, ok in [(None, False), ((2, 2), True), ((0, 0), False),
+                          ((6, 6), False), ((5, 6), True), ((4, 4), True)]:
+            frame = Image.new('RGB', (9, 10))
+            if point:
+                frame.putpixel(point, (0, 0, 1))
+            self.assertEqual(has_frame_content(frame), ok)
+        with patch.object(frame, 'crop', side_effect=AssertionError('unexpected allocation')):
+            frame.putpixel((4, 5), (0, 1, 0))
+            self.assertTrue(has_frame_content(frame))
+
+    def test_signals_track_real_frames_through_blackout_and_reconnection(self):
+        with tempfile.TemporaryDirectory() as folder, patch('recordings.time.monotonic') as now:
+            recorder = Recorder(Path(folder), lambda: '19.2', Mock())
+            recorder.unit_review = Mock()
+            first, second, reader = Mock(), Mock(), Mock()
+            backend = SimpleNamespace(window_session=lambda _: '1:2', WindowFrames=lambda _: first,
+                                      StageReader=lambda: reader, find_tft_window=lambda: None)
+            reader.read.return_value = ('3-2', 27)
+            first.closed.return_value = second.closed.return_value = False
+            now.return_value = 100
+            observed = []
+            def observe():
+                info = recorder.status()['captureSignal']
+                observed.append((info['state'], info['seconds'], info['received']))
+
+            def frames(script):
+                for stamp, color in script:
+                    now.return_value = stamp
+                    observe()
+                    yield stamp, Image.new('RGB', (640, 360), color)
+                recorder.enabled = False
+                yield None
+
+            first.read.side_effect = frames([(101, 'black'), (103, 'white'), (105, 'white'),
+                                             (114, 'black'), (123, 'black')])
+            second.read.side_effect = frames([(124, 'black'), (126, 'white'), (127, 'white')])
+            with patch.object(recorder, '_reopen', return_value=second) as reconnect:
+                recorder._capture(backend, 1)
+            reconnect.assert_called_once()
+            self.assertEqual(observed, [('waiting', 1, False), ('waiting', 3, False),
+                                        ('receiving', 2, True), ('stalled', 9, True),
+                                        ('stalled', 18, True), ('reconnecting', 19, True),
+                                        ('reconnecting', 21, True), ('receiving', 1, True)])
+            self.assertEqual(reader.read.call_count, 4)
+            self.assertIsNone(recorder.status()['captureSignal'])
+            row, = recorder.matches()
+            self.assertEqual(row['rounds'], 1)
+            self.assertNotIn('captureSignal', recorder.match(row['id']))

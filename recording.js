@@ -129,10 +129,7 @@ const RecordingView = (() => {
       keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
       configured = keyless || data.keyReady;
       const streaming = data.matches.find(match => match.status === 'recording');
-      const captureState = streaming ? `기록 중 · ${streaming.rounds}구간 · 캡처 ${streaming.captures}장 저장`
-        : data.active ? 'TFT 창을 찾았습니다. 첫 캡처를 기다리는 중입니다.'
-          : data.enabled ? '다음 TFT 경기를 기다리는 중입니다.' : '자동 기록이 꺼져 있습니다.';
-      Studio.state(data,streaming);
+      const captureState = Studio.state(data,streaming);
       analyzeMatch.textContent = data.provider==='builtin' ? '남은 라운드 복기' : '남은 라운드 AI 분석';
       status.textContent = [captureState, data.message, data.provider === 'cloud' ? (data.autoAnalyze && data.enabled ? '무료 AI 자동 복기 켜짐' : '공용 AI · 무료') : data.provider==='builtin' ? '기본 복기 · PC 내 처리' : keyless ? '로컬 AI · API 요금 없음' :
         data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
