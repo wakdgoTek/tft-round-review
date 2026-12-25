@@ -94,7 +94,7 @@ def check(browser, folder):
         p.evaluate("""async () => {
           const roster=await (await fetch('/api/catalog')).json();
           const team={coverage:'일부 확인',units:[1,2].map(column=>({
-            column,row:1,unitId:'DA_Sett19',stars:0,items:[],badgeStars:column===1?2:undefined
+            column,row:1,unitId:'DA_Sett19',stars:0,items:column===1?['DA_EdgeOfNight','DA_BlueBuff','DA_ThiefsGloves']:[],badgeStars:column===1?2:undefined
           }))};
           await Lab.importReview({boards:{own:team,opponent:team},catalogRevision:roster.dataRevision});
         }""")
@@ -102,6 +102,7 @@ def check(browser, folder):
         button(p,'비교 시작').click()
         expect(L('.coach-trust')).to_contain_text('추천 보류',timeout=20000)
         expect(L('#deck-study')).to_contain_text('성급 표식 추정 2개')
+        expect(L('#deck-study')).to_contain_text('임시 장비')
         expect(L('#deck-study')).to_contain_text('2성 가정')
         expect(L('.study-coach button')).to_have_count(0)
         assert not errors, errors

@@ -5,6 +5,13 @@ const B = require('../battle.js'),G=require('../battle-items19.js');
 const D=require('../deck-code.js'),planner=require('../planner19.js');
 const study=require('../battle-study.js');
 const coach=require('../battle-coach.js');
+test('glove rolls are removed only from capture simulations and never mutate the raw rack',()=>{
+  const ids=['DA_SteadfastHeart','DA_Quicksilver','DA_ThiefsGloves'];
+  assert.deepEqual(G.captureItems(ids),['DA_ThiefsGloves']);
+  assert.equal(ids.length,3);
+  assert.deepEqual(G.captureItems(ids.slice(0,2)),ids.slice(0,2));
+  assert.ok(G.conflicts(ids.slice(0,2),ids[2]));
+});
 test('capture uncertainty survives restore and only permits a sensitivity comparison',()=>{
   const data={...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision};
   const unit=(column,stars)=>({id:'DA_Sett19',stars,row:1,column,items:[]});

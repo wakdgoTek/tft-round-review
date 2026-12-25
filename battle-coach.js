@@ -102,7 +102,7 @@ const BattleCoach=(()=>{
     const total=blocks.length*(missing||badges?2:1);
     let done=0;
     function evaluate(alternative){
-      const boards=known.map(team=>team.map(u=>({...u,stars:core.validStars(u.stars)?u.stars:
+      const boards=known.map(team=>team.map(u=>({...u,items:gear.captureItems(u.items),stars:core.validStars(u.stars)?u.stars:
         alternative?2:[2,3].includes(u.badgeStars)?u.badgeStars:1})));
       const totals=[0,0,0];
       for(const block of blocks){
@@ -115,6 +115,7 @@ const BattleCoach=(()=>{
     const primary=evaluate(false),alternative=missing||badges?evaluate(true):null;
     const format=t=>t[0]+'승 '+t[1]+'패 '+t[2]+'무';
     const lines=['표식 반영 · 나머지 미확인 1성 가정　'+format(primary)];
+    if(known.flat().some(u=>u.items.some(gear.isGlove)))lines.push('도적의 장갑이 생성하는 임시 장비는 계산에서 제외합니다.');
     if(alternative){
       lines.push('표식 포함 미확인 모두 2성 가정　'+format(alternative));
       if(Math.sign(primary[0]-primary[1])!==Math.sign(alternative[0]-alternative[1]))

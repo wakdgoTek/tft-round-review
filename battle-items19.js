@@ -105,6 +105,12 @@ const Gear19 = (() => {
   function isGlove(id) {
     return id === 'DA_ThiefsGloves' || id === 'DA_ThiefsGlovesRadiant';
   }
+  // A capture can show the two temporary rolls beside the glove. They do
+  // not represent independently equipped or transferable inventory.
+  function captureItems(ids) {
+    const glove=ids.find(isGlove);
+    return glove?[glove]:[...ids];
+  }
   function conflicts(ids, id) {
     // Set 19 crafted and radiant items may repeat. Passive stacking is handled by plan().
     return core.equipmentConflict(ids,id,isGlove,key=>!Object.hasOwn(special,key) && !!lookup(key));
@@ -385,6 +391,7 @@ const Gear19 = (() => {
     effects,
     describe,
     isGlove,
+    captureItems,
     conflicts,
     fixedSlot,
     plan,

@@ -1707,6 +1707,7 @@ const Lab = (() => {
     modifiers=[{},{}];
     let unknown = 0;
     let missingBoards = 0;
+    let rolledItems = 0;
     const sameRevision = !!review.catalogRevision && !!catalogData &&
       HexNoteCore.matchesReview(HexNoteCore.version(catalogData,{}), review);
     for (const [team, key] of ['own', 'opponent'].entries()) {
@@ -1719,15 +1720,18 @@ const Lab = (() => {
         const unit = sameRevision ? findUnit(unitId, name) : undefined;
         const validStars = HexNoteCore.validStars(stars) ? stars : 0;
         if (!unit || !validStars) unknown += 1;
-        const items = sameRevision ? (position.items || []).slice(0, 3) : [];
+        const observed=sameRevision?(position.items||[]).slice(0,3):[];
+        const items=Gear19.captureItems(observed);
+        rolledItems+=observed.length-items.length;
         const badgeStars=!validStars&&[2,3].includes(position.badgeStars)?position.badgeStars:undefined;
         boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, badgeStars,items, unresolved: unit ? '' : name});
       }
     }
     const reminders = [];
-    partial=!!(unknown||missingBoards||!sameRevision||Object.values(review.boards).some(b=>
+    partial=!!(unknown||missingBoards||rolledItems||!sameRevision||Object.values(review.boards).some(b=>
       b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
     if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
+    if(rolledItems)reminders.push('도적의 장갑과 함께 보인 임시 장비 '+rolledItems+'개는 제외했습니다.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');
     if (unknown) reminders.push(`기물 또는 별 등급 ${unknown}칸을 확인해 주세요.`);
