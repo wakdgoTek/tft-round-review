@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 import cloud_coach
 import recognition_stats
+from review_archive import Archive, ARCHIVE_ERRORS
 from game_lifecycle import MatchLifecycle
 
 
@@ -690,6 +691,7 @@ class Recorder:
         self.root = Path(data_dir) / 'recordings'
         if volatile:
             self.root = session_store.SessionRoot(self.root)
+        self.archive = Archive(data_dir) if volatile else None
         self.settings = Path(data_dir) / 'recorder.json'
         self.get_patch = get_patch
         self.analyze = analyze
@@ -805,6 +807,7 @@ class Recorder:
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
                     'volatile': isinstance(self.root, session_store.SessionRoot),
+                    'archiveNotice': self.archive.problem if self.archive else '',
                     'studyConsent': bool(self.study_since),
                     'studyNotice': self.study.notice if self.study_since else '',
                     'provider': self.provider, 'shareStats': bool(self.share_since),
@@ -870,10 +873,28 @@ class Recorder:
         self.analysis_wake.set()
         return self.status()
 
+    def _archive_review(self, match, units=None, catalog=None):
+        if not self.archive or not match or not match.get('inMemory') or not match.get('ended'):
+            return
+        try:
+            self.archive.save(match,summarize_match(match),recognition_key(match),units,catalog)
+        except ARCHIVE_ERRORS:
+            self.archive.problem = '복기를 보관하지 못했어요. 앱을 닫기 전 저장 공간과 권한을 확인해 주세요.'
+
+    def _stored(self, identifier, *, boards=False):
+        if self.archive:
+            try:
+                return self.archive.load(identifier,boards=boards)
+            except ARCHIVE_ERRORS:
+                self.archive.problem = '저장된 복기를 읽지 못했습니다. 기존 파일은 유지됩니다.'
+        return None
+
     def match(self, identifier):
         if not MATCH_ID.fullmatch(identifier):
             return None
         match = read_json(self.root / identifier / 'match.json', {})
+        if not match and self.archive:
+            return self._stored(identifier)
         if (not isinstance(match, dict) or match.get('id') != identifier
                 or not isinstance(match.get('groups'), list) or not match['groups']):
             return None
@@ -929,7 +950,21 @@ class Recorder:
         rows = [{**row, 'status': 'complete' if ended else
                  'recording' if row['id'] == current else 'interrupted'}
                 for _, row, ended, _ in ordered[:limit]]
-        return dict(matches=rows, total=len(ordered), unreadable=unreadable)
+        total = len(ordered)
+        if self.archive:
+            try:
+                active = self.root.active
+                saved,count = self.archive.history(limit,active if active in entries else None)
+                for row in rows:
+                    if row['id']==self.archive.saved:
+                        row['savedReview'] = True
+                        row['hasBoards'] = self.archive.units_saved == (row['id'],row.get('evidenceKey'))
+                rows = sorted(rows+saved,key=lambda row:row['started'],reverse=True)[:limit]
+                total += count
+            except ARCHIVE_ERRORS:
+                self.archive.problem = '복기 보관함을 열 수 없어요. 기존 파일은 유지됩니다.'
+                unreadable += 1
+        return dict(matches=rows,total=total,unreadable=unreadable)
 
     def matches(self):
         return self.history()['matches']
@@ -1092,9 +1127,16 @@ class Recorder:
     def unit_review(self, identifier, snapshot_only=False):
         # Optional enrichment must never interrupt capture or the review queue.
         try:
+            if self.archive and identifier!=self.root.active:
+                stored = self._stored(identifier,boards=True)
+                if stored is not None:
+                    return stored
             import catalog
             import unit_evidence
-            result = unit_evidence.cached(self, identifier, catalog.load(), snapshot_only)
+            data = catalog.load()
+            result = unit_evidence.cached(self, identifier, data, snapshot_only)
+            if self.archive and result.get('groups') and not snapshot_only:
+                self._archive_review(self.match(identifier),result,data)
             if self.share_since and not snapshot_only and result.get('groups'):
                 recognition_stats.schedule(self, identifier, result['groups'])
             return result
@@ -1205,6 +1247,8 @@ class Recorder:
         if self.provider == 'openai' and not self.get_key() and not key:
             raise ValueError('OpenAI API 키를 입력한 뒤 AI 분석을 시작해 주세요.')
         match = self.match(identifier)
+        if match and match.get('archived'):
+            raise ValueError('원본 사진이 없는 보관 복기는 다시 분석할 수 없습니다.')
         if not match or match['status'] == 'recording':
             raise ValueError('기록이 끝난 경기를 선택해 주세요.')
         targets = [group['index'] for group in match['groups'] if not group['review'] and
@@ -1332,7 +1376,7 @@ class Recorder:
                     api_key = (key or self.get_key()) if provider == 'openai' else ''
                     self._review_saved(identifier, index, api_key, provider=provider)
                 finished = self.match(identifier)
-                if (provider in ('cloud', 'local', 'builtin') and finished and finished['status'] == 'complete'
+                if ((provider in ('cloud', 'local', 'builtin') or self.archive) and finished and not finished.get('archived') and finished['status'] == 'complete'
                         and not finished.get('autoPending') and identifier not in self.pending
                         and any(g.get('review') for g in finished['groups'])):
                     self._set_unit_resume([identifier, recognition_key(finished)])
@@ -1449,6 +1493,7 @@ class Recorder:
             match['autoPending'] = False
         match['analysisError'] = match['analysisError'] or missing_notice(match)
         write_json(directory / 'match.json', match)
+        self._archive_review(match)
         write_json(directory / 'summary.json', summarize_match(match))
 
     def _review_saved(self, identifier, index, api_key, *, provider=None):
@@ -1487,4 +1532,5 @@ class Recorder:
             match['autoPending'] = False
         write_json(directory / 'match.json', match)
         if match.get('ended'):
+            self._archive_review(match)
             write_json(directory / 'summary.json', summarize_match(match))

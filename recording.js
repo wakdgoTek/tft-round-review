@@ -14,9 +14,6 @@ const RecordingView = (() => {
   const status = byId('recorder-status');
   const startup = byId('tft-startup');
   let startupRevision = 0;
-  let editMatch;
-  const edits = new Map();
-  const sessionEdits = {getItem:key=>edits.get(key)??null,setItem:(key,value)=>edits.set(key,value)};
   startup?.addEventListener('change', async () => {
     const wanted = startup.checked;
     const info = byId('tft-startup-info');
@@ -75,7 +72,7 @@ const RecordingView = (() => {
     }
     const key = record.id+'.'+(record.evidenceKey || record.groups.filter(g=>g.review).length);
     if (key !== unitKey || !unitRequest) {
-      if(currentState?.active){
+      if(currentState?.active && !record.archived){
         notice.dataset.resume='true';
         notice.textContent='게임 기록 중 · 종료 후 기물 자동 대조';
         return null;
@@ -104,7 +101,7 @@ const RecordingView = (() => {
       }
       return null;
     }
-    return {row:summary.groups[round.index], final:summary.final};
+    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary};
   }
   let currentState;
   let displayVersion = '';
@@ -157,10 +154,8 @@ const RecordingView = (() => {
         data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
       if (data.historyUnavailable) data.matches = currentState?.matches || [];
       currentState = data;
-      if (editMatch && !data.historyUnavailable && !data.matches.some(m=>m.id===editMatch)) {
-        edits.clear();
-        editMatch = undefined;
-      }
+      byId('archive-alert').textContent=data.archiveNotice||'';
+      byId('archive-alert').hidden=!data.archiveNotice;
       if (data.active || data.matches.some(m=>m.status==='recording'))
         window.dispatchEvent(new Event('experiment-recording'));
       panel.hidden = false;
@@ -194,8 +189,9 @@ const RecordingView = (() => {
         for (const match of data.matches) {
           const started = Date.parse(match.started);
           const date = Number.isFinite(started) ? savedDate.format(started) : '시간 미확인';
-          const captureCount = Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
-          const state = match.recoveredEnd ? '종료 복구' : matchStates[match.status];
+          const captureCount = match.archived ? ` · 복기 ${match.analyzed}개` :
+            Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
+          const state = match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
           matchSelect.add(new Option(`${date} · ${state} · ${match.rounds}구간${captureCount}`, match.id));
         }
         matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
@@ -410,7 +406,7 @@ const RecordingView = (() => {
   function roundVersion(round) {
     const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
-    return JSON.stringify([match.id, match.status, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
+    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
 
   function showRound(round, focus = true) {
@@ -418,7 +414,7 @@ const RecordingView = (() => {
     displayVersion = roundVersion(round);
     const selectedMatch = match;
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
-    const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
+    const evidence = section(round.review && !match.archived ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true)) : null;
@@ -449,13 +445,13 @@ const RecordingView = (() => {
       const notice = element('div', '', 'analysis-notice');
       notice.setAttribute('role', 'status');
       notice.dataset.failed = String(Boolean(round.error && !running));
-      notice.append(element('strong', running ? 'AI가 이 라운드를 분석하고 있습니다' : round.error ? '복기를 만들지 못했습니다' : '캡처 저장됨 · 복기 전'));
-      notice.append(element('p', running ? '완료되면 이 자리에 승패 요인과 다음 선택이 표시됩니다.' :
+      notice.append(element('strong', match.archived ? '이 구간은 분석 결과가 없습니다' : running ? 'AI가 이 라운드를 분석하고 있습니다' : round.error ? '복기를 만들지 못했습니다' : '캡처 저장됨 · 복기 전'));
+      notice.append(element('p', match.archived ? '원본 사진이 없어 재분석할 수 없어요. 복기가 완료된 다른 라운드를 선택하세요.' : running ? '완료되면 이 자리에 승패 요인과 다음 선택이 표시됩니다.' :
         round.error || '분석하면 승패 요인과 다음 선택을 이 자리에서 볼 수 있어요.'));
       evidence.append(notice);
     }
     const missing = new Set(round.unreadableFrames || []);
-    const names = round.frames.filter(name=>!missing.has(name)).sort((a, b) => frameOrder(round, a, b));
+    const names = match.archived ? [] : round.frames.filter(name=>!missing.has(name)).sort((a, b) => frameOrder(round, a, b));
     if (missing.size && names.length) {
       const note=element('p','복기할 때 읽지 못한 캡처 '+missing.size+'장을 제외했습니다.','fine skipped-frames');
       note.title=[...missing].map(name=>frameLabels[name] || name).join(' · ');
@@ -614,17 +610,13 @@ const RecordingView = (() => {
       chip.setAttribute('aria-pressed', String(chip.dataset.index === String(round.index)));
     }
     const actions = element('div', '', 'recording-actions');
-    if (!round.review && selectedMatch.status !== 'recording') {
+    if (!round.review && !selectedMatch.archived && selectedMatch.status !== 'recording') {
       const analyze = button(round.error ? '분석 다시 시도' : '이 라운드 분석', () => queueReview(round.index));
       analyze.disabled = !!busy();
       actions.append(analyze);
     }
-    if(selectedMatch.inMemory && editMatch!==selectedMatch.id){
-      edits.clear();
-      editMatch=selectedMatch.id;
-    }
     const source = {
-      editStore:selectedMatch.inMemory?sessionEdits:null,
+      archived:selectedMatch.archived,
       patch:selectedMatch.patch, status:selectedMatch.status, key:selectedMatch.id + '.' + round.index,
       frames:names.map(name=>({
         name:frameLabels[name]||name, url:frameUrl(selectedMatch,round,name), seconds:round.frameTimes?.[name],
@@ -643,11 +635,11 @@ const RecordingView = (() => {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
       renderReport(round.review, null, false, {
-        ...source, evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
+        ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
-        compareStreak:()=>compareStreak(selectedMatch,round),
+        compareStreak:selectedMatch.archived?null:()=>compareStreak(selectedMatch,round),
         edited: () => {
-          if (currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
+          if (!selectedMatch.archived && currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
         unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice),
@@ -658,17 +650,18 @@ const RecordingView = (() => {
           return slot+'.'+(Number.isFinite(time)?time:'legacy');
         },
         read: async () => {
-          if(currentState?.active || !round.review.factors?.length)return null;
+          if(selectedMatch.archived || currentState?.active || !round.review.factors?.length)return null;
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
           if (!res.ok) throw new Error();
           return res.json();
         },
-        image: (n,index,slot) => {
+        image: selectedMatch.archived?null:(n,index,slot) => {
           const group=index==null ? round : selectedMatch.groups.find(g=>g.index===index);
           const frame=MatchSummary.evidenceFrame(group,n,slot);
           return Object.hasOwn(frameLabels,frame) ? frameUrl(selectedMatch,group,frame) : null;
         }
       });
+      if (selectedMatch.archived) navigation.classList.add('archive-navigation');
       // The original viewer remains mounted while switching review tabs.
       listSelection();
     } else {
@@ -720,7 +713,7 @@ const RecordingView = (() => {
     list.querySelector('p')?.remove();
     if(!shown)list.append(element('p','해당하는 라운드가 없습니다.','fine'));
     const nav=report.querySelector('.round-navigation');
-    if(nav && report.querySelector('.recording-evidence'))nav.dispatchEvent(new Event('round-filter'));
+    if(nav && report.querySelector('.recording-evidence,.archive-navigation'))nav.dispatchEvent(new Event('round-filter'));
     if(select && shown) {
       const selected=list.querySelector('button[aria-pressed="true"]:not([hidden])');
       if(!selected || filter==='check' || leaving) (selected || list.querySelector('button:not([hidden])')).click();
@@ -748,7 +741,7 @@ const RecordingView = (() => {
     recoveryPanel.hidden = true;
     byId('coach-focus').hidden = true;
     if (!matchId) {
-      if (report.querySelector('.recording-evidence'))
+      if (report.querySelector('.recording-evidence,.archive-navigation'))
         report.replaceChildren(element('p', '저장된 경기를 선택해 주세요.', 'empty'));
       activeIndex = null;
       resetFilter();
@@ -767,7 +760,7 @@ const RecordingView = (() => {
       if (switched) {
         activeIndex = null;
         resetFilter();
-        if (data.status === 'recording' && report.querySelector('.recording-evidence'))
+        if (data.status === 'recording' && report.querySelector('.recording-evidence,.archive-navigation'))
           report.replaceChildren(element('p', '경기 기록 중입니다. 종료 후 복기를 확인하세요.', 'empty'));
       }
       match = data;
@@ -788,10 +781,14 @@ const RecordingView = (() => {
       const pending = workLabel(match.id);
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
-      analysisStatus.textContent = [progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
+      const savedRow = currentState?.matches.find(r=>r.id===match.id);
+      const saved = match.archived ? '보관된 복기 · 사진 제외' :
+        savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :
+        savedRow?.savedReview ? '완료된 조언 저장됨' : '';
+      analysisStatus.textContent = [saved,progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
-      analyzeMatch.hidden = match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);
+      analyzeMatch.hidden = match.archived || match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);
       analyzeMatch.disabled = !!busy();
       const missingKey = currentState?.provider === 'openai' && !currentState.keyReady;
       recoveryPanel.hidden = analyzeMatch.hidden || match.status !== 'complete' || !!busy() ||
@@ -803,7 +800,7 @@ const RecordingView = (() => {
         const chip = button(name, () => showRound(round));
         chip.dataset.index = round.index;
         chip.dataset.result = MatchSummary.result(round);
-        chip.title = name + ' · ' + (round.review ? '복기 열기' : '캡처 보기');
+        chip.title = name + ' · ' + (round.review ? '복기 열기' : match.archived ? '미분석' : '캡처 보기');
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) {
@@ -818,19 +815,19 @@ const RecordingView = (() => {
           chip.append(element('span', ' !'));
           chip.setAttribute('aria-label', name + ' · 분석 실패, 오류 보기');
         }
-        if(!round.review && !round.error) chip.append(element('span','캡처'));
+        if(!round.review && !round.error) chip.append(element('span',match.archived?'미분석':'캡처'));
         chip.dataset.label=chip.getAttribute('aria-label');
         chip.dataset.detail=chip.lastChild.textContent;
         list.append(chip);
       }
       filters.hidden=!match.groups.length;
       if(match.groups.length) filterRounds(activeFilter);
-      if (!activeIndex && (report.querySelector('.empty') || (switched && report.querySelector('.recording-evidence'))) && match.status !== 'recording') {
+      if (!activeIndex && (report.querySelector('.empty') || (switched && report.querySelector('.recording-evidence,.archive-navigation'))) && match.status !== 'recording') {
         const initial = highlight || match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
         if (initial) showRound(initial, false);
       }
       const active = match.groups.find((round) => round.index === activeIndex);
-      if (active && report.querySelector('.recording-evidence') &&
+      if (active && report.querySelector('.recording-evidence,.archive-navigation') &&
           displayVersion !== roundVersion(active)) {
         showRound(active, false);
       }
@@ -843,7 +840,7 @@ const RecordingView = (() => {
       analysisStatus.textContent = '';
       resetFilter();
       list.replaceChildren(element('p', '기록을 읽지 못했습니다. 잠시 후 다시 확인합니다.', 'fine'));
-      if (report.querySelector('.recording-evidence'))
+      if (report.querySelector('.recording-evidence,.archive-navigation'))
         report.replaceChildren(element('p', '선택한 기록을 확인하고 있어요.', 'empty'));
     }
   }
@@ -867,7 +864,7 @@ const RecordingView = (() => {
     updateLatest();
     await showMatch();
     if (match?.id !== matchSelect.value || match.status === 'recording' ||
-        (activeIndex && report.querySelector('.recording-evidence'))) return;
+        (activeIndex && report.querySelector('.recording-evidence,.archive-navigation'))) return;
     const round = match.groups.find(r => r.review?.coachFocus) || match.groups.find(r => r.review?.factors?.length) || match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
     if (round) showRound(round, false);
   }

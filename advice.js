@@ -819,7 +819,7 @@ const GearAdvice = (() => {
   }
 
   async function review(root,review,source) {
-    root.textContent='녹화 화면에서 기물과 장비 대조 중…';
+    root.textContent=source?.archived?'저장된 배치와 아이템을 불러오는 중…':'녹화 화면에서 기물과 장비 대조 중…';
     try {
       const result=await source?.recognize?.().catch(()=>null);
       const observed=result?.row?.gear || review.gear || await source?.read?.();
@@ -827,7 +827,15 @@ const GearAdvice = (() => {
         root.textContent='아군 아이템을 식별할 근거가 부족해 배분 판단을 보류했습니다.';
         return;
       }
-      const {units,items,gear,roster}=await data();
+      const savedData=result?.dictionary;
+      let ctx=await data().catch(error=>{if(!savedData)throw error;});
+      if(savedData && (!ctx || ctx.roster.dataRevision!==savedData.roster.dataRevision ||
+          ctx.gear.version!==observed.version || ctx.roster.patchAtSync!==observed.patch)){
+        const {gear,roster}=savedData;
+        ctx={roster,gear,units:new Map(roster.units.map(u=>[u.id,u])),
+             items:new Map(gear.items.map(i=>[i.id,i]))};
+      }
+      const {units,items,gear,roster}=ctx;
       if (observed.version!==gear.version || observed.patch!==roster.patchAtSync) {
         root.textContent='기록 당시와 현재 장비 패치가 달라 아이템 비교를 보류했습니다.';
         return;

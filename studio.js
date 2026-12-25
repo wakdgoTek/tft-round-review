@@ -60,7 +60,7 @@ window.Studio = (()=>{
       return {mode:'live',label:pending?'화면 수신 중':'TFT 감지',detail:hint,title:'첫 구간을 확인하고 있어요',hint};
     }
     if(data.enabled) return {mode:'ready',label:'자동 기록 켜짐',detail:'다음 TFT 경기를 기다리는 중입니다.',
-      title:'첫 경기를 기다리고 있어요',hint:'헥스노트를 켜 두고 TFT를 플레이하세요. 게임 창의 캡처는 이 PC에 저장됩니다.'};
+      title:'첫 경기를 기다리고 있어요',hint:'경기가 끝나면 분석을 마칠 때까지 앱을 열어 두세요. 사진을 제외한 배치와 조언이 이 PC에 저장됩니다.'};
     return {mode:'off',label:'자동 기록 꺼짐',detail:'자동 기록이 꺼져 있습니다.',
       title:'자동 기록이 꺼져 있어요',hint:'왼쪽에서 자동 기록을 켜거나 저장해 둔 캡처를 직접 추가하세요.'};
   }

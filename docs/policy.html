@@ -20,7 +20,8 @@
   </section>
   <section>
     <h2>공개된 Windows 앱의 개인정보</h2>
-    <p>첫 설치 시 TFT 창 자동 기록과 기본 복기가 켜집니다. 라운드 복기에서 언제든 끌 수 있습니다. v0.62부터 새 자동 기록은 한 경기만 메모리에 보관합니다. 다음 경기 기록을 시작하거나 앱을 종료하면 해당 사진·자동 복기·수정 내용이 사라집니다. 캡처는 160MiB에서 중단합니다. 구버전 기록, 사용자가 저장한 덱·수동 복기, 앱 설정은 기기에 남습니다.</p>
+    <p>첫 설치 시 TFT 창 자동 기록과 기본 복기가 켜집니다. 라운드 복기에서 언제든 끌 수 있습니다. 자동 기록 사진은 한 경기만 메모리에 보관합니다. 다음 경기 기록을 시작하거나 앱을 종료하면 사진이 사라집니다. 캡처는 160MiB에서 중단합니다.</p>
+    <p>v0.63부터 양쪽 기물 배치·장비와 완료된 분석 결과는 PC의 %LOCALAPPDATA%\TftRoundReview\reviews.sqlite3에 자동으로 보관합니다. 원본 사진은 포함하지 않습니다. 보관 기간 제한은 없습니다. 전체 보관 기록을 지우려면 앱 종료 후 이 파일을 삭제하세요. 직접 수정한 내용은 앱의 로컬 웹 저장소에 남습니다. 구버전 기록, 사용자가 저장한 덱·수동 복기와 앱 설정도 기기에 남습니다.</p>
     <p>경기 후 이 PC에서 TFT 결과 파일의 기물·성급·장비와 구매·승급·스킬 등 이벤트를 대조합니다. 기물 식별을 위해 TFT 로그, 플레이어 계정 식별자 또는 이미지 원본을 공용 AI로 전송하지 않습니다.</p>
     <h3>메타덱 연구 참여 (선택)</h3>
     <p>기본값은 꺼짐입니다. ‘분석 및 통계 설정’에서 별도로 동의하고 저장하면 그 이후 시작된 일반·랭크 경기의 종료 결과를 확인합니다. 화면 자동 기록을 꺼도 참여할 수 있습니다. 8인의 결과를 기기에서 집계해 대기열, 패치, 핵심 기물 3인 조합 및 해당 기물별 아이템의 등장·순방·1위 횟수를 Cloudflare로 전송합니다. 계정 정보, 경기 ID, 사진과 로그 원문은 보내지 않습니다. 요청 제한에는 IP를 사용합니다.</p>
@@ -39,7 +40,7 @@
   </section>
   <section lang="en">
     <h2>Privacy summary for reviewers</h2>
-    <p>From v0.62, new automatic recordings last in memory until the next capture or app exit. Legacy files, manual reviews and preferences stay on the device. Optional meta research sends numerical composition and equipment counts from completed lobbies to Cloudflare. Aggregates and duplicate detection hashes expire on a 90-day cycle. Opting out stops future contributions. Free cloud reviews send numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. Saved OpenAI keys use Windows Credential Manager. Shared Riot API history remains pending approval.</p>
+    <p>From v0.63, photos stay in memory until the next capture or app exit. Completed reports, positions and equipment remain in a local database until deleted. Legacy files, manual reviews and preferences stay on the device. Optional meta research sends numerical composition and equipment counts from completed lobbies to Cloudflare. Aggregates and duplicate detection hashes expire on a 90-day cycle. Opting out stops future contributions. Free cloud reviews send numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. Saved OpenAI keys use Windows Credential Manager. Shared Riot API history remains pending approval.</p>
   </section>
 </main>
 <footer class="site-footer"><div class="container footer-layout"><a href="https://github.com/wakdgoTek/tft-round-review/issues">앱 오류 신고</a></div></footer>

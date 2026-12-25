@@ -93,7 +93,8 @@
             <p id="tft-startup-info" class="fine" role="status">Windows 로그인 후 감지기가 대기하다 TFT가 켜지면 앱을 최소화해 실행해요. 경기 기록은 따로 설정할 수 있어요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
-          <p class="fine" id="memory-policy" hidden>새 경기의 사진과 라운드 복기는 메모리에 한 판만 남아요. 다음 경기 기록이 시작되거나 앱을 닫으면 사라집니다. 캡처 한도는 160MiB예요. 기존 파일은 유지됩니다.</p>
+          <p class="fine" id="memory-policy" hidden>분석이 끝난 배치·아이템·조언은 이 PC에 자동 저장돼요. 사진은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 저장이 끝날 때까지 앱을 열어 두세요.</p>
+          <p class="fine analysis-failed" id="archive-alert" role="alert" hidden></p>
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>
             <button type="button" class="secondary" id="enable-cloud">공용 AI로 전환</button>
