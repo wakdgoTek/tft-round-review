@@ -53,17 +53,31 @@ def analysis_error(error):
     return ANALYSIS_ERRORS.get(error.code, f'OpenAI가 분석 요청을 처리하지 못했습니다 (HTTP {error.code}).')
 
 
+# Windows can deny a replacement while another thread holds the old
+# file open, and a concurrent open can fail during the rename. Keep the
+# lock pool bounded, and parse JSON / decode images after closing the file.
+_FILE_LOCKS = tuple(threading.Lock() for _ in range(64))
+
+
+def _file_lock(path):
+    return _FILE_LOCKS[hash(path) % len(_FILE_LOCKS)]
+
+
 def read_json(path, fallback):
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        with _file_lock(path):
+            text = path.read_text(encoding='utf-8')
+        return json.loads(text)
     except (OSError, ValueError, RecursionError):
         return fallback
 
 
 def write_json(path, data):
     temp = path.with_suffix('.tmp')
-    temp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    temp.replace(path)
+    text = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+    with _file_lock(path):
+        temp.write_text(text, encoding='utf-8')
+        temp.replace(path)
 
 
 def capture_failure(error):
@@ -304,7 +318,8 @@ def missing_notice(match):
 
 
 def frame_signature(path):
-    info = path.stat()
+    with _file_lock(path):
+        info = path.stat()
     return info.st_ino, info.st_size, info.st_mtime_ns
 
 
@@ -324,7 +339,7 @@ def frame_preview(path, signature):
     '''Decode at a reduced JPEG resolution. Do not create preview files.'''
     from PIL import Image
     try:
-        with path.open('rb') as stream:
+        with _file_lock(path), path.open('rb') as stream:
             data = stream.read(MAX_IMAGE_BYTES + 1)
         if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
             return None
@@ -347,7 +362,7 @@ def load_capture(path, slot, *, encoded):
     # base64. Local review and the numeric coach can reuse the loaded RGB.
     from PIL import Image
     try:
-        with path.open('rb') as stream:
+        with _file_lock(path), path.open('rb') as stream:
             data = stream.read(MAX_IMAGE_BYTES + 1)
         if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
             return None
@@ -466,7 +481,8 @@ class MatchCapture:
         path = self.directory / f'{index}-{name}.jpg'
         temporary = path.with_suffix('.tmp')
         image.save(temporary, 'JPEG', quality=88)
-        temporary.replace(path)
+        with _file_lock(path):
+            temporary.replace(path)
         group['frameTimes'][name] = round(stamp - self.group_started, 1)
         if name not in group['frames']:
             group['frames'].append(name)
@@ -805,14 +821,13 @@ class Recorder:
                     continue
                 path = directory / 'match.json'
                 try:
-                    info = path.stat()
+                    signature = frame_signature(path)
                 except FileNotFoundError:
                     # The capture folder is created before the first frame.
                     continue
                 except OSError:
                     unreadable += 1
                     continue
-                signature = (info.st_ino, info.st_size, info.st_mtime_ns)
                 cached = self._summaries.get(identifier)
                 if not cached or cached[0] != signature:
                     record = read_json(path, None)
@@ -854,7 +869,8 @@ class Recorder:
                 # at once or hold up a full-resolution board request.
                 with self._preview_lock:
                     return self._preview(path, frame_signature(path))
-            return path.read_bytes()
+            with _file_lock(path):
+                return path.read_bytes()
         except OSError:
             return None
 

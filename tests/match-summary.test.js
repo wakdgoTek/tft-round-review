@@ -41,3 +41,35 @@ test('explicit streak estimates count only on pending verdicts with a PvP review
   assert.equal(analyze(rounds).wins,1);
   assert.equal(rounds[0].review.verdict,'판단 보류');
 });
+
+test('recording checks group multiple issues once, without changing results',()=>{
+  const {checks}=require('../match-summary.js');
+  const groups=[game(1,'2-2','승리'),game(2,'2-3','패배'),game(3,'3-1'),game(4,'3-5')];
+  groups[0].captureGaps=[{after:12,seconds:8.5}];
+  groups[0].unreadableFrames=['first','first'];
+  groups[1].review.viewBlocked=true;
+  groups[2].error='error';
+  groups[3].captureUnavailable=true;
+  const before=JSON.stringify(groups);
+  assert.deepEqual([...checks(groups)],[
+    [1,['수신 공백 8.5초','읽기 실패 1장']],[2,['시점 보류']],[3,['분석 실패']],[4,['캡처 확인 필요']]
+  ]);
+  assert.equal(JSON.stringify(groups),before);
+});
+test('local and cloud fights without evidence can be inspected, including older recordings',()=>{
+  const {checks}=require('../match-summary.js');
+  const groups=['local','cloud','local','cloud','openai'].map((analysisProvider,i)=>({
+    index:i+1,stage:i===2?'3-7':'3-1',review:{analysisProvider,verdict:'판단 보류',factors:i===3?[{}]:[]}
+  }));
+  assert.deepEqual([...checks(groups)],[[1,['교전 미확인']],[2,['교전 미확인']]]);
+});
+
+test('normal scouting, sparse saves, non-PvP holds and pregame do not trigger false warnings',()=>{
+  const {checks}=require('../match-summary.js');
+  const groups=[game(1,null),game(2,'2-1','승리'),game(3,null),game(4,'2-4','보류'),game(5,null)];
+  Object.assign(groups[1],{frameTimes:{first:0,last:55},viewBreaks:[19],compactShopFrames:['planning'],
+    captureGaps:[null,{after:-1,seconds:10},{after:3,seconds:0}]});
+  groups[3].review.viewBlocked=true;
+  assert.deepEqual([...checks(groups)],[[3,['번호 미확인']]]);
+  assert.deepEqual([...checks([groups[0]])],[[1,['번호 미확인']]]);
+});

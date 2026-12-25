@@ -161,6 +161,14 @@
 .match-overview button.moment {padding:11px 13px;justify-content:flex-start;font-size:13px}
 .match-overview .moment span {color:#f0f2fc;font-weight:550}
 .match-overview .moment span:last-child {margin-left:auto}
+#round-filter [data-filter=check] {color:#ffd69a}
+#round-filter [data-filter=check][aria-pressed=true] {background:#563d2e;color:#ffe9c7}
+.match-overview .match-heading .check-recording {font-size:12px;padding:5px 10px;flex-direction:row;gap:6px;background:#3d302b;color:#ffdaab;border-color:#795438}
+.map-jump.has-issue {position:relative}
+.map-jump.has-issue::after,.check-recording::before {content:'';width:6px;height:6px;background:#ffc675;border-radius:50%}
+.map-jump.has-issue::after {position:absolute;top:4px;right:4px}
+.check-reasons {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;margin-bottom:8px}
+.check-reasons span {background:#3d302b;color:#ffdaab;border-radius:6px;padding:4px 8px;font-size:12px}
 .match-overview .overview-note {line-height:1.6;word-break:keep-all}
 #recording-rounds [data-result=unknown] span {color:#c5bfdc}
 #champion-picker-help {display:flex;flex-wrap:wrap;gap:4px 10px;margin:0;font-size:11px;line-height:1.6}

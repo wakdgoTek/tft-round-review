@@ -45,6 +45,58 @@ class RecordingTests(unittest.TestCase):
         self.assertTrue(self.recorder.image(match.id, 1, 'first').startswith(b'\xff\xd8'))
         self.assertIsNone(self.recorder.image(match.id, 1, '../first'))
 
+    def test_readers_never_lose_a_match_or_live_frame_during_replacement(self):
+        # Windows refuses replacement of a file opened without delete sharing.
+        # Exercise the real recording/list/detail/thumbnail paths concurrently.
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from io import BytesIO
+        capture = MatchCapture(self.recorder.root, '19.2')
+        group = capture._group('3-2', 100)
+        group['review'] = {'summary': 'x' * 16384}
+        image = self.image()
+        capture._save(group, 'last', 100, image)
+        capture.write()
+        start = Barrier(4, timeout=10)
+
+        def writer():
+            start.wait()
+            for n in range(1, 41):
+                image.paste((n * 4, 10, 55), (0, 0, *image.size))
+                capture._save(group, 'last', 100 + n, image)
+                capture.write()
+
+        def history():
+            start.wait()
+            for _ in range(100):
+                snapshot = self.recorder.history()
+                self.assertEqual(snapshot['unreadable'], 0)
+                self.assertEqual([row['id'] for row in snapshot['matches']], [capture.id])
+
+        def detail():
+            start.wait()
+            for _ in range(100):
+                self.assertIsNotNone(self.recorder.match(capture.id))
+
+        def gallery():
+            start.wait()
+            for n in range(80):
+                data = self.recorder.image(capture.id, 1, 'last', preview=bool(n % 2))
+                self.assertIsNotNone(data)
+                with Image.open(BytesIO(data)) as frame:
+                    frame.load()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(fn) for fn in (writer, history, detail, gallery)]
+            for job in jobs:
+                job.result(timeout=15)
+        final = self.recorder.match(capture.id)
+        self.assertEqual(final['groups'][0]['frameTimes']['last'], 40)
+        for preview in (True, False):
+            data = self.recorder.image(capture.id, 1, 'last', preview=preview)
+            with Image.open(BytesIO(data)) as frame:
+                self.assertAlmostEqual(frame.getpixel((0, 0))[0], 160, delta=5)
+
     def test_history_reuses_only_unchanged_summaries_and_derives_live_state(self):
         from concurrent.futures import ThreadPoolExecutor
         match = MatchCapture(self.recorder.root, '19.2')

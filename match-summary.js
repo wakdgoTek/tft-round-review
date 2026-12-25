@@ -13,6 +13,31 @@ const MatchSummary = (() => {
     const verdict=g.review.verdict==='판단 보류' ? g.streakEstimate?.verdict : g.review.verdict;
     return ['승리','패배'].includes(verdict)?verdict:'unknown';
   }
+  // Report only observed problems. Sparse JPEGs, normal scouting during
+  // planning and unrecorded turns do not establish a capture outage.
+  function checks(groups) {
+    const issues=new Map();
+    const first=groups.findIndex(g=>g.stage);
+    const last=groups.findLastIndex(g=>g.stage);
+    groups.forEach((g,i)=>{
+      const reasons=[];
+      const gaps=Array.isArray(g.captureGaps) ? g.captureGaps.filter(gap=>
+        Number.isFinite(gap?.after) && gap.after>=0 && Number.isFinite(gap.seconds) && gap.seconds>0) : [];
+      if(gaps.length)reasons.push('수신 공백 '+(gaps.length===1?gaps[0].seconds+'초':gaps.length+'회'));
+      const unreadable=new Set(Array.isArray(g.unreadableFrames)?g.unreadableFrames:[]);
+      if(unreadable.size)reasons.push('읽기 실패 '+unreadable.size+'장');
+      else if(g.captureUnavailable)reasons.push('캡처 확인 필요');
+      else if(!g.review && (g.reviewFailed || g.error))reasons.push('분석 실패');
+      if(combat(g)){
+        if(g.review?.viewBlocked)reasons.push('시점 보류');
+        else if(['local','cloud'].includes(g.review?.analysisProvider) && !g.review.factors?.length)
+          reasons.push('교전 미확인');
+      }
+      if(!g.stage && (first<0 || (i>first && i<last)))reasons.push('번호 미확인');
+      if(reasons.length)issues.set(g.index,reasons);
+    });
+    return issues;
+  }
   function count(list){
     const wins=list.filter(g=>result(g)==='승리').length;
     const losses=list.filter(g=>result(g)==='패배').length;
@@ -42,7 +67,7 @@ const MatchSummary = (() => {
     choose([...rounds].reverse().find(g=>['승리','패배'].includes(result(g))),'마지막 승패 기록');
     return {rounds,segments,key,...count(rounds)};
   }
-  function make(groups,active,open){
+  function make(groups,active,open,inspect){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
@@ -51,6 +76,14 @@ const MatchSummary = (() => {
       element('span','결과 미확인 '+data.unknown+'개'));
     const estimates=data.rounds.filter(g=>g.streakEstimate).length;
     if(estimates)head.append(element('small','다음 라운드로 추정한 '+estimates+'건 포함','streak-note'));
+    const issues=checks(groups);
+    if(issues.size && inspect){
+      const check=element('button','기록 점검 '+issues.size,'check-recording');
+      check.type='button';
+      check.title='확인할 구간만 모아 원본 캡처와 오류를 봅니다';
+      check.onclick=inspect;
+      head.append(check);
+    }
     page.append(head);
     const strips=element('div','','stage-strips');
     for (const s of data.segments){
@@ -100,6 +133,11 @@ const MatchSummary = (() => {
         const label=g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':g.streakEstimate?tone+' 추정':tone;
         b.append(element('small',label));
         b.title=[g.stage,label,g.streakEstimate?.streak||g.review?.endStreak].filter(Boolean).join(' · ');
+        if(issues.has(g.index)){
+          b.classList.add('has-issue');
+          b.title+=' · '+issues.get(g.index).join(' · ');
+          b.setAttribute('aria-label',b.title);
+        }
         row.append(b);
       }
       timeline.append(row);
@@ -120,6 +158,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result};
+  return {analyze,make,result,checks};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

@@ -149,7 +149,7 @@ const ReviewBoard = (() => {
     arena.append(label,grid,legend,toolbar);
     shell.append(arena,aside);
     root.replaceChildren(top,tabs,...pages.map(([p])=>p));
-    activate(shell);
+    activate(source?.openEvidence && source.evidence ? source.evidence : shell);
     const toLab=button('덱 연구실로',()=>Lab.importReview(copy()));
     const experiment=button('이 교전 실험하기',()=>ExperimentView.review(copy(),entry,example,source),'primary');
     const actions=element('div','','arena-buttons');

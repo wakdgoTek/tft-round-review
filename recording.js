@@ -25,6 +25,7 @@ const RecordingView = (() => {
   };
   let match;
   let activeIndex;
+  let issues=new Map();
   let unitKey, unitRequest;
   async function recognize(record,round,notice) {
     // Keep a single request across rounds, but never reuse another frame
@@ -356,7 +357,7 @@ const RecordingView = (() => {
   }
 
   function roundVersion(round) {
-    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate]);
+    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index)]);
     return JSON.stringify([match.id, match.status, match.evidenceKey, round, outcomes, busy(), currentState?.analysis?.round]);
   }
 
@@ -367,12 +368,18 @@ const RecordingView = (() => {
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
-    const resultOf = MatchSummary.result;
     const overview = selectedMatch.status==='complete'
-      ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g)) : null;
-    if(activeFilter && resultOf(round)!==activeFilter) filterRounds('');
+      ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true)) : null;
+    if(!inFilter(round)) filterRounds('');
+    const checking=activeFilter==='check';
+    if(checking){
+      const notice=element('div','','check-reasons');
+      notice.append(element('strong',label));
+      for(const reason of issues.get(round.index))notice.append(element('span',reason));
+      evidence.append(notice);
+    }
     function refreshNav() {
-      const rounds=selectedMatch.groups.filter(item=>!activeFilter || resultOf(item)===activeFilter);
+      const rounds=selectedMatch.groups.filter(inFilter);
       const current=rounds.findIndex(item=>item.index===round.index);
       const back=button('‹',()=>showRound(rounds[current-1]));
       const next=button('›',()=>showRound(rounds[current+1]));
@@ -579,7 +586,7 @@ const RecordingView = (() => {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
       renderReport(round.review, null, false, {
-        ...source, evidence, navigation, overview, onCapture:markBasis, onEvidence:showImages,
+        ...source, evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
         compareStreak:()=>compareStreak(selectedMatch,round),
         edited: () => {
@@ -632,21 +639,35 @@ const RecordingView = (() => {
     if(diff<0 || diff+active.offsetHeight>list.clientHeight)
       list.scrollTop+=diff-list.clientHeight/2+active.offsetHeight/2;
   }
+  function inFilter(round) {
+    return activeFilter==='check' ? issues.has(round.index) :
+      !activeFilter || MatchSummary.result(round)===activeFilter;
+  }
   function filterRounds(filter,select=false) {
+    const leaving=activeFilter==='check' && filter!=='check';
     activeFilter=filter;
     const list=byId('recording-rounds');
     for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.filter===filter));
     let shown=0;
     for(const chip of list.querySelectorAll('button')){
-      chip.hidden=!!filter && chip.dataset.result!==filter;
+      const reasons=issues.get(Number(chip.dataset.index));
+      chip.hidden=filter==='check' ? !reasons : !!filter && chip.dataset.result!==filter;
+      if(filter==='check' && reasons){
+        chip.lastChild.textContent=reasons[0].split(/ [0-9]/)[0];
+        chip.setAttribute('aria-label',chip.dataset.label+' · '+reasons.join(' · '));
+      } else {
+        chip.lastChild.textContent=chip.dataset.detail;
+        chip.setAttribute('aria-label',chip.dataset.label);
+      }
       if(!chip.hidden)shown++;
     }
     list.querySelector('p')?.remove();
     if(!shown)list.append(element('p','해당하는 라운드가 없습니다.','fine'));
     const nav=report.querySelector('.round-navigation');
     if(nav && report.querySelector('.recording-evidence'))nav.dispatchEvent(new Event('round-filter'));
-    if(select && shown && !list.querySelector('button[aria-pressed="true"]:not([hidden])')) {
-      list.querySelector('button:not([hidden])').click();
+    if(select && shown) {
+      const selected=list.querySelector('button[aria-pressed="true"]:not([hidden])');
+      if(!selected || filter==='check' || leaving) (selected || list.querySelector('button:not([hidden])')).click();
     }
     listSelection();
   }
@@ -694,6 +715,11 @@ const RecordingView = (() => {
           report.replaceChildren(element('p', '경기 기록 중입니다. 종료 후 복기를 확인하세요.', 'empty'));
       }
       match = data;
+      issues=match.status==='recording' ? new Map() : MatchSummary.checks(match.groups);
+      const check=filters.querySelector('[data-filter="check"]');
+      check.hidden=!issues.size;
+      check.setAttribute('aria-label','기록 점검 '+issues.size+'구간');
+      if(!issues.size && activeFilter==='check')activeFilter='';
       const highlight = match.groups.find(r => r.review?.coachFocus);
       const focus = byId('coach-focus');
       focus.hidden = !highlight;
@@ -739,6 +765,8 @@ const RecordingView = (() => {
           chip.setAttribute('aria-label', name + ' · 분석 실패, 오류 보기');
         }
         if(!round.review && !round.error) chip.append(element('span','캡처'));
+        chip.dataset.label=chip.getAttribute('aria-label');
+        chip.dataset.detail=chip.lastChild.textContent;
         list.append(chip);
       }
       filters.hidden=!match.groups.length;
