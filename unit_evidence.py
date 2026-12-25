@@ -19,6 +19,7 @@ import body_vision
 import catalog
 import enemy_vision
 import gear_evidence
+import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, combat_slot, compact_shop_button, read_json, recognition_key,
                         view_breaks, write_json)
@@ -382,6 +383,12 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             if retry is None:
                 row['_opening'] = rear
                 row['_size'] = image.size
+        if ((slot in enemy_vision.OPENINGS or slot=='planning') and not view_breaks(group)
+                and not group.get('captureGaps') and not group.get('compactShopFrames')
+                and not group.get('unreadableFrames')):
+            row['_trackable'] = True
+            silhouettes.capture(image, row, bars, covered)
+            silhouettes.stationary(directory, group, slot, image, bars, row, data, combat_strip)
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
@@ -585,8 +592,9 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     # Keep the actor IDs local to reconciliation. The final pass only needs counts.
     cast_counts = {key: Counter(uid for _, uid in r['_casts']) for key, r in groups.items()}
     tracks = {}
+    linked = {}
     final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
-                      roster, eligible_last=eligible_last, tracks=tracks, paused=paused)
+                      roster, eligible_last=eligible_last, tracks=tracks, paused=paused, linked=linked)
     if paused():
         return {}
     samples = body_vision.load(catalog.DATA_DIR / 'body-library.json', data, roster)
@@ -613,6 +621,12 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     pose_classifier.complete(groups, roster, data, paused, before_hints=check_openings)
     for row in groups.values():
         locate_rear(row, roster)
+    silhouettes.complete(groups, linked, cast_counts, roster, data, paused, equipment_fits)
+    for row in groups.values():
+        for field in ('_partial', '_gauges', '_trackable', '_stationary'):
+            row.pop(field, None)
+    if paused():
+        return {}
     # Additive review hints only. Keep old caches usable after log rotation.
     shared_caster_hints(groups, tracks, cast_counts, roster, paused)
     for row in groups.values():
@@ -720,7 +734,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 16
+CACHE_REVISION = 17
 
 
 def stable_items(items):
@@ -1674,7 +1688,7 @@ def shared_caster_hints(groups, links, casts, roster, paused):
                 point['suggestions'] = [dict(id=uid, basis='공통 스킬·장비', peer=index)]
 
 
-def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False):
+def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False, linked=None):
     if not rows:
         return {}
     recent = list(rows.values())[-3:]
@@ -1691,6 +1705,16 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
     targets = rival_boards(ordered, boards, own)
     if tracks is not None:
         tracks.update(track_pairs(ordered, targets, paused))
+    if linked is not None:
+        for i,r in enumerate(ordered):
+            for j in range(i+1, min(i+13,len(ordered))):
+                s = ordered[j]
+                if (not r.get('_trackable') or not s.get('_trackable') or r['stage']==s['stage']
+                        or (None not in (targets[i],targets[j]) and targets[i]!=targets[j])):
+                    continue
+                if r['_casts'] & s['_casts'] and rematch(r,s):
+                    linked.setdefault(i,[]).append(j)
+                    linked.setdefault(j,[]).append(i)
     for row, opponent in zip(ordered, targets):
         if prior and not consecutive(prior, row):
             previous = []

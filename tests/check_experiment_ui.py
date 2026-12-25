@@ -1019,6 +1019,13 @@ def check(browser, folder):
         controls = p.locator('#lab-boards .augment-controls')
         expect(controls).to_have_count(2)
         controls.first.locator('summary').click()
+        expect(controls.first.locator('select').first.locator('option')).to_have_count(28)
+        controls.first.locator('select').first.select_option('DA_GroupHugII')
+        expect(controls.first).to_contain_text('단체 포옹 II')
+        expect(controls.first).to_contain_text('인접한 다른 아군')
+        p.locator('#lab-undo').click()
+        if not controls.first.evaluate('el=>el.open'):
+            controls.first.locator('summary').click()
         controls.first.locator('select').first.select_option('DA_BoxingLessons')
         expect(controls.first.locator('summary')).to_contain_text('권투 교습')
         expect(controls.last.locator('summary')).to_contain_text('0/3')

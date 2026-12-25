@@ -1469,6 +1469,26 @@ const Battle = (() => {
   // Data Dragon 16.24.1, set 19. Only deterministic combat effects.
   // Rows 1–2 count as the front. Summons are not deployed champions.
   const augments = Object.freeze({
+    DA_ArcaneViktory: ['아케인 빅토르이!','8초와 18초에 적 전체 1.5초 기절 · 면역 적용'],
+    DA_BaronsLair: ['남작의 소굴','8초 후 매초 공격력·주문력 +4%'],
+    DA_CryMeARiver: ['실컷 울어봐라','마나 재생 +1, 12초부터 +3'],
+    DA_CyberneticImplants_Gold: ['사이버네틱 이식술','장비 보유 시 체력 +100, 공격력 +15%'],
+    DA_CyberneticUplink_Gold: ['사이버네틱 통신','장비 보유 시 체력 +100, 마나 재생 +2'],
+    DA_DoubleTrouble: ['문제가 두 배','동일 챔피언이 정확히 2명이면 공격력·주문력 +30%, 양 저항력 +30'],
+    DA_FindYourCenter: ['중심 잡기','1열 4칸에 피해 증폭 +15%, 최대 체력 +25%'],
+    DA_FocusedFire: ['화력 집중','공격력 +10%, 5초마다 추가 +4%'],
+    DA_GiantAndMighty: ['거대하고 강력한','체력 +225, 최대 체력 +10% · 크기 제외'],
+    DA_GildedSteel: ['도금 강철','5코스트가 있으면 1~4코스트 내구력 +8%'],
+    DA_GlassCannon_Silver: ['유리 대포','4열은 체력 80%로 시작, 피해 증폭 +16%'],
+    DA_GlassCannon_Gold: ['유리 대포 II','4열은 체력 80%로 시작, 피해 증폭 +25%'],
+    DA_GroupHugI: ['단체 포옹','시작 시 인접한 다른 아군 1명당 양 저항력 +7'],
+    DA_GroupHugII: ['단체 포옹 II','시작 시 인접한 다른 아군 1명당 양 저항력 +10'],
+    DA_HoldTheLine: ['진형 유지','전방 1명당 후방 3~4열 공격력·주문력 +11%'],
+    DA_ItsMeBaby: ['이 몸 등장','각 팀 시점 오른쪽 아래 한 칸에 피해 증폭·공속 +15%'],
+    DA_SoloPlate: ['고독한 방패','가로 열에 혼자인 가고일 돌갑옷 보유자 최대 체력 +17%'],
+    DA_DangerousDuet: ['기묘한 이중주','서로에게만 인접한 한 쌍에 내구력 +3%, 피해 증폭 +5%'],
+    DA_DangerousDuetII: ['기묘한 이중주 II','서로에게만 인접한 한 쌍에 내구력 +5%, 피해 증폭 +8%'],
+    DA_DangerousDuetIII: ['기묘한 이중주 III','서로에게만 인접한 한 쌍에 내구력 +8%, 피해 증폭 +14%'],
     DA_BoxingLessons: ['권투 교습','전방 1명당 아군 체력 +30'],
     DA_TwinGuardians: ['쌍둥이 수호자','전방이 정확히 2명이면 두 명의 체력 +100, 양 저항력 +35'],
     DA_SweetTreats: ['달콤한 간식','각자 장착한 아이템당 체력 +16 · 모루 보상 제외'],
@@ -1478,18 +1498,62 @@ const Battle = (() => {
     DA_ThatsThatEspresso: ['에스프레소','공격 속도 +10%, 12초부터 +30% · 곡궁 지급 제외'],
   });
   const augmentKeys=['augment1','augment2','augment3'];
-  function applyAugments(board, profile, settings) {
+  const duets = {DA_DangerousDuet:[3,5],DA_DangerousDuetII:[5,8],DA_DangerousDuetIII:[8,14]};
+  function augmentTargets(board, team, id) {
+    const pos=board.map(s=>position(team,s.row,s.column));
+    const adjacent=pos.map(p=>pos.filter(q=>distance(p,q)===1));
+    return board.map((slot,i)=>{
+      const row=slot.row, col=slot.column;
+      if (id==='DA_TwinGuardians') return row<=2 && board.filter(s=>s.row<=2).length===2;
+      if (id==='DA_BoxingLessons') return board.some(s=>s.row<=2);
+      if (id==='DA_HoldTheLine') return row>2 && board.some(s=>s.row<=2);
+      if (id==='DA_ItsMeBaby') return row===4 && col===(team?1:7);
+      if (id==='DA_FindYourCenter') return row===1 && col===4;
+      if (id==='DA_GildedSteel') return slot.unit.cost>=1 && slot.unit.cost<=4 && board.some(s=>s.unit.cost===5);
+      if (id==='DA_DoubleTrouble') return board.filter(s=>s.unit.id===slot.unit.id).length===2;
+      if (id==='DA_SoloPlate') return board.filter(s=>s.row===row).length===1 &&
+        slot.equipment?.some(t=>t.id==='DA_GargoyleStoneplate');
+      if (id.startsWith('DA_GlassCannon_')) return row===4;
+      if (id.startsWith('DA_Cybernetic') || id==='DA_SweetTreats') return Boolean(slot.equipment?.length);
+      if (id.startsWith('DA_GroupHug')) return adjacent[i].length;
+      if (duets[id]) return adjacent[i].length===1 && adjacent[pos.indexOf(adjacent[i][0])].length===1;
+      return true;
+    });
+  }
+  function applyAugments(board, profile, settings, team) {
     const ids=augmentKeys.map(k=>settings?.[k]).filter(Boolean);
     if (!ids.length) return;
     if (new Set(ids).size!==ids.length || ids.some(id=>!Object.hasOwn(augments,id)))
       throw new Error('서로 다른 지원 증강만 선택해 주세요.');
     const front=board.filter(s=>s.row<=2).length;
+    const targets=Object.fromEntries(ids.map(id=>[id,augmentTargets(board,team,id)]));
     profile.choices={...profile.choices};
     ids.forEach((id,i)=>profile.choices[augmentKeys[i]]=id);
     for (const [index,slot] of board.entries()) {
       const bonus={...profile.bonuses[index]};
       const add=(key,n)=>{bonus[key]=(bonus[key]||0)+n;};
       for(const id of ids) {
+        const effect=targets[id][index];
+        if(!effect)continue;
+        if(id==='DA_ArcaneViktory')bonus.arcaneVictory=true;
+        if(id==='DA_BaronsLair')bonus.baronRamp=true;
+        if(id==='DA_CryMeARiver'){add('manaRegen',1);bonus.river=true;}
+        if(id==='DA_CyberneticImplants_Gold'){add('health',100);add('attackDamage',15);}
+        if(id==='DA_CyberneticUplink_Gold'){add('health',100);add('manaRegen',2);}
+        if(id==='DA_DoubleTrouble')for(const stat of ['attackDamage','abilityPower','armor','magicResist'])add(stat,30);
+        if(id==='DA_FindYourCenter'){add('damageAmp',15);add('percentHp',25);}
+        if(id==='DA_FocusedFire'){add('attackDamage',10);bonus.focusRamp=true;}
+        if(id==='DA_GiantAndMighty'){add('health',225);add('percentHp',10);}
+        if(id==='DA_GildedSteel')add('durability',8);
+        if(id.startsWith('DA_GlassCannon_')){bonus.glass=true;add('damageAmp',id.endsWith('Gold')?25:16);}
+        if(id.startsWith('DA_GroupHug')){
+          const n=effect*(id==='DA_GroupHugI'?7:10);
+          add('armor',n);add('magicResist',n);
+        }
+        if(id==='DA_HoldTheLine'){add('attackDamage',11*front);add('abilityPower',11*front);}
+        if(id==='DA_ItsMeBaby'){add('damageAmp',15);add('attackSpeed',15);}
+        if(id==='DA_SoloPlate')add('percentHp',17);
+        if(duets[id]){add('durability',duets[id][0]);add('damageAmp',duets[id][1]);}
         if(id==='DA_BoxingLessons')add('health',front*30);
         if(id==='DA_TwinGuardians' && front===2 && slot.row<=2) {
           add('health',100); add('armor',35); add('magicResist',35);
@@ -1589,6 +1653,7 @@ const Battle = (() => {
       for (const a of team) {
         const b = a.bonus;
         checkGrowth(a);
+        if(b.glass)a.hp=.8*a.maxHp;
         shield(a, b.shield, Infinity);
         if (a.gear?.crown) shield(a, a.maxHp * a.gear.crown, 8, a, true);
         if (b.alone && !team.some((f) => a !== f && distance(a, f) === 1)) {
@@ -1615,6 +1680,7 @@ const Battle = (() => {
         untargetableEnd = Math.max(untargetableEnd, a.untargetableUntil);
       }
     }
+    const arcane=teams.map(side=>side.some(a=>a.bonus.arcaneVictory));
     for (; time < MAX_TIME; time += STEP) {
       const alive = teams.map((team) => team.filter((a) => a.hp > 0));
       if (alive.some((t) => !t.length)) break;
@@ -1626,7 +1692,11 @@ const Battle = (() => {
         if(time===12){
           if(a.bonus.augmentAscend)a.amp+=.35;
           if(a.bonus.espresso)a.speed+=.20;
+          if(a.bonus.river)a.manaRegen+=2;
         }
+        if(a.bonus.focusRamp && time>0 && time%5===0)a.adScale+=.04;
+        if(a.bonus.baronRamp && time>8 && Number.isInteger(time)){a.adScale+=.04;a.ap+=.04;}
+        if((time===8 || time===18) && arcane[1-a.team])stun(a,time,1.5);
         a.missing = 1 - a.hp / a.maxHp;
         pulse(a, alive[a.team], alive[1 - a.team], time, queue);
       }
@@ -1947,7 +2017,7 @@ const Battle = (() => {
       if (valid && spells)
         profile.choices = { ...profile.choices, ...rules.spellChoices(boards[i], options.choices?.[i]) };
       else if (profile.choices) delete profile.choices.edmLoss;
-      if(valid)applyAugments(boards[i],profile,options.choices?.[i]);
+      if(valid)applyAugments(boards[i],profile,options.choices?.[i],i);
     }
     const slots = boards.map((team, i) => team.concat(profiles[i].summons || []));
     const prepared = prepare(slots, profiles, spells, revision);
@@ -2140,7 +2210,7 @@ const Battle = (() => {
     position,
     distance,
     abilityFor,
-    augments, augmentKeys,
+    augments, augmentKeys, augmentTargets,
     compare,
     difference,
     boardOrder,

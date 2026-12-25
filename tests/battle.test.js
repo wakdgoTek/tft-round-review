@@ -2749,3 +2749,60 @@ test('timed augment effects require a long fight and persist across identical se
   assert.deepEqual(run('DA_Ascension').average,boosted.average);
   assert.ok(run('DA_ThatsThatEspresso').average[0][0].dealt>base.average[0][0].dealt);
 });
+
+test('team-relative corner, center, isolated duets and hex adjacency respect mirrored boards',()=>{
+  assert.equal(Object.keys(Battle.augments).length,27);
+  const a=[slot('릴리아',4),slot('레넥톤',5),slot('럭스',7)];
+  const hits=(id,t=0)=>Battle.augmentTargets(a,t,'DA_'+id);
+  assert.deepEqual(hits('FindYourCenter'),[true,false,false]);
+  assert.deepEqual(hits('ItsMeBaby'),[false,false,true]);
+  assert.deepEqual(hits('ItsMeBaby',1),[false,false,false]);
+  a[2].column=1;
+  assert.deepEqual(hits('ItsMeBaby',1),[false,false,true]);
+  for (const suffix of ['','II','III'])assert.deepEqual(hits('DangerousDuet'+suffix),[true,true,false]);
+  a[2].column=6;a[2].row=1;
+  assert.deepEqual(hits('DangerousDuet'),[false,false,false]);
+  assert.deepEqual(hits('GroupHugI'),[1,2,1]);
+  assert.deepEqual(hits('GroupHugII',1),[1,2,1]);
+  a[2].row=2;a[2].column=4;
+  assert.deepEqual(hits('GroupHugI'),[2,2,2]);
+  assert.deepEqual(hits('GroupHugI',1),[2,1,1]);
+});
+
+test('equipment, duplicate, cost, row and percent health conditions use deployed champions',()=>{
+  const a=[slot('릴리아',4,2,['DA_GargoyleStoneplate']),slot('럭스',5)];
+  const run=key=>Battle.compare(a,[slot('릴리아')],false,
+    {traits:false,choices:[key?{augment1:'DA_'+key}:{},{}]}).average[0];
+  const hp=key=>run(key).map(u=>Math.round(u.maxHp));
+  const base=hp();
+  assert.deepEqual(hp('SoloPlate'),[Math.round(base[0]*1.17),base[1]]);
+  assert.deepEqual(hp('FindYourCenter'),[Math.round(base[0]*1.25),base[1]]);
+  run('GiantAndMighty').forEach((u,i)=>assert.ok(Math.abs(u.maxHp-(run()[i].maxHp+225)*1.1)<.001));
+  for(const key of ['CyberneticUplink_Gold','CyberneticImplants_Gold'])
+    assert.deepEqual(hp(key),[base[0]+100,base[1]]);
+  assert.deepEqual(hp('GlassCannon_Gold'),base);
+  const hits=key=>Battle.augmentTargets(a,0,'DA_'+key);
+  assert.deepEqual(hits('HoldTheLine'),[false,true]);
+  a.push(slot('릴리아',6));
+  assert.deepEqual(hits('DoubleTrouble'),[true,false,true]);
+  assert.deepEqual(hp('SoloPlate'),hp());
+  a.push(slot('릴리아',2));
+  assert.equal(hits('DoubleTrouble').some(Boolean),false);
+  assert.equal(hits('GildedSteel').some(Boolean),false);
+  a[3].unit=catalog.units.find(u=>u.cost===5);
+  assert.deepEqual(hits('GildedSteel'),[true,true,true,false]);
+});
+
+test('timed effects change long battles and all combat augment options survive a paired trial',()=>{
+  const a=[slot('릴리아')],b=[slot('릴리아')];
+  const trial=(id,spells=false)=>Battle.compare(a,b,spells,{traits:false,choices:[id?{augment1:id}:{},{}]});
+  const base=trial();
+  for(const id of Object.keys(Battle.augments)){
+    const r=trial(id);
+    assert.equal(r.choices[0].augment1,id);
+    assert.ok(r.average.flat().every(u=>Number.isFinite(u.dealt)&&Number.isFinite(u.maxHp)));
+  }
+  for(const id of ['DA_BaronsLair','DA_FocusedFire'])assert.ok(trial(id).average[0][0].dealt>base.average[0][0].dealt);
+  assert.ok(trial('DA_ArcaneViktory').average[1][0].dealt<base.average[1][0].dealt);
+  assert.ok(trial('DA_CryMeARiver',true).average[0][0].casts>trial(null,true).average[0][0].casts);
+});

@@ -515,13 +515,17 @@ const GearAdvice = (() => {
     if(!here)return null;
     row.append(here);
     for(const ref of refs){
-      const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?'배너 후':label(ref.stage,ref.openingMana),true);
+      const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?(holder.witness?.frame?'후속 장면':'배너 후'):label(ref.stage,ref.openingMana),true);
       if(!there)continue;
       if(ref.sharedItems)there.title='완성 장비 '+ref.sharedItems+'개 일치';
       row.append(there);
     }
     if(row.childElementCount===1)return null;
     if(!holder.unit)row.append(element('small',comparisonNote(refs[0].sharedItems)));
+    else if(holder.reason==='정지 위치·후속 외형·마나 추정')
+      row.append(element('small','바로 다음 캡처에서 위치와 장비 아이콘이 유지됐고 외형과 마나가 일치했어요.'));
+    else if(holder.reason==='재대결 외형·시작 마나 추정')
+      row.append(element('small','같은 상대와 다시 만난 것으로 추정되는 두 교전의 외형과 시작 마나를 대조했어요.'));
     else if(holder.reason==='교전 간 외형·장비 대조')
       row.append(element('small','시작 마나 비율과 외형을 비교한 후보입니다. 상대 플레이어는 다를 수 있어요.'));
     return row;
@@ -994,7 +998,7 @@ const GearAdvice = (() => {
                 for (const ref of comparisonRefs(h)) {
                   const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
                   const mana=Number.isFinite(ref.openingMana)?' · 시작 마나 '+ref.openingMana+'%':'';
-                  const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?'같은 교전 · 배너 후':ref.stage+label+mana);
+                  const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?(h.witness?.frame?'같은 교전 · 후속 장면':'같은 교전 · 배너 후'):ref.stage+label+mana);
                   if (there) {
                     inspect.append(there);
                     if(!h.unit)inspect.append(element('span',comparisonNote(ref.sharedItems)));

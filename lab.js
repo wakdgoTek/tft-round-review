@@ -876,7 +876,7 @@ const Lab = (() => {
       field.setAttribute('aria-label',teamNames[team]+' '+choiceNames[key]);
       field.dataset.augment=key;
       field.add(new Option('없음',''));
-      for(const [id,[name]] of Object.entries(Battle.augments)){
+      for(const [id,[name]] of Object.entries(Battle.augments).sort((a,b)=>a[1][0].localeCompare(b[1][0],'ko'))){
         const option=new Option(name,id);
         option.disabled=active.includes(id) && chosen[key]!==id;
         field.add(option);
@@ -892,8 +892,11 @@ const Lab = (() => {
       };
       label.append(field);
       if(field.value){
-        const note=field.value==='DA_TwinGuardians' && front!==2?'조건 미충족 · ':field.value==='DA_BoxingLessons'?'체력 +'+front*30+' · ':'';
-        label.append(element('small',note+Battle.augments[field.value][1]));
+        const hits=Battle.augmentTargets(placed,team,field.value);
+        const affected=placed.filter((s,i)=>hits[i]);
+        const scope=!affected.length?'조건 미충족':field.value==='DA_ArcaneViktory'?'적 전체':
+          affected.length===placed.length?'아군 전체':affected.map(s=>s.unit.label).join(' · ');
+        label.append(element('small',scope+'　|　'+Battle.augments[field.value][1]));
       }
       panel.append(label);
     }
