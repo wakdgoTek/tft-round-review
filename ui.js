@@ -243,7 +243,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
     const method = element('details', '', 'context');
     const local = data.analysisProvider === 'local';
     method.append(element('summary', (data.builtin ? '기본 복기 근거 · ' : 'AI 분석 근거 · ') + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
-      element('p', data.viewBlocked ? '접힌 상점이 감지된 장면은 자동 복기에서 제외했습니다. 이 구간의 캡처는 AI에 보내지 않았습니다.' : data.builtin ? '이 PC에서 체력 막대, 전열 간격과 연승·연패 표시를 읽고 위치에 맞는 연습을 고릅니다. 생성형 AI를 사용하지 않습니다.' : cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
+      element('p', data.viewBlocked ? data.viewBlockedReason || '접힌 상점이 감지된 장면은 자동 복기에서 제외했습니다. 이 구간의 캡처는 AI에 보내지 않았습니다.' : data.builtin ? '이 PC에서 체력 막대, 전열 간격과 연승·연패 표시를 읽고 위치에 맞는 연습을 고릅니다. 생성형 AI를 사용하지 않습니다.' : cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
         '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
     if (compact && !data.viewBlocked) method.append(element('p',
       (data.gear?.priority ? '공용 AI가 장비 유형별 개수로 점검 항목을 골랐습니다. ' : '') +

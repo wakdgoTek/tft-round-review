@@ -119,6 +119,7 @@ const ReviewBoard = (() => {
     const state=element('small');
     const label=element('div','','arena-title');
     label.append(title,state);
+    if(source?.unitNotice)label.append(source.unitNotice);
     const gearPanel=element('section','','panel gear-review');
     const pages=[];
     function activate(which) {

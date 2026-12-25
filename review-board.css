@@ -322,3 +322,8 @@
   .piece-editor .piece-options {grid-template-columns:repeat(4,minmax(0,1fr));max-height:none}
   .piece-editor .piece-choice {padding-block:3px}
 }
+
+.unit-notice:empty {display:none}
+.arena-title .unit-notice:not(:empty) {display:flex;align-items:center;gap:8px;font-size:12px;color:#ffe4aa;flex-wrap:wrap}
+.arena-title .unit-notice small {color:inherit}
+.arena-title .unit-notice button {font-size:12px;padding:4px 8px}

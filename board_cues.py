@@ -6,7 +6,7 @@ from collections import Counter
 import numpy as np
 from PIL import Image
 
-from recordings import FRAME_NAMES, compact_shop_button, excluded_frames
+from recordings import FRAME_NAMES, combat_slot, compact_shop_button, excluded_frames
 
 
 # Small binary digit shapes in the streak counter. Reject ambiguous matches.
@@ -193,6 +193,28 @@ def _start(group):
     return start
 
 
+def checked_group(group):
+    """A legacy report may predate the scout flag or point at another slot."""
+    report = group.get('review')
+    if (not isinstance(report, dict) or report.get('analysisProvider') not in ('cloud', 'local')
+            or not (report.get('factors') or report.get('gear'))):
+        return group
+    if combat_slot(group):
+        gear = report.get('gear')
+        if not gear or (isinstance(gear, dict) and gear.get('capture') == report['factors'][0]['captureNumber']):
+            return group
+        # Keep the report but ask the local reader to inspect the correct slot.
+        return dict(group, review={k: v for k, v in report.items() if k != 'gear'})
+    reason = '교전 근거와 저장된 시점 표시가 맞지 않아 승패와 기물 판정을 보류했습니다. 원본 캡처를 확인하세요.'
+    held = dict(report, viewBlocked=True, viewBlockedReason=reason, summary=reason, analysisModel='시점 확인',
+                factors=[], adjustments=[], evidence=[], decks=[], unknowns=[], streak='', endStreak='',
+                verdict='판단 보류', confidence='낮음', coachFocus=False,
+                boards={team: dict(coverage='미확인', units=[]) for team in ('own', 'opponent')})
+    held.pop('gear', None)
+    held.pop('streakReadings', None)
+    return dict(group, review=held)
+
+
 def for_display(match):
     """Resolve missing end readings only on the local detail response.
 
@@ -200,10 +222,12 @@ def for_display(match):
     estimate, overwrite a report, or use this for training, coaching or sync.
     """
     groups = match.get('groups')
-    if (match.get('status') != 'complete' or match.get('autoPending') or match.get('recoveredEnd')
-            or not isinstance(groups, list) or not all(isinstance(g, dict) and type(g.get('index')) is int
-                                                      and isinstance(g.get('stage'), (str, type(None))) for g in groups)):
+    if not isinstance(groups, list) or not all(isinstance(g, dict) and type(g.get('index')) is int
+                                               and isinstance(g.get('stage'), (str, type(None))) for g in groups):
         return match
+    groups = [checked_group(g) for g in groups]
+    if match.get('status') != 'complete' or match.get('autoPending') or match.get('recoveredEnd'):
+        return dict(match, groups=groups)
     counts = Counter(g['stage'] for g in groups if g.get('stage'))
     indexes = Counter(g['index'] for g in groups)
     display = list(groups)

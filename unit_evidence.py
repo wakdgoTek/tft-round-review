@@ -20,7 +20,8 @@ import catalog
 import enemy_vision
 import gear_evidence
 import opening_mana
-from recordings import FRAME_NAMES, compact_shop_button, excluded_frames, read_json, view_breaks, write_json
+from recordings import (FRAME_NAMES, combat_slot, compact_shop_button, read_json, recognition_key,
+                        view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 ALIASES = {'DA_Ahri19': 'DA_19_Ahri', 'DA_SeraphineIndie19': 'DA_Seraphine19_Indie',
@@ -314,14 +315,11 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
         return
-    number = retry or report['factors'][0].get('captureNumber')
-    names = group.get('reviewFrames') or []
     stage = group.get('stage') or ''
-    if not number or not 1 <= number <= len(names) or not re.fullmatch('[2-9]-[12356]', stage):
+    slot = combat_slot(group, retry)
+    if not slot or not re.fullmatch('[2-9]-[12356]', stage):
         return
-    slot = names[number-1]
-    if slot in excluded_frames(group):
-        return
+    number = retry or report['factors'][0]['captureNumber']
     path = captured(directory, group, slot)
     if not path:
         return
@@ -332,7 +330,7 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         if min(map(len, bars)) < 2:
             return
         gear = report.get('gear')
-        if not gear or gear.get('capture') != number:
+        if not isinstance(gear, dict) or gear.get('capture') != number:
             gear = gear_evidence.inspect(image, data, number, bars=bars)
         if gear:
             gear = {**gear, 'holders': [dict(h) for h in gear['holders']]}
@@ -1492,6 +1490,23 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
 LOCK = threading.Lock()
 
 
+def compatible_cache(existing, record, cache):
+    # Older releases stored only the indices. Preserve their roster evidence
+    # after TFT rotates the logs, but never import an older or mismatched view.
+    try:
+        if cache.stat().st_mtime_ns < (cache.parent / 'match.json').stat().st_mtime_ns:
+            return False
+        groups = {str(g['index']): g for g in record['groups']}
+        for key, row in existing['groups'].items():
+            group = groups[key]
+            if (row['stage'] != group['stage'] or not combat_slot(group)
+                    or not combat_slot(group, row['gear']['capture'])):
+                return False
+        return not record.get('recoveredEnd') or not existing.get('final')
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def cached(recorder, identifier, data, snapshot_only=False):
     """A sidecar leaves earlier reviews and any manual corrections untouched."""
     if not data or not recorder:
@@ -1518,13 +1533,17 @@ def cached(recorder, identifier, data, snapshot_only=False):
             except OSError:
                 library_stamp.append(0)
         existing = read_json(cache, {})
-
-        if (existing.get('revision') == CACHE_REVISION and existing.get('bodyLibrary') == library_stamp
+        key = recognition_key(record)
+        if (isinstance(existing, dict) and isinstance(existing.get('groups'), dict)
+                and existing.get('revision') == CACHE_REVISION and existing.get('bodyLibrary') == library_stamp
                 and existing.get('version') == data['dataVersion']
                 and existing.get('catalogRevision') == data.get('dataRevision')
                 and existing.get('patch') == data['patchAtSync']
                 and existing.get('indices') == fingerprint):
-            return existing
+            if existing.get('evidenceKey') == key:
+                return existing
+            if 'evidenceKey' not in existing and compatible_cache(existing, record, cache):
+                return dict(existing, evidenceKey=key)
         if paused():
             return {}
         boards = []
@@ -1538,7 +1557,11 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         result = analyze(directory, record, data, logs, boards, paused)
         if result and not paused():
-            result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint,
+            # A manual request can fill another round while this pass is running.
+            latest = recorder.match(identifier)
+            if not latest or latest.get('status') != 'complete' or recognition_key(latest) != key or paused():
+                return {}
+            result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint, evidenceKey=key,
                           patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
             write_json(cache, result)
             return result

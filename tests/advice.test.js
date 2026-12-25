@@ -295,3 +295,16 @@ test('swapped visual identities retain roster ranks without mutating observed en
   assert.equal(row.teams[1][0].source,'기물 외형 추정');
   assert.equal(row.gear.holders[0].unitId,a);
 });
+
+test('legacy edits migrate once, stay on their frame after renumbering, and survive undo',()=>{
+  const data={format:2,records:[{unit:'DA_Lillia19',anchor:'a',omit:[]}]};
+  const values=new Map([['old.1',JSON.stringify(data)]]);
+  const storage={getItem:key=>values.get(key)??null,setItem:(k,v)=>values.set(k,v)};
+  assert.deepEqual(coach.readEdits(storage,'opening.24','old.1'),data);
+  assert.deepEqual(coach.readEdits(storage,'opening.24','old.2'),data);
+  assert.equal(coach.readEdits(storage,'opening-alt.27','old.1'),null);
+  assert.equal(coach.readEdits(storage,'opening.25','old.1'),null);
+  assert.deepEqual(JSON.parse(values.get('old.1')),data);
+  storage.setItem('opening.24',JSON.stringify({format:2,records:[]}));
+  assert.deepEqual(coach.readEdits(storage,'opening.24','old.1').records,[]);
+});

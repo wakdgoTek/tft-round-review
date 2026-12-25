@@ -21,7 +21,7 @@ import cloud_coach
 import gear_evidence
 from tft_stats import RiotError
 from public_data import create_tft_stats
-from recordings import FRAME_NAMES, MAX_GROUPS, MAX_IMAGE_BYTES, analysis_error
+from recordings import FRAME_NAMES, MAX_GROUPS, MAX_IMAGE_BYTES, analysis_error, combat_slot, recognition_key
 
 
 class ThreadingHTTPServer(_HTTPServer):
@@ -638,15 +638,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.send_json(409, {'error': '경기가 끝난 뒤 아이템을 확인하세요.'})
             group = next((g for g in match['groups'] if g['index'] == int(index)), None)
             review = (group or {}).get('review') or {}
-            if review.get('gear'):
-                return self.send_json(200, review['gear'])
-            factors = review.get('factors') or []
-            number = factors[0].get('captureNumber') if factors else 0
-            slots = (group or {}).get('reviewFrames', [])
-            if not number or not 1 <= number <= len(slots) or slots[number-1] in group.get('compactShopFrames', []):
+            slot = combat_slot(group) if group else None
+            if not slot:
                 return self.send_json(200, {})
+            number = review['factors'][0]['captureNumber']
+            if isinstance(review.get('gear'), dict) and review['gear'].get('capture') == number:
+                return self.send_json(200, review['gear'])
             data = catalog_for({'details': {'patch': match.get('patch', '')}})
-            raw = recorder.image(identifier, int(index), slots[number-1])
+            raw = recorder.image(identifier, int(index), slot)
             if not data or not raw:
                 return self.send_json(200, {})
             from io import BytesIO
@@ -667,6 +666,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     match = recorder.match(identifier)
                     if match:
                         import board_cues
+                        if match['status'] == 'complete':
+                            match['evidenceKey'] = recognition_key(match)
                         return self.send_json(200, board_cues.for_display(match))
                 else:
                     image = recorder.image(identifier, int(group), name, preview=bool(preview))

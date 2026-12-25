@@ -728,6 +728,20 @@ const GearAdvice = (() => {
     };
   }
 
+  function readEdits(storage,editKey,oldKey) {
+    const saved=storage.getItem(editKey);
+    if(saved!==null || editKey===oldKey)return JSON.parse(saved);
+    // Earlier versions only recorded the capture number. On first read,
+    // preserve the old data and bind its copy to one named frame only.
+    const old=storage.getItem(oldKey);
+    if(!old || storage.getItem(oldKey+'.frame'))return null;
+    const prior=JSON.parse(old);
+    if(prior?.format!==2 || !Array.isArray(prior.records) || !prior.records.length)return null;
+    storage.setItem(editKey,old);
+    storage.setItem(oldKey+'.frame',editKey);
+    return prior;
+  }
+
   async function review(root,review,source) {
     root.textContent='녹화 화면에서 기물과 장비 대조 중…';
     try {
@@ -742,12 +756,15 @@ const GearAdvice = (() => {
         root.textContent='기록 당시와 현재 장비 패치가 달라 아이템 비교를 보류했습니다.';
         return;
       }
-      const key=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.'+observed.capture;
-      const editKey=key && key+'.racks.v2';
+      const base=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.';
+      const key=base && base+observed.capture;
+      const oldKey=key && key+'.racks.v2';
+      const frame=source?.frameKey?.(observed.capture);
+      const editKey=base && source?.frameKey ? (frame && base+frame+'.racks.v3') : oldKey;
       let saved, legacy=false, volatile=!editKey;
       try {
         if(editKey){
-          saved=JSON.parse(localStorage.getItem(editKey));
+          saved=readEdits(localStorage,editKey,oldKey);
           legacy=!saved && Object.keys(JSON.parse(localStorage.getItem(key))||{}).length>0;
         }
       } catch {volatile=true;}
@@ -929,6 +946,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter};
+  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

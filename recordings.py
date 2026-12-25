@@ -1,5 +1,6 @@
 import base64
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -160,6 +161,65 @@ def excluded_frames(group):
     blocked = set(group.get('compactShopFrames', ()))
     stamps = {times[k] for k in blocked if k in times and type(times[k]) in (int, float)}
     return blocked | {k for k in group['frames'] if times.get(k) in stamps}
+
+
+def combat_slot(group, number=None):
+    """Resolve a recorded combat reference only if all saved viewpoint flags agree."""
+    report = group.get('review') or {}
+    slots = group.get('reviewFrames')
+    frames = group.get('frames')
+    flags = group.get('compactShopFrames', [])
+    missing = group.get('unreadableFrames', [])
+    times = group.get('frameTimes', {})
+    views = report.get('perspectives', [])
+    if number is None:
+        factors = report.get('factors')
+        if not isinstance(factors, list) or not factors or not isinstance(factors[0], dict):
+            return None
+        number = factors[0].get('captureNumber')
+    if (report.get('viewBlocked') or group.get('captureUnavailable') or type(number) is not int
+            or not all(isinstance(names, list) and all(isinstance(k, str) for k in names)
+                       for names in (slots, frames, flags, missing))
+            or not isinstance(views, list) or not 1 <= number <= len(slots)
+            or not isinstance(times, dict) or not all(type(t) in (float, int) and 0 <= t < math.inf
+                                                       for t in times.values())):
+        return None
+    slot = slots[number-1]
+    if slot not in FRAME_NAMES or slot not in frames or slot in missing or slot in excluded_frames(group):
+        return None
+    breaks = group.get('viewBreaks', [])
+    if not isinstance(breaks, list) or times.get(slot) in breaks:
+        return None
+    state = report.get('state')
+    if (isinstance(state, dict) and re.fullmatch(r'[1-9]-[1-9]', str(state.get('stage')))
+            and state['stage'] != group.get('stage')):
+        return None
+    if views:
+        candidates = [v for v in views if isinstance(v, dict) and v.get('number') == number]
+        if (len(candidates) != 1 or candidates[0].get('view') != '내 실제 교전'
+                or candidates[0].get('visibleStage') not in (None, '', group.get('stage'))):
+            return None
+    return slot
+
+
+def recognition_key(match):
+    """Version the inputs to the whole-match pass, never the advice or account."""
+    def entries(report, field):
+        values = report.get(field)
+        return (v for v in values if isinstance(v, dict)) if isinstance(values, list) else ()
+    rows = []
+    for group in match['groups']:
+        report = group.get('review') or {}
+        rows.append([[group.get(k) for k in ('index', 'stage', 'frames', 'reviewFrames', 'frameTimes',
+                                          'compactShopFrames', 'viewBreaks', 'unreadableFrames', 'captureUnavailable')],
+                     [report.get(k) for k in ('analysisProvider', 'viewBlocked', 'gear')],
+                     combat_slot(group),
+                     [f.get('captureNumber') for f in entries(report, 'factors')],
+                     [[p.get('number'), p.get('view'), p.get('visibleStage')]
+                      for p in entries(report, 'perspectives')]])
+    values = [match.get(k) for k in ('started', 'ended', 'patch', 'recoveredEnd')]
+    encoded = json.dumps([values, rows], sort_keys=True, separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def view_breaks(group):
@@ -650,7 +710,10 @@ class Recorder:
                         unreadable += 1
                         continue
                     session = record.get('captureSession')
-                    cached = (signature, summarize_match(record), bool(record.get('ended')),
+                    summary = summarize_match(record)
+                    if record.get('ended'):
+                        summary['evidenceKey'] = recognition_key(record)
+                    cached = (signature, summary, bool(record.get('ended')),
                               session if isinstance(session, str) and len(session) <= 160 else None)
                 entries[identifier] = cached
             self._summaries = entries

@@ -26,20 +26,46 @@ const RecordingView = (() => {
   let match;
   let activeIndex;
   let unitKey, unitRequest;
-  async function recognize(record,round) {
-    // The unit pass reconciles the whole match. While reports are still
-    // arriving, use each round's gear inline and wait for the final refresh.
-    if (record.status !== 'complete' || currentState?.analysis?.match===record.id ||
-        currentState?.queued?.includes(record.id)) return null;
-    const key = [record.id,record.groups.filter(g=>g.review).length,currentState?.active].join('.');
+  async function recognize(record,round,notice) {
+    // Keep a single request across rounds, but never reuse another frame
+    // selection just because it had the same number of reviewed rounds.
+    if (record.status !== 'complete' || !round.review?.factors?.length) return null;
+    if(currentState?.analysis?.match===record.id || currentState?.queued?.includes(record.id)){
+      notice.textContent='라운드 복기가 끝나면 기물을 대조합니다';
+      return null;
+    }
+    const key = record.id+'.'+(record.evidenceKey || record.groups.filter(g=>g.review).length);
     if (key !== unitKey || !unitRequest) {
+      if(currentState?.active){
+        notice.dataset.resume='true';
+        notice.textContent='게임 기록 중 · 종료 후 기물 자동 대조';
+        return null;
+      }
       unitKey = key;
       unitRequest = fetch('/api/recordings/' + record.id + '/units')
         .then(r => r.ok ? r.json() : null).catch(()=>null);
     }
-    const summary = await unitRequest;
-    if (!summary?.groups && key === unitKey) unitRequest = null;
-    return {row:summary?.groups?.[round.index], final:summary?.final};
+    const request=unitRequest;
+    const summary = await request;
+    if (!summary?.groups || (record.evidenceKey && record.evidenceKey!==summary.evidenceKey)){
+      if(request===unitRequest)unitRequest=null;
+      if(currentState?.active) {
+        notice.dataset.resume='true';
+        notice.textContent='게임 기록 중 · 종료 후 기물 자동 대조';
+      } else {
+        const retry=button('기물 다시 확인',async()=>{
+          retry.disabled=true;
+          await showMatch();
+          if(!notice.isConnected || match?.id!==record.id || activeIndex!==round.index)return;
+          const current=match.groups.find(g=>g.index===round.index);
+          if(current)showRound(current,false);
+        });
+        retry.title='현재 PC에서 저장된 기물 분석 결과를 다시 확인합니다. AI 요청은 하지 않습니다.';
+        notice.append(element('small','기물 대조 미완료'),retry);
+      }
+      return null;
+    }
+    return {row:summary.groups[round.index], final:summary.final};
   }
   let currentState;
   let displayVersion = '';
@@ -132,6 +158,14 @@ const RecordingView = (() => {
       if (version !== listVersion || !match) {
         await showMatch();
         if (request === refreshId && match?.id === summary?.id) listVersion = version;
+      }
+      // A game can end without changing this older match's summary. Resume
+      // its deferred unit pass once, without dismissing a draft or modal.
+      if(request===refreshId && !data.active && !busy() && match?.id===summary?.id &&
+          report.querySelector('.unit-notice[data-resume=true]') && !document.querySelector('dialog[open]') &&
+          !report.querySelector('input:focus,select:focus,textarea:focus,.move-name[aria-expanded=true]')){
+        const current=match.groups.find(g=>g.index===activeIndex);
+        if(current)showRound(current,false);
       }
     } catch {
       if (!panel.hidden && request === refreshId) {
@@ -326,7 +360,7 @@ const RecordingView = (() => {
 
   function roundVersion(round) {
     const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate]);
-    return JSON.stringify([match.id, match.status, round, outcomes, busy(), currentState?.analysis?.round]);
+    return JSON.stringify([match.id, match.status, match.evidenceKey, round, outcomes, busy(), currentState?.analysis?.round]);
   }
 
   function showRound(round, focus = true) {
@@ -527,6 +561,8 @@ const RecordingView = (() => {
     }
     evidence.insertBefore(actions, viewer.parentNode === evidence ? viewer : null);
     if (round.review) {
+      const unitNotice=element('span','','unit-notice');
+      unitNotice.setAttribute('role','status');
       renderReport(round.review, null, false, {
         ...source, evidence, navigation, overview, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
@@ -535,8 +571,15 @@ const RecordingView = (() => {
           if (currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
-        recognize: () => recognize(selectedMatch, round),
+        unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice),
+        frameKey: number => {
+          const slot=round.reviewFrames?.[number-1];
+          if(!Object.hasOwn(frameLabels,slot) || !names.includes(slot) || flagged.has(slot))return null;
+          const time=round.frameTimes?.[slot];
+          return slot+'.'+(Number.isFinite(time)?time:'legacy');
+        },
         read: async () => {
+          if(currentState?.active || !round.review.factors?.length)return null;
           const res = await fetch('/api/recordings/' + selectedMatch.id + '/' + round.index + '/gear');
           if (!res.ok) throw new Error();
           return res.json();

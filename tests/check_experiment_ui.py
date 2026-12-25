@@ -39,6 +39,75 @@ def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
 
 
+def check_recognition_refresh(browser, folder):
+    errors, calls = [], []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        sample.update(analysisProvider='local', factors=[dict(sample['factors'][0],captureNumber=1)],
+                      boards={k:dict(coverage='미확인',units=[]) for k in ('own','opponent')})
+        sample.pop('catalogRevision', None)
+        sample.pop('gear', None)
+        info = p.evaluate("""async()=>{
+          const {roster,gear}=await GearAdvice.data();
+          return {version:gear.version,patch:roster.patchAtSync,
+                  ids:roster.units.filter(u=>gear.portraits[u.id]).slice(0,2).map(u=>u.id)};
+        }""")
+        meta = dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',rounds=1,
+                    evidenceKey='first',patch=info['patch'])
+        groups = [dict(index=1,stage='3-2',frames=['opening'],reviewFrames=['opening'],review=sample)]
+        status = dict(available=True,matches=[meta],active=True,enabled=True,autoAnalyze=True,provider='local')
+        def units(route):
+            calls.append(route.request.method)
+            if len(calls)==1:
+                route.fulfill(status=503,json={})
+                return
+            idx = 0 if len(calls)<4 else 1
+            uid = info['ids'][idx]
+            row = dict(gear=dict(version=info['version'],patch=info['patch'],aspect=2,capture=1,
+                                 holders=[],points=[dict(x=.5,y=.239,team=1)]),
+                       teams=[[],[dict(id=uid,source='교전 스킬 추정')]],bars=[2,2],
+                       bodyMatches=[dict(id=uid,team=1,x=.5,y=.239,equipped=False)])
+            route.fulfill(json=dict(groups={'1':row},evidenceKey=['first','first','second'][len(calls)-2]))
+        p.route('**/api/recordings',lambda r:r.fulfill(json=status))
+        p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(meta,groups=groups)))
+        p.route('**/api/recordings/saved/units',units)
+        p.route('**/api/recordings/saved/1/gear',lambda r:r.fulfill(json={}))
+        p.route('**/api/recordings/saved/1/*.jpg*',lambda r:r.fulfill(
+            path=app.ROOT/'review-mascot.webp',content_type='image/webp'))
+        # Trigger exactly the polling callback used when a different game ends.
+        p.add_init_script("""const set=window.setInterval;
+          window.setInterval=(fn,ms,...args)=>{if(ms===7000&&fn.name==='refresh'){window.testRefresh=fn;return 0;}
+          return set(fn,ms,...args)}""")
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        expect(p.locator('.unit-notice')).to_contain_text('종료 후 기물 자동 대조')
+        assert not calls
+        status['active']=False
+        p.evaluate('()=>window.testRefresh()')
+        button(p,'기물 다시 확인').click()
+        tile=p.locator('.arena-grid .enemy .occupied')
+        expect(tile.locator('.local-face')).to_have_count(1)
+        previous=tile.get_attribute('title')
+        p.locator('#recording-rounds [data-index="1"]').click()
+        expect(tile.locator('.local-face')).to_have_count(1)
+        assert len(calls)==2
+        tile.click()
+        p.locator('.piece-tools').get_by_role('button',name='미확인',exact=True).click()
+        expect(tile.locator('.local-face')).to_have_count(0)
+        # Reusing capture number 1 at another slot must not reuse this edit.
+        groups[0].update(frames=['opening-alt'],reviewFrames=['opening-alt'])
+        # A stale response must not fill an updated round. A local retry
+        # refreshes the metadata and displays only a matching result.
+        meta['evidenceKey']='second'
+        p.evaluate('()=>window.testRefresh()')
+        expect(button(p,'기물 다시 확인')).to_be_visible()
+        expect(tile.locator('.local-face')).to_have_count(0)
+        button(p,'기물 다시 확인').click()
+        expect(tile.locator('.local-face')).to_have_count(1)
+        assert tile.get_attribute('title')!=previous
+        assert calls==['GET']*4 and not errors, errors
+
+
 def check_streak_comparison(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -756,6 +825,7 @@ if __name__ == '__main__':
         folder = Path(temp)
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
+            check_recognition_refresh(browser, folder / 'recognition')
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
             check_history(browser, folder / 'archive')
