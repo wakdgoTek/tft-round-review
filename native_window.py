@@ -144,8 +144,10 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
         menu.append(MenuAction('미니 덱 오버레이 켜기/끄기', toggle_overlay.set))
     webview.settings['ALLOW_FILE_URLS'] = False
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
+    quiet = getattr(server, 'game_launch', False)
     window = webview.create_window(APP_NAME, url, width=1240, height=840,
-                                   min_size=(640, 480), maximized=True, background_color='#151820',
+                                   min_size=(640, 480), maximized=not quiet, minimized=quiet,
+                                   background_color='#151820',
                                    text_select=True, menu=[Menu('앱', menu)])
     window.events.initialized += supported_renderer
     window.events.before_show += configure_window

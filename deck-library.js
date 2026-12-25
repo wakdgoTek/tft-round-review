@@ -158,14 +158,23 @@ function deckLibrary({context, capture, restore, experiment}) {
     if(id==='share'){$('code').value='';$('preview').replaceChildren();$('apply').disabled=true;}
     if(id!=='study')experiment.stop();
   }
+  let tabRequest=0;
   async function showTab(id){
     if(!context().season)throw Error('기물 데이터를 불러오는 중입니다.');
+    const ticket=++tabRequest;
+    if(id==='study'){
+      experiment.stop();
+      $('study').textContent='현재 배치를 불러오고 있어요.';
+    }
     tab(id);
     if(!dialog.open)dialog.showModal();
     if(id==='shelf')await refreshLibrary();
-    if(id==='study')await experiment.open(await request('list'),request,guard);
+    if(id==='study'){
+      const list=await request('list');
+      if(ticket===tabRequest && dialog.open)await experiment.open(list,request,guard);
+    }
   }
-  dialog.onclose=()=>experiment.stop();
+  dialog.onclose=()=>{if(!dialog.open){tabRequest++;experiment.stop();}};
   $('close').onclick=()=>dialog.close();
   for(const key of ['shelf','share','study']){
     $(key+'-tab').onclick=$(key+'-open').onclick=guard(()=>showTab(key));

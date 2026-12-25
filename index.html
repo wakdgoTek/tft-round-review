@@ -88,6 +88,10 @@
       <aside>
         <section id="recorder-panel" class="panel recorder-panel" aria-labelledby="recorder-title" hidden>
           <h2 id="recorder-title">자동 경기 기록</h2>
+          <div id="tft-startup-option" hidden>
+            <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
+            <p id="tft-startup-info" class="fine" role="status">Windows 로그인 후 감지기가 대기하다 TFT가 켜지면 앱을 최소화해 실행해요. 경기 기록은 따로 설정할 수 있어요.</p>
+          </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>

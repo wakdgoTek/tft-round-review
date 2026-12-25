@@ -12,6 +12,29 @@ const RecordingView = (() => {
   let refreshId = 0;
   let detailId = 0;
   const status = byId('recorder-status');
+  const startup = byId('tft-startup');
+  let startupRevision = 0;
+  startup?.addEventListener('change', async () => {
+    const wanted = startup.checked;
+    const info = byId('tft-startup-info');
+    startup.disabled = true;
+    startupRevision++;
+    try {
+      const response = await fetch('/api/tft-startup', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:wanted})
+      });
+      const result = await response.json();
+      if (!response.ok || result.enabled !== wanted) throw new Error(result.error || '설정을 저장하지 못했어요.');
+      info.textContent = wanted ? '감지기가 대기 중이에요. 다음 Windows 로그인부터도 TFT가 켜질 때 앱을 최소화해 실행해요.' :
+        '자동 실행을 껐어요. 감지기가 곧 종료됩니다. 다음에 켜면 Windows 시작 앱에 다시 등록돼요.';
+    } catch (err) {
+      startup.checked = !wanted;
+      info.textContent = err.message || '자동 실행 설정을 확인해 주세요.';
+    } finally {
+      startupRevision++;
+      startup.disabled = false;
+    }
+  });
   const analysisStatus = byId('recording-analysis-status');
   const analyzeMatch = byId('recorder-analyze-match');
   const recoveryPanel = byId('builtin-recovery');
@@ -110,11 +133,16 @@ const RecordingView = (() => {
   async function refresh() {
     if (saving) return;
     const request = ++refreshId;
+    const revision = startupRevision;
     try {
       const response = await fetch('/api/recordings' + (includeHistory ? '?history=all' : ''));
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (!data.available || request !== refreshId) return;
+      if (startup && !startup.disabled && revision === startupRevision) {
+        byId('tft-startup-option').hidden = typeof data.tftStartup !== 'boolean';
+        startup.checked = data.tftStartup === true;
+      }
       const total = data.total ?? data.matches.length;
       const current = matchSelect.value;
       if (!includeHistory && current && total > data.matches.length &&

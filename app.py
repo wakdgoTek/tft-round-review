@@ -646,7 +646,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not recorder:
                 return self.send_json(200, {'available': False})
             history = recorder.history(limit=None if '?' in self.path else 20)
-            return self.send_json(200, {**recorder.status(), **history})
+            startup = getattr(self.server, 'startup', None)
+            try:
+                enabled = startup.status() if startup else None
+            except OSError:
+                enabled = None
+            return self.send_json(200, {**recorder.status(), **history, 'tftStartup': enabled})
         units_path = UNIT_ROUTE.fullmatch(self.path)
         if units_path:
             recorder = getattr(self.server, 'recorder', None)
@@ -707,7 +712,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
-        if self.path not in ('/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
+        if self.path not in ('/api/tft-startup', '/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
                              '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
@@ -723,6 +728,16 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if self.path == '/api/decks' and size > deck_store.MAX_BYTES:
                 return self.send_json(413, {'error': '덱 용량을 초과했습니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/tft-startup':
+                startup = getattr(self.server, 'startup', None)
+                if not startup:
+                    return self.send_json(409, {'error': 'Windows 설치판에서 사용할 수 있어요.'})
+                if not isinstance(payload, dict) or type(payload.get('enabled')) is not bool:
+                    return self.send_json(400, {'error': '자동 실행 여부를 선택해 주세요.'})
+                try:
+                    return self.send_json(200, {'enabled': startup.configure(payload['enabled'])})
+                except OSError:
+                    return self.send_json(409, {'error': '시작 앱 설정을 변경하지 못했어요. 설치 경로와 권한을 확인해 주세요.'})
             if self.path == '/api/decks' and isinstance(payload, dict) and payload.get('action') == 'coach':
                 recorder = getattr(self.server, 'recorder', None)
                 if recorder and (recorder.active or getattr(recorder, 'current_match_id', None)):

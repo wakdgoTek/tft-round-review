@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import app
 import game_window
 import windows_instance
+import tft_startup
 from game_lifecycle import MatchLifecycle
 from native_window import is_installed, refresh_shell_icon, set_app_identity, show_native_window
 from recordings import Recorder
@@ -126,7 +127,8 @@ def packaged_install():
     return result != 15700
 
 
-def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False, activation=None):
+def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=False, activation=None,
+                game_launch=False):
     store = packaged_install()
     auto_install = bool(target and not store and is_installed(target))
     updater = Updater(target, APP_VERSION, port, previous_error, browser_mode=browser_mode,
@@ -144,6 +146,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
     try:
         server, url = start_server(port, updater, recorder)
     except OSError:
+        if game_launch:
+            return 1
         url = f'http://127.0.0.1:{port}/'
         try:
             running = json.loads(read_route(url, 'api/config')).get('app') == app.APP_ID
@@ -166,9 +170,11 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
         return 0 if running else 1
 
     server.activation = activation
+    server.game_launch = game_launch
+    server.startup = tft_startup.Startup(target, app.ROOT) if auto_install else None
     updater.port = server.server_port
     try:
-        if target and not store and not previous_error:
+        if target and not store and not previous_error and not game_launch:
             updater.check(install_automatically=auto_install)
         if target and not browser_mode:
             try:
@@ -242,7 +248,10 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
                 update_button.configure(text='업데이트 확인', state='disabled' if phase in ('checking', 'downloading') else 'normal', command=updater.check)
             window.after(350, poll_update)
 
-        window.deiconify()
+        if getattr(server, 'game_launch', False):
+            window.iconify()
+        else:
+            window.deiconify()
         window.protocol('WM_DELETE_WINDOW', lambda: window.destroy() if updater.snapshot()['phase'] != 'downloading' else None)
         if recorder:
             window.after(CHECK_INTERVAL_MS, periodic_check)
@@ -257,6 +266,7 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
 
 
 def launch_once(target, args):
+    game_launch = getattr(args, 'tft_launch', False)
     # Portable and installed copies share recordings and must not start two
     # capture threads, even on distinct ports. Smoke tests skip this path.
     name = windows_instance.signal_name(app.catalog.DATA_DIR, 'desktop')
@@ -266,8 +276,10 @@ def launch_once(target, args):
             if not activation.existing:
                 if not packaged_install():
                     set_app_identity()
-                return run_desktop(args.port, target, args.update_error, not args.no_browser,
-                                   args.browser, activation)
+                return run_desktop(args.port, target, args.update_error, not args.no_browser and not game_launch,
+                                   args.browser, activation, game_launch=game_launch)
+            if game_launch:
+                return 0
             if time.monotonic() >= deadline:
                 activation.send()
                 return 0
@@ -280,6 +292,7 @@ def main():
     parser.add_argument('--port', type=int, default=app.DEFAULT_PORT)
     parser.add_argument('--smoke-test', action='store_true')
     parser.add_argument('--no-browser', action='store_true')
+    parser.add_argument('--tft-launch', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--browser', action='store_true', help='기본 브라우저에서 열기')
     parser.add_argument('--expected-version', help=argparse.SUPPRESS)
     parser.add_argument('--apply-update', action='store_true', help=argparse.SUPPRESS)

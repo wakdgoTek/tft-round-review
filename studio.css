@@ -47,10 +47,12 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 #review-view .layout {grid-template-columns:clamp(250px,21vw,324px) minmax(0,1fr)}
 #review-view aside .panel {padding:14px}
 #review-view .check,.check {cursor:pointer}
-#recorder-enabled {appearance:none;width:34px;height:19px;border-radius:20px;background:#495271;padding:0;border:0;cursor:pointer;flex-shrink:0}
-#recorder-enabled:checked {background:#36c7b1}
-#recorder-enabled:before {inset:0 auto auto 0;content:'';display:block;width:13px;height:13px;border-radius:50%;margin:3px;background:white}
-#recorder-enabled:checked:before {left:0;transform:translateX(15px)}
+:is(#recorder-enabled,#tft-startup) {appearance:none;width:34px;height:19px;border-radius:20px;background:#495271;padding:0;border:0;cursor:pointer;flex-shrink:0}
+:is(#recorder-enabled,#tft-startup):checked {background:#36c7b1}
+:is(#recorder-enabled,#tft-startup):before {inset:0 auto auto 0;content:'';display:block;width:13px;height:13px;border-radius:50%;margin:3px;background:white}
+:is(#recorder-enabled,#tft-startup):checked:before {left:0;transform:translateX(15px)}
+#tft-startup-info {margin:4px 0 10px;line-height:1.5}
+#tft-startup:disabled {opacity:.6}
 #recorder-status {color:#a6d4dc}
 #builtin-recovery {padding:9px;border:1px solid #41557b;background:#18243d;border-radius:10px}
 #builtin-recovery button.secondary {width:100%;background:#284066;color:#e4f3ff;border-color:#4a6b97}

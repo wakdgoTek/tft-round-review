@@ -62,11 +62,17 @@ VSVersionInfo(
     [IO.File]::WriteAllText($versionFile, $resource, [Text.Encoding]::ASCII)
     & $Python (Join-Path $PSScriptRoot 'overlay_portraits.py')
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare deck guide portraits.' }
-    $bundle = @('index.html', 'hexnote-core.js', 'style.css', 'review-mascot.webp', 'ui.js', 'review-board.js', 'match-summary.js', 'review-board.css', 'battle-set19.js', 'battle-items19.js', 'battle.js', 'trial-review.js', 'planner19.js', 'deck-code.js', 'deck-library.js', 'deck-study.js', 'battle-study.js', 'battle-coach.js', 'deck-worker.js', 'deck-library.css', 'lab.js', 'experiment-demo.json', 'experiment-core.js', 'experiment-worker.js', 'experiment.js', 'experiment.css', 'advice.js', 'item-signatures.json', 'trait-signatures.json', 'augment-signatures.json', 'pose-weights.json', 'silhouette-weights.json', 'opponent-weights.json', 'track-weights.json', 'item-icons.zip', 'studio.css', 'studio.js', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'overlay-portraits.png', 'TFT-Round-Review.ico', 'VERSION')
+    $bundle = @('index.html', 'hexnote-core.js', 'style.css', 'review-mascot.webp', 'ui.js', 'review-board.js', 'match-summary.js', 'review-board.css', 'battle-set19.js', 'battle-items19.js', 'battle.js', 'trial-review.js', 'planner19.js', 'deck-code.js', 'deck-library.js', 'deck-study.js', 'battle-study.js', 'battle-coach.js', 'deck-worker.js', 'deck-library.css', 'lab.js', 'experiment-demo.json', 'experiment-core.js', 'experiment-worker.js', 'experiment.js', 'experiment.css', 'advice.js', 'item-signatures.json', 'trait-signatures.json', 'augment-signatures.json', 'pose-weights.json', 'silhouette-weights.json', 'opponent-weights.json', 'track-weights.json', 'part-weights.json', 'item-icons.zip', 'studio.css', 'studio.js', 'app-update.js', 'recording.js', 'hub.js', 'demo.json', 'catalog.json', 'armory.json', 'overlay-portraits.png', 'TFT-Round-Review.ico', 'VERSION')
     $arguments = @('--noconfirm', '--clean', '--onefile', '--windowed', '--noupx', '--name', 'TFT-Round-Review',
         '--collect-submodules', 'winrt', '--version-file', $versionFile,
         '--icon', (Join-Path $PSScriptRoot 'TFT-Round-Review.ico'), '--distpath', $OutDir, '--workpath', $WorkDir, '--specpath', $WorkDir)
     foreach ($file in $bundle) { $arguments += @('--add-data', "$(Join-Path $PSScriptRoot $file):.") }
+    $watcher = Join-Path $WorkDir 'HexNoteWatcher.exe'
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $compiler /nologo /target:winexe /optimize+ "/out:$watcher" (Join-Path $PSScriptRoot 'TftWatcher.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'TFT launcher compilation failed.' }
+    Set-HexNoteSignature $watcher
+    $arguments += @('--add-data', "$($watcher):.")
     & $Python -m PyInstaller @arguments (Join-Path $PSScriptRoot 'desktop.py')
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build the application.' }
 

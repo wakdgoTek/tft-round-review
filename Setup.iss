@@ -40,6 +40,11 @@ Name: "{userprograms}\헥스노트"; Filename: "{app}\TFT-Round-Review.exe"; Wor
 [Registry]
 Root: HKCU; Subkey: "Software\TFT-Round-Review"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "HexNoteTFT"; Flags: dontcreatekey uninsdeletevalue
+
+[UninstallDelete]
+Type: files; Name: "{app}\HexNoteWatcher.exe"
+
 [Run]
 Filename: "{app}\TFT-Round-Review.exe"; Description: "헥스노트 실행"; Flags: nowait postinstall skipifsilent
 
