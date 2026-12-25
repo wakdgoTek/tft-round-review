@@ -453,6 +453,7 @@ class MatchCapture:
         self.groups = self.manifest['groups']
         self.group_started = self.manifest.get('roundStarted', 0.0)
         self.last_known = self.manifest.get('lastKnown', 0.0)
+        self.last_sample = None
         self.candidate = None
         self.missing_sample = None
         self.view_changed = False
@@ -526,6 +527,14 @@ class MatchCapture:
             self.view_changed = True
 
     def frame(self, stage, stamp, image, remaining=None):
+        if self.last_sample is None:
+            # A new capture source resets Recorder.signal_received. Use the
+            # previous source's last sample only for this resumed session.
+            after = self.manifest.pop('resumeAfter', None)
+            if (self.manifest.get('captureSession') and type(after) in (int, float)
+                    and 0 <= after <= 10800 and 0 <= stamp-self.group_started <= 10800):
+                self.signal_gap(self.group_started + after, stamp)
+        self.last_sample = stamp
         current = self.groups[-1]['stage'] if self.groups else None
         # The round-HUD scroller can show past rounds while the actual game keeps moving.
         if stage and current and tuple(map(int, stage.split('-'))) < tuple(map(int, current.split('-'))):
@@ -626,6 +635,10 @@ class MatchCapture:
         if not self.groups:
             return
         self.manifest['ended'] = now_label() if complete else None
+        if complete:
+            self.manifest.pop('resumeAfter', None)
+        elif self.last_sample is not None and self.manifest.get('captureSession'):
+            self.manifest['resumeAfter'] = self.last_sample - self.group_started
         self.manifest['autoPending'] = complete and auto_analyze and any(group['stage'] for group in self.groups)
         self.write()
 
@@ -688,6 +701,17 @@ class Recorder:
         self.pending = {}
         self.builtin_runs = set()
         self.processing = None
+        self._capture_generation = 0
+        self._snapshots = {}
+        self._unit_phase = None
+        # One analysis worker consumes a finished review before starting
+        # the next one. Persist only its local match ID and evidence version.
+        self._resume_path = self.root / 'unit-resume.json'
+        ticket = read_json(self._resume_path, None)
+        self._unit_resume = ticket if (isinstance(ticket, list) and len(ticket) == 2
+                                      and all(isinstance(v, str) for v in ticket)
+                                      and MATCH_ID.fullmatch(ticket[0])
+                                      and re.fullmatch('[a-f0-9]{64}', ticket[1])) else None
 
     def start(self):
         if self.worker.ident is None:
@@ -742,7 +766,9 @@ class Recorder:
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message, 'captureSignal': self._signal(),
                     'lowSpace': self.low_space, 'captureError': self.capture_error,
+                    'unitPending': self._unit_resume[0] if self._unit_resume else None,
                     'analysis': {'match': self.processing[0], 'round': self.processing[1],
+                                 'phase': self._unit_phase or 'round',
                                  'builtin': self.processing[0] in self.builtin_runs or self.provider == 'builtin'}
                                 if self.processing else None,
                     'queued': list(self.pending)}
@@ -919,6 +945,7 @@ class Recorder:
             last_frame = start
             with self.lock:
                 self.active = True
+                self._capture_generation += 1
                 self.signal_since = start
                 self.signal_received = self.reconnecting = False
                 self.message = '' if stage_reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
@@ -992,8 +1019,10 @@ class Recorder:
                     self.signal_since = None
                     self.signal_received = self.reconnecting = False
                     self.current_match_id = None
-                if match and complete:
-                    self.unit_review(match.id, snapshot_only=True)
+                    # Never wait on the vision lock or read TFT logs on
+                    # the capture thread while the next game can start.
+                    if match and complete:
+                        self._snapshots[match.id] = None
                 self.analysis_wake.set()
 
     def unit_review(self, identifier, snapshot_only=False):
@@ -1045,6 +1074,7 @@ class Recorder:
                 return
             auto = (match.pop('resumeReview') == 'builtin' and self.auto_analyze
                     and self.provider == 'builtin' and bool(auto_targets(match)) and not match.get('analysisError'))
+            match.pop('resumeAfter', None)
             match.update(ended=end.astimezone().isoformat(), recoveredEnd=True, autoPending=auto)
             write_json(directory / 'match.json', match)
             self.checked_result = key
@@ -1128,9 +1158,68 @@ class Recorder:
                 self.pending.pop(identifier, None)
         self.analysis_wake.set()
 
+    def _set_unit_resume(self, ticket):
+        # Called only by the review worker. Do not hold the capture lock
+        # while writing. A stale ticket is checked against the match on read.
+        with self.lock:
+            self._unit_resume = ticket
+        try:
+            write_json(self._resume_path, ticket)
+        except OSError:
+            if ticket:
+                with self.lock:
+                    self.message = '기물 분석 대기 상태를 저장하지 못했습니다. 앱을 닫으면 해당 경기를 다시 열어 주세요.'
+
+    def _run_unit_task(self):
+        with self.lock:
+            if self.active or self.shutdown.is_set():
+                return False
+            identifier = next(iter(self._snapshots), None)
+            snapshot = identifier is not None
+            if snapshot:
+                self._snapshots.pop(identifier)
+            elif self._unit_resume:
+                identifier, expected = self._unit_resume
+            else:
+                return False
+            generation = self._capture_generation
+            self.processing = identifier, None
+            self._unit_phase = 'snapshot' if snapshot else 'units'
+        result = None
+        retry = False
+        try:
+            if snapshot:
+                self.unit_review(identifier, snapshot_only=True)
+            else:
+                match = self.match(identifier)
+                if (valid_recording(match, identifier) and match['status'] == 'complete'
+                        and not match.get('autoPending') and recognition_key(match) == expected):
+                    result = self.unit_review(identifier)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            # A malformed or obsolete local reference must not stall later games.
+            with self.lock:
+                self.message = '기물 분석을 재개하지 못했습니다. 저장된 경기를 다시 확인해 주세요.'
+        finally:
+            with self.lock:
+                # Empty results can mean either a voluntary yield or a
+                # permanent miss. Never spin on a match with no usable bars.
+                retry = not result and (self.active or self.shutdown.is_set()
+                                        or self._capture_generation != generation)
+                if snapshot and retry:
+                    self._snapshots[identifier] = None
+                self.processing = self._unit_phase = None
+            if not snapshot and not retry:
+                self._set_unit_resume(None)
+        return True
+
     def _review_queue(self):
         while not self.shutdown.is_set():
+            if self._run_unit_task():
+                continue
             with self.lock:
+                # Capture may have finished between the two lock acquisitions.
+                if not self.active and (self._snapshots or self._unit_resume):
+                    continue
                 identifier = next(iter(self.pending), None)
                 provider = 'builtin' if identifier in self.builtin_runs else self.provider
                 paused = self.active and provider != 'openai'
@@ -1163,7 +1252,8 @@ class Recorder:
                     index = batch[0] if batch else None
                     key = ''
                     with self.lock:
-                        if (not self.auto_analyze or self.provider != provider or identifier in self.pending
+                        if (self.shutdown.is_set() or not self.auto_analyze or self.provider != provider
+                                or identifier in self.pending or (self.active and provider != 'openai')
                                 or not match.get('autoPending') or (match.get('recoveredEnd') and provider != 'builtin')):
                             continue
                         self.processing = identifier, index
@@ -1178,9 +1268,10 @@ class Recorder:
                     api_key = (key or self.get_key()) if provider == 'openai' else ''
                     self._review_saved(identifier, index, api_key, provider=provider)
                 finished = self.match(identifier)
-                if (provider in ('cloud', 'local', 'builtin') and finished and not finished.get('autoPending')
-                        and identifier not in self.pending and not self.active):
-                    self.unit_review(identifier)
+                if (provider in ('cloud', 'local', 'builtin') and finished and finished['status'] == 'complete'
+                        and not finished.get('autoPending') and identifier not in self.pending
+                        and any(g.get('review') for g in finished['groups'])):
+                    self._set_unit_resume([identifier, recognition_key(finished)])
             except OSError:
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'

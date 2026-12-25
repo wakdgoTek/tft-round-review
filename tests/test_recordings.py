@@ -257,9 +257,13 @@ class RecordingTests(unittest.TestCase):
             find_tft_window = staticmethod(lambda: None)
 
         self.recorder.configure(True, True, '')
-        with patch.object(self.recorder, '_reopen', return_value=None), patch('recordings.time.monotonic', return_value=102):
+        with patch.object(self.recorder, '_reopen', return_value=None), patch('recordings.time.monotonic', return_value=102), \
+                patch.object(self.recorder, 'unit_review') as local:
             self.recorder._capture(Backend, 10)
-        summary, = self.recorder.matches()
+            local.assert_not_called()
+            summary, = self.recorder.matches()
+            self.assertTrue(self.recorder._run_unit_task())
+            local.assert_called_once_with(summary['id'], snapshot_only=True)
         self.assertEqual(summary['status'], 'complete')
         self.assertTrue(summary['autoPending'])
         self.assertGreater(summary['captures'], 0)

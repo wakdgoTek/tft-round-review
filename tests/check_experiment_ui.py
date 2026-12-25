@@ -126,7 +126,16 @@ def check_recognition_refresh(browser, folder):
         p.evaluate("()=>RecordingView.open('saved')")
         expect(p.locator('.unit-notice')).to_contain_text('종료 후 기물 자동 대조')
         assert not calls
+        status['unitPending']='saved'
+        p.evaluate('()=>window.testRefresh()')
+        expect(p.locator('#recording-analysis-status')).to_contain_text('현재 경기 종료 후 기물·장비 대조 재개')
+        expect(p.locator('.unit-notice')).to_contain_text('기물·장비 대조 재개')
         status['active']=False
+        status['analysis']={'match':'saved','phase':'units','round':None,'builtin':True}
+        p.evaluate('()=>window.testRefresh()')
+        expect(p.locator('#recording-analysis-status')).to_contain_text('기물·장비 대조 중')
+        assert not calls
+        status.update(analysis=None,unitPending=None)
         p.evaluate('()=>window.testRefresh()')
         button(p,'기물 다시 확인').click()
         tile=p.locator('.arena-grid .enemy .occupied')

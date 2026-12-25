@@ -27,12 +27,24 @@ const RecordingView = (() => {
   let activeIndex;
   let issues=new Map();
   let unitKey, unitRequest;
+  function workLabel(id) {
+    if(!id || !currentState)return '';
+    const {analysis,unitPending,active,queued}=currentState;
+    if(analysis?.match===id){
+      if(analysis.phase==='snapshot')return '경기 종료 정보 저장 중';
+      if(analysis.phase==='units')return '기물·장비 대조 중';
+      return analysis.builtin?'기본 복기 진행 중':'복기 진행 중';
+    }
+    if(unitPending===id)return active?'현재 경기 종료 후 기물·장비 대조 재개':'기물·장비 대조 대기 중';
+    return queued?.includes(id)?'분석 대기 중':'';
+  }
   async function recognize(record,round,notice) {
     // Keep a single request across rounds, but never reuse another frame
     // selection just because it had the same number of reviewed rounds.
     if (record.status !== 'complete' || !round.review?.factors?.length) return null;
-    if(currentState?.analysis?.match===record.id || currentState?.queued?.includes(record.id)){
-      notice.textContent='라운드 복기가 끝나면 기물을 대조합니다';
+    const work=workLabel(record.id);
+    if(work){
+      notice.textContent=work;
       return null;
     }
     const key = record.id+'.'+(record.evidenceKey || record.groups.filter(g=>g.review).length);
@@ -152,7 +164,7 @@ const RecordingView = (() => {
       }
       updateLatest();
       const summary = data.matches.find((row) => row.id === matchSelect.value);
-      const version = JSON.stringify([summary, data.analysis, data.queued, data.keyReady, data.provider]);
+      const version = JSON.stringify([summary, data.analysis, data.queued, workLabel(summary?.id), data.keyReady, data.provider]);
       if (version !== listVersion || !match) {
         await showMatch();
         if (request === refreshId && match?.id === summary?.id) listVersion = version;
@@ -320,7 +332,7 @@ const RecordingView = (() => {
   }
 
   function busy() {
-    return currentState?.analysis?.match === match?.id || currentState?.queued?.includes(match?.id);
+    return Boolean(workLabel(match?.id));
   }
 
   async function queueReview(index, builtin = false) {
@@ -358,7 +370,8 @@ const RecordingView = (() => {
 
   function roundVersion(round) {
     const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index)]);
-    return JSON.stringify([match.id, match.status, match.evidenceKey, round, outcomes, busy(), currentState?.analysis?.round]);
+    const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
+    return JSON.stringify([match.id, match.status, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
 
   function showRound(round, focus = true) {
@@ -728,9 +741,7 @@ const RecordingView = (() => {
       }
       const labeled = match.groups.filter(r => r.stage);
       const progress = labeled.filter(r => r.review).length + '/' + labeled.length + ' 구간 확인';
-      const pending = currentState?.analysis?.match === match.id ?
-        (currentState.analysis.builtin ? '기본 복기 진행 중' : '복기 진행 중') :
-        currentState?.queued?.includes(match.id) ? '분석 대기 중' : '';
+      const pending = workLabel(match.id);
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
       analysisStatus.textContent = [progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
