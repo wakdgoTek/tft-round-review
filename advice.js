@@ -3,6 +3,20 @@
 // All holder decisions stay on the device. A cloud priority is a question to check,
 // never a claim that an item caused the outcome.
 const GearAdvice = (() => {
+  // Normalize spaces and Korean initials the same way in both editors.
+  function searchFilter(query) {
+    const key=value=>String(value??'').normalize('NFC').replace(/\s+/gu,'').toLowerCase();
+    const q=key(query);
+    if(!q)return ()=>true;
+    const initial=/^[ㄱ-ㅎ]+$/u.test(q);
+    const consonants='ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+    return (...values)=>values.some(value=>{
+      const s=key(value);
+      if(s.includes(q))return true;
+      return initial && s.replace(/[가-힣]/gu,ch=>consonants[Math.floor((ch.charCodeAt(0)-44032)/588)]).includes(q);
+    });
+  }
+
   const code = item => item.id.replace(/^DA_/, '');
   const isGlove = item => /^DA_ThiefsGloves(Radiant)?$/.test(item?.id);
   const hasGloves = holder => Boolean(holder.items?.some(isGlove));
@@ -578,7 +592,8 @@ const GearAdvice = (() => {
         if(i<offset && anchor.unitId && anchor.unitId!==id)replaced.add(anchor.unitId);
         for(const m of row.bodyMatches||[])if(!m.frame && m.team===side && lookup(side,m)===i && m.id!==id)replaced.add(m.id);
       }
-      const result=team.filter(u=>!replaced.has(u.id)||independent.has(u.id)).map(u=>({...u}));
+      const assigned=new Set(corrected.filter(c=>c.anchor.team===side).map(c=>c.id));
+      const result=team.filter(u=>!replaced.has(u.id)||independent.has(u.id)||assigned.has(u.id)).map(u=>({...u}));
       for(const {anchor,i,id} of corrected){
         if(anchor.team!==side || !units.has(id))continue;
         if(i>=offset)bodyMatches.push({team:side,x:anchor.x,y:anchor.y,id,source:'직접 선택',equipped:false});
@@ -686,6 +701,33 @@ const GearAdvice = (() => {
     return {changes,snapshot};
   }
 
+  // Change only the two identities in one local write. The item observations,
+  // manual equipment and omitted copies stay on the same health bars.
+  function exchangeNames(anchors,changes,units,from,to) {
+    const a=from.index,b=to.index;
+    if(!Number.isInteger(a)||!Number.isInteger(b)||a===b||!anchors[a]||!anchors[b]||
+       anchors[a].team!==anchors[b].team||!units.has(from.id)||from.id===to.id||
+       (to.id!==''&&!units.has(to.id)))return null;
+    const loadA=changes['load:'+a],loadB=changes['load:'+b];
+    const keys=[a,b,'load:'+a,'load:'+b];
+    const previous=keys.map(k=>changes[k]);
+    const set=(key,value)=>{if(value)changes[key]=value;else delete changes[key];};
+    function move(index,gear,incoming,id) {
+      set(index,id||'?');
+      const ids=gear?.ids??null;
+      const stars=id && incoming?.unit===id ? incoming.stars : null;
+      set('load:'+index,ids!==null || stars ? {ids,stars,unit:stars?id:null} : null);
+    }
+    move(a,loadA,loadB,to.id);
+    move(b,loadB,loadA,from.id);
+    const applied=keys.map(k=>changes[k]);
+    return ()=>{
+      if(keys.some((k,i)=>changes[k]!==applied[i]))return false;
+      keys.forEach((k,i)=>set(k,previous[i]));
+      return true;
+    };
+  }
+
   async function review(root,review,source) {
     root.textContent='녹화 화면에서 기물과 장비 대조 중…';
     try {
@@ -712,9 +754,25 @@ const GearAdvice = (() => {
       const {anchors,lookup}=boardAnchors(observed);
       const {changes,snapshot}=bindEdits(anchors,saved,units,items);
       let holders;
-      function editor(team,piece) {
+      function editIndex(team,piece) {
         const index=lookup(team,piece.point);
-        if(index<0 || !piece.row || piece.later || (piece.entry!=null && holders[piece.entry]?.anchorIndex!==index))return null;
+        if(index<0 || !piece.row || piece.later || (piece.entry!=null && holders[piece.entry]?.anchorIndex!==index))return -1;
+        return index;
+      }
+      function exchange(team,from,to) {
+        const identify=piece=>({index:editIndex(team,piece),id:piece.unitId});
+        const revert=exchangeNames(anchors,changes,units,identify(from),identify(to));
+        if(!revert)return null;
+        function commit(){
+          store();
+          draw();
+          return !volatile && !snapshot().ambiguous;
+        }
+        return {saved:commit(),undo:()=>revert() && commit()};
+      }
+      function editor(team,piece) {
+        const index=editIndex(team,piece);
+        if(index<0)return null;
         const point=(observed.points||[]).find(p=>p.team===team && lookup(team,p)===index);
         const key='load:'+index;
         const load=changes[key]||null;
@@ -750,7 +808,7 @@ const GearAdvice = (() => {
         root.replaceChildren();
         const row=correctedRow(result?.row,anchors,lookup,changes,units);
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
-        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor});
+        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
@@ -871,6 +929,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders};
+  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

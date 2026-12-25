@@ -232,3 +232,66 @@ test('explain the isolated rear gauge only while its automatic evidence remains 
   assert.equal(coach.rearNote({...holder,manualGear:true}),'');
   assert.equal(coach.rearNote({...holder,unit:null}),'');
 });
+
+test('moving a name leaves duplicate items and omitted slots on their observed markers',()=>{
+  const a=rack(1,.2,'x','x'), b=rack(1,.6);
+  const id='DA_Varus19',load={unit:id,stars:2,ids:['DA_InfinityEdge','DA_InfinityEdge']};
+  const state=coach.bindEdits([a,b],null,names,items);
+  Object.assign(state.changes,{0:id,'0-1':true,'load:0':load});
+  const before=state.snapshot().data;
+  const undo=coach.exchangeNames([a,b],state.changes,names,{index:0,id},{index:1,id:''});
+  assert.deepEqual(state.changes,{0:'?',1:id,'0-1':true,'load:0':{ids:load.ids,stars:null,unit:null},
+    'load:1':{ids:null,stars:2,unit:id}});
+  const restored=coach.bindEdits([b,a],state.snapshot().data,names,items);
+  assert.equal(restored.changes[0],id);
+  assert.equal(restored.changes['load:0'].stars,2);
+  assert.deepEqual(restored.changes['load:1'].ids,load.ids);
+  assert.equal(restored.changes['1-1'],true);
+  assert.ok(undo());
+  assert.deepEqual(state.snapshot().data,before);
+  assert.ok(!undo());
+});
+
+test('swapping names moves only their star overrides, including an empty equipment confirmation',()=>{
+  const a=rack(0,.2), b=rack(0,.4,'x');
+  const aId='DA_Lillia19',bId='DA_Varus19';
+  const changes={'load:0':{unit:aId,stars:3,ids:[]},'load:1':{unit:bId,stars:1,ids:null}};
+  const undo=coach.exchangeNames([a,b],changes,names,{index:0,id:aId},{index:1,id:bId});
+  assert.deepEqual(changes,{0:bId,1:aId,'load:0':{unit:bId,stars:1,ids:[]},'load:1':{unit:aId,stars:3,ids:null}});
+  changes[1]='?';
+  assert.equal(undo(),false);
+  assert.equal(changes[1],'?');
+});
+
+test('reject cross-team moves, missing anchors, identical names and unknown source identities',()=>{
+  const anchors=[rack(0,.2),rack(0,.4),rack(1,.6)];
+  const changes={};
+  const source={index:0,id:'DA_Varus19'};
+  for(const target of [{index:2,id:''},{index:1,id:'?'},{index:1,id:source.id},
+    {index:0,id:'DA_Lillia19'},{index:-1,id:''},{index:3,id:''}])
+    assert.equal(coach.exchangeNames(anchors,changes,names,source,target),null);
+  assert.equal(coach.exchangeNames(anchors,changes,names,{index:1,id:''},source),null);
+  assert.deepEqual(changes,{});
+});
+
+test('Korean initials and whitespace work across name, item, skill and trait fields',()=>{
+  assert.ok(coach.searchFilter('ㅍㅇㅋ')('파이크'));
+  assert.ok(coach.searchFilter('ㅁㅎㅇㄷㄱ')('무한의 대검'));
+  assert.ok(coach.searchFilter('ㅍㅌㅋ')('올라프','펜타킬'));
+  assert.ok(coach.searchFilter('단단한바위')('크산테',null,'단단한 바위'));
+  assert.ok(coach.searchFilter(' pyke ')('파이크','DA_Pyke19'));
+  assert.ok(coach.searchFilter('ㄲㅊ')('까치'));
+  assert.ok(!coach.searchFilter('ㅍㅇㅋ')('파이','크산테'));
+  assert.ok(!coach.searchFilter('ㄱㄴ')('크산테'));
+});
+
+test('swapped visual identities retain roster ranks without mutating observed entries',()=>{
+  const a='DA_Lillia19', b='DA_Varus19';
+  const gear={aspect:2,holders:[{...rack(1,.3,'x'),unitId:a},{...rack(1,.6,'y'),unitId:b}]};
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  const row={gear,teams:[[],[{id:a,source:'기물 외형 추정',stars:2},{id:b,source:'외형·마나·위치 추정',stars:3}]]};
+  const edited=coach.correctedRow(row,anchors,lookup,{0:b,1:a},names);
+  assert.deepEqual(edited.teams[1].map(u=>[u.id,u.stars]),[[a,2],[b,3]]);
+  assert.equal(row.teams[1][0].source,'기물 외형 추정');
+  assert.equal(row.gear.holders[0].unitId,a);
+});

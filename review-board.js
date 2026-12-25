@@ -254,7 +254,7 @@ const ReviewBoard = (() => {
       note.setAttribute('role','status');
       const query=element('input');
       query.type='search';
-      query.placeholder='전체 아이템 검색';
+      query.placeholder='전체 아이템 검색 · 초성 가능';
       query.setAttribute('aria-label','복기 아이템 검색');
       const search=element('div','','rack-search');
       let page=0;
@@ -326,11 +326,12 @@ const ReviewBoard = (() => {
           (selectedSlot+1)+'번 칸에 넣을 아이템을 선택하세요.';
       }
       function list(requested=0){
-        const text=query.value.toLowerCase().replaceAll(' ','');
+        const text=query.value.trim();
+        const matchesItem=GearAdvice.searchFilter(text);
         for(const b of filters.children)b.setAttribute('aria-pressed',String(!text&&kind===b.dataset.kind));
         const matching=[...items.values()].filter(item=>{
           const category=Object.hasOwn(categories,item.kind)?item.kind:'other';
-          return item.equipable && (text ? (item.name+item.id).toLowerCase().replaceAll(' ','').includes(text) : category===kind);
+          return item.equipable && (text ? matchesItem(item.name,item.id) : category===kind);
         });
         const size=(innerWidth<=560?4:6)*(innerHeight<=670?2:3);
         const pages=Math.max(1,Math.ceil(matching.length/size));
@@ -388,15 +389,43 @@ const ReviewBoard = (() => {
       const edit=context.editor(team,target);
       if(edit)applyName(team,target,edit,sourcePiece.unitId);
     }
-    function linkChoices(team,u) {
+    function destinations(team,from) {
+      const pieces=links[team].movable;
+      if(!from.unitId || !pieces.includes(from))return [];
+      return pieces.filter(p=>p.unitId!==from.unitId);
+    }
+    function exchange(team,from,to) {
+      endDrag();
+      if(!destinations(team,from).includes(to))return;
+      const result=context.exchange(team,from,to);
+      if(!result)return;
+      jumpTo(team,to);
+      const note=element('p',(to.unitId?'이름 교환':'이름 이동')+
+        ' · 장비는 기존 칸에 유지'+(result.saved?'':' · 현재 화면에만 적용'),'edit-feedback');
+      note.setAttribute('role','status');
+      note.append(button('되돌리기',()=>{
+        const saved=result.undo();
+        jumpTo(team,from);
+        const message=element('p',saved?'두 칸의 이름을 되돌렸어요':'현재 화면에서 되돌렸어요','edit-feedback');
+        message.setAttribute('role','status');
+        detail.prepend(message);
+      }));
+      detail.prepend(note);
+    }
+    function linkChoices(team,u,targets=links[team].targets,move=false) {
       const choices=element('div','','link-choices');
-      choices.append(element('strong','이 기물이 보이는 칸을 선택하세요'));
-      for(const p of links[team].targets){
+      choices.append(element('strong',move?'이름을 옮길 칸 선택 · 이름이 있으면 서로 교환합니다. 장비는 각 칸에 남습니다.':'이 기물이 보이는 칸을 선택하세요'));
+      for(const p of targets){
         const tile=tileAt(team,p);
         const name=p.row+'열 '+p.column+'칸';
-        const choice=button('',()=>connect(team,u,p),'link-choice');
+        const choice=button('',()=>move?exchange(team,u,p):connect(team,u,p),'link-choice');
         const image=crop(p);
         if(image)choice.append(image);
+        else if(move && p.unitId){
+          const portrait=face(context.units.get(p.unitId));
+          if(portrait)choice.append(portrait);
+        }
+        if(move)choice.append(element('strong',p.unitId?p.name:'?'));
         choice.append(element('span',name));
         const rack=tile.querySelector('.board-gear');
         if(rack){
@@ -406,7 +435,7 @@ const ReviewBoard = (() => {
           choice.append(icons);
         }
         choice.title=tile.title;
-        choice.setAttribute('aria-label',u.name+' 연결 · '+tile.title);
+        choice.setAttribute('aria-label',u.name+(move?(p.unitId?' 교환 · ':' 이동 · '):' 연결 · ')+tile.title);
         choice.onmouseenter=choice.onfocus=()=>tile.classList.add('link-focus');
         choice.onmouseleave=choice.onblur=()=>tile.classList.remove('link-focus');
         choices.append(choice);
@@ -428,7 +457,7 @@ const ReviewBoard = (() => {
       if(u.unitId)head.append(button('미확인',()=>apply('?')));
       const search=element('input');
       search.type='search';
-      search.placeholder='이름 또는 특성 검색';
+      search.placeholder='이름 · 초성 · 특성 · 스킬 검색';
       search.setAttribute('aria-label','복기 기물 검색');
       const options=element('div','','piece-options');
       const placed=new Set(teams[team].units.map(p=>p.unitId));
@@ -455,32 +484,65 @@ const ReviewBoard = (() => {
         }
       }
       const all=[...context.units.values()].sort((a,b)=>a.cost-b.cost||a.label.localeCompare(b.label,'ko'));
+      const traits=c=>(c.traits||[]).map(id=>typeof Set19==='undefined'?id:Set19.traitName(id));
+      const hints=[...suggested.keys()].map(id=>context.units.get(id)).filter(Boolean);
+      const filter=element('div','','piece-costs cost-filter');
+      const controls=element('div','','piece-pages');
       const label=element('small');
-      function list() {
-        const q=search.value.trim().replaceAll(' ','').toLowerCase();
-        const matches=q ? all.filter(c=>[c.label,c.name,...(c.traits||[])].join('').replaceAll(' ','').toLowerCase().includes(q)) :
-          [...suggested.keys()].map(id=>context.units.get(id)).filter(Boolean);
-        label.textContent=q ? (matches.length?'검색 결과 '+matches.length+'명':'검색 결과가 없습니다') :
-          matches.length?'후보를 누르면 이 칸에 적용됩니다':'원본을 확인한 뒤 이름을 검색하세요';
-        compare.hidden=!!q;
+      label.setAttribute('role','status');
+      let mode=hints.length?'hints':'',page=0;
+      function category(key,title,description) {
+        const b=button(title,()=>{
+          mode=key;
+          if(key==='hints')search.value='';
+          list();
+        },'piece-filter');
+        b.dataset.cost=key;
+        b.setAttribute('aria-label',description);
+        filter.append(b);
+      }
+      if(hints.length)category('hints','후보','인식 후보 보기');
+      category('','전체','전체 기물 보기');
+      for(const n of new Set(all.map(c=>c.cost)))category(String(n),String(n),n+'코스트 기물 보기');
+      const prev=button('‹',()=>list(page-1)),next=button('›',()=>list(page+1));
+      prev.setAttribute('aria-label','이전 기물 목록');
+      next.setAttribute('aria-label','다음 기물 목록');
+      controls.append(label,prev,next);
+      function list(requested=0) {
+        const q=search.value.trim();
+        const active=q && mode==='hints'?'':mode;
+        const matchesTerm=GearAdvice.searchFilter(q);
+        const matches=active==='hints'?hints:all.filter(c=>(!active||String(c.cost)===active) &&
+          matchesTerm(c.label,c.name,c.id,c.ability?.name,...traits(c),...(c.traits||[])));
+        const size=8;
+        const pages=Math.max(1,Math.ceil(matches.length/size));
+        page=Math.max(0,Math.min(pages-1,requested));
+        prev.disabled=page===0;
+        next.disabled=page===pages-1;
+        prev.hidden=next.hidden=pages===1;
+        label.textContent=matches.length ? (active==='hints'?'후보 ':'기물 ')+matches.length+'명'+
+          (pages>1?' · '+(page+1)+' / '+pages:'') : '검색 결과가 없습니다';
+        for(const b of filter.children)b.setAttribute('aria-pressed',String(active===b.dataset.cost));
+        compare.hidden=active!=='hints';
         options.replaceChildren();
-        for(const c of matches) {
+        options.scrollTop=0;
+        for(const c of matches.slice(page*size,(page+1)*size)) {
           const choice=button('',()=>apply(c.id),'piece-choice');
           const art=face(c);
           if(art)choice.append(art);
           choice.dataset.cost=c.cost;
           choice.dataset.unit=c.id;
-          choice.title=c.label+' · '+c.cost+'코스트 · '+(c.traits||[]).join(' · ');
+          choice.title=c.label+' · '+c.cost+'코스트 · '+traits(c).join(' · ');
           choice.append(element('span',c.label),element('small',suggested.get(c.id)||c.cost+'코스트'));
           options.append(choice);
         }
       }
-      search.oninput=list;
+      search.oninput=()=>list();
       search.onkeydown=e=>{
-        if(e.key==='Enter' && !e.isComposing && search.value.trim() && options.childElementCount===1)options.firstChild.click();
+        if(e.key==='Enter' && !e.isComposing && search.value.trim() && prev.disabled && next.disabled && options.childElementCount===1)options.firstChild.click();
       };
       list();
-      panel.append(head,search,label,options,compare);
+      panel.append(head,search,filter,controls,options,compare);
       return panel;
     }
     function inspect(u,team,tile) {
@@ -520,6 +582,32 @@ const ReviewBoard = (() => {
         const open=button('장비·성급 수정',()=>loadDialog(u,team,edit),'open-rack');
         if(edit.load)open.dataset.edited='true';
         tools.prepend(open);
+        const targets=destinations(team,u);
+        if(targets.length) {
+          let choices;
+          const move=button('이름 이동',()=>{
+            if(choices){
+              choices.remove();
+              choices=null;
+              move.setAttribute('aria-expanded','false');
+              move.textContent='이름 이동';
+              detail.querySelector('.piece-editor').hidden=false;
+              return;
+            }
+            choices=linkChoices(team,u,targets,true);
+            tools.after(choices);
+            move.setAttribute('aria-expanded','true');
+            move.textContent='이동 취소';
+            detail.querySelector('.piece-editor').hidden=true;
+            choices.onkeydown=e=>{
+              if(e.key==='Escape'){e.preventDefault();move.click();move.focus();}
+            };
+            choices.querySelector('button')?.focus();
+          },'move-name');
+          move.setAttribute('aria-expanded','false');
+          move.title='같은 편의 다른 기물에 드래그해도 됩니다. 장비는 기존 칸에 남습니다.';
+          tools.append(move);
+        }
       }
       detail.append(tools);
       if(edit)detail.append(editPanel(u,team,edit));
@@ -543,6 +631,7 @@ const ReviewBoard = (() => {
         const side=teams[team];
         const editable=inferred && side.units!==original[team].units;
         const link=editable ? linksFor(side,context.editor,team) : {sources:[],targets:[]};
+        link.movable=[];
         links[team]=link;
         const half=element('div','','arena-side '+(team?'enemy':'ally'));
         const tag=element('header','','arena-team');
@@ -562,6 +651,7 @@ const ReviewBoard = (() => {
           for(const p of side.units){
             const edit=context.editor(team,p);
             if(!edit)continue;
+            if(context.exchange)link.movable.push(p);
             if(edit.value || edit.load)edited.push(p);
             if(!p.unitId && p.items.length && !edit.value)unknown.push(p);
           }
@@ -583,22 +673,35 @@ const ReviewBoard = (() => {
             tile.dataset.row=row;
             tile.dataset.column=column;
             if(u){
-              if(link.targets.includes(u)){
+              if(link.movable.includes(u) || link.targets.includes(u)){
+                const targets=destinations(team,u);
+                if(targets.length){
+                  tile.draggable=true;
+                  tile.ondragstart=e=>{
+                    endDrag();
+                    dragging={team,piece:u,targets,move:true};
+                    e.dataTransfer.effectAllowed='move';
+                    e.dataTransfer.setData('application/x-hexnote-identity','1');
+                    for(const p of targets)tileAt(team,p).classList.add('can-link');
+                  };
+                  tile.ondragend=endDrag;
+                }
                 tile.ondragover=e=>{
-                  if(dragging?.team!==team)return;
+                  if(dragging?.team!==team || !dragging.targets.includes(u))return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect='move';
                   tile.classList.add('link-focus');
                 };
                 tile.ondragleave=()=>tile.classList.remove('link-focus');
                 tile.ondrop=e=>{
-                  if(dragging?.team!==team)return;
+                  if(dragging?.team!==team || !dragging.targets.includes(u))return;
                   e.preventDefault();
-                  connect(team,dragging.piece,u);
+                  if(dragging.move)exchange(team,dragging.piece,u);
+                  else connect(team,dragging.piece,u);
                 };
               }
               const unit=context?.units.get(u.unitId);
-              tile.title=titles[team]+' '+row+'열 '+column+'칸 · '+describe(u);
+              tile.title=titles[team]+' '+row+'열 '+column+'칸 · '+describe(u)+(tile.draggable?' · 드래그로 이름만 이동·교환':'');
               tile.setAttribute('aria-label',tile.title);
               tile.setAttribute('aria-pressed','false');
               tile.dataset.cost=unit?.cost||'';
@@ -656,7 +759,7 @@ const ReviewBoard = (() => {
               b.title+=' · 같은 편 ? 칸에 연결';
               b.ondragstart=e=>{
                 endDrag();
-                dragging={team,piece:u};
+                dragging={team,piece:u,targets:link.targets};
                 e.dataTransfer.effectAllowed='move';
                 e.dataTransfer.setData('application/x-hexnote-reserve','1');
                 for(const p of link.targets)tileAt(team,p).classList.add('can-link');
@@ -668,6 +771,7 @@ const ReviewBoard = (() => {
           tray.append(band);
         }
       }
+      if(grid.querySelector('[draggable=true]'))legend.textContent+='   ·   드래그로 이름 이동 · 장비는 제자리';
       tray.hidden=!pending;
       if(pending)tray.prepend(element('strong','위치 미확인 · '+pending));
       if(source?.evidence&&!total&&!waiting){

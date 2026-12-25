@@ -217,7 +217,7 @@
 .link-choices strong {flex-basis:100%;font-size:12px;color:#ddd6ff}
 .link-choice {display:grid;gap:3px;align-content:center;justify-items:center;padding:5px 8px;border-radius:9px;border:1px solid #40476a;background:#10172b;font-size:11px;color:#edf2ff}
 .link-choice:hover,.link-choice:focus-visible {background:#232c45;border-color:#8ce7c7}
-.link-choice .sprite-crop {position:static;z-index:auto;display:block;width:48px;height:48px;opacity:1;border-radius:7px}
+.link-choice .board-portrait {position:static;z-index:auto;display:block;width:48px;height:48px;opacity:1;border-radius:7px}
 .link-gear {display:flex;gap:1px;align-items:center}
 .link-gear .gear-icon {width:16px;font-size:10px;cursor:inherit}
 .arena-team .wearer-next,.arena-team .edited-next {padding:2px 6px;font-size:11px;line-height:1.25;color:#e3d9ff;background:#39335d;border:1px solid #736599;border-radius:7px}
@@ -302,3 +302,23 @@
 .streak-cards .lost {color:#ffaab5}
 .streak-cards canvas {width:min(100%,176px);border-radius:8px;aspect-ratio:2.2;background:#070a15}
 .streak-dialog>small {line-height:1.6;word-break:keep-all}
+
+.arena-grid .occupied[draggable=true] {cursor:grab}
+.arena-grid .occupied[draggable=true]:active {cursor:grabbing}
+.arena-grid .occupied[draggable=true] img {-webkit-user-drag:none;pointer-events:none}
+.arena-buttons :is(.move-name,.open-rack) {border:1px solid #7768b0;border-radius:9px;font-weight:650;color:#e4dbff}
+.arena-buttons .move-name {background:#353057}
+.arena-buttons .move-name:is(:hover,[aria-expanded=true]) {background:#514380;color:white}
+.link-choice strong {font-size:11px;max-width:92px;word-break:keep-all}
+
+.piece-editor .piece-costs {margin:5px 0;gap:4px}
+.piece-editor .piece-costs button {min-width:25px;min-height:26px;padding:2px 6px;font-size:12px;line-height:1.25}
+.piece-editor [data-cost=hints] {--cost-color:#c5acff}
+.piece-editor .piece-pages {display:flex;gap:5px;align-items:center}
+.piece-pages small {margin-right:auto}
+.piece-pages button {padding:0 8px;line-height:22px;font-size:17px}
+.piece-tools {flex-wrap:wrap}
+@container report (min-width:360px) {
+  .piece-editor .piece-options {grid-template-columns:repeat(4,minmax(0,1fr));max-height:none}
+  .piece-editor .piece-choice {padding-block:3px}
+}

@@ -1148,9 +1148,9 @@ const Lab = (() => {
     const term = byId('unit-query').value.trim().toLowerCase();
     const select = byId('lab-unit');
     select.replaceChildren(new Option('기물 선택', ''));
+    const matchesTerm = GearAdvice.searchFilter(term);
     const matches = [...lookup.values()].filter(unit =>
-      !term || [unit.label, unit.id, unit.ability?.name, ...unitTraits(unit)]
-        .some(label=>label?.toLowerCase().includes(term)));
+      matchesTerm(unit.label,unit.name,unit.id,unit.ability?.name,...unitTraits(unit)));
     if (value && lookup.has(value) && !matches.includes(lookup.get(value))) select.add(new Option(lookup.get(value).label, value));
     for (const unit of matches) select.add(new Option(`${unit.label} · ${unit.cost}코스트`, unit.id));
     const stillAvailable = value && [...select.options].some((option) => option.value === value);
@@ -1310,14 +1310,14 @@ const Lab = (() => {
   function drawItems() {
     const select = byId('lab-item');
     const selectedId = select.value;
-    const query = byId('item-query').value.trim().toLowerCase();
+    const matchesItem = GearAdvice.searchFilter(byId('item-query').value);
     const kind = byId('item-kind').value;
     select.replaceChildren(new Option('아이템 선택', ''));
     const picker = byId('item-picker');
     const matching = [];
     const tiles = document.createDocumentFragment();
     for (const item of itemLookup.values()) {
-      if ((!kind || kind === item.kind) && (!query || `${item.name} ${item.id}`.toLowerCase().includes(query))) {
+      if ((!kind || kind === item.kind) && matchesItem(item.name,item.id)) {
         select.add(new Option(`${item.name} · ${itemKinds[item.kind]}`, item.id));
         matching.push(item);
       }
