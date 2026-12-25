@@ -72,9 +72,16 @@ def read_json(path, fallback):
         return fallback
 
 
+import session_store
+import meta_research
+
+
 def write_json(path, data):
-    temp = path.with_suffix('.tmp')
     text = json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+    if isinstance(path, session_store.Entry):
+        path.store(text.encode('utf-8'))
+        return
+    temp = path.with_suffix('.tmp')
     with _file_lock(path):
         temp.write_text(text, encoding='utf-8')
         temp.replace(path)
@@ -446,11 +453,16 @@ def review_frames(group, unavailable=()):
 class MatchCapture:
     def __init__(self, root, patch, session=None, previous=None):
         self.id = previous['id'] if previous else uuid.uuid4().hex
-        self.directory = root / self.id
-        self.directory.mkdir(parents=True, exist_ok=True)
+        if isinstance(root, session_store.SessionRoot):
+            self.directory = root.begin(self.id)
+        else:
+            self.directory = root / self.id
+            self.directory.mkdir(parents=True, exist_ok=True)
         self.manifest = previous or {'id': self.id, 'started': now_label(), 'ended': None, 'patch': patch,
                                      'captureSession': session, 'groups': []}
         self.groups = self.manifest['groups']
+        if isinstance(root, session_store.SessionRoot):
+            self.manifest['inMemory'] = True
         self.group_started = self.manifest.get('roundStarted', 0.0)
         self.last_known = self.manifest.get('lastKnown', 0.0)
         self.last_sample = None
@@ -480,10 +492,21 @@ class MatchCapture:
     def _save(self, group, name, stamp, image):
         index = group['index']
         path = self.directory / f'{index}-{name}.jpg'
-        temporary = path.with_suffix('.tmp')
-        image.save(temporary, 'JPEG', quality=88)
-        with _file_lock(path):
-            temporary.replace(path)
+        if isinstance(path, session_store.Entry):
+            if self.manifest.get('frameLimit'):
+                return
+            stream = BytesIO()
+            image.save(stream, 'JPEG', quality=88)
+            try:
+                path.store(stream.getvalue())
+            except session_store.SessionFull:
+                self.manifest['frameLimit'] = True
+                return
+        else:
+            temporary = path.with_suffix('.tmp')
+            image.save(temporary, 'JPEG', quality=88)
+            with _file_lock(path):
+                temporary.replace(path)
         group['frameTimes'][name] = round(stamp - self.group_started, 1)
         if name not in group['frames']:
             group['frames'].append(name)
@@ -663,8 +686,10 @@ class MatchCapture:
 
 
 class Recorder:
-    def __init__(self, data_dir, get_patch, analyze, credentials=None):
+    def __init__(self, data_dir, get_patch, analyze, credentials=None, *, volatile=False):
         self.root = Path(data_dir) / 'recordings'
+        if volatile:
+            self.root = session_store.SessionRoot(self.root)
         self.settings = Path(data_dir) / 'recorder.json'
         self.get_patch = get_patch
         self.analyze = analyze
@@ -688,6 +713,9 @@ class Recorder:
         self.auto_analyze = saved.get('autoAnalyze', fresh) is True
         since = saved.get('shareSince')
         self.share_since = since if type(since) in (float, int) and 0 < since <= time.time() else 0
+        study = saved.get('studyConsentV1')
+        self.study_since = study if type(study) in (float,int) and 0<study<=time.time() else 0
+        self.study = meta_research.Study(self.root.parent.parent/'TFT'/'Saved'/'Logs')
         self.key = ''
         self.saved_key = False
         self.message = ''
@@ -745,6 +773,8 @@ class Recorder:
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
 
     def _check_space(self):
+        if isinstance(self.root, session_store.SessionRoot):
+            return
         # Run on the existing recorder loop, never in the frame callback or
         # HTTP request. Low space is advisory and does not delete or stop anything.
         now = time.monotonic()
@@ -774,6 +804,9 @@ class Recorder:
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
+                    'volatile': isinstance(self.root, session_store.SessionRoot),
+                    'studyConsent': bool(self.study_since),
+                    'studyNotice': self.study.notice if self.study_since else '',
                     'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message, 'captureSignal': self._signal(),
@@ -785,8 +818,14 @@ class Recorder:
                                 if self.processing else None,
                     'queued': list(self.pending)}
 
-    def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None, share_stats=None):
+    def configure(self, enabled, auto_analyze, key, remember=False, forget=False, provider=None, share_stats=None,
+                  study_consent=None):
         with self.lock:
+            study = self.study_since
+            if study_consent is not None:
+                if type(study_consent) is not bool:
+                    raise ValueError('메타 연구 참여 설정을 확인해 주세요.')
+                study = (study or time.time()) if study_consent else 0
             if share_stats is not None and type(share_stats) is not bool:
                 raise ValueError('통계 참여 설정을 확인해 주세요.')
             since = self.share_since
@@ -813,7 +852,11 @@ class Recorder:
                 raise ValueError('Windows 자격 증명 관리자에서 API 키 설정을 저장하지 못했습니다.') from error
             self.settings.parent.mkdir(parents=True, exist_ok=True)
             write_json(self.settings, {'enabled': enabled, 'autoAnalyze': auto_analyze,
-                                       'provider': provider, 'shareSince': since})
+                                       'provider': provider, 'shareSince': since,
+                                       **({'studyConsentV1': study} if study else {})})
+            if self.study_since != study:
+                self.study.notice = ''
+            self.study_since = study
             self.share_since = since
             self.provider = provider
             self.enabled = enabled
@@ -919,6 +962,8 @@ class Recorder:
     def _run(self):
         backend = None
         while not self.shutdown.is_set():
+            if self.study_since:
+                self.study.check(self)
             if not self.enabled:
                 self._wait(3)
                 continue
@@ -980,6 +1025,11 @@ class Recorder:
                         if match is None:
                             record_session = f'{session}/{game_start}' if session and game_start else session
                             previous = self._unfinished_session(record_session)
+                            if isinstance(self.root, session_store.SessionRoot):
+                                if previous and previous['id'] != self.root.active:
+                                    previous = None
+                                self._preview.cache_clear()
+                                self._listed.cache_clear()
                             with self.lock:
                                 if previous and (previous['id'] in self.pending or
                                                  (self.processing and self.processing[0] == previous['id'])):
@@ -993,7 +1043,9 @@ class Recorder:
                             match.signal_gap(self.signal_since, stamp)
                         match.frame(stage, stamp, frame, remaining)
                         with self.lock:
-                            if match.groups:
+                            if match.manifest.get('frameLimit'):
+                                self.capture_error = '한 경기의 임시 메모리 한도에 도달해 추가 캡처를 중지했어요.'
+                            elif match.groups:
                                 self.capture_error = ''
                             self.signal_since = stamp
                             self.signal_received = True

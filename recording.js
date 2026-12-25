@@ -14,6 +14,9 @@ const RecordingView = (() => {
   const status = byId('recorder-status');
   const startup = byId('tft-startup');
   let startupRevision = 0;
+  let editMatch;
+  const edits = new Map();
+  const sessionEdits = {getItem:key=>edits.get(key)??null,setItem:(key,value)=>edits.set(key,value)};
   startup?.addEventListener('change', async () => {
     const wanted = startup.checked;
     const info = byId('tft-startup-info');
@@ -154,12 +157,19 @@ const RecordingView = (() => {
         data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
       if (data.historyUnavailable) data.matches = currentState?.matches || [];
       currentState = data;
+      if (editMatch && !data.historyUnavailable && !data.matches.some(m=>m.id===editMatch)) {
+        edits.clear();
+        editMatch = undefined;
+      }
       if (data.active || data.matches.some(m=>m.status==='recording'))
         window.dispatchEvent(new Event('experiment-recording'));
       panel.hidden = false;
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
       if (!settingsDirty) byId('share-stats').checked = Boolean(data.shareStats);
+      byId('memory-policy').hidden = !data.volatile;
+      if (!settingsDirty) byId('study-consent').checked = Boolean(data.studyConsent);
+      byId('study-notice').textContent = data.studyNotice || '';
       if (!settingsDirty) provider.value = data.provider || 'openai';
       showProvider();
       const keyless = data.provider !== 'openai';
@@ -226,6 +236,7 @@ const RecordingView = (() => {
           apiKey: includeKey && provider.value === 'openai' ? keyField.value.trim() : '',
           rememberKey: includeKey && provider.value === 'openai' && byId('recorder-remember-key').checked,
           shareStats: applyStats ? byId('share-stats').checked : undefined,
+          studyConsentV1: applyStats ? byId('study-consent').checked : undefined,
           forgetKey: forget,
         }),
       });
@@ -608,7 +619,12 @@ const RecordingView = (() => {
       analyze.disabled = !!busy();
       actions.append(analyze);
     }
+    if(selectedMatch.inMemory && editMatch!==selectedMatch.id){
+      edits.clear();
+      editMatch=selectedMatch.id;
+    }
     const source = {
+      editStore:selectedMatch.inMemory?sessionEdits:null,
       patch:selectedMatch.patch, status:selectedMatch.status, key:selectedMatch.id + '.' + round.index,
       frames:names.map(name=>({
         name:frameLabels[name]||name, url:frameUrl(selectedMatch,round,name), seconds:round.frameTimes?.[name],
@@ -841,6 +857,7 @@ const RecordingView = (() => {
   });
   byId('recorder-enabled').addEventListener('change', () => saveSettings());
   byId('share-stats').addEventListener('change', () => { settingsDirty = true; });
+  byId('study-consent').addEventListener('change', () => { settingsDirty = true; });
   byId('recorder-auto').addEventListener('change', () => { settingsDirty = true; });
   byId('recorder-save').addEventListener('click', () => saveSettings({includeKey: true,applyStats: true}));
   byId('recorder-forget').addEventListener('click', () => saveSettings({forget: true}));

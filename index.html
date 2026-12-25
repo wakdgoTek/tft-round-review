@@ -93,6 +93,7 @@
             <p id="tft-startup-info" class="fine" role="status">Windows 로그인 후 감지기가 대기하다 TFT가 켜지면 앱을 최소화해 실행해요. 경기 기록은 따로 설정할 수 있어요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
+          <p class="fine" id="memory-policy" hidden>새 경기의 사진과 라운드 복기는 메모리에 한 판만 남아요. 다음 경기 기록이 시작되거나 앱을 닫으면 사라집니다. 캡처 한도는 160MiB예요. 기존 파일은 유지됩니다.</p>
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>
             <button type="button" class="secondary" id="enable-cloud">공용 AI로 전환</button>
@@ -112,6 +113,9 @@
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
             <label class="check"><input id="share-stats" type="checkbox"> 인식 개선 통계 공유 (선택)</label>
             <p class="fine">저장 후 시작한 경기부터 구간별 교전·상대 체력 막대·식별 기물·장비 착용자 수와 직접 수정한 경기 수만 Cloudflare로 전송합니다. 원본·이름·ID는 제외됩니다. 해제 후 저장하면 전송이 중지됩니다. 이미 합산된 통계는 개별 삭제할 수 없습니다.</p>
+            <label class="check"><input id="study-consent" type="checkbox"> 메타덱 연구 참여 (선택)</label>
+            <p class="fine">저장 이후 시작한 일반·랭크 경기의 8인 결과에서 핵심 기물 3인 조합과 기물별 장비의 등장·순방·1위 횟수만 Cloudflare에 보냅니다. 사진, 닉네임, 경기 ID는 제외해요. 요청 제한에는 IP를 씁니다. 합계는 최대 90일 보관하며 개인별 삭제는 불가능합니다. 해제 후 저장하면 중지됩니다. 자동 기록을 꺼도 연구에 참여할 수 있어요.</p>
+            <p class="fine" id="study-notice" role="status"></p>
             <div id="openai-settings">
             <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
             <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>

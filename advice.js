@@ -844,8 +844,9 @@ const GearAdvice = (() => {
       let saved, legacy=false, volatile=!editKey;
       try {
         if(editKey){
-          saved=readEdits(localStorage,editKey,oldKey);
-          legacy=!saved && Object.keys(JSON.parse(localStorage.getItem(key))||{}).length>0;
+          const storage=source?.editStore||localStorage;
+          saved=readEdits(storage,editKey,oldKey);
+          legacy=!saved && Object.keys(JSON.parse(storage.getItem(key))||{}).length>0;
         }
       } catch {volatile=true;}
       const {anchors,lookup}=boardAnchors(observed);
@@ -902,7 +903,7 @@ const GearAdvice = (() => {
       function store(){
         if(!editKey)return;
         try {
-          localStorage.setItem(editKey,JSON.stringify(snapshot().data));
+          (source?.editStore||localStorage).setItem(editKey,JSON.stringify(snapshot().data));
           if(Object.keys(changes).length) source?.edited?.();
           volatile=false;
           legacy=false;

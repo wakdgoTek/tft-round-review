@@ -25,8 +25,7 @@ from recordings import (FRAME_NAMES, combat_slot, compact_shop_button, read_json
                         view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
-ALIASES = {'DA_Ahri19': 'DA_19_Ahri', 'DA_SeraphineIndie19': 'DA_Seraphine19_Indie',
-           'DA_SeraphineRisingStar19': 'DA_Seraphine19_Indie', 'DA_SeraphineSuperstar19': 'DA_Seraphine19_Indie'}
+from meta_research import ALIASES
 POP = 'DA_Seraphine19_IndieTrait'
 ICONS = {f'DA_Seraphine19_{name}Trait': POP for name in ('Superstar', 'RisingStar')}
 # Digit shapes in the active-trait counter, sampled inside its dark badge.

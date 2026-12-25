@@ -811,7 +811,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     raise ValueError('OpenAI API 키 형식이 올바르지 않습니다.')
                 return self.send_json(200, recorder.configure(payload['enabled'], payload['autoAnalyze'], key,
                                                               remember=remember, forget=forget, provider=payload.get('provider'),
-                                                              share_stats=payload.get('shareStats')))
+                                                              share_stats=payload.get('shareStats'),
+                                                              study_consent=payload.get('studyConsentV1')))
             if self.path == '/api/app-update':
                 updater = getattr(self.server, 'app_updater', None)
                 action = payload.get('action') if isinstance(payload, dict) else None

@@ -20,8 +20,11 @@
   </section>
   <section>
     <h2>공개된 Windows 앱의 개인정보</h2>
-    <p>v0.42부터 첫 설치 시 TFT 창 자동 기록과 PC 내 기본 복기가 켜져 있습니다. 라운드 복기 화면에서 언제든지 끌 수 있습니다. 라운드 기록, 설정과 캡처는 사용자의 기기에 저장됩니다. 기록은 앱에서 확인할 수 있으며, 브라우저 저장소와 앱의 데이터 폴더에서 삭제할 수 있습니다.</p>
-    <p>녹화한 경기가 끝나면 이 PC에서 TFT 결과 파일의 기물·성급·장비와 해당 경기의 기물 구매·승급·스킬 등 이벤트를 대조합니다. 결과 덱과 라운드별 후보를 경기 기록 폴더에 저장합니다. 기물 식별을 위해 TFT 로그, 플레이어 계정 식별자 또는 이미지 원본을 공용 AI로 전송하지 않습니다.</p>
+    <p>첫 설치 시 TFT 창 자동 기록과 기본 복기가 켜집니다. 라운드 복기에서 언제든 끌 수 있습니다. v0.62부터 새 자동 기록은 한 경기만 메모리에 보관합니다. 다음 경기 기록을 시작하거나 앱을 종료하면 해당 사진·자동 복기·수정 내용이 사라집니다. 캡처는 160MiB에서 중단합니다. 구버전 기록, 사용자가 저장한 덱·수동 복기, 앱 설정은 기기에 남습니다.</p>
+    <p>경기 후 이 PC에서 TFT 결과 파일의 기물·성급·장비와 구매·승급·스킬 등 이벤트를 대조합니다. 기물 식별을 위해 TFT 로그, 플레이어 계정 식별자 또는 이미지 원본을 공용 AI로 전송하지 않습니다.</p>
+    <h3>메타덱 연구 참여 (선택)</h3>
+    <p>기본값은 꺼짐입니다. ‘분석 및 통계 설정’에서 별도로 동의하고 저장하면 그 이후 시작된 일반·랭크 경기의 종료 결과를 확인합니다. 화면 자동 기록을 꺼도 참여할 수 있습니다. 8인의 결과를 기기에서 집계해 대기열, 패치, 핵심 기물 3인 조합 및 해당 기물별 아이템의 등장·순방·1위 횟수를 Cloudflare로 전송합니다. 계정 정보, 경기 ID, 사진과 로그 원문은 보내지 않습니다. 요청 제한에는 IP를 사용합니다.</p>
+    <p>서버는 조합 경향을 연구하기 위해 패치·대기열별 합계와 중복 확인용 통계 지문을 첫 수집부터 90일 주기로 삭제합니다. 10경기 단위로 등장 10회 이상인 항목의 합계를 공개합니다. 참여를 해제하고 저장하면 이후 전송을 중단합니다. 합산된 통계는 개별 삭제할 수 없습니다. 연구용 표본은 전체 이용자의 성적을 대표하지 않습니다.</p>
     <p>전적을 요청하면 Riot ID와 서버 정보가 전적 조회에 사용됩니다. 개인 테스트 모드에서 입력한 API 키는 실행 중 요청에 사용됩니다. OpenAI 방식을 선택한 경우에만 분석에 필요한 캡처 또는 경기 정보를 OpenAI API로 전송합니다.</p>
     <p>무료 공용 AI 방식은 복기를 요청하거나 자동 복기를 켜면 라운드 번호, 연승·연패, 추정 승패와 배치, 장비 유형별 개수 등 요약 숫자를 Cloudflare Workers AI에 보냅니다. 원본 캡처, Riot ID, API 키, 메모를 보내지 않습니다. 요청 횟수 제한에는 접속 IP를 사용합니다. 헥스노트 서버는 별도 데이터베이스에 요청이나 응답을 저장하지 않습니다. 자동 복기는 분석 및 통계 설정에서 끌 수 있습니다.</p>
     <h3>인식 개선 통계 공유 (선택)</h3>
@@ -36,7 +39,7 @@
   </section>
   <section lang="en">
     <h2>Privacy summary for reviewers</h2>
-    <p>The Windows app stores recordings and preferences on the device. Free cloud reviews send only numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. The app uses Windows Credential Manager if you choose to save your OpenAI API key. Shared Riot history and aggregate statistics are pending approval. The proposed service caches history for up to two minutes, uses IP addresses for rate limiting, and retains match IDs and final board samples without account identifiers for aggregation.</p>
+    <p>From v0.62, new automatic recordings last in memory until the next capture or app exit. Legacy files, manual reviews and preferences stay on the device. Optional meta research sends numerical composition and equipment counts from completed lobbies to Cloudflare. Aggregates and duplicate detection hashes expire on a 90-day cycle. Opting out stops future contributions. Free cloud reviews send numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. Saved OpenAI keys use Windows Credential Manager. Shared Riot API history remains pending approval.</p>
   </section>
 </main>
 <footer class="site-footer"><div class="container footer-layout"><a href="https://github.com/wakdgoTek/tft-round-review/issues">앱 오류 신고</a></div></footer>
