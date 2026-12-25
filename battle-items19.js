@@ -3,6 +3,7 @@
 // Only passives reviewed for the pinned armory. Base stats stay in armory.json.
 // Each entry describes the ordinary and radiant item, plus a concise UI label.
 const Gear19 = (() => {
+  const core = typeof module === 'undefined' ? HexNoteCore : require('./hexnote-core.js');
   const effects = {
     GargoyleStoneplate: [{ plate: 10 }, { plate: 20 }, '공격 대상 지정 수에 따라 방어력·마법 저항력 증가'],
     BrambleVest: [
@@ -105,9 +106,8 @@ const Gear19 = (() => {
     return id === 'DA_ThiefsGloves' || id === 'DA_ThiefsGlovesRadiant';
   }
   function conflicts(ids, id) {
-    if (isGlove(id) || ids.some(isGlove)) return ids.length > 0;
     // Set 19 crafted and radiant items may repeat. Passive stacking is handled by plan().
-    return ids.includes(id) && (Object.hasOwn(special,id) || !lookup(id));
+    return core.equipmentConflict(ids,id,isGlove,key=>!Object.hasOwn(special,key) && !!lookup(key));
   }
   function fixedSlot(slot) {
     if (!slot.equipment || slot.equipment.length < 2) return slot;

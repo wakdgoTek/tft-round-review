@@ -117,13 +117,9 @@ const ExperimentView = (() => {
     const ctx = await getContext(false);
     if (id !== generation) return;
     const teams = E.reviewDraft(data);
-    const patch = recording?.patch || data.reviewPatch || (example ? '19.2' : '');
+    const patch = recording?.patch || data.reviewPatch || data.patch || '';
     const version = ctx.version;
-    const mismatch =
-      !ctx.valid ||
-      (data.catalogRevision && data.catalogRevision !== version.catalogRevision) ||
-      (patch && patch !== version.patch && patch !== version.dataVersion) ||
-      (data.reviewPatch && data.reviewPatch !== version.patch && data.reviewPatch !== version.dataVersion);
+    const mismatch = !ctx.valid || !HexNoteCore.matchesReview(version,data,recording?.patch);
     const source = {
       type: 'confirmed',
       round: data.state.stage,

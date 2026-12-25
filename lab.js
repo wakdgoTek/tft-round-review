@@ -1706,16 +1706,17 @@ const Lab = (() => {
     modifiers=[{},{}];
     let unknown = 0;
     let missingBoards = 0;
-    const sameRevision = review.catalogRevision && review.catalogRevision === catalogData?.dataRevision;
+    const sameRevision = !!review.catalogRevision && !!catalogData &&
+      HexNoteCore.matchesReview(HexNoteCore.version(catalogData,{}), review);
     for (const [team, key] of ['own', 'opponent'].entries()) {
       boards[team].clear();
       const board = review.boards[key];
       if (board.coverage !== '확인 가능') missingBoards += 1;
       for (const position of board.units) {
         const {row, column, name, unitId, stars} = position;
-        if (!Number.isInteger(row) || row < 1 || row > 4 || !Number.isInteger(column) || column < 1 || column > 7) continue;
+        if (!HexNoteCore.cell(row,column)) continue;
         const unit = sameRevision ? findUnit(unitId, name) : undefined;
-        const validStars = [1, 2, 3, 4].includes(stars) ? stars : 0;
+        const validStars = HexNoteCore.validStars(stars) ? stars : 0;
         if (!unit || !validStars) unknown += 1;
         const items = sameRevision ? (position.items || []).slice(0, 3) : [];
         boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, items, unresolved: unit ? '' : name});

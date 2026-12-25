@@ -1,28 +1,18 @@
 'use strict';
 
 const Experiment = (() => {
+  const core = typeof module === 'undefined' ? HexNoteCore : require('./hexnote-core.js');
   const engine = typeof module === 'undefined' ? Battle : require('./battle.js');
   const rules = typeof module === 'undefined' ? Set19 : require('./battle-set19.js');
   const gear = typeof module === 'undefined' ? Gear19 : require('./battle-items19.js');
   const cell = (u) => u.row * 10 + u.column;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   function context({ catalog: c, armory: a, rulesRevision }) {
-    const version = {
-      set: c.set,
-      patch: c.patchAtSync,
-      dataVersion: c.dataVersion,
-      catalogRevision: c.dataRevision,
-      skillRevision: c.skillRevision,
-      traitRevision: c.traitRevision,
-      itemRevision: a.combatRevision,
-      notesRevision: c.notes.revision,
-      rulesRevision,
-    };
+    const version = core.version(c, a, rulesRevision);
     const valid =
       rules.assess(c, a.combatRevision).state === 'ready' &&
       !!rulesRevision &&
-      a.set === c.set &&
-      a.version === c.dataVersion;
+      core.matchingCatalog(c, a);
     const units = new Map(c.units.map((u) => [u.id, u]));
     const items = new Map(a.items.map((i) => [i.id, i]));
     return { version, valid, units, items, profiles: a.profiles, portraits: a.portraits };
@@ -35,23 +25,7 @@ const Experiment = (() => {
     validate(ctx, demo.teams);
     return structuredClone(demo.teams);
   }
-  function reviewDraft(review) {
-    return ['own', 'opponent'].map((side) => {
-      const board = review.boards[side];
-      if (board.coverage === '미확인') return [];
-      return board.units.map((u) => ({
-        row: u.row,
-        column: u.column,
-        unitId: u.unitId || '',
-        stars: u.stars || 0,
-        // Empty arrays in legacy AI reports may mean the model saw nothing.
-        itemIds:
-          Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true) && u.items.length >= (u.itemNames?.length || 0)
-            ? [...u.items]
-            : null,
-      }));
-    });
-  }
+  const reviewDraft = core.reviewDraft;
   function validate(ctx, teams) {
     if (!ctx.valid) throw Error('패치 또는 계산 규칙이 일치하지 않습니다.');
     if (!Array.isArray(teams) || teams.length !== 2) throw Error('양쪽 보드가 필요합니다.');
@@ -61,15 +35,15 @@ const Experiment = (() => {
       const seen = new Set();
       for (const u of team) {
         const label = side + ' 덱 ' + u.row + '열 ' + u.column + '칸 · ';
-        if (![1, 2, 3, 4].includes(u.row) || ![1, 2, 3, 4, 5, 6, 7].includes(u.column) || seen.has(cell(u)))
+        if (!core.cell(u.row,u.column) || seen.has(cell(u)))
           throw Error(label + '칸 범위와 중복을 확인하세요.');
         seen.add(cell(u));
         const unit = ctx.units.get(u.unitId);
-        if (!unit?.stats.hp || !unit.stats.as || unit.stats.ad == null || ![1, 2, 3, 4].includes(u.stars))
+        if (!unit?.stats.hp || !unit.stats.as || unit.stats.ad == null || !core.validStars(u.stars))
           throw Error(label + '기물·성급 미확인');
         const ids = u.itemIds;
         if (!Array.isArray(ids)) throw Error(label + '장비 미확인 · 없으면 장비 없음을 선택하세요.');
-        if (ids.length > 3) throw Error(label + '장비는 최대 3개입니다.');
+        if (ids.length > core.slots) throw Error(label + '장비는 최대 3개입니다.');
         for (const [index, id] of ids.entries()) {
           const item = ctx.items.get(id);
           if (!item?.equipable || gear.describe(item, true).status === 'base')

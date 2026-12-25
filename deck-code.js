@@ -1,5 +1,6 @@
 'use strict';
 const DeckCode = (() => {
+  const core = typeof module === 'undefined' ? HexNoteCore : require('./hexnote-core.js');
   const planner = typeof module === 'undefined' ? Planner19 : require('./planner19.js');
   const keys = new Set(('takedowns rockStage idol gifts edmLoss instruments side bling losses freestyle recordKills hype score spotlight '+
     'beach1 beach2 clone1 clone2 indie band favorite1 favorite2 mixMode mixStage mixHp mixAd mixAp mixGold fragments '+
@@ -12,11 +13,11 @@ const DeckCode = (() => {
     const pair=x=>Array.isArray(x)&&x.length===2;
     check(pair(s?.boards)&&pair(s.modifiers)&&typeof s.traits==='boolean'&&typeof s.spells==='boolean');
     const boards=s.boards.map(team=>{
-      check(Array.isArray(team)&&team.length<=28);
+      check(Array.isArray(team)&&team.length<=core.capacity);
       const seen=new Set();
       return team.map(u=>{
-        check(u&&bounded(u.row,1,4)&&bounded(u.column,1,7)&&bounded(u.stars,0,4));
-        const pos=u.row+'/'+u.column;
+        check(u&&core.cell(u.row,u.column)&&(u.stars===0||core.validStars(u.stars)));
+        const pos=core.cell(u.row,u.column);
         check(!seen.has(pos),'한 칸에 두 기물이 있습니다.');
         seen.add(pos);
         const out={row:u.row,column:u.column,stars:u.stars,items:[]};
@@ -29,7 +30,7 @@ const DeckCode = (() => {
         }
         if(sharing)check(u.stars>0,'공유 전에 성급을 지정하세요.');
         if(u.contract===true)out.contract=true;
-        check(u.items===undefined||Array.isArray(u.items)&&u.items.length<=3);
+        check(u.items===undefined||Array.isArray(u.items)&&u.items.length<=core.slots);
         for(const id of u.items||[]) {
           check(ctx.items.get(id)?.equipable && !ctx.conflicts(out.items,id),'사용할 수 없는 아이템 조합입니다.');
           out.items.push(id);
@@ -57,10 +58,8 @@ const DeckCode = (() => {
   }
   function encode(data,ctx) {
     const s=validate(data.current,ctx,true);
-    const teams=s.boards.map(t=>t.map(u=>[u.id,u.row,u.column,u.stars,u.items,!!u.contract]));
-    check(teams.some(t=>t.length),'먼저 기물을 배치하세요.');
-    const body=JSON.stringify([data.season,data.patch,teams,s.modifiers,s.spells,s.traits]);
-    return 'HN1.'+btoa(String.fromCharCode(...new TextEncoder().encode(body))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+    check(data.season===ctx.season,'현재 시즌의 덱만 공유할 수 있습니다.');
+    return core.encodeDeck(data.season,data.patch,s);
   }
   function decode(code,ctx) {
     check(/^HN1\.[\w-]{1,60000}$/.test(code));
@@ -74,7 +73,7 @@ const DeckCode = (() => {
     check(season===ctx.season,'다른 시즌의 덱은 현재 보드에 적용할 수 없습니다.');
     check(typeof patch==='string'&&patch.length<=32&&Array.isArray(teams)&&teams.length===2);
     const boards=teams.map(t=>{
-      check(Array.isArray(t)&&t.length<=28);
+      check(Array.isArray(t)&&t.length<=core.capacity);
       return t.map(row=>{
         check(Array.isArray(row)&&row.length===6);
         const [id,r,column,stars,items,contract]=row;

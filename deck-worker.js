@@ -1,5 +1,5 @@
 'use strict';
-importScripts('/battle-set19.js','/battle-items19.js','/battle.js');
+importScripts('/hexnote-core.js','/battle-set19.js','/battle-items19.js','/battle.js');
 self.onmessage=({data})=>{
   const {cases,units,items,roles,revision}=data;
   const prepare=team=>team.map(u=>{

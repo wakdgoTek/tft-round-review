@@ -1,5 +1,5 @@
 'use strict';
-importScripts('/battle-set19.js', '/battle-items19.js', '/battle.js', '/experiment-core.js');
+importScripts('/hexnote-core.js', '/battle-set19.js', '/battle-items19.js', '/battle.js', '/experiment-core.js');
 
 self.onmessage = ({ data: { ctx, teams, variants } }) => {
   try {

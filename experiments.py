@@ -23,7 +23,7 @@ IDENTIFIER = re.compile(r'[0-9a-f]{32}')
 @lru_cache(maxsize=1)
 def rules_revision():
     digest = hashlib.sha256()
-    for name in ('battle.js', 'battle-set19.js', 'battle-items19.js', 'experiment-core.js'):
+    for name in ('battle.js', 'battle-set19.js', 'battle-items19.js', 'hexnote-core.js', 'experiment-core.js'):
         digest.update((ROOT / name).read_bytes().replace(b'\r\n', b'\n'))
     return digest.hexdigest()[:20]
 

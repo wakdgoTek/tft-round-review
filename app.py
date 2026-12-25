@@ -80,6 +80,7 @@ FIELDS = {
 }
 ASSETS = {
     '/experiment-demo.json': ('experiment-demo.json', 'application/json; charset=utf-8'),
+    '/hexnote-core.js': ('hexnote-core.js', 'text/javascript; charset=utf-8'),
     '/experiment-core.js': ('experiment-core.js', 'text/javascript; charset=utf-8'),
     '/experiment-worker.js': ('experiment-worker.js', 'text/javascript; charset=utf-8'),
     '/experiment.js': ('experiment.js', 'text/javascript; charset=utf-8'),
