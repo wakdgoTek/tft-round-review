@@ -6,7 +6,7 @@ const Set19 = (() => {
   const revision = '4d2133ad3abc5e9c';
   const skillRevision = 'eb9630d440da2b24';
   const traitRevision = '6a8d8866ce0e357a';
-  const combatRevision = '7241145fe49aebf7';
+  const combatRevision = 'eb986e76478f37c2';
   const notesRevision = 'dda8ebcd93a118e2';
   // A unit fingerprint alone cannot detect an item-only patch or a season switch.
   function rosterMatches(data) {
@@ -109,7 +109,7 @@ const Set19 = (() => {
     },
     Lux: { hit: 'm1', splash: 'm2', limit: 1, deathMana: 8 },
     RenataGlasc: { dot: 'm1', seconds: 15, stacks: 2, spread: 2, charm: 3, lowerStarCharm: 6 },
-    Renekton: { grow: 'h1', area: 'p1' },
+    Renekton: { grow: 'h1', area: 'p1', centered: true },
     Lucian: { hit: 'p1', hits: 2, projectile: true },
     Lulu: {
       alternateBuff: 'm1',
@@ -130,7 +130,7 @@ const Set19 = (() => {
     Annie: { shield: 's1', area: 'm1', flame: 2, burn: 4, uncertain: '불길은 전방 2칸 120도 가정' },
     Ashe: { shots: 6, shot: 'p1', pellets: 3, shotAS: 0.5 },
     Ezreal: { hit: 'p1', splash: 'p2', projectile: true },
-    Illaoi: { heal: 'h1', area: 'm1', radius: 2, limit: 2 },
+    Illaoi: { heal: 'h1', area: 'm1', straight: 2, uncertain: '대상 방향으로 두 칸 투영 · 퀘스트 보상 제외' },
     Jax: { hit: 'm1', spellLeech: 0.2, speed: 0.15, edm: 'm2', beams: 2 },
     Camille: { area: 'p2', switchHit: 'p1', cone: 2, uncertain: '발차기는 전방 120도 · 최대 2칸 가정' },
     Karthus: { hit: 'm1', recast: 0.7 },
@@ -140,7 +140,7 @@ const Set19 = (() => {
     Draven: { hit: 'p1', zone: 'p2', seconds: 3, projectile: true },
     Malzahar: { hit: 'm1', area: 'm2', bursts: 4, shred: 4 },
     Bard: { area: 'm1', falloff: 0.3, radius: 3, projectile: true },
-    Braum: { shield: 's1', area: 'm1', stun: 1 },
+    Braum: { shield: 's1', area: 'm1', stun: 1, centered: true },
     Briar: {
       heal: 'h1',
       area: 'p1',
@@ -152,7 +152,7 @@ const Set19 = (() => {
       cleaveShot: 'p2',
       uncertain: '가장 먼 대상 주변 빈칸으로 도약 · 강화 가르기는 대상 인접 1칸 가정',
     },
-    Viego: { hit: 'p1', hits: 10 },
+    Viego: { hit: 'p1', hits: 10, swords: true },
     Senna: { hit: 'p1', marked: 'p2', projectile: true },
     Swain: { transform: 'h1', repeatHeal: 'h2', persistent: 'm1', pulseGain: 'm2' },
     Syndra: { hit: 'm1', splash: 'm2', limit: 1, radius: 8, projectile: true },
@@ -734,6 +734,8 @@ const Set19 = (() => {
   function spellChoices(slots, requested = {}) {
     const units = new Set(slots.map((s) => key(s.unit.id)));
     const result = {};
+    if (units.has('Viego')) result.takedowns = Number.isInteger(requested.takedowns) &&
+      requested.takedowns>=0 && requested.takedowns<=historyLimits.takedowns ? requested.takedowns : 0;
     if (units.has('Aphelios')) result.fragments = fragmentChoice(requested.fragments);
     if (units.has('Jinx')) result.missiles = missileChoice(requested.missiles);
     if (units.has('Aurora')) result.blinkRange = rangeChoice(requested.blinkRange);
@@ -741,6 +743,8 @@ const Set19 = (() => {
     return result;
   }
   function battleSkill(skill, bonus, choices) {
+    if (skill?.swords) return {...skill,hits:skill.hits+Math.floor((choices?.takedowns||0)/8),
+      uncertain:'입력한 교전 전 처치 관여 기준 · 검 적중 지연과 전투 중 증가 제외'};
     if (skill?.snip || skill?.blast) {
       const range = rangeChoice(choices?.[skill.snip ? 'dashRange' : 'blinkRange']);
       return {
@@ -769,6 +773,7 @@ const Set19 = (() => {
   const hypeFactors = [0, 1, 1.5, 2.5, 3];
   const highScores = [50000, 80000, 125000, 175000, 275000, 500000, 700000, 1000000];
   const historyLimits = {
+    takedowns: 999,
     bling: 99999,
     losses: 99,
     freestyle: trueDamage.assistsPerHeal - 1,

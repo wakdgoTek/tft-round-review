@@ -55,6 +55,37 @@ const Lab = (() => {
   let lastResult;
   let refreshing = false;
   let ready = Promise.resolve();
+  let armoryReady;
+  const deckContext=()=>({season:catalogData?.set,units:lookup,items:itemLookup,portraits,portraitRoster,
+    augments:Battle.augments,conflicts:Gear19.conflicts});
+  function pack(state) {
+    return {...state,boards:state.boards.map(t=>[...t.values()].sort(Battle.boardOrder))};
+  }
+  function captureDeck() {
+    return {season:catalogData.set,patch:catalogData.patchAtSync,revision:simulationContext(catalogData),
+      current:pack(snapshot()),base:baseline?pack(baseline.state):null};
+  }
+  function unpack(state){
+    const valid=DeckCode.validate(state,deckContext());
+    return {...valid,boards:valid.boards.map(t=>new Map(t.map(u=>[slotId(u.row,u.column),u])))};
+  }
+  function restoreDeck(data,undo) {
+    if(data.season!==catalogData.set)throw Error('시즌이 변경되었습니다.');
+    const current=unpack(data.current);
+    const base=data.base?unpack(data.base):null;
+    if(undo)checkpoint({...snapshot(),reference:baseline?.state||null});
+    baseline=base?{state:base}:null;
+    lastResult=null;
+    byId('battle-results').hidden=true;
+    applyState(current);
+    updateBaseline();
+    byId('lab-import').textContent=(data.patch!==catalogData.patchAtSync||data.revision&&data.revision!==simulationContext(catalogData))
+      ? '이전 패치 배치입니다. 현재 패치 수치로 다시 계산합니다.'
+      : (undo?'배치를 적용했습니다. 실행 취소로 이전 배치에 돌아갑니다.':'작업 중인 배치를 복원했습니다.');
+  }
+  const library=deckLibrary({context:deckContext,capture:captureDeck,restore:restoreDeck,
+    experiment:deckStudy({capture:captureDeck,context:deckContext,restore:restoreDeck,
+      sources:()=>({profiles,revision:ruleRevision(),valid:Set19.assess(catalogData,combatRevision).state==='ready'})})});
 
   function updateView(openLab) {
     selectAppView(openLab ? 'lab' : 'review');
@@ -98,6 +129,7 @@ const Lab = (() => {
     byId('battle-results').hidden = true;
   }
   function checkpoint(state=snapshot()) {
+    library.changed();
     history.push(state);
     if (history.length > 40) history.shift();
     redo.length = 0;
@@ -105,9 +137,16 @@ const Lab = (() => {
   }
   function restore(from, to) {
     if (!from.length) return;
-    to.push(snapshot());
     const state = from.pop();
+    const next=snapshot();
+    if(Object.hasOwn(state,'reference')){
+      next.reference=baseline?.state||null;
+      baseline=state.reference?{state:state.reference}:null;
+      updateBaseline();
+    }
+    to.push(next);
     applyState(state);
+    library.changed();
     updateHistory();
     byId('lab-import').textContent = from === history ? '변경을 취소했습니다.' : '변경을 다시 적용했습니다.';
   }
@@ -155,7 +194,7 @@ const Lab = (() => {
   byId('lab-undo').onclick = () => restore(history, redo);
   byId('lab-redo').onclick = () => restore(redo, history);
   document.addEventListener('keydown', event => {
-    if (byId('lab-view').hidden || event.target.closest('input,textarea,select,[contenteditable]') || event.altKey) return;
+    if (byId('lab-view').hidden || byId('deck-dialog').open || event.target.closest('input,textarea,select,[contenteditable]') || event.altKey) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y') {
         event.preventDefault();
@@ -702,7 +741,7 @@ const Lab = (() => {
   const rockStages={2:'2스테이지',3:'3스테이지',4:'4스테이지',5:'5스테이지',6:'6스테이지 이상'};
   const choiceLists={fragments:Set19.fragmentModes,dashRange:Set19.moveRanges,blinkRange:Set19.moveRanges,gifts:Set19.giftModes,missiles:Set19.missileCounts,edmLoss:Set19.edmLosses,rockStage:rockStages,band:Set19.bands,side:Set19.recordSides,indie:Set19.indieForms};
   const mixLabels = {mixHp:'체력',mixAd:'공격력',mixAp:'주문력',mixGold:'골드 확률'};
-  const choiceNames={fragments:'아펠리오스 · 분열탄 가정',dashRange:'그웬 · 돌진 거리 가정',blinkRange:'오로라 · 점멸 거리 가정',gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
+  const choiceNames={takedowns:'비에고 · 누적 처치 관여',fragments:'아펠리오스 · 분열탄 가정',dashRange:'그웬 · 돌진 거리 가정',blinkRange:'오로라 · 점멸 거리 가정',gifts:'Ionic Spark · 선물 가정',missiles:'징크스 · 시전당 발사 수 가정',edmLoss:'잭스 · 관통당 감소 가정',rockStage:'락 스테이지',idol:'지옥의 우상',mixMode:'일류 비트',mixStage:'골드 스테이지',...mixLabels,bling:'전투 전 블링',losses:'직전 B면 연패',freestyle:'아칼리 처치 관여',hype:'전투 전 열광',score:'전투 전 8비트 점수',band:'소나 · 참여 밴드',side:'True Damage 레코드',favorite1:'HEARTSTEEL 최애 1',favorite2:'HEARTSTEEL 최애 2',recordKills:'전투 전 계약 처치',clone1:'라칸 분신 1',clone2:'라칸 분신 2',indie:'세라핀 · 누적 3성 승급',instruments:'작곡가 악기',spotlight:'스포트라이트',beach1:'비치 팝 악기 1',beach2:'비치 팝 악기 2'};
   Battle.augmentKeys.forEach((key,i)=>choiceNames[key]='증강 '+(i+1));
   function choiceLabel(key,value) {
     if(Battle.augmentKeys.includes(key))return Battle.augments[value]?.[0]||'없음';
@@ -849,6 +888,7 @@ const Lab = (() => {
         if(!origin){origin=current;checkpoint();}
         const next=mixer.adjust(origin,key,input.valueAsNumber);
         Object.assign(modifiers[team],next.fields);
+        library.changed();
         display(next);
       };
       input.onchange=input.onblur=input.onpointercancel=()=>{origin=null;};
@@ -908,6 +948,10 @@ const Lab = (() => {
     if(mix)mixerControls(controls,team,mix);
     for(const [key,value] of Object.entries(choices)) {
       if(key.startsWith('mix'))continue;
+      if(key==='takedowns'){
+        controls.append(historyField(team,key,value,n=>'검 '+(10+Math.floor(n/8))+'개'));
+        continue;
+      }
       if(key==='bling'||key==='losses'||key==='freestyle'){
         const hint=n=>key==='losses'?'패배 시 +'+Set19.trueDamage.onLoss(n):key==='freestyle'?'체력 +1까지 '+(Set19.trueDamage.assistsPerHeal-n)+'회':
           choices.side==='B'?'승리 시 −'+format.format(-Set19.trueDamage.onWin(n)):'보유량';
@@ -1613,7 +1657,7 @@ const Lab = (() => {
     showCompatibility();
     drawCosts();
     if (assetsChanged) drawItems();
-    refreshArmory(data.dataVersion, force || changed);
+    armoryReady=refreshArmory(data.dataVersion, force || changed).then(()=>itemVersion && library.start());
     byId('data-version').textContent = `세트 ${data.set} · ${data.complete}/${data.units.length}기물 · Data Dragon ${data.dataVersion}`;
     byId('data-status').textContent = data.updateStatus || '';
     const container = byId('patch-details');
@@ -1690,7 +1734,7 @@ const Lab = (() => {
     byId('battle-run').textContent=baseline?'기준과 비교 · 20회':'모의전투 20회';
     if(!baseline) return;
     const b=baseline.result;
-    byId('reference-score').textContent='기준  '+b.totals[0]+'승 / '+b.trials+'회';
+    byId('reference-score').textContent=!b?'비교 기준 복원됨 · 실행 시 다시 계산':'기준  '+b.totals[0]+'승 / '+b.trials+'회';
   }
 
   function applyState(state) {
@@ -1709,6 +1753,7 @@ const Lab = (() => {
   };
   byId('reference-clear').onclick=()=>{
     baseline=null;
+    library.changed();
     updateBaseline();
     if(!byId('battle-results').hidden) renderBattle();
     byId('battle-run').focus();
@@ -1723,6 +1768,7 @@ const Lab = (() => {
     pin.id='reference-save';
     pin.onclick=()=>{
       baseline={result,state:snapshot()};
+      library.changed();
       updateBaseline();
       renderBattle();
       byId('reference-restore').focus();
@@ -2193,6 +2239,12 @@ const Lab = (() => {
   };
   byId('battle-run').addEventListener('click', () => {
     try {
+      if(baseline&&!baseline.result) {
+        const state=baseline.state;
+        baseline.result=Battle.compare(...state.boards.map(combatSlots),state.spells,{
+          traits:state.traits,choices:state.modifiers,revision:ruleRevision(),context:simulationContext(catalogData)});
+        updateBaseline();
+      }
       lastResult=Battle.compare(...simulationInput());
       renderBattle();
       byId('battle-results').focus();
@@ -2206,7 +2258,7 @@ const Lab = (() => {
   ready = fetch('/api/catalog').then((response) => {
     if (!response.ok) throw new Error();
     return response.json();
-  }).then(renderData).catch(() => { byId('data-status').textContent = '저장된 기물 데이터를 읽지 못했습니다.'; });
+  }).then(data=>{renderData(data);return armoryReady;}).catch(() => { byId('data-status').textContent = '저장된 기물 데이터를 읽지 못했습니다.'; });
   ready.then(() => refresh(false));
   setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
 

@@ -32,6 +32,31 @@ const Battle = (() => {
     }),
   );
 
+  // Fast path in open lanes. Only search the 56-cell board when every
+  // direct step is occupied. A detour may initially leave the gap unchanged.
+  function stepToward(a, target, reach, occupied) {
+    const gap=distance(a,target);
+    if(gap<=reach)return null;
+    const free=neighbors[a.y][a.x].filter(c=>!occupied.has(positionKey(c)));
+    const direct=free.find(c=>distance(c,target)<gap);
+    if(direct)return direct;
+    const seen=new Set(occupied);
+    seen.add(positionKey(a));
+    const queue=free.map(c=>({cell:c,first:c}));
+    for(const c of free)seen.add(positionKey(c));
+    for(let i=0;i<queue.length;i++){
+      const {cell,first}=queue[i];
+      for(const next of neighbors[cell.y][cell.x]){
+        const key=positionKey(next);
+        if(seen.has(key))continue;
+        if(distance(next,target)<=reach)return first;
+        seen.add(key);
+        queue.push({cell:next,first});
+      }
+    }
+    return null;
+  }
+
   function random(seed) {
     let state = seed >>> 0;
     return () => {
@@ -105,7 +130,7 @@ const Battle = (() => {
       ap: 1 + (gear.abilityPower || 0) / 100,
       as: stats.as,
       speed: (gear.attackSpeed || 0) / 100,
-      range: stats.range,
+      range: stats.range+(equipment?.cannon||0),
       armor: stats.armor + (gear.armor || 0),
       mr: stats.mr + (gear.magicResist || 0),
       mana,
@@ -429,7 +454,7 @@ const Battle = (() => {
     const stacks = (b.swift || 0) * Math.min(5, Math.floor(time / 2));
     const kda = b.kda >= 3 ? 0.45 * Math.max(0, 1 - (time - a.kdaStart) / 8) * (b.kda >= 4 ? 1.25 : 1) : 0;
     return (
-      a.speed +
+      a.speed + (a.gear?.hatchet ? a.missing*1.5 : 0) +
       kda +
       (a.shots ? s.shotAS || 0 : 0) +
       (a.linkUntil > time ? (a.linkSpeed * (a.linkUntil - time)) / a.linkDuration : 0) +
@@ -909,7 +934,9 @@ const Battle = (() => {
     }
     const near = ordered(target, enemies);
     const radius = s.explosion && a.casts % 3 === 0 ? 2 : s.radius || 1;
-    const surrounding = near.filter((t) => distance(target, t) <= radius);
+    const surrounding = s.straight
+      ? ray(a,target,enemies).filter(t=>distance(a,t)<=s.straight)
+      : near.filter(t=>distance(s.centered?a:target,t)<=radius);
     const nearby = surrounding.slice(0, s.limit || surrounding.length);
     const multiplier = (1 + (s.projectile ? b.encore || 0 : 0)) * (s.explosion || 1);
     const aux = {
@@ -1307,6 +1334,7 @@ const Battle = (() => {
         : Math.max(
             0.1,
             a.amp +
+              (a.gear?.sniper&&distance(a,t)>=4?a.gear.sniper:0) +
               (t.tank ? a.gear?.tankAmp || 0 : 0) +
               (a.flailEnd > time ? a.flailStacks * a.gear.flail : 0) -
               (a.weaken > time ? 0.1 : 0),
@@ -1355,7 +1383,8 @@ const Battle = (() => {
       redirected = receive(t.soulmate, split, time, a);
       t.redirected = (t.redirected || 0) + redirected;
     }
-    const effective = receive(t, incoming, time, a, event.execute) + redirected;
+    const threshold = !event.itemDamage&&a.gear?.collector ? Math.max(a.gear.collector,event.execute||0) : event.execute;
+    const effective = receive(t, incoming, time, a, threshold) + redirected;
     if (a.gear) items.onHit(event, crit, effective, time, teams[a.team], heal, gainMana);
     if (t.gear) items.defend(t, before, time, shield, grow, gainMana, heal);
     if (redirected && t.soulmate.gear)
@@ -1406,7 +1435,9 @@ const Battle = (() => {
     if (t.finishers) watchHealth(t, before, teams[t.team], queue);
     if (redirected && t.soulmate.finishers)
       watchHealth(t.soulmate, t.soulmate.hp + redirected, teams[t.team], queue);
-    if (event.itemDamage) {
+    if (event.teamPulse) {
+      if(t.hp<=0)t.lastAttacker=null;
+    } else if (event.itemDamage) {
       a.gearDamage += effective;
       if (event.burn && effective > 0) a.burnTicks = (a.burnTicks || 0) + 1;
     } else rules.onDamage(a, t, effective, spell, event.burn, teams[a.team], time, heal);
@@ -1441,12 +1472,13 @@ const Battle = (() => {
         a.flowerKills = (a.flowerKills || 0) + 1;
       }
       charmDeath(t, time);
-      rules.onKill(a, teams[a.team], grow, t);
+      if(a.gear?.cannon)a.range++;
+      if(!event.teamPulse)rules.onKill(a, teams[a.team], grow, t);
       spread(t, teams[t.team], time, queue);
     }
     if (redirected > 0 && t.soulmate.hp <= 0) {
       charmDeath(t.soulmate, time);
-      rules.onKill(a, teams[a.team], grow, t.soulmate);
+      if(!event.teamPulse)rules.onKill(a, teams[a.team], grow, t.soulmate);
       spread(t.soulmate, teams[t.team], time, queue);
     }
     if (event.itemDamage) return;
@@ -1494,6 +1526,11 @@ const Battle = (() => {
     DA_SweetTreats: ['달콤한 간식','각자 장착한 아이템당 체력 +16 · 모루 보상 제외'],
     DA_TonsOfStatsI: ['엄청나게 이로운 효과!','아군 체력 +44, 공격력·주문력·공속 +4%, 방어력·마저·마나 +4'],
     DA_TonsOfStatsII: ['엄청나게! 이로운! 효과!','아군 체력 +88, 공격력·주문력·공속 +8%, 방어력·마저·마나 +8'],
+    DA_PartialAscension: ['불완전한 초월','12초 후 피해 증폭 +20%'],
+    DA_TheDrop: ['절정','12초에 아군 최대 체력 12% 회복, 적 최대 체력 8% 고정 피해'],
+    DA_HealingOrbsI: ['회복의 구','적 탈락 시 가장 가까운 생존 아군 한 명이 체력 250 회복'],
+    DA_HealingOrbsII: ['회복의 구 II','적 탈락 시 가장 가까운 생존 아군 한 명이 체력 575 회복'],
+    DA_CritQuintessence: ['치명타 룬+','치명타 확률 +1% · 골드 지급 제외'],
     DA_Ascension: ['초월','12초 후 피해 증폭 +35%'],
     DA_ThatsThatEspresso: ['에스프레소','공격 속도 +10%, 12초부터 +30% · 곡궁 지급 제외'],
   });
@@ -1564,7 +1601,12 @@ const Battle = (() => {
           add('health',11*n);
           for(const key of ['attackDamage','abilityPower','attackSpeed','armor','magicResist','mana'])add(key,n);
         }
-        if(id==='DA_Ascension')bonus.augmentAscend=true;
+        if(id==='DA_Ascension')add('augmentAscend',.35);
+        if(id==='DA_PartialAscension')add('augmentAscend',.20);
+        if(id==='DA_TheDrop')bonus.drop=true;
+        if(id==='DA_HealingOrbsI')add('orb',250);
+        if(id==='DA_HealingOrbsII')add('orb',575);
+        if(id==='DA_CritQuintessence')add('critChance',1);
         if(id==='DA_ThatsThatEspresso'){add('attackSpeed',10);bonus.espresso=true;}
       }
       profile.bonuses[index]=bonus;
@@ -1638,9 +1680,18 @@ const Battle = (() => {
       team.map(({ slot, skill, bonus, equipment }) => startUnit(slot, i, rng, skill, bonus, equipment)),
     );
     const trace = frames && { frames, actors: teams.flat() };
+    // Store per-tick positions only for the one trial explicitly opened for review.
+    const timeline=inspect==='replay'?[]:null;
+    function record(t){
+      if(!timeline)return;
+      timeline.push({t,units:trace.actors.flatMap((a,index)=>a.hp>0?[{
+        index,x:a.x,y:a.y,hp:Math.round(a.hp),max:Math.round(a.maxHp),shield:Math.round(a.shield),
+        mana:Math.round(a.mana),casts:a.casts
+      }]:[])});
+    }
     teams.forEach((team, i) => {
       rules.setup(team, teams[1 - i], distance);
-      items.setup(team, teams[1 - i]);
+      items.setup(team, teams[1 - i], distance);
       const painter = team.find((a) => a.skill?.skate);
       if (painter) {
         const paint = { cells: new Set(), vulnerability: painter.skill.vulnerability };
@@ -1665,6 +1716,7 @@ const Battle = (() => {
       untargetableEnd = 0;
     const carriers = teams.flat().filter((a) => a.gear?.spark || a.gear?.aura);
     const audiences = teams.filter((team) => team[0].audience);
+    record(0);
     const infiltrators = teams.flat().filter((a) => a.skill?.veil);
     if (infiltrators.length) {
       const occupied = new Set(teams.flat().map(positionKey));
@@ -1680,6 +1732,7 @@ const Battle = (() => {
         untargetableEnd = Math.max(untargetableEnd, a.untargetableUntil);
       }
     }
+    const teamEffects=teams.map(side=>({drop:side.some(a=>a.bonus.drop),orb:side.find(a=>a.bonus.orb)?.bonus.orb}));
     const arcane=teams.map(side=>side.some(a=>a.bonus.arcaneVictory));
     for (; time < MAX_TIME; time += STEP) {
       const alive = teams.map((team) => team.filter((a) => a.hp > 0));
@@ -1687,10 +1740,18 @@ const Battle = (() => {
       const actors = time % (2 * STEP) ? [...alive[1], ...alive[0]] : alive.flat();
       const occupied = new Set(actors.map(positionKey));
       const queue = [];
+      if(time===12)teamEffects.forEach((fx,i)=>{
+        if(!fx.drop)return;
+        for(const ally of alive[i])heal(ally,ally,ally.maxHp*.12);
+        // Neutral source: do not award an arbitrary champion a kill, damage or on-hit proc.
+        const source={team:i,bonus:{},impacts:0,dealt:0};
+        for(const target of alive[1-i])queue.push({actor:source,target,amount:target.maxHp*.08,
+          kind:'pure',itemDamage:true,teamPulse:true,spell:false});
+      });
       for (const a of actors) {
         if (a.gear?.plate || a.gear?.shroud) items.resist(a, alive[1 - a.team], time);
         if(time===12){
-          if(a.bonus.augmentAscend)a.amp+=.35;
+          if(a.bonus.augmentAscend)a.amp+=a.bonus.augmentAscend;
           if(a.bonus.espresso)a.speed+=.20;
           if(a.bonus.river)a.manaRegen+=2;
         }
@@ -1708,6 +1769,7 @@ const Battle = (() => {
         const s = a.skill,
           b = a.bonus;
         gainMana(a, a.manaRegen * STEP);
+        if(a.manazaneEnd>=time)gainMana(a,a.gear.manazane*STEP,true);
         const unstoppable = b.unstoppable || a.unstoppableUntil > time;
         if ((a.stun > time && !unstoppable && !s?.song) || a.nextAction > time) continue;
         const enemies = alive[1 - a.team].filter((t) => t.hp > 0 && !(t.hiddenUntil > time));
@@ -1727,8 +1789,9 @@ const Battle = (() => {
         const visible = eligible.filter((t) => !t.bonus.mist || time >= 12);
         const candidates = visible.length ? visible : eligible;
         let [target, gap] = nearest(a, candidates, rng);
+        // Keep an equally close, still targetable opponent between attacks.
+        if ((!casting || s?.snip) && a.focus && candidates.includes(a.focus) && distance(a, a.focus) === gap) target = a.focus;
         if (s?.snip && s.moveRange) {
-          if (a.focus && candidates.includes(a.focus) && distance(a, a.focus) === gap) target = a.focus;
           if (a.focus !== target) {
             const previous = positionKey(a);
             gap = dashOnAcquire(a, target, occupied);
@@ -1738,13 +1801,11 @@ const Battle = (() => {
         a.focus = target;
         if (gap > (casting && s.reach ? s.reach : a.range) && !(s?.finish && a.buffEnd > time) && !s?.song) {
           if (a.moveAfter > time) continue;
-          const options = neighbors[a.y][a.x].filter(
-            (c) => !occupied.has(positionKey(c)) && distance(c, target) < gap,
-          );
-          options.sort((l, r) => distance(l, target) - distance(r, target));
-          if (options.length) {
+          const reach=casting && s.reach ? s.reach : a.range;
+          const next=stepToward(a,target,reach,occupied);
+          if (next) {
             occupied.delete(positionKey(a));
-            Object.assign(a, options[0]);
+            Object.assign(a, next);
             occupied.add(positionKey(a));
           }
           a.moveAfter = time + 0.5;
@@ -1763,6 +1824,7 @@ const Battle = (() => {
           if (a.auras && !s.timer) items.spark(a, a.mana, queue, distance);
           const finish = trace && observeCast(trace, a, time, queue);
           cast(a, target, alive[a.team], enemies, time, queue, occupied, candidates);
+          if(a.gear?.manazane && !a.manazaneEnd)a.manazaneEnd=time+5;
           finish?.();
           if (s.slash) untargetableEnd = Math.max(untargetableEnd, a.slashUntil);
           a.nextAction = time + (s.landing ? s.seconds : (s.slash?.seconds ?? 0.5));
@@ -1770,6 +1832,14 @@ const Battle = (() => {
           if (target.skill?.tumble) tumble(target, a, alive[a.team], time, occupied);
           const start = queue.length;
           basic(a, target, enemies, time, queue, rng);
+          if(a.gear?.hydra||a.gear?.hatchet){
+            const splash=a.gear.hydra?a.maxHp*a.gear.hydra+a.ad*rules.attackScale(a)*.04:0;
+            for(const other of enemies){
+              if(other!==target&&(!splash||distance(other,target)>1))continue;
+              const amount=splash+(other===target?a.maxHp*(a.gear.hatchet||0):0);
+              queue.push({actor:a,target:other,amount,kind:'armor',spell:false,itemDamage:true});
+            }
+          }
           if (a.gear) {
             items.onAttack(a, grow, gainMana);
             if (a.gear.nashor)
@@ -1783,8 +1853,15 @@ const Battle = (() => {
         }
       }
       for (const event of queue) apply(event, teams, time, rng, queue);
+      for(const fallen of actors)if(fallen.hp<=0){
+        const side=1-fallen.team,amount=teamEffects[side].orb;
+        if(!amount||fallen.expired)continue;
+        const recipient=ordered(fallen,alive[side].filter(a=>a.hp>0))[0];
+        if(recipient)heal(recipient,recipient,amount);
+      }
       for (const a of carriers) if (a.hp > 0) items.countAura(a, alive[1 - a.team], STEP, distance);
       for (const team of audiences) advanceClassic(team, time, trace);
+      record(time+STEP);
       // Observe after simultaneous hits, automatic recasts and any revival.
       if (inspect)
         for (const a of actors) {
@@ -1797,7 +1874,7 @@ const Battle = (() => {
       (team) => team.reduce((sum, a) => sum + a.hp, 0) / team.reduce((sum, a) => sum + a.maxHp, 0),
     );
     const result = live[0] === live[1] ? 2 : live[0] ? 0 : 1;
-    return { result, time, hp, teams };
+    return { result, time, hp, teams, timeline };
   }
 
   // Give equivalent boards the same turn order regardless of drag/drop history.
@@ -1965,7 +2042,7 @@ const Battle = (() => {
     if (!Number.isInteger(index) || index < 0 || index >= TRIALS)
       throw new RangeError('전투 번호가 올바르지 않습니다.');
     const frames = [];
-    const outcome = runTrial(saved, trialSeed(index), frames, true);
+    const outcome = runTrial(saved, trialSeed(index), frames, 'replay');
     if (outcome.result !== report.outcomes[index])
       throw new Error('다시 계산한 승패가 달라 장면을 표시하지 않았습니다. 다시 실행하세요.');
     const order = outcome.teams.flat();
@@ -2000,7 +2077,7 @@ const Battle = (() => {
         };
       }),
     );
-    return { index, teams, seconds: outcome.time, hp: outcome.hp, result: outcome.result, frames };
+    return { index, teams, seconds: outcome.time, hp: outcome.hp, result: outcome.result, frames, timeline:outcome.timeline };
   }
 
   function compare(own, opponent, spells, options = {}) {
@@ -2208,6 +2285,7 @@ const Battle = (() => {
 
   return {
     position,
+    stepToward,
     distance,
     abilityFor,
     augments, augmentKeys, augmentTargets,

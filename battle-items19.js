@@ -68,7 +68,22 @@ const Gear19 = (() => {
     BlueBuff: [{ start: 10 }, { start: 20 }, '시작 마나'],
     Bloodthirster: [{ blood: 0.25, vamp: 0.15 }, { blood: 0.5, vamp: 0.3 }, '체력 50% 보호막과 추가 흡혈'],
   };
+  // Only fixed, documented effects for this armory. Keep duplicate rules separate.
+  const special={
+    DA_RanduinsOmen:[{randuin:40},'시작 시 1칸 이내 방어력·마저 +40'],
+    DA_ZekesHerald:[{zeke:.33},'같은 열 2칸 내 공격 속도 +33%'],
+    DA_ChaliceOfPower:[{chalice:.25},'같은 열 2칸 내 주문력 +25%, 마나 재생 +1'],
+    DA_Artifact_RapidFireCannon:[{cannon:1},'사거리 +1, 직접 처치 시 +1'],
+    DA_Artifact_NavoriFlickerblade:[{navori:.04},'공격마다 공속 +4%, 3회마다 공격력·주문력 +2%'],
+    DA_Artifact_SnipersFocus:[{sniper:.4},'4칸 이상 피해 증폭 +40%'],
+    DA_Artifact_MogulsMail:[{mail:1},'피해 시 양 저항력 +1, 체력 +3 · 35중첩, 골드 제외'],
+    DA_Artifact_HellfireHatchet:[{hatchet:.03},'기본 공격 추가 피해와 잃은 체력 비례 공격 속도'],
+    DA_Artifact_Manazane:[{manazane:22},'첫 시전 후 5초에 걸쳐 마나 110'],
+    DA_Artifact_GoldCollector:[{collector:.12},'기본 공격·스킬로 체력 12% 미만 처형 · 골드 제외'],
+    DA_Artifact_TitanicHydra:[{hydra:.02},'대상과 인접 적에게 최대 체력·공격력 비례 피해'],
+  };
   function lookup(id) {
+    if(Object.hasOwn(special,id))return {values:special[id][0],label:special[id][1]};
     const match = /^DA_([A-Za-z]+?)(_?Radiant)?$/.exec(id);
     const row = match && Object.hasOwn(effects, match[1]) ? effects[match[1]] : null;
     return row && { values: row[match[2] ? 1 : 0], label: row[2] };
@@ -92,7 +107,7 @@ const Gear19 = (() => {
   function conflicts(ids, id) {
     if (isGlove(id) || ids.some(isGlove)) return ids.length > 0;
     // Set 19 crafted and radiant items may repeat. Passive stacking is handled by plan().
-    return ids.includes(id) && !lookup(id);
+    return ids.includes(id) && (Object.hasOwn(special,id) || !lookup(id));
   }
   function fixedSlot(slot) {
     if (!slot.equipment || slot.equipment.length < 2) return slot;
@@ -170,6 +185,10 @@ const Gear19 = (() => {
     const g = a.gear;
     if (!g) return;
     titan(a, grow);
+    if(g.navori){
+      a.speed+=g.navori;
+      if(a.attacks%3===0){a.adScale+=.02;a.ap+=.02;}
+    }
     if (g.kraken && a.attacks <= 15) {
       a.adScale += g.kraken;
       a.krakenStacks = a.attacks;
@@ -183,6 +202,10 @@ const Gear19 = (() => {
     if (!g || t.hp <= 0 || before <= t.hp) return;
     // A lethal hit never revives the wearer. Check against the same max HP
     // before Titan's final stack changes the health pool.
+    if(g.mail && (t.mailStacks||0)<35){
+      t.mailStacks=(t.mailStacks||0)+1;
+      t.armor+=1;t.mr+=1;grow(t,3);
+    }
     if (g.sterak && !t.sterakUsed && t.hp <= t.maxHp * 0.6) {
       t.sterakUsed = 1;
       shield(t, t.maxHp * g.sterak, time + g.fade, t, true, g.fade);
@@ -284,7 +307,17 @@ const Gear19 = (() => {
     }
     if (target) ignite(a, target, time, 10, a.gear.sun);
   }
-  function setup(team, enemies) {
+  function setup(team, enemies, distance) {
+    for(const source of team){
+      const g=source.gear;
+      if(!g?.randuin&&!g?.zeke&&!g?.chalice)continue;
+      for(const ally of team){
+        if(g.randuin&&distance(source,ally)<=1){ally.armor+=g.randuin;ally.mr+=g.randuin;}
+        if(source.y!==ally.y||Math.abs(source.x-ally.x)>2)continue;
+        if(g.zeke)ally.speed+=g.zeke;
+        if(g.chalice){ally.ap+=g.chalice;ally.manaRegen+=1;}
+      }
+    }
     const auras = team.filter((a) => a.gear?.aura || a.gear?.spark);
     if (auras.length) for (const t of enemies) t.auras = auras;
   }

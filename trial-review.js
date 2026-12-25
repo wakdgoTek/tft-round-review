@@ -28,6 +28,53 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
   toolbar.append(status);
   const chart = element('div', '', 'trial-grid'),
     scene = element('div', '', 'trial-scene');
+  const motion=element('div','','trial-motion');
+  let timer;
+  function pause(){clearInterval(timer);timer=null;}
+  function playback(run){
+    pause();
+    const ticks=run.timeline;
+    if(!ticks?.length)return;
+    const team=run.teams.flat(), grid=element('div','','motion-arena');
+    const bar=element('div','','motion-bar'),clock=element('span'),seek=element('input');
+    seek.type='range';seek.min=0;seek.max=ticks.length-1;seek.value=0;
+    seek.setAttribute('aria-label','전투 시점');
+    const units=team.map(a=>{
+      const cell=element('div','','motion-unit '+(a.team?'enemy':'ally'));
+      cell.append(element('span',a.name.slice(0,2)));
+      if(portraits[a.id])cell.append(icon(portraits[a.id],'motion-face'));
+      const health=element('progress');health.max=1;cell.append(health);
+      grid.append(cell);return {cell,health};
+    });
+    function drawTick(){
+      const tick=ticks[Number(seek.value)];
+      clock.textContent=tick.t+'초 / '+run.seconds+'초';
+      for(const v of units)v.cell.hidden=true;
+      for(const u of tick.units){
+        const {cell,health}=units[u.index];
+        cell.hidden=false;
+        cell.style.left=((u.x+u.y%2*.5)/7.5*100)+'%';
+        cell.style.top=(u.y*12.5)+'%';
+        cell.title=team[u.index].name+' · 체력 '+u.hp+' / '+u.max+' · 보호막 '+u.shield+' · 마나 '+u.mana+' · 시전 '+u.casts;
+        health.value=u.hp/u.max;
+      }
+    }
+    const play=button('재생','motion-play',()=>{
+      if(timer){pause();play.textContent='재생';return;}
+      if(+seek.value===ticks.length-1)seek.value=0;
+      play.textContent='정지';
+      timer=setInterval(()=>{
+        if(!panel.isConnected||!panel.open||!panel.getClientRects().length||document.hidden||+seek.value>=ticks.length-1){
+          pause();play.textContent='재생';return;
+        }
+        seek.stepUp();drawTick();
+      },250);
+    });
+    seek.oninput=drawTick;
+    bar.append(play,seek,clock);
+    motion.replaceChildren(bar,grid,element('small','현재 모의전 · 위는 상대, 아래는 내 덱 · 기물에 마우스를 올리면 체력·마나와 시전 수를 봅니다.'));
+    drawTick();
+  }
   const buttons = [];
   let runs;
   function button(text, cls, click) {
@@ -45,6 +92,7 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
     if (focus) buttons[index].focus({ preventScroll: true });
     scene.replaceChildren();
     try {
+      pause();motion.replaceChildren();
       runs = (paired ? [baseline, current] : [current]).map((r) => Battle.replay(r, index));
     } catch (error) {
       runs = null;
@@ -53,6 +101,7 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
       chart.replaceChildren();
       return;
     }
+    playback(runs.at(-1));
     draw();
   }
   current.outcomes.forEach((result, i) => {
@@ -97,6 +146,7 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
   nav.append(choices, toolbar, insight);
   panel.append(
     nav,
+    motion,
     chart,
     element(
       'p',
@@ -108,6 +158,7 @@ function trialReview(current, baseline, { castViewer, portraits, icon, teamNames
   panel.ontoggle = () => {
     if (panel.open && !runs) choose(index);
     else if (!panel.open) {
+      pause();motion.replaceChildren();
       runs = null;
       chart.replaceChildren();
       scene.replaceChildren();

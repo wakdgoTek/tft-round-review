@@ -1,0 +1,209 @@
+'use strict';
+function deckLibrary({context, capture, restore, experiment}) {
+  const $=id=>document.getElementById('deck-'+id);
+  const dialog=$('dialog'), status=$('status'), message=$('message');
+  const date=value=>new Date(value).toLocaleString('ko-KR',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  let session, entries=[], active=null, preview=null;
+  async function post(season,action,args={},keepalive=false) {
+    const body=JSON.stringify({season,action,...args});
+    const res=await fetch('/api/decks',{method:'POST',body,headers:{'Content-Type':'application/json'},keepalive});
+    const json=await res.json();
+    if(!res.ok)throw Error(json.error||'덱 요청 실패');
+    return json;
+  }
+  const show=(el,text,fail=false)=>{el.textContent=text;el.classList.toggle('deck-error',fail);el.title=text;};
+  function guard(fn) {
+    return async function(...args) {
+      try { await fn(...args); }
+      catch(e){show(dialog.open?message:status,e.message,true);}
+    };
+  }
+  function button(title,fn,cls='secondary'){
+    const b=element('button',title,cls);
+    b.type='button';b.onclick=guard(fn);
+    return b;
+  }
+  async function flush(s) {
+    if(!s?.dirty||s.busy||!s.ok)return;
+    clearTimeout(s.timer);
+    s.busy=true;
+    try {
+      while(s.dirty) {
+        s.dirty=false;
+        const data=s.data;
+        const res=await post(s.season,'autosave',{version:s.version,data},true);
+        s.version=res.version;
+      }
+      if(s===session)show(status,'✓ 자동 저장됨');
+    } catch(e) {
+      if(s===session)show(status,'저장 실패 · '+e.message,true);
+    } finally {s.busy=false;}
+  }
+  function changed(){
+    const s=session;
+    if(!s)return;
+    queueMicrotask(()=>{
+      if(s!==session||context().season!==s.season)return;
+      s.data=capture();
+      s.dirty=true;
+      if(!s.ok)return;
+      show(status,'저장 중…');
+      clearTimeout(s.timer);
+      s.timer=setTimeout(()=>flush(s),220);
+    });
+  }
+  window.addEventListener('pagehide',()=>flush(session));
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)flush(session);});
+  async function start() {
+    const {season}=context();
+    if(session?.season===season)return;
+    flush(session);
+    const s=session={season};
+    $('name').value='';
+    active=null;
+    dialog.close();
+    show(status,'불러오는 중…');
+    try {
+      const saved=await post(season,'resume');
+      if(s!==session)return;
+      s.version=saved.version;
+      if(saved.data&&!s.dirty) {
+        restore(saved.data,false);
+        show(status,'✓ 초안 복원됨');
+      } else show(status,'자동 저장 켜짐');
+      s.ok=true;
+      if(s.dirty)changed();
+    } catch(e){show(status,'복원 보류 · '+e.message,true);}
+  }
+  function roster(ids) {
+    const line=element('div','','deck-roster');
+    const ctx=context();
+    for(const id of ids) {
+      const title=ctx.units.get(id)?.label||'미확인';
+      const cell=element('span',title.slice(0,2));cell.title=title;
+      if(ctx.portraits[id]&&ctx.units.has(id))cell.append(GearAdvice.face(ctx,ctx.units.get(id)));
+      line.append(cell);
+    }
+    return line;
+  }
+  const request=(action,args)=>post(context().season,action,args);
+  async function save(existing) {
+    const name=$('name').value.trim();
+    if(!name)throw Error('덱 이름을 입력하세요.');
+    const data=capture();
+    DeckCode.validate(data.current,context());
+    if(!data.current.boards.some(t=>t.length))throw Error('보관할 기물을 먼저 배치하세요.');
+    const args=existing?{id:active.id,version:active.version}:{version:0};
+    active=await request('save',{...args,name,data});
+    $('search').value='';
+    await refreshLibrary();
+    show(message,name+' · v'+active.version+' 저장 완료');
+  }
+  function display(){
+    const list=$('list');list.replaceChildren();
+    const ctx=context(), q=$('search').value.trim().toLowerCase();
+    $('version').hidden=!active;
+    $('version').textContent=active?'v'+(active.version+1)+' 저장':'버전 저장';
+    for(const item of entries) {
+      const ids=item.roster.flat();
+      if(![item.name,...ids.map(id=>ctx.units.get(id)?.label||'')].join(' ').toLowerCase().includes(q))continue;
+      const row=element('article','','deck-entry');
+      const info=element('div');
+      info.append(element('strong',item.name),element('small',' v'+item.version+' · '+item.patch+' · '+date(item.updated)));
+      info.append(roster(item.roster[0]));
+      if(item.roster[1].length){
+        const foe=roster(item.roster[1]);foe.prepend(element('small','VS'));info.append(foe);
+      }
+      const actions=element('div','','deck-actions');
+      async function get(){return request('open',{id:item.id});}
+      function open(record,v){
+        restore(v.data,true);
+        active=record;
+        $('name').value=record.name;
+        dialog.close();
+      }
+      actions.append(button('열기',async()=>{const r=await get();open(r,r.versions.at(-1));},'primary'),
+        button('이력',async()=>{
+          const r=await get(),versions=element('div','','deck-versions');
+          for(const v of r.versions.reverse())versions.append(button('v'+v.version+' · '+date(v.updated),()=>open(r,v)));
+          row.querySelector('.deck-versions')?.remove();
+          row.append(versions);
+        }),button('복제',async()=>{
+          const r=await get();
+          await request('save',{version:0,name:r.name.slice(0,40)+' 사본',data:r.versions.at(-1).data});
+          await refreshLibrary();show(message,'사본을 보관했습니다.');
+        }),button('삭제',()=>{
+          actions.replaceChildren(button('전체 이력 삭제',async()=>{
+            await request('delete',{id:item.id,version:item.version});
+            if(active?.id===item.id)active=null;
+            await refreshLibrary();show(message,'보관함에서 삭제했습니다. 편집 중인 초안은 유지됩니다.');
+          }),button('취소',display));
+        }));
+      row.append(info,actions);list.append(row);
+    }
+    if(!list.children.length)list.append(element('p',q?'검색 결과가 없습니다.':'첫 덱에 이름을 붙여 보관하세요. 초안과 별도로 최근 20개 버전이 남습니다.','deck-empty'));
+  }
+  async function refreshLibrary(){
+    const data=await request('list');
+    entries=data.entries;
+    display();
+    if(data.broken)show(message,'읽을 수 없는 덱 '+data.broken+'개를 제외했습니다.',true);
+  }
+  function tab(id) {
+    show(message,'');
+    for(const key of ['shelf','share','study']){
+      $(key).hidden=key!==id;
+      $(key+'-tab').setAttribute('aria-pressed',String(key===id));
+    }
+    if(id==='share'){$('code').value='';$('preview').replaceChildren();$('apply').disabled=true;}
+    if(id!=='study')experiment.stop();
+  }
+  async function showTab(id){
+    if(!context().season)throw Error('기물 데이터를 불러오는 중입니다.');
+    tab(id);
+    if(!dialog.open)dialog.showModal();
+    if(id==='shelf')await refreshLibrary();
+    if(id==='study')await experiment.open(await request('list'),request,guard);
+  }
+  dialog.onclose=()=>experiment.stop();
+  $('close').onclick=()=>dialog.close();
+  for(const key of ['shelf','share','study']){
+    $(key+'-tab').onclick=$(key+'-open').onclick=guard(()=>showTab(key));
+  }
+  $('save').onclick=guard(()=>save(false));
+  $('version').onclick=guard(()=>save(true));
+  $('search').oninput=display;
+  $('new').onclick=guard(()=>{
+    const data=capture();
+    data.current={boards:[[],[]],modifiers:[{},{}],spells:true,traits:true};
+    data.base=null;
+    restore(data,true);active=null;$('name').value='';dialog.close();
+  });
+  async function copy(planner) {
+    const data=capture(), t=$('code');
+    const code=planner?DeckCode.plannerCode(data.current.boards[0],data.season):DeckCode.encode(data,context());
+    t.value=code;t.select();$('apply').disabled=true;$('preview').replaceChildren();
+    try{await navigator.clipboard.writeText(code);show(message,'코드를 복사했습니다.');}
+    catch{show(message,'코드를 선택했습니다. Ctrl+C로 복사하세요.');}
+  }
+  $('copy').onclick=guard(()=>copy(false));
+  $('planner').onclick=guard(()=>copy(true));
+  $('code').oninput=()=>{$('apply').disabled=true;$('preview').replaceChildren();show(message,'');};
+  $('read').onclick=guard(()=>{
+    const code=$('code').value.trim(),ctx=context();
+    $('code').oninput();
+    if(code.startsWith('HN1.'))preview=DeckCode.decode(code,ctx);
+    else {
+      const own=DeckCode.fromPlanner(code,ctx);
+      preview=capture();preview.current.boards[0]=own;preview.current.modifiers[0]={};
+      show(message,'팀 플래너는 내 기물만 1성으로 배치합니다. 상대는 유지합니다.');
+    }
+    const v=$('preview');
+    preview.current.boards.forEach((t,i)=>{
+      v.append(element('small',(i?'상대':'내 덱')+' · '+t.length+'기물'),roster(t.map(u=>u.id)));
+    });
+    $('apply').disabled=false;
+  });
+  $('apply').onclick=guard(()=>{restore(preview,true);active=null;$('name').value='';dialog.close();});
+  return {start,changed};
+}

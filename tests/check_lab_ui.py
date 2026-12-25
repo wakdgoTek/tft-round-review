@@ -1,0 +1,93 @@
+"""Offline smoke test with a new server port and browser profile per launch."""
+from tests.check_experiment_ui import (Path, tempfile, sync_playwright, patch, app, session, expect, button)
+
+
+def check(browser, folder):
+    errors = []
+    with session(browser, folder, errors) as p:
+        L = p.locator
+        p.set_viewport_size({'width': 1366, 'height': 768})
+        L('#lab-tab').click()
+        expect(L('#deck-status')).to_contain_text('켜짐')
+        L('#battle-example').click()
+        L('#battle-run').click()
+        L('.trial-review summary').first.click()
+        expect(L('.motion-unit:visible')).to_have_count(8)
+        L('.motion-play').click()
+        expect(L('.motion-bar span')).not_to_contain_text('0초 / ')
+        L('.motion-play').click()
+        L('.trial-review summary').first.click()
+        L('#reference-save').click()
+        L('#lab-boards .occupied').first.click()
+        p.keyboard.press('3')
+        L('#item-query').fill('무한의 대검')
+        for _ in range(2):
+            L('#item-picker .item-tile').first.drag_to(L('#lab-boards .occupied').first)
+        expect(L('#lab-boards .gear-icon')).to_have_count(2)
+        L('#deck-shelf-open').click()
+        L('#deck-name').fill('세트 조합')
+        L('#deck-save').click()
+        expect(L('#deck-message')).to_contain_text('v1')
+        L('#deck-version').click()
+        expect(L('#deck-message')).to_contain_text('v2')
+        button(p, '복제').click()
+        expect(L('.deck-entry')).to_have_count(2)
+        button(p, '이력').last.click()
+        expect(L('.deck-versions button')).to_have_count(2)
+        L('#deck-share-tab').click()
+        L('#deck-copy').click()
+        code = L('#deck-code').input_value()
+        assert code.startswith('HN1.'), L('#deck-message').inner_text()
+        L('#deck-planner').click()
+        planner = L('#deck-code').input_value()
+        assert planner.endswith('TFTSet19')
+        L('#deck-read').click()
+        expect(L('#deck-apply')).to_be_enabled()
+        L('#deck-code').fill('HN1.invalid')
+        L('#deck-read').click()
+        expect(L('#deck-apply')).to_be_disabled()
+        L('#deck-close').click()
+        expect(L('#deck-status')).to_contain_text('저장됨')
+    with session(browser, folder, errors) as p:
+        L = p.locator
+        L('#lab-tab').click()
+        expect(L('#deck-status')).to_contain_text('복원')
+        expect(L('#lab-boards .occupied')).to_have_count(8)
+        expect(L('#lab-boards .gear-icon')).to_have_count(2)
+        expect(L('#lab-boards .occupied').first).to_have_attribute('data-rank','3')
+        expect(L('#battle-reference')).to_be_visible()
+        L('#battle-run').click()
+        expect(L('#reference-save')).to_be_visible()
+        L('#deck-shelf-open').click()
+        L('#deck-new').click()
+        expect(L('#lab-boards .occupied')).to_have_count(0)
+        L('#deck-share-open').click()
+        L('#deck-code').fill(code)
+        L('#deck-read').click()
+        L('#deck-apply').click()
+        expect(L('#lab-boards .occupied')).to_have_count(8)
+        expect(L('#lab-boards .gear-icon')).to_have_count(2)
+        L('#deck-study-open').click()
+        for mode in ('saved','meta','unit','item','combo','move','augment'):
+            L('#deck-study select').first.select_option(mode)
+            button(p,'비교 시작').click()
+            expect(L('.study-result').first).to_be_visible(timeout=45000)
+            print(mode,L('.study-result').count(),flush=True)
+        button(p,'적용').first.click()
+        expect(L('#battle-reference')).to_be_visible()
+        L('#deck-shelf-open').click()
+        button(p,'삭제').first.click()
+        button(p,'전체 이력 삭제').click()
+        expect(L('.deck-entry')).to_have_count(1)
+        button(p,'열기').click()
+        expect(L('#lab-boards .occupied')).to_have_count(8)
+        assert not errors, errors
+        print('PASS deck storage, history, sharing and comparisons')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as temp, sync_playwright() as driver:
+        folder = Path(temp)
+        with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
+                driver.chromium.launch(channel='msedge') as browser:
+            check(browser,folder)

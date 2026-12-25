@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 
 import catalog
 import experiments
+import deck_store
 import armory
 import local_ai
 import cloud_coach
@@ -100,6 +101,12 @@ ASSETS = {
     '/battle.js': ('battle.js', 'text/javascript; charset=utf-8'),
     '/overlay-portraits.png': ('overlay-portraits.png', 'image/png'),
     '/advice.js': ('advice.js', 'text/javascript; charset=utf-8'),
+    '/planner19.js': ('planner19.js', 'text/javascript; charset=utf-8'),
+    '/deck-code.js': ('deck-code.js', 'text/javascript; charset=utf-8'),
+    '/deck-library.js': ('deck-library.js', 'text/javascript; charset=utf-8'),
+    '/deck-study.js': ('deck-study.js', 'text/javascript; charset=utf-8'),
+    '/deck-worker.js': ('deck-worker.js', 'text/javascript; charset=utf-8'),
+    '/deck-library.css': ('deck-library.css', 'text/css; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
     '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
     '/recording.js': ('recording.js', 'text/javascript; charset=utf-8'),
@@ -126,6 +133,21 @@ def obj(**properties):
 
 def choices(*values):
     return {'type': 'string', 'enum': list(values)}
+
+
+def deck_coach(rows):
+    fields = {'wins', 'margin', 'time', 'damage', 'casts', 'blocked', 'healed'}
+    if not isinstance(rows, list) or not 2 <= len(rows) <= 5 or not all(
+            isinstance(row, dict) and row.keys() == fields and
+            all(type(v) in (int, float) and -100 <= v <= 100000000 for v in row.values()) and
+            type(row['wins']) is int and 0 <= row['wins'] <= 20 for row in rows):
+        raise ValueError('모의전 결과를 확인하세요.')
+    prompt = ('TFT practice. Index 0 is the baseline. Select a nonzero candidate for a follow-up trial. '
+              'Prefer more wins in 20 paired seeds, then higher remaining HP margin. Choose the metric '
+              'most useful for understanding that change vs index 0. Damage and healing may grow with duration. '
+              'Return only the requested JSON. ' + json.dumps(dict(enumerate(rows))))
+    return local_ai.generate(prompt, obj(pick=choices(*(str(i) for i in range(1, len(rows)))),
+                                         metric=choices('casts', 'damage', 'blocked', 'healed', 'margin')))
 
 
 def items(schema):
@@ -682,7 +704,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
-        if self.path not in ('/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
+        if self.path not in ('/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
                              '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
@@ -695,7 +717,16 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
             if self.path == '/api/experiments' and size > experiments.MAX_BYTES:
                 return self.send_json(413, {'error': '노트 용량을 초과했습니다.'})
+            if self.path == '/api/decks' and size > deck_store.MAX_BYTES:
+                return self.send_json(413, {'error': '덱 용량을 초과했습니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/decks' and isinstance(payload, dict) and payload.get('action') == 'coach':
+                recorder = getattr(self.server, 'recorder', None)
+                if recorder and (recorder.active or getattr(recorder, 'current_match_id', None)):
+                    raise ValueError('경기 기록 종료 후 사용할 수 있습니다.')
+                return self.send_json(200, deck_coach(payload.get('rows')))
+            if self.path == '/api/decks':
+                return self.send_json(200, deck_store.request(payload))
             if self.path == '/api/experiments':
                 return self.send_json(200, experiments.request(payload))
             if self.path == '/api/quality-edit':

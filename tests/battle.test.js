@@ -2697,7 +2697,7 @@ test('trial rejects stale data, unsupported gear, invalid opponents and recipien
   assert.throws(() => run({}), /장비/);
   assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Component_BFSword']), 0, 0), []);
   assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Heartsteel19_Emblem']), 0, 0), []);
-  assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Artifact_TitanicHydra']), 0, 0), []);
+  assert.deepEqual(Battle.transferTargets(transferMatch(['DA_Artifact_VoidGauntlet']), 0, 0), []);
 });
 test('radiant gear and duplicate slots move just one item with spells and traits off', () => {
   const item = 'DA_InfinityEdgeRadiant';
@@ -2751,7 +2751,7 @@ test('timed augment effects require a long fight and persist across identical se
 });
 
 test('team-relative corner, center, isolated duets and hex adjacency respect mirrored boards',()=>{
-  assert.equal(Object.keys(Battle.augments).length,27);
+  assert.equal(Object.keys(Battle.augments).length,32);
   const a=[slot('릴리아',4),slot('레넥톤',5),slot('럭스',7)];
   const hits=(id,t=0)=>Battle.augmentTargets(a,t,'DA_'+id);
   assert.deepEqual(hits('FindYourCenter'),[true,false,false]);

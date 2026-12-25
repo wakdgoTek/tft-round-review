@@ -1,0 +1,50 @@
+#deck-dialog{width:min(740px,94vw);max-height:90vh;padding:0;color:#f0efff;background:#151928;border:1px solid #454865;border-radius:18px;box-shadow:0 20px 80px #0008;overflow:auto;overscroll-behavior:contain}
+#deck-dialog::backdrop{background:#050715ba}
+#deck-dialog header,.deck-actions,.deck-tabs,.deck-roster,.deck-versions,.deck-entry{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#deck-dialog header{padding:18px 22px 10px;justify-content:space-between;background:none;position:static}
+#deck-dialog header strong{font-size:19px;margin-right:12px}
+#deck-dialog button{font-size:13px;padding:8px 13px;border-radius:9px;border:1px solid #404562;background:#252a40;color:#f1f3ff}
+#deck-dialog button.primary,#deck-dialog button[aria-pressed=true]{background:#ae9dfd;color:#171332;border-color:transparent;font-weight:750}
+#deck-dialog button:hover{border-color:#c2b6ff;filter:brightness(1.13)}
+#deck-dialog button:disabled{opacity:.45}
+#deck-dialog #deck-close{font-size:21px;line-height:1}
+#deck-dialog .deck-tabs{padding:0 22px 14px;border-bottom:1px solid #30364c}
+#deck-dialog section{padding:18px 22px 4px}
+#deck-dialog input,#deck-dialog textarea,#deck-dialog select{background:#0e1120;color:#ecefff;border:1px solid #424865;border-radius:9px;padding:9px 12px;width:100%;min-width:0;font-size:14px}
+#deck-dialog p,#deck-dialog small{font-size:12px;line-height:1.65;color:#b1bad6}
+#deck-dialog p{margin:8px 0 12px}
+#deck-dialog .deck-actions input,#deck-dialog .deck-actions select{flex:1 1 165px;width:auto}
+#deck-dialog footer{position:sticky;bottom:0;padding:12px 22px 18px;background:#151928;min-height:40px;color:#8dedd2;font-size:13px}
+#deck-dialog footer.deck-error,#deck-status.deck-error{color:#ff9caa}
+#deck-status{color:#75dfc6;font-size:11px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;max-width:150px}
+#deck-dialog .deck-entry{border-radius:12px;padding:14px;background:#1f2438;margin-top:10px;justify-content:space-between;overflow-wrap:anywhere}
+#deck-dialog .deck-entry>div:first-child{flex:1 1 240px;min-width:0}
+.deck-entry strong{margin-right:6px}
+.deck-roster{gap:4px;margin:6px 0}
+.deck-roster>span{position:relative;overflow:hidden;width:32px;height:32px;line-height:32px;border-radius:8px;background:#363e58;text-align:center;font-size:11px}
+.deck-roster .local-face,.deck-roster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.deck-versions{width:100%;max-height:150px;overflow:auto}
+.deck-empty{padding:20px;text-align:center}
+#deck-dialog progress{width:100%;accent-color:#9a89ff}
+#deck-dialog .study-result{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #333955;padding:10px 0;gap:12px;font-size:13px}
+#deck-dialog .study-result b{color:#88ebce}
+#deck-dialog .study-result span{flex:1}
+#lab-view .lab-tools{flex-wrap:wrap}
+@media(max-width:1150px){#deck-status{max-width:85px}#lab-view .lab-tools button{padding:4px 6px}}
+
+
+.trial-motion{max-width:490px;margin:10px auto;text-align:center}
+.trial-motion small{font-size:11px;color:#9eaccb}
+.motion-bar{display:flex;align-items:center;gap:10px;padding:6px}
+.motion-bar input{flex:1;min-width:50px;accent-color:#9b8afc}
+.motion-bar span{font-size:12px;font-variant-numeric:tabular-nums}
+.motion-arena{position:relative;aspect-ratio:1.16;border:1px solid #424963;border-radius:12px;background:linear-gradient(#362532,#221f30 49.8%,#686180 50%,#192639 50.2%,#142d35)}
+.motion-unit{position:absolute;width:13.333%;height:12.5%;background:#94f3de;clip-path:polygon(25% 2%,75% 2%,100% 50%,75% 98%,25% 98%,0 50%);color:#223;font-size:11px;font-weight:800;display:grid;place-items:center;transition:top .15s,left .15s}
+.motion-unit[hidden]{display:none}
+.motion-unit.enemy{background:#ff9baa}
+.motion-unit .motion-face{position:absolute;width:90%;height:90%;object-fit:cover;clip-path:inherit}
+.motion-unit progress{position:absolute;bottom:10%;left:18%;width:64%;height:6px;accent-color:#44dbb0}
+.motion-unit.enemy progress{accent-color:#ff697f}
+@media(prefers-reduced-motion:reduce){.motion-unit{transition:none}}
+
+.deck-pool:not(:empty){display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px;margin-bottom:12px}

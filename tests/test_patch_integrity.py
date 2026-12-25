@@ -41,7 +41,7 @@ class PatchIntegrityTests(unittest.TestCase):
             catalog.validate(damaged)
 
     def test_combat_revision_covers_normal_and_radiant_passives(self):
-        for kind in ('normal', 'radiant'):
+        for kind in ('normal', 'radiant', 'artifact', 'support'):
             gear = self.gear
             item = next(i for i in gear['items'] if i['kind'] == kind)
             before = armory.combat_revision(gear)

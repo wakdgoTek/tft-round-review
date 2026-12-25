@@ -1019,7 +1019,7 @@ def check(browser, folder):
         controls = p.locator('#lab-boards .augment-controls')
         expect(controls).to_have_count(2)
         controls.first.locator('summary').click()
-        expect(controls.first.locator('select').first.locator('option')).to_have_count(28)
+        expect(controls.first.locator('select').first.locator('option')).to_have_count(33)
         controls.first.locator('select').first.select_option('DA_GroupHugII')
         expect(controls.first).to_contain_text('단체 포옹 II')
         expect(controls.first).to_contain_text('인접한 다른 아군')
