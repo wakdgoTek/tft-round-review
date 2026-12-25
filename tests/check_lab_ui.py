@@ -72,6 +72,10 @@ def check(browser, folder):
             L('#deck-study select').first.select_option(mode)
             button(p,'비교 시작').click()
             expect(L('.study-result').first).to_be_visible(timeout=45000)
+            if mode in ('saved','meta'):
+                expect(L('.study-pair')).to_have_count(0)
+            else:
+                expect(L('.study-pair').first).to_contain_text('승리 전환')
             print(mode,L('.study-result').count(),flush=True)
         button(p,'적용').first.click()
         expect(L('#battle-reference')).to_be_visible()

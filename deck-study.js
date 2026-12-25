@@ -171,10 +171,19 @@ function deckStudy({capture,context,restore,sources}){
           });
           out.append(ai,text);
         }
+        if(!batch)out.append(element('p','같은 상대와 같은 조건 '+base.trials+'회 · 승리 전환은 기존 패·무가 승리로, 승리 손실은 기존 승리가 패·무로 바뀐 횟수입니다.','study-legend'));
         for(const r of rows) {
           const line=element('div','','study-result'), apply=element('button',batch?'상대로 열기':'적용');
           const gap=Math.round(r.margin*100);
-          line.append(element('span',names[r.i]),element('b',r.wins+'승 '+r.losses+'패 '+r.draws+'무'),element('small','체력 차 '+(gap>0?'+':'')+gap+'%p'));
+          const label=element('span',names[r.i]);
+          if(r.paired){
+            const {gained,lost,drawSwaps}=r.paired;
+            const change=element('small','승리 전환 '+gained+' · 승리 손실 '+lost+(drawSwaps?' · 패↔무 '+drawSwaps:''),'study-pair');
+            if(gained>lost)change.classList.add('gain');
+            if(gained<lost)change.classList.add('loss');
+            label.append(change);
+          }
+          line.append(label,element('b',r.wins+'승 '+r.losses+'패 '+r.draws+'무'),element('small','체력 차 '+(gap>0?'+':'')+gap+'%p'));
           apply.onclick=guard(()=>{
             restore({...draft,current:cases[r.i],base:batch?null:state},true);
             byId('deck-dialog').close();
@@ -186,7 +195,7 @@ function deckStudy({capture,context,restore,sources}){
       };
       const units=new Map(Array.from(ctx.units,([id,u])=>[id,u]));
       const items=new Map(Array.from(ctx.items,([id,{icon,...item}])=>[id,item]));
-      worker.postMessage({cases,units,items,roles:profiles,revision});
+      worker.postMessage({cases,units,items,roles:profiles,revision,batch});
     });
   }
   return {open,stop};

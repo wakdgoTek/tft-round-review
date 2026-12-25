@@ -3,6 +3,35 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const B = require('../battle.js'),G=require('../battle-items19.js');
 const D=require('../deck-code.js'),planner=require('../planner19.js');
+const study=require('../battle-study.js');
+test('paired worker compares fixed trials, separates duplicate champions and isolates opponent batches',()=>{
+  const base=snapshot().current;
+  const u=base.boards[0][0];
+  base.boards[0].push({...u,column:1,items:[]});
+  base.boards[1]=[{...u,stars:4}];
+  const run=(cases,batch=false)=>{
+    const results=[];
+    study.run({...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision,
+      cases,batch,details:true},row=>results.push(row));
+    return results;
+  };
+  const changed=structuredClone(base);
+  changed.boards[0][0].stars=1;
+  const [a,b,c]=run([base,structuredClone(base),changed]);
+  assert.equal(a.error,undefined);
+  assert.equal(a.trials,20);
+  assert.deepEqual(a.champions.map(p=>p.cell),[2,1]);
+  assert.deepEqual(a.outcomes,b.outcomes);
+  assert.deepEqual(b.paired,{gained:0,lost:0,same:20,drawSwaps:0});
+  assert.equal(c.paired.gained-c.paired.lost,c.wins-a.wins);
+  assert.equal(Object.values(c.paired).reduce((x,y)=>x+y),20);
+  changed.boards[1][0].column=3;
+  assert.match(run([base,changed])[1].error,/상대/);
+  assert.equal(run([base,changed],true)[1].trials,20);
+  assert.equal(run([base,changed],true)[1].paired,undefined);
+  changed.boards[0][0].column=1;
+  assert.match(run([changed])[0].error,/중복/);
+});
 const ctx={season:19,units:new Map(require('../catalog.json').units.map(x=>[x.id,x])),
   items:new Map(require('../armory.json').items.map(x=>[x.id,x])),conflicts:G.conflicts,augments:B.augments};
 function snapshot(){

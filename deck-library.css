@@ -29,6 +29,10 @@
 #deck-dialog .study-result{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #333955;padding:10px 0;gap:12px;font-size:13px}
 #deck-dialog .study-result b{color:#88ebce}
 #deck-dialog .study-result span{flex:1}
+#deck-dialog .study-result .study-pair{display:block;margin-top:4px;font-size:12px;line-height:1.35;color:#b1b8d2}
+#deck-dialog .study-result .study-pair.gain{color:#81dec6}
+#deck-dialog .study-result .study-pair.loss{color:#ffab9d}
+#deck-dialog .study-legend{font-size:12px;line-height:1.55;color:#bec8df;margin:10px 0}
 #lab-view .lab-tools{flex-wrap:wrap}
 @media(max-width:1150px){#deck-status{max-width:85px}#lab-view .lab-tools button{padding:4px 6px}}
 

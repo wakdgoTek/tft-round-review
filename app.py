@@ -107,6 +107,7 @@ ASSETS = {
     '/deck-library.js': ('deck-library.js', 'text/javascript; charset=utf-8'),
     '/deck-study.js': ('deck-study.js', 'text/javascript; charset=utf-8'),
     '/deck-worker.js': ('deck-worker.js', 'text/javascript; charset=utf-8'),
+    '/battle-study.js': ('battle-study.js', 'text/javascript; charset=utf-8'),
     '/deck-library.css': ('deck-library.css', 'text/css; charset=utf-8'),
     '/lab.js': ('lab.js', 'text/javascript; charset=utf-8'),
     '/app-update.js': ('app-update.js', 'text/javascript; charset=utf-8'),
