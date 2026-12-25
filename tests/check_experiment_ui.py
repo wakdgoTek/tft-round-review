@@ -753,7 +753,7 @@ def check(browser, folder):
         groups[0].update(frames=['opening','both-bars','middle','last'], reviewFrames=['both-bars','middle'],
                          unreadableFrames=['last'],
                          compactShopFrames=['opening'], frameTimes={'opening':20,'both-bars':22,'middle':35},
-                         viewBreaks=[20], stageRechecked=True)
+                         viewBreaks=[20], stageRechecked=True, captureGaps=[dict(after=23, seconds=10)])
         groups[0]['review']['factors'] = [dict(sample['factors'][0], captureNumber=1)]
         groups[0]['review']['perspectives'] = [
             dict(number=1,view='내 실제 교전',basis='양쪽 체력 막대'),
@@ -779,6 +779,11 @@ def check(browser, folder):
         expect(p.locator('#recording-match option:checked')).to_contain_text('종료 복구')
         expect(p.locator('#recording-analysis-status')).to_contain_text('기록 중단 전')
         expect(viewer.locator('.frame-shortcuts')).to_contain_text('라운드 번호 재확인')
+        gap = button(p, '수신 공백 · 10초')
+        gap.click()
+        expect(viewer).to_have_attribute('data-current','middle')
+        gap.click()
+        expect(viewer).to_have_attribute('data-current','both-bars')
         expect(p.locator('.skipped-frames')).to_contain_text('캡처 1장')
         expect(viewer.locator('.capture-strip button')).to_have_count(3)
         expect(viewer.locator('[data-frame="last"]')).to_have_count(0)

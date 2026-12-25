@@ -174,6 +174,19 @@ def excluded_frames(group):
     return blocked | {k for k in group['frames'] if times.get(k) in stamps}
 
 
+def gap_boundaries(group):
+    gaps = group.get('captureGaps', [])
+    if not isinstance(gaps, list) or len(gaps) > 96:
+        return []
+    cuts = []
+    for gap in gaps:
+        if (not isinstance(gap, dict) or type(gap.get('after')) not in (float, int)
+                or not 0 <= gap['after'] < math.inf):
+            return []
+        cuts.append(gap['after'])
+    return cuts
+
+
 def combat_slot(group, number=None):
     """Resolve a recorded combat reference only if all saved viewpoint flags agree."""
     report = group.get('review') or {}
@@ -195,6 +208,12 @@ def combat_slot(group, number=None):
             or not isinstance(times, dict) or not all(type(t) in (float, int) and 0 <= t < math.inf
                                                        for t in times.values())):
         return None
+    if group.get('captureGaps'):
+        # Never revive a stored report that mixed frames across an outage.
+        cuts = gap_boundaries(group)
+        if (not cuts or not all(k in times for k in slots)
+                or any(min(times[k] for k in slots) <= t < max(times[k] for k in slots) for t in cuts)):
+            return None
     slot = slots[number-1]
     if slot not in FRAME_NAMES or slot not in frames or slot in missing or slot in excluded_frames(group):
         return None
@@ -228,13 +247,17 @@ def recognition_key(match):
                      [f.get('captureNumber') for f in entries(report, 'factors')],
                      [[p.get('number'), p.get('view'), p.get('visibleStage')]
                       for p in entries(report, 'perspectives')]])
+        # Keep old keys stable for matches recorded without interruption.
+        if group.get('captureGaps'):
+            rows[-1].append(group['captureGaps'])
     values = [match.get(k) for k in ('started', 'ended', 'patch', 'recoveredEnd')]
     encoded = json.dumps([values, rows], sort_keys=True, separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()
 
 
 def view_breaks(group):
-    return [t for t in group.get('viewBreaks', ()) if type(t) in (int, float) and math.isfinite(t) and t >= 0]
+    switches = [t for t in group.get('viewBreaks', ()) if type(t) in (int, float) and math.isfinite(t) and t >= 0]
+    return switches + gap_boundaries(group)
 
 
 class CaptureUnavailable(ValueError):
@@ -333,7 +356,7 @@ def load_capture(path, slot, *, encoded):
 def earlier_frames(directory, group, selected):
     """Lazy local-only fallback, at most two additional planning images."""
     times = group.get('frameTimes', {})
-    if group.get('viewBreaks') or any(name not in times for name in selected):
+    if group.get('viewBreaks') or group.get('captureGaps') or any(name not in times for name in selected):
         return
     used = {times[name] for name in selected}
     cutoff = min([24] + [times[k] for k in ('both-bars', 'opening', 'combat-sample', 'last') if k in times])
@@ -362,6 +385,23 @@ def review_frames(group, unavailable=()):
     # cue. Keep that transition even when several slot names hold the same image.
     priority = (prep, 'both-bars', 'opening-alt', 'combat-sample', 'last',
                 'opening-late', 'planning', 'opening', 'before-bars', 'middle', 'first')
+    if group.get('captureGaps'):
+        # Pick the continuous interval with the strongest remaining combat
+        # cue, even if an earlier preparation slot or later recap exists.
+        cuts = gap_boundaries(group)
+        anchors = ('both-bars', 'opening-alt', 'opening-late', 'combat-sample', 'opening', *priority)
+
+        def interval(name):
+            t = times.get(name)
+            if type(t) in (int, float) and 0 <= t < math.inf:
+                return sum(t > cut for cut in cuts)
+
+        anchor = next((name for name in anchors if name in group['frames']
+                       and name not in limited and interval(name) is not None), None)
+        if not cuts or not anchor:
+            return []
+        segment = interval(anchor)
+        limited.update(name for name in group['frames'] if interval(name) != segment)
     chosen = []
     used = set()
     for name in priority:
@@ -445,6 +485,17 @@ class MatchCapture:
             if self.missing_sample:
                 self._observe_view(group, *self.missing_sample)
         self.candidate = self.missing_sample = None
+
+    def signal_gap(self, previous, stamp):
+        # Use actual samples, never the irregular spacing between saved JPEGs.
+        if not self.groups or stamp - previous < SIGNAL_WARNING or previous < self.group_started:
+            return
+        self._resolve_candidate()
+        self.previous_sample = None
+        gaps = self.groups[-1].setdefault('captureGaps', [])
+        if len(gaps) < 96:
+            gaps.append({'after': round(previous - self.group_started, 1), 'seconds': round(stamp - previous, 1)})
+            self.view_changed = True
 
     def frame(self, stage, stamp, image, remaining=None):
         current = self.groups[-1]['stage'] if self.groups else None
@@ -848,6 +899,8 @@ class Recorder:
                                                                   and self.provider == 'builtin' else 'manual')
                                 self.current_match_id = match.id
                         stage, remaining = stage_reader.read(frame)
+                        if self.signal_received:
+                            match.signal_gap(self.signal_since, stamp)
                         match.frame(stage, stamp, frame, remaining)
                         with self.lock:
                             self.signal_since = stamp
@@ -1095,7 +1148,8 @@ class Recorder:
         # unknown perspective flags as empty could admit a scout screenshot.
         flags = group.get('compactShopFrames', [])
         times = group.get('frameTimes', {})
-        if (not isinstance(flags, list) or not all(isinstance(s, str) for s in flags)
+        if ((group.get('captureGaps') and not gap_boundaries(group))
+                or not isinstance(flags, list) or not all(isinstance(s, str) for s in flags)
                 or not isinstance(times, dict) or not all(
                     (type(t) is int or type(t) is float and math.isfinite(t)) and t >= 0 for t in times.values())):
             group['captureUnavailable'] = True

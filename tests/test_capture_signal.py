@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from capture_windows import frame_rgb
-from recordings import Recorder, has_frame_content
+from recordings import Recorder, has_frame_content, review_frames, earlier_frames
 
 
 class CaptureSignalTests(unittest.TestCase):
@@ -31,6 +31,18 @@ class CaptureSignalTests(unittest.TestCase):
         with patch.object(frame, 'crop', side_effect=AssertionError('unexpected allocation')):
             frame.putpixel((4, 5), (0, 1, 0))
             self.assertTrue(has_frame_content(frame))
+
+    def test_gap_selects_one_continuous_fight_without_destroying_the_raw_frames(self):
+        times = {'first':0, 'planning':18, 'both-bars':28, 'opening-alt':30, 'last':44}
+        group = dict(frames=list(times), frameTimes=times,
+                     captureGaps=[dict(after=18, seconds=10), dict(after=31, seconds=12)])
+        self.assertEqual(review_frames(group), ['both-bars', 'opening-alt'])
+        self.assertEqual(review_frames(group, ['both-bars']), ['opening-alt'])
+        self.assertEqual(review_frames(group, ['both-bars','opening-alt']), ['first','planning'])
+        self.assertFalse(list(earlier_frames(None, group, ['both-bars'])))
+        self.assertEqual(group['frames'], list(times))
+        group['captureGaps'].append(None)
+        self.assertEqual(review_frames(group), [])
 
     def test_signals_track_real_frames_through_blackout_and_reconnection(self):
         with tempfile.TemporaryDirectory() as folder, patch('recordings.time.monotonic') as now:
@@ -69,4 +81,6 @@ class CaptureSignalTests(unittest.TestCase):
             self.assertIsNone(recorder.status()['captureSignal'])
             row, = recorder.matches()
             self.assertEqual(row['rounds'], 1)
-            self.assertNotIn('captureSignal', recorder.match(row['id']))
+            match = recorder.match(row['id'])
+            self.assertNotIn('captureSignal', match)
+            self.assertEqual(match['groups'][0]['captureGaps'], [dict(after=2, seconds=21)])

@@ -474,6 +474,24 @@ const RecordingView = (() => {
       mark.title = '구간 시작 후 처음 감지한 시각입니다. 정찰 또는 공동 선택 중일 수 있습니다.';
       shortcuts.append(mark);
     }
+    const gaps = Array.isArray(round.captureGaps) ? round.captureGaps.filter(g =>
+      Number.isFinite(g?.after) && Number.isFinite(g.seconds) && g.seconds > 0) : [];
+    if (gaps.length) {
+      const edges = new Set();
+      for (const gap of gaps) {
+        edges.add(names.filter(n => round.frameTimes?.[n] <= gap.after).at(-1));
+        edges.add(names.find(n => round.frameTimes?.[n] > gap.after));
+      }
+      const targets = [...edges].filter(Boolean);
+      const label = gaps.length === 1 ? '수신 공백 · '+gaps[0].seconds+'초' : '수신 공백 · '+gaps.length+'회';
+      const mark = targets.length > 1 ? button(label, () => {
+        jumpFrame(targets[(targets.indexOf(viewer.dataset.current)+1) % targets.length]);
+      }) : element('small', label);
+      mark.classList.add('frame-caution');
+      mark.title = gaps.map(g=>g.after+'초 이후 '+g.seconds+'초간 화면 수신 중단').join(' · ')+
+        (targets.length > 1 ? '. 눌러서 공백 전후의 저장 장면을 확인하세요.' : '.');
+      shortcuts.append(mark);
+    }
     if (round.stageRechecked) {
       const mark = element('small', '라운드 번호 재확인');
       mark.title = '번호가 한 번 가려져 앞뒤 두 장의 일치 여부를 확인했습니다.';

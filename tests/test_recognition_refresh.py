@@ -69,7 +69,7 @@ class RecognitionRefresh(unittest.TestCase):
 
     def test_cache_version_includes_window_and_marker_selection(self):
         key = recordings.recognition_key(self.match)
-        for fields in [dict(stage='4-2'),dict(reviewFrames=['opening-alt','opening']),dict(viewBreaks=[22]),
+        for fields in [dict(captureGaps=[dict(after=24, seconds=8)]),dict(stage='4-2'),dict(reviewFrames=['opening-alt','opening']),dict(viewBreaks=[22]),
                        dict(frameTimes={'opening':19}),dict(unreadableFrames=['opening'])]:
             other = deepcopy(self.match)
             other['groups'][0].update(fields)
@@ -79,7 +79,7 @@ class RecognitionRefresh(unittest.TestCase):
         self.assertNotEqual(key, recordings.recognition_key(self.match))
 
     def test_reject_scout_alias_or_reclassified_view_at_every_entry_point(self):
-        for change in [dict(compactShopFrames=['both-bars']), dict(unreadableFrames=['opening']),
+        for change in [dict(captureGaps=[dict(after=20, seconds=8)]),dict(compactShopFrames=['both-bars']), dict(unreadableFrames=['opening']),
                        dict(compactShopFrames='opening'), dict(frameTimes={'opening':-1}),
                        dict(reviewFrames=['absent']), dict(reviewFrames=None), dict(viewBreaks=[20])]:
             group = dict(self.group, **change)

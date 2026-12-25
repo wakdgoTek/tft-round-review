@@ -99,6 +99,8 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(units.event_cutoff(group,'opening',100,130),105.5)
         self.assertEqual(units.event_cutoff(group,'opening',100,103),103)
         self.assertEqual(units.event_cutoff({},'opening',100,130),130)
+        group.update(captureGaps=[dict(after=29,seconds=10)])
+        self.assertEqual(units.event_cutoff(group,'opening',100,130),103)
 
     def test_hidden_shop_neutral_and_unreviewed_are_not_evidence(self):
         for stage, limited in [('2-4', []),('3-7', []),('2-5',['opening']),('',[])]:

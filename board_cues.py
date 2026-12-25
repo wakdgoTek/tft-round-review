@@ -154,7 +154,7 @@ def _start(group):
     """A corroborated reading on a real, correctly numbered player fight."""
     report = group.get('review')
     if (not isinstance(report, dict) or report.get('analysisProvider') not in ('cloud', 'local')
-            or report.get('viewBlocked') or group.get('error') or group.get('viewBreaks')
+            or report.get('viewBlocked') or group.get('error') or group.get('viewBreaks') or group.get('captureGaps')
             or group.get('unreadableFrames') or group.get('reviewFailed') or group.get('captureUnavailable')
             or not re.fullmatch(r'[2-9]-[12356]', str(group.get('stage')))):
         return None

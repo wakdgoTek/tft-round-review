@@ -64,7 +64,7 @@ class StreakReview(unittest.TestCase):
         self.assertIsNone(self.estimate())
 
     def test_reject_scouts_duplicates_corruption_and_external_model(self):
-        for change in [dict(error='failed'), dict(viewBreaks=[12]), dict(compactShopFrames=['planning']),
+        for change in [dict(captureGaps=[dict(after=14, seconds=12)]), dict(error='failed'), dict(viewBreaks=[12]), dict(compactShopFrames=['planning']),
                        dict(frameTimes=dict(planning=6, opening=6, last=49)), dict(frameTimes={}),
                        dict(frameTimes=None), dict(reviewFrames=['opening']), dict(review=None)]:
             self.setUp()
