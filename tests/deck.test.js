@@ -4,6 +4,33 @@ const assert = require('node:assert/strict');
 const B = require('../battle.js'),G=require('../battle-items19.js');
 const D=require('../deck-code.js'),planner=require('../planner19.js');
 const study=require('../battle-study.js');
+const coach=require('../battle-coach.js');
+test('coaching holds the enemy, item inventory and seed pairs fixed, with separate verification',()=>{
+  const data={...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision};
+  const own=[{id:'DA_Braum19',stars:2,row:1,column:4,items:['DA_InfinityEdge']},
+    {id:'DA_Draven19',stars:2,row:4,column:5,items:[]}];
+  const enemy=[{...own[0],column:5,items:[]},{...own[1],column:4}];
+  const s={boards:[own,enemy],modifiers:[{},{}],traits:true,spells:true};
+  const old=structuredClone(s),base=study.simulate(s,data),verify=study.simulate(s,data,1);
+  assert.equal(base.seedSet.some(n=>verify.seedSet.includes(n)),false);
+  assert.equal(B.replay(verify,0).result,verify.outcomes[0]);
+  const events=[],a=coach.run(s,data,e=>events.push(e));
+  assert.deepEqual(s,old);
+  assert.equal(events.at(-1).done,events.at(-1).total);
+  for(const pick of a.results){
+    assert.ok(pick.accepted&&pick.count<=12);
+    assert.deepEqual(pick.own.flatMap(u=>u.items),['DA_InfinityEdge']);
+    const changed=study.simulate({...s,boards:[pick.own,enemy]},data,1);
+    assert.deepEqual(study.summary(changed,verify),pick.verified);
+    assert.ok(pick.verified.wins>=a.checkWins+2&&pick.searchWins>=a.searchWins+2);
+  }
+  assert.deepEqual(a.results[1].own.map(u=>u.items),[[],['DA_InfinityEdge']]);
+  const fixed={...s,boards:[[own[1]],[{...enemy[0],stars:1}]]};
+  const held=coach.run(fixed,data);
+  assert.equal(held.results[1].count,0);
+  assert.equal(held.results[1].action,undefined);
+  assert.throws(()=>coach.run({...s,boards:[[{...own[0],items:null}],enemy]},data),/장비/);
+});
 test('paired worker compares fixed trials, separates duplicate champions and isolates opponent batches',()=>{
   const base=snapshot().current;
   const u=base.boards[0][0];

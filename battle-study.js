@@ -27,11 +27,11 @@ const BattleStudy = (() => {
       return {...u,unit,role:roles[u.id]?.role,equipment};
     }).sort(engine.boardOrder);
   }
-  function simulate(s,ctx) {
+  function simulate(s,ctx,seedBlock=0) {
     if (!ctx.revision || s.boards?.length!==2) throw Error('계산 규칙과 양쪽 배치를 확인하세요.');
     const [own,enemy]=s.boards.map(t=>prepare(t,ctx));
     const result=engine.compare(own,enemy,s.spells,{
-      traits:s.traits, choices:s.modifiers, revision:ctx.revision, timing:true
+      traits:s.traits, choices:s.modifiers, revision:ctx.revision, timing:true,seedBlock
     });
     if (!result.valid) throw Error('패치와 전투 규칙이 일치하지 않습니다.');
     return result;
@@ -77,6 +77,6 @@ const BattleStudy = (() => {
       }
     }
   }
-  return {simulate,summary,run};
+  return {simulate,summary,prepare,detail,run};
 })();
 if(typeof module!=='undefined')module.exports=BattleStudy;

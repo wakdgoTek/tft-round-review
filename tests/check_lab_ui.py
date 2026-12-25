@@ -68,6 +68,11 @@ def check(browser, folder):
         expect(L('#lab-boards .occupied')).to_have_count(8)
         expect(L('#lab-boards .gear-icon')).to_have_count(2)
         L('#deck-study-open').click()
+        L('#deck-study select').first.select_option('coach')
+        button(p,'비교 시작').click()
+        expect(L('.study-coach')).to_have_count(2,timeout=45000)
+        expect(L('.study-coach').first).to_contain_text('재검증')
+        expect(L('.study-coach:not(.recommended) button')).to_have_count(0)
         for mode in ('saved','meta','unit','item','combo','move','augment'):
             L('#deck-study select').first.select_option(mode)
             button(p,'비교 시작').click()

@@ -13,6 +13,8 @@ function deckStudy({capture,context,restore,sources}){
     progress.hidden=true;
     kind.setAttribute('aria-label','비교 종류');target.setAttribute('aria-label','비교 대상');slot.setAttribute('aria-label','변경할 아이템 칸');
     for(const [k,v] of Object.entries({move:'배치 이동·교환',item:'완성 아이템 변경',combo:'3개 장비 조합',unit:'같은 코스트 기물 교체',augment:'전투 증강 비교',saved:'보관함 덱 상대',meta:'티어덱 상대'}))kind.add(new Option(v,k));
+    kind.add(new Option('배치·아이템 코칭','coach'),0);
+    kind.value='coach';
     own.forEach((u,i)=>target.add(new Option((ctx.units.get(u.id)?.label||'?')+' · '+position(u),i)));
     const pos=state.selected;
     target.selectedIndex=Math.max(0,own.findIndex(u=>u.row===pos.row&&u.column===pos.column));
@@ -42,6 +44,7 @@ function deckStudy({capture,context,restore,sources}){
       }
       if(kind.value==='augment')Battle.augmentKeys.forEach((k,i)=>slot.add(new Option('증강 '+(i+1),k)));
       note.textContent=({
+        coach:'현재 보유한 장비와 기물로 이동·자리 교환과 장비 이전을 각각 최대 12개씩 탐색하고, 분야별 1위만 새로운 조건으로 재검증합니다.',
         move:'선택한 기물을 28칸에 놓아 봅니다. 기물이 있는 칸은 자리를 바꿉니다.',
         unit:'성급과 아이템을 유지하고 같은 가격의 다른 기물로 교체합니다.',
         combo:'기물에 맞춰 제안한 후보 5종을 바꿀 수 있습니다. 중복 장착을 포함해 최대 35개 조합을 시험합니다.',
@@ -124,14 +127,42 @@ function deckStudy({capture,context,restore,sources}){
           }
       }
       if(seq!==token)return;
-      if(cases.length<(batch?1:2))throw Error('비교할 후보가 없습니다.');
+      if(cases.length<(batch||type==='coach'?1:2))throw Error('비교할 후보가 없습니다.');
       run.textContent='중지';out.replaceChildren();progress.hidden=false;progress.max=cases.length;progress.value=0;
       const finish=()=>{stop();run.textContent='비교 시작';progress.hidden=true;};
       worker=new Worker('/deck-worker.js');
       worker.onerror=()=>{finish();out.textContent='비교에 실패했습니다. 데이터 버전을 확인하세요.';};
       worker.onmessage=({data:r})=>{
         if(!idle()){finish();out.textContent='경기 감지로 중단했습니다.';return;}
-        if(r.error){finish();out.textContent=names[r.i]+' · '+r.error;return;}
+        if(token!==seq)return;
+        if(r.error){finish();out.textContent=(names[r.i]||'코칭')+' · '+r.error;return;}
+        if(r.progress){progress.max=r.progress.total;progress.value=r.progress.done;return;}
+        if(r.advice){
+          finish();
+          out.append(element('p',r.advice.note,'study-legend'));
+          for(const v of r.advice.results){
+            const card=element('div','','study-coach'+(v.accepted?' recommended':''));
+            const kind=v.kind==='move'?'배치':'아이템 재분배';
+            card.append(element('strong',kind+' · '+(v.accepted?'추천':'보류')+' · '+v.count+'개 후보'));
+            if(v.count){
+              card.append(element('b',v.title),element('span',v.score),element('span',v.reason));
+              for(const line of v.lines)card.append(element('small',line));
+            }else card.append(element('span','이동 가능한 후보가 없습니다.'));
+            if(v.accepted){
+              const apply=element('button','실험안에 적용','primary');
+              apply.onclick=guard(()=>{
+                if(!idle()||(byId('deck-dialog').open===false))throw Error('경기 종료 후 비교를 다시 시작하세요.');
+                const current={...state,boards:[v.own,state.boards[1]]};
+                DeckCode.validate(current,ctx,true);
+                restore({...draft,current,base:state},true);
+                byId('deck-dialog').close();
+              });
+              card.append(apply);
+            }
+            out.append(card);
+          }
+          return;
+        }
         progress.value=rows.push(r);
         if(rows.length!==cases.length)return;
         finish();
@@ -195,7 +226,7 @@ function deckStudy({capture,context,restore,sources}){
       };
       const units=new Map(Array.from(ctx.units,([id,u])=>[id,u]));
       const items=new Map(Array.from(ctx.items,([id,{icon,...item}])=>[id,item]));
-      worker.postMessage({cases,units,items,roles:profiles,revision,batch});
+      worker.postMessage({cases,units,items,roles:profiles,revision,batch,coach:type==='coach'});
     });
   }
   return {open,stop};

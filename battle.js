@@ -2042,7 +2042,7 @@ const Battle = (() => {
     if (!Number.isInteger(index) || index < 0 || index >= TRIALS)
       throw new RangeError('전투 번호가 올바르지 않습니다.');
     const frames = [];
-    const outcome = runTrial(saved, trialSeed(index), frames, 'replay');
+    const outcome = runTrial(saved, report.seedSet[index], frames, 'replay');
     if (outcome.result !== report.outcomes[index])
       throw new Error('다시 계산한 승패가 달라 장면을 표시하지 않았습니다. 다시 실행하세요.');
     const order = outcome.teams.flat();
@@ -2081,6 +2081,9 @@ const Battle = (() => {
   }
 
   function compare(own, opponent, spells, options = {}) {
+    const block=options.seedBlock??0;
+    if(!Number.isInteger(block)||block<0||block>10000)throw Error('모의전 묶음 번호를 확인하세요.');
+    const seedSet=Array.from({length:TRIALS},(_,i)=>trialSeed(block*TRIALS+i));
     if (!own.length || !opponent.length) throw new Error('양쪽에 최소 한 기물을 배치해 주세요.');
     const revision = options.revision ?? rules.revision;
     const valid = revision === rules.revision;
@@ -2141,7 +2144,7 @@ const Battle = (() => {
       example,
       exampleSeconds;
     for (let trial = 0; trial < TRIALS; trial++) {
-      const outcome = runTrial(prepared, trialSeed(trial), trial === 0 ? frames : undefined, !!options.timing);
+      const outcome = runTrial(prepared, seedSet[trial], trial === 0 ? frames : undefined, !!options.timing);
       totals[outcome.result]++;
       outcomes.push(outcome.result);
       time += outcome.time;
@@ -2208,7 +2211,7 @@ const Battle = (() => {
     }
     const report = {
       trials: TRIALS,
-      seedSet: Array.from({length: TRIALS}, (_, i) => trialSeed(i)),
+      seedSet,
       choices: profiles.map((p) => p.choices || {}),
       progress: profiles.map((p, i) => rules.summarizeProgress(p, progressRuns[i])),
       revision,
