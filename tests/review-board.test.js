@@ -121,3 +121,15 @@ test('inspection tracks the health bar and the whole item row at different resol
     assert.ok(l>=0 && t>=0 && l+w<=1920 && t+h<=1080 && w===h);
   }
 });
+
+test('coaching prioritizes unresolved racks and never moves a unit onto an occupied cell',()=>{
+  const {practice}=require('../review-board.js');
+  const u=(column,id)=>({row:4,column,unitId:id,name:id,items:['a','b']});
+  const board=[{units:[u(1,'Lux'),{...u(3,'Tank'),items:[]}]},
+    {units:[u(1,'Senna'),{...u(6,'Other'),items:[]}]}];
+  assert.match(practice(board),/4칸으로/);
+  board[1].units[0].unitId='';
+  assert.match(practice(board),/착용자가 미확인/);
+  board[1].units=[];
+  assert.equal(practice(board),'');
+});

@@ -578,6 +578,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
         self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' blob: data: https://ddragon.leagueoflegends.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         try:
@@ -592,8 +595,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def local_host(self):
         return f'127.0.0.1:{self.server.server_port}'
 
+    def local_request(self, write=False):
+        if self.headers.get_all('Host') != [self.local_host()]:
+            return False
+        origins = self.headers.get_all('Origin', [])
+        if write or origins:
+            if origins != [f'http://{self.local_host()}']:
+                return False
+        # Block other sites (including other loopback ports) from embedding
+        # captures or triggering expensive GET routes. Native probes omit this.
+        return self.headers.get('Sec-Fetch-Site', 'none') in ('same-origin', 'none')
+
     def do_GET(self):
-        if self.headers.get('Host') != self.local_host():
+        if not self.local_request():
             return self.send_json(403, {'error': '로컬 앱 주소로 접속해 주세요.'})
         request_url = urlsplit(self.path)
         if request_url.path == '/api/tft/overview':
@@ -715,14 +729,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if self.path not in ('/api/tft-startup', '/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
                              '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
-        if self.headers.get('Host') != self.local_host() or self.headers.get('Origin') != f'http://{self.local_host()}':
+        if not self.local_request(write=True):
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
+        if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length', [])) != 1:
+            self.close_connection = True
+            return self.send_json(400, {'error':'요청 길이를 확인해 주세요.'})
         if self.headers.get_content_type() != 'application/json':
             return self.send_json(415, {'error': '지원하지 않는 요청 형식입니다.'})
         try:
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
+            if self.path in ('/api/recordings','/api/tft-startup','/api/app-update','/api/window') and size > 16384:
+                return self.send_json(413, {'error':'설정 요청이 너무 큽니다.'})
             if self.path == '/api/experiments' and size > experiments.MAX_BYTES:
                 return self.send_json(413, {'error': '노트 용량을 초과했습니다.'})
             if self.path == '/api/decks' and size > deck_store.MAX_BYTES:

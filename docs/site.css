@@ -51,6 +51,8 @@ a { color: var(--brand); text-underline-offset: .24em; }
 .hero .secondary { color: #fff; background: transparent; border-color: #92819f; }
 .hero .secondary:hover { background: #483755; }
 .hero .download-note { color: #d2c6dc; }
+.hero .download-note a { color: #f2ecff; }
+#safe-install { scroll-margin-top: 80px; overflow-wrap: anywhere; }
 .hero-art { position: relative; padding: 2% 0 8% 7%; }
 .hero-window { display: block; overflow: hidden; transform: rotate(-3deg); border: 5px solid #bcb0c4; border-radius: 13px; background: #fff; box-shadow: 0 24px 48px #150f2073; }
 .hero-window img { width: 100%; height: auto; }

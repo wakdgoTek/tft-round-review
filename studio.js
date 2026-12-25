@@ -68,7 +68,12 @@ window.Studio = (()=>{
     last=[data,streaming];
     btn.hidden=false;
     const info=captureInfo(data,streaming);
-    if(data.enabled && data.captureError){
+    if(data.archiveNotice){
+      info.mode='warning';
+      info.label='복기 저장 오류';
+      info.title='저장 위치를 확인해 주세요';
+      info.hint=info.detail=data.archiveNotice;
+    } else if(data.enabled && data.captureError){
       info.mode='warning';
       info.label='기록 오류';
       info.title='자동 기록을 다시 시도하고 있어요';
@@ -81,6 +86,12 @@ window.Studio = (()=>{
       const hint='기록 드라이브의 여유 공간이 512MB 미만입니다. 저장이 중단될 수 있어요.';
       info.hint+=' '+hint;
       info.detail+=' '+hint;
+    }
+    if(!data.active && info.mode==='ready' && (data.analysis || data.unitPending || data.queued?.length)){
+      info.label='복기 분석 중';
+      info.detail=info.hint='배치와 장비 대조가 끝날 때까지 앱을 닫거나 새 기록을 시작하지 마세요.';
+      info.title='이전 경기를 분석하고 있어요';
+      info.mode='review';
     }
     btn.dataset.mode=info.mode;
     btn.textContent=info.label;

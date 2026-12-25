@@ -105,3 +105,15 @@ test('post-banner comparisons cannot cross a viewpoint change or an interruption
   assert.equal(follow({frameTimes:{opening:5}}),null);
   assert.equal(evidenceFrame(replay,1,'middle'),null);
 });
+
+test('progress uses previous matches on the same patch with known outcomes only',()=>{
+  const {progress}=require('../match-summary.js');
+  const row=(id,midgame,patch='19.2')=>({id,midgame,patch,status:'complete'});
+  const data=[row(4,'WWWWWWWWWW'),row(3,'WLW-------'),row(2,'LLLLLLLLLL','19.1'),
+    row(1,'LLLW------'),row(0,'LL--------')];
+  assert.deepEqual(progress(data,3),{series:[{wins:1,total:4},{wins:2,total:3}],
+    focus:{stage:'3-2',n:2,seen:2}});
+  assert.equal(progress(data,1),null);
+  data[3].autoPending=true;
+  assert.equal(progress(data,3),null);
+});

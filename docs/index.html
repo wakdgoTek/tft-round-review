@@ -46,7 +46,7 @@
             <a class="button primary" href="https://app.hexnote.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 앱 다운로드</a>
             <a class="button secondary" href="#features">앱 화면 보기 <span aria-hidden="true">↘</span></a>
           </div>
-          <p class="download-note">무료 다운로드 · Windows 64비트</p>
+          <p class="download-note">무료 다운로드 · Windows 64비트 · <a href="#safe-install">설치 전 보안 안내</a></p>
         </div>
         <div class="hero-art">
           <a class="hero-window" href="#features" aria-label="헥스노트 라운드 복기 화면 살펴보기"><img id="hero-screen" src="./review-sample.png" width="1370" height="980" fetchpriority="high" alt="헥스노트 앱의 라운드 복기 화면"></a>
@@ -142,7 +142,7 @@
     <section class="download container" id="download" aria-labelledby="download-title">
       <div>
         <h2 id="download-title">설치하고 예시 복기부터 열어보세요</h2>
-        <p id="install-guide">설치하면 바탕화면에 바로가기가 생깁니다. 앱을 열고 <strong>라운드 복기 → 예시 분석 보기</strong>를 누르면 캡처 없이 시작할 수 있어요.</p>
+        <p id="install-guide">설치하면 바탕화면에 바로가기가 생깁니다. 첫 판은 앱을 최소화한 채 플레이하세요. 다음에도 함께 열려면 <strong>TFT를 켜면 헥스노트 자동 실행</strong>을 켜세요.</p>
       </div>
       <div class="download-options">
         <a class="button primary" href="https://app.hexnote.workers.dev/download/windows"><span aria-hidden="true">↓</span> Windows 설치 파일</a>
@@ -154,6 +154,11 @@
     <section class="faq container" id="faq" aria-labelledby="faq-title">
       <div class="section-intro"><h2 id="faq-title">자주 묻는 질문</h2></div>
       <div class="answers">
+        <details id="safe-install" open>
+          <summary>Windows에서 알 수 없는 게시자로 표시돼요</summary>
+          <p>설치판 <strong>HexNote-Setup.exe</strong>와 포터블은 공식 GitHub 릴리스에서 내려받습니다. 현재 직접 배포하는 EXE에는 공인 디지털 서명이 없어 평판 경고가 표시될 수 있어요. 보안 기능을 끄지 마세요. 위협 탐지나 차단이 발생하면 실행을 중단하세요.</p>
+          <p>파일이 있는 폴더에서 PowerShell로 <code>Get-FileHash .&#92;HexNote-Setup.exe</code>를 실행해 <a href="https://github.com/wakdgoTek/tft-round-review/releases/latest/download/SHA256SUMS.txt">최신 SHA-256 목록</a>의 같은 파일명과 비교할 수 있어요. 버전이 다르면 해당 릴리스의 목록을 사용하세요. 일치해도 안전성을 보증하지는 않습니다.</p>
+        </details>
         <details>
           <summary>API 키가 필요한가요?</summary>
           <p>기본 복기는 API 키나 추가 설치 없이 PC에서 작동합니다. 공용 AI를 선택한 경우 서버의 하루 무료 한도를 모두 쓰면 저장된 경기로 나중에 다시 시도할 수 있어요. 개인 전적 조회에는 Riot 개발용 키가 필요합니다.</p>

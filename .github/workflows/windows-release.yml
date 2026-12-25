@@ -92,6 +92,7 @@ jobs:
           path: |
             dist/TFT-Round-Review.exe
             dist/TFT-Round-Review-Setup.exe
+            dist/HexNote-Setup.exe
             dist/SHA256SUMS.txt
             dist/RUNTIME-LICENSES.txt
             dist/hexnote-review.png
@@ -166,7 +167,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          (cd dist && sha256sum -c SHA256SUMS.txt)
+          (cd dist && sha256sum -c SHA256SUMS.txt && cmp HexNote-Setup.exe TFT-Round-Review-Setup.exe)
           if is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
             if [[ "$is_draft" == "false" ]]; then
               echo "Release is already published."
@@ -177,7 +178,7 @@ jobs:
               --verify-tag --draft --title "HexNote $GITHUB_REF_NAME" --generate-notes
           fi
           assets=(
-            dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe
+            dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe dist/HexNote-Setup.exe
             dist/SHA256SUMS.txt dist/RUNTIME-LICENSES.txt
             dist/hexnote-review.png dist/hexnote-experiment.png dist/hexnote-lab.png dist/hexnote-stats.png
           )

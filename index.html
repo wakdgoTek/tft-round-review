@@ -88,9 +88,18 @@
       <aside>
         <section id="recorder-panel" class="panel recorder-panel" aria-labelledby="recorder-title" hidden>
           <h2 id="recorder-title">자동 경기 기록</h2>
+          <details id="first-match-guide" class="first-match" hidden>
+            <summary>첫 경기 준비 · 3단계</summary>
+            <ol>
+              <li>이 창을 최소화하세요. 닫으면 기록이 멈춰요.</li>
+              <li>게임 시작 후 아이콘의 초록 점과 기록 장수를 확인하세요. 노랑은 지연, 빨강은 오류예요.</li>
+              <li>보라색 분석 표시가 끝나면 아래 기록한 경기에서 복기를 여세요.</li>
+            </ol>
+            <p class="fine">기본 복기는 무료로 PC에서 처리해요. 통계 공유와 연구 참여는 선택이에요.</p>
+          </details>
           <div id="tft-startup-option" hidden>
             <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
-            <p id="tft-startup-info" class="fine" role="status">Windows 로그인 후 감지기가 대기하다 TFT가 켜지면 앱을 최소화해 실행해요. 경기 기록은 따로 설정할 수 있어요.</p>
+            <p id="tft-startup-info" class="fine" role="status">다음에도 TFT만 켜고 싶다면 이 옵션을 켜세요. Windows 로그인 후 감지기가 대기하고 TFT를 열면 앱이 최소화 상태로 시작돼요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p class="fine" id="memory-policy" hidden>분석이 끝난 배치·아이템·조언은 이 PC에 자동 저장돼요. 사진은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 저장이 끝날 때까지 앱을 열어 두세요.</p>

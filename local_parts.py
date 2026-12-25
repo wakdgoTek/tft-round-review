@@ -114,10 +114,10 @@ def collect(row,image,bars):
                      if .06 <= y/image.height <= .305 and abs(x-image.width/2)<.39*image.height]
 
 
-def landmarks(row, x, y):
+def landmarks(row, x, y, side=1):
     gear = row['gear']
     def near(m):
-        return m['team']==1 and mana.same_point(m,x,y,gear['aspect'])
+        return m['team']==side and mana.same_point(m,x,y,gear['aspect'])
     racks = [h for h in gear['holders'] if near(h)]
     marks = [m for k in ('bodyMatches','positionMatches') for m in row.get(k,()) if near(m)]
     names = {m['id'] for m in marks if not m.get('frame')}
@@ -145,6 +145,9 @@ def choose(gallery, repeat, known, unplaced, stats, fill, y, rack, hints):
         expected = mana.expected(stats[u])
         return fill is not None and expected is not None and abs(expected-fill)<.04
     certain = [u for u in unplaced if compatible(u) and gauge(u)]
+    if (rack and len(certain)==1 and certain[0] in hints and gallery.get(certain[0],0)>=.55
+            and gallery[certain[0]] >= .70*max(gallery.values())):
+        return certain[0], '스킬·장비 위치·외형 추정'
     if rack and len(certain)==1 and fill and fill>=.12 and gallery.get(certain[0],0)>=.06:
         return certain[0], '교전 명단·마나·외형 추정'
     if rack and len(certain)>1:
@@ -254,3 +257,126 @@ def complete(groups, data, roster, paused):
             points[0].pop('suggestions',None)
         groups[key].setdefault('bodyMatches',[]).append(dict(team=1,id=uid,x=round(x,5),y=round(y,5),
                                                             equipped=bool(racks),source=source))
+
+
+def collect_continuity(row, image, bars, covered):
+    """Keep only small RAM crops, never encode an item strip as a body."""
+    crops = []
+    for side, markers in enumerate(bars):
+        for x,y in markers[:14]:
+            if covered and abs(x-image.width/2)<=.196*image.height and y<.18*image.height:
+                continue
+            if any(abs(x-a)<.038*image.height and .011*image.height<b-y<.080*image.height
+                   for group in bars for a,b in group):
+                continue
+            patch = crop(image,x,y).copy()
+            patch[:20] = patch[20:21]
+            crops.append((side,x/image.width,y/image.height,patch))
+    row['_continuity'] = crops
+
+
+def repeated_name(scores, known, used, confirmed, side, equipped):
+    """Return no label on ties or when a weak observation is the only witness."""
+    if not scores:
+        return None
+    order = sorted(scores, key=lambda uid: (-scores[uid][0],uid))
+    uid = order[0]
+    peak, second, shared = scores[uid]
+    rival = scores[order[1]][0] if len(order)>1 else 0.
+    if uid in used or (confirmed and uid not in known) or peak < 2.1*rival:
+        return None
+    # Equipment can move. Match the body independently, then require an
+    # agreeing roster, another exposure or continuity of the equipment.
+    if uid in known and peak >= (1.15 if not side else 1.35):
+        if not equipped or shared or peak >= 1.8 or second >= .95:
+            return uid
+    if peak >= 3.4 and (second >= 1.65 or shared or peak >= 6.5):
+        if not equipped or shared or (second >= 2.2 and peak >= 5):
+            return uid
+    return None
+
+
+def continuity(groups, data, roster, paused):
+    """One frozen pass. Do not reuse the output as a reference in this match."""
+    bank = load(data.get('set'),data.get('dataVersion'))
+    if not bank or paused():
+        return
+    for side in (0,1):
+        anchors, jobs = [], []
+        for k,row in groups.items():
+            if not row.get('_continuity') or not row['gear'].get('aspect'):
+                continue
+            known = {u['id'] for u in row['teams'][side]}
+            used = {m['id'] for f in ('positionMatches','bodyMatches') for m in row.get(f,()) if m['team']==side}
+            used.update(h.get('unitId') for h in row['gear']['holders'] if h['team']==side)
+            for team,x,y,patch in row['_continuity']:
+                if paused():
+                    return
+                if team!=side:
+                    continue
+                names,racks,points,invalid = landmarks(row,x,y,side)
+                if invalid or len(names)>1 or not points:
+                    continue
+                items = {it['id'] for h in racks for it in h['items']
+                         if it.get('similarity',0)>=.80 and not it['id'].startswith('DA_Component_')}
+                if names:
+                    uid = next(iter(names))
+                    if len(anchors)<160 and uid in roster and (side or uid in known):
+                        anchors.append((k,uid,items,encode(patch,bank)))
+                elif len(jobs)<120:
+                    jobs.append((k,x,y,patch,known,used,racks,points,items))
+        if not anchors or not jobs:
+            continue
+        vectors = np.stack([a[-1][0] for a in anchors])
+        colours = np.stack([a[-1][1] for a in anchors])
+        pending = {}
+        for k,x,y,patch,known,used,racks,points,items in jobs:
+            if paused():
+                return
+            query = encode(patch,bank)
+            if np.count_nonzero(query[2]>.55)<20:
+                continue
+            sims = compare(query,vectors,colours)
+            by_name = {}
+            for (other,uid,worn,_),value in zip(anchors,sims):
+                if k==other or groups[other]['stage']==groups[k]['stage']:
+                    continue
+                prior = by_name.setdefault(uid,{})
+                v = float(value)
+                if other not in prior or v>prior[other][0]:
+                    prior[other] = v,bool(items & worn)
+            scores = {}
+            for uid, witnesses in by_name.items():
+                matches = sorted(witnesses.values(),reverse=True)
+                peak,shared = matches[0]
+                scores[uid] = peak,matches[1][0] if len(matches)>1 else 0.,shared
+            uid = repeated_name(scores,known,used,side in groups[k].get('confirmed',()),side,bool(racks))
+            if side and uid is None and scores:
+                # Compare against both the shipped gallery and independent
+                # sightings from this game. Do not lower the global threshold.
+                gallery = maxima(bank.ids,compare(query,bank.vectors,bank.colours))
+                pick = max(scores, key=lambda u:scores[u][0])
+                peak = scores[pick][0]
+                other = max((v[0] for u,v in scores.items() if u!=pick),default=0.)
+                support = gallery.get(pick,0.)
+                rival = max((v for u,v in gallery.items() if u!=pick),default=0.)
+                reach = roster[pick]['stats'].get('range') or 0
+                lane = mana.lane(y)
+                fits = (lane=='front' and 0<reach<=2) or (lane=='rear' and reach>=4)
+                if (pick not in used and fits and peak>=2*other and support>rival
+                        and (pick in known or side not in groups[k].get('confirmed',()))
+                        and ((peak>=.70 and support>=.35 and peak+support>=1.10)
+                             or (not racks and peak>=.45 and support>=.70 and support>=2*rival))):
+                    uid = pick
+            if uid:
+                pending.setdefault((k,uid),[]).append((x,y,racks,points))
+        for (k,uid),options in pending.items():
+            if len(options)!=1:
+                continue
+            x,y,racks,points = options[0]
+            source = '같은 경기 외형·장비 대조 추정' if racks else '같은 경기 외형 대조 추정'
+            if racks:
+                racks[0].update(unitId=uid,unitSource=source)
+            points[0].pop('suggestions',None)
+            groups[k].setdefault('bodyMatches',[]).append(dict(team=side,id=uid,x=round(x,5),
+                y=round(y,5),equipped=bool(racks),source=source))

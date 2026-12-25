@@ -104,7 +104,47 @@ const MatchSummary = (() => {
     choose([...rounds].reverse().find(g=>['승리','패배'].includes(result(g))),'마지막 승패 기록');
     return {rounds,segments,key,...count(rounds)};
   }
-  function make(groups,active,open,inspect){
+  function progress(matches,id){
+    const at=matches.findIndex(m=>m.id===id);
+    if(at<0 || !matches[at].patch)return null;
+    const patch=matches[at].patch;
+    const sample=matches.slice(at).filter(m=>m.patch===patch && m.status==='complete' &&
+      !m.autoPending && typeof m.midgame==='string' && /^[WL-]{10}$/.test(m.midgame) &&
+      m.midgame.replaceAll('-','').length>=3).slice(0,6);
+    if(sample.length<2 || sample[0].id!==id)return null;
+    const stages=['3-1','3-2','3-3','3-5','3-6','4-1','4-2','4-3','4-5','4-6'];
+    const losses=stages.map((stage,i)=>({stage,n:sample.filter(m=>m.midgame[i]==='L').length,
+      seen:sample.filter(m=>m.midgame[i]!=='-').length})).filter(r=>r.n>=2 && r.n*2>r.seen);
+    losses.sort((a,b)=>b.n-a.n || a.seen-b.seen);
+    const series=sample.reverse().map(m=>({wins:m.midgame.split('W').length-1,
+      total:m.midgame.replaceAll('-','').length}));
+    return {series,focus:losses[0]};
+  }
+
+  function growthCard(history){
+    const box=element('section','','growth-card');
+    box.append(element('h3','중반 교전 · 같은 패치 '+history.series.length+'판'));
+    const graph=element('div','','growth-bars');
+    history.series.forEach(({wins,total},i)=>{
+      const col=element('div');
+      const bar=element('meter');
+      bar.min=0;bar.max=total;bar.value=wins;
+      bar.setAttribute('aria-label',wins+'승 / '+total+'회');
+      col.append(element('small',i===history.series.length-1?'선택한 판':(history.series.length-1-i)+'판 전'),
+        bar,element('strong',wins+'승 / '+total+'회'));
+      graph.append(col);
+    });
+    box.append(graph);
+    const f=history.focus;
+    if(f){
+      box.append(element('p',f.stage+'에서 판정된 '+f.seen+'판 중 '+f.n+'판 패배 · '+
+        (f.stage[0]==='3'?'이 구간 직전의 1성 전열과 남은 부품을 확인하세요. 리롤과 조립 중 하나만 바꿔 비교해 보세요.':
+        '상대 화력이 몰린 쪽과 내 주력 딜러가 겹쳤는지 확인하세요. 같은 장비로 딜러 위치만 바꿔 비교해 보세요.')));
+    }
+    box.append(element('small','3~4단계 승패 판정이 3개 이상인 경기만 표시 · 시점 보류, 수신 공백, 중복 번호와 연승 기반 추정은 제외합니다.'));
+    return box;
+  }
+  function make(groups,active,open,inspect,history){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
@@ -180,6 +220,7 @@ const MatchSummary = (() => {
       timeline.append(row);
     }
     page.append(timeline);
+    if(history)page.append(growthCard(history));
     if(data.key.length){
       const section=element('section','','key-rounds');
       section.append(element('h3','다시 볼 교전'));
@@ -195,6 +236,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame};
+  return {analyze,make,result,checks,evidenceFrame,progress};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

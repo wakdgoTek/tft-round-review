@@ -8,6 +8,9 @@ on:
       - tier_collection.py
       - tft_stats.py
       - recordings.py
+      - review_archive.py
+      - session_store.py
+      - meta_research.py
       - recognition_stats.py
       - Dockerfile
       - .dockerignore

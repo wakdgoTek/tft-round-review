@@ -187,3 +187,17 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 .other-positions .position-link {display:flex;align-items:center;gap:5px;font-size:11px;padding:3px 6px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
 .other-positions .position-link:hover {border-color:var(--accent)}
 .arena-inspect .position-link .sprite-crop {display:inline-block;position:static;z-index:auto;width:32px;height:32px;border-radius:5px}
+
+.first-match {padding:9px 12px;background:#1c2642;color:#dce5fb;border:1px solid #34496a;border-radius:12px}
+.first-match summary {font-weight:700;cursor:pointer;color:#92e9d9}
+.first-match ol {margin:7px 0;padding-left:19px;font-size:13px;line-height:1.55}
+.first-match li+li {margin-top:4px}
+#capture-state[data-mode="review"] {color:#d6caff;border-color:#7460b4;background:#342756}
+.growth-card {background:#141f34;border:1px solid #364363;border-radius:12px;padding:14px;line-height:1.5}
+.growth-card p {margin:8px 0;color:#cfe2ff}
+.growth-bars {display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));margin:10px 0}
+.growth-bars>div {display:grid;gap:2px}
+.growth-bars strong {font-size:13px}
+.growth-bars meter {width:100%;height:13px}
+.growth-bars meter::-webkit-meter-optimum-value {background:#77d7c0}
+.growth-bars>div:last-child strong {color:#82f2d8}

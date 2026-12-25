@@ -119,6 +119,31 @@ const ReviewBoard = (() => {
     return [left,top,size,size];
   }
 
+  function practice(teams){
+    const own=teams[0].units, enemy=teams[1].units;
+    if(!own.length || !enemy.length)return '';
+    const unknown=[...own,...enemy].filter(u=>!u.unitId && u.items?.length)
+      .sort((a,b)=>b.items.length-a.items.length);
+    const unresolved=unknown[0];
+    if(unresolved){
+      const team=own.includes(unresolved)?'내 덱':'상대';
+      return team+' '+unresolved.row+'열 '+unresolved.column+'칸의 장비 '+unresolved.items.length+
+        '개는 착용자가 미확인입니다. 이 칸의 이름과 장비를 먼저 확인한 뒤 배분을 비교하세요.';
+    }
+    if([own,enemy].some(side=>side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
+    const threats=enemy.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
+    const focus=own.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
+    if(!threats.length || focus.length!==1)return '';
+    const carry=focus[0];
+    const lane=threats.filter(u=>Math.abs(u.column-carry.column)<=1);
+    if(!lane.length)return '';
+    const choices=[1,2,3,4,5,6,7].filter(col=>!own.some(u=>u.row===carry.row && u.column===col)
+      && threats.every(u=>Math.abs(u.column-col)>1));
+    if(!choices.length)return '';
+    const col=choices.sort((a,b)=>Math.abs(a-carry.column)-Math.abs(b-carry.column))[0];
+    return '후열 장비 기물 '+carry.name+'과 상대 '+lane[0].name+'의 가로 위치가 가깝습니다. 덱 연구실에서 장비를 고정하고 '+
+      carry.name+'만 '+carry.row+'열 '+carry.column+'칸에서 '+col+'칸으로 옮겨 첫 스킬 전 생존 여부를 비교하세요.';
+  }
   function mount(root,review,{entry,example,source,heading,info,nav,sections}) {
     let context, selected, inferred=false, waiting=false, dragging;
     const links=[];
@@ -165,7 +190,8 @@ const ReviewBoard = (() => {
     const top=element('div','','review-top');
     if(nav) top.append(nav);
     top.append(heading);
-    aside.append(info,detail);
+    const drill=element('section','','arena-inspect');
+    aside.append(info,drill,detail);
     arena.append(label,grid,legend,toolbar);
     shell.append(arena,aside);
     root.replaceChildren(top,tabs,...pages.map(([p])=>p));
@@ -791,6 +817,9 @@ const ReviewBoard = (() => {
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();
+      const note=compact && !review.viewBlocked && !waiting ? practice(teams) : '';
+      drill.hidden=!note;
+      if(note)drill.replaceChildren(element('h3','이번 교전에서 확인할 것'),element('p',note));
       const counts=teams.map(t=>t.units.filter(u=>u.unitId).length);
       const total=teams.reduce((n,t)=>n+t.units.length,0);
       const pending=teams.reduce((n,t)=>n+t.unplaced.length,0);
@@ -1015,6 +1044,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region};
+  return {project,infer,linksFor,mount,region,practice};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

@@ -174,6 +174,10 @@ const RecordingView = (() => {
       byId('recorder-forget').hidden = keyless || !data.localKey;
       keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
       configured = keyless || data.keyReady;
+      const guide = byId('first-match-guide');
+      const showGuide = !data.active && !total && data.enabled && data.volatile && !data.historyUnavailable;
+      if (showGuide && guide.hidden) guide.open = true;
+      guide.hidden = !showGuide;
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = Studio.state(data,streaming);
       analyzeMatch.textContent = data.provider==='builtin' ? '남은 라운드 복기' : '남은 라운드 AI 분석';
@@ -417,7 +421,8 @@ const RecordingView = (() => {
     const evidence = section(round.review && !match.archived ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
     const overview = selectedMatch.status==='complete'
-      ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true)) : null;
+      ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id)) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){
@@ -777,7 +782,9 @@ const RecordingView = (() => {
         focus.onclick = () => showRound(highlight);
       }
       const labeled = match.groups.filter(r => r.stage);
-      const progress = labeled.filter(r => r.review).length + '/' + labeled.length + ' 구간 확인';
+      const missing = match.groups.length-labeled.length;
+      const progress = '복기 생성 '+labeled.filter(r => r.review).length + '/' + labeled.length +
+        (missing ? ' · 번호 미확인 '+missing+'구간' : '');
       const pending = workLabel(match.id);
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';

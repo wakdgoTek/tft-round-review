@@ -214,7 +214,7 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
         stop_button = ttk.Button(panel, text='종료', command=window.destroy)
         stop_button.grid(row=3, column=1, sticky='e')
         if recorder:
-            overlay = DeckOverlay(window, server.tft_stats, lambda: open_browser(url), app.catalog.DATA_DIR)
+            overlay = DeckOverlay(window, server.tft_stats, lambda: open_browser(url), app.catalog.DATA_DIR, recorder=recorder)
         update_text = tk.StringVar(value=updater.snapshot()['message'])
         update_button = ttk.Button(panel, text='업데이트 확인', command=updater.check)
         if recorder:

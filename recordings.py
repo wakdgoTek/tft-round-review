@@ -125,9 +125,26 @@ def valid_recording(match, identifier):
                     for group in match['groups']))
 
 
+def midgame_results(groups):
+    # Count only unambiguous PvP slots, once. Do not estimate wins from streaks.
+    outcomes = {}
+    for group in groups:
+        stage = group.get('stage') or ''
+        if not re.fullmatch(r'[34]-[12356]', stage):
+            continue
+        report = group.get('review') or {}
+        if stage in outcomes or report.get('viewBlocked') or group.get('captureGaps'):
+            outcomes[stage] = None
+        else:
+            outcomes[stage] = report.get('verdict')
+    return ''.join('W' if v == '승리' else 'L' if v == '패배' else '-'
+                   for v in (outcomes.get(f'{s}-{n}') for s in (3,4) for n in (1,2,3,5,6)))
+
+
 def summarize_match(match):
     groups = match['groups']
     return {'id': match['id'], 'started': match['started'], 'patch': match['patch'], 'rounds': len(groups),
+            'midgame': midgame_results(groups),
             'captures': sum(len(group['frames']) for group in groups),
             'analyzed': sum(bool(group['review']) for group in groups),
             'identified': sum(bool(group['stage']) for group in groups),
@@ -467,6 +484,9 @@ class MatchCapture:
         self.group_started = self.manifest.get('roundStarted', 0.0)
         self.last_known = self.manifest.get('lastKnown', 0.0)
         self.last_sample = None
+        # Wall time for event logs, monotonic time for frame intervals. A
+        # deferred first/opening frame may be encoded several seconds later.
+        self.clock_origin = time.time() - time.monotonic()
         self.candidate = None
         self.missing_sample = None
         self.view_changed = False
@@ -508,6 +528,8 @@ class MatchCapture:
             image.save(temporary, 'JPEG', quality=88)
             with _file_lock(path):
                 temporary.replace(path)
+        if isinstance(path, session_store.Entry):
+            group.setdefault('captureTimes', {})[name] = round(self.clock_origin + stamp, 3)
         group['frameTimes'][name] = round(stamp - self.group_started, 1)
         if name not in group['frames']:
             group['frames'].append(name)
@@ -802,6 +824,28 @@ class Recorder:
         else:
             state = 'receiving' if self.signal_received else 'waiting'
         return {'state': state, 'seconds': age, 'received': self.signal_received}
+
+    def overlay_signal(self):
+        # Do not scan history, read credentials or block the Tk event loop.
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            if self.archive and self.archive.problem:
+                return 'archive'
+            if self.enabled and self.capture_error:
+                return 'error'
+            if self.active and self.enabled:
+                signal = self._signal()
+                if signal and signal['state'] in ('stalled', 'reconnecting'):
+                    return signal['state']
+                if signal and signal['received'] and self.current_match_id:
+                    return 'live'
+                return 'waiting'
+            if self.processing or self._unit_resume or self.pending or self._snapshots:
+                return 'review'
+            return 'idle' if self.enabled else 'off'
+        finally:
+            self.lock.release()
 
     def status(self):
         with self.lock:

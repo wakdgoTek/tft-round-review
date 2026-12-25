@@ -311,6 +311,16 @@ def event_cutoff(group, slot, start, end):
     return end
 
 
+def exposure_time(group, slot, path):
+    # Session frames carry their original timestamp even after RAM reloading.
+    # Legacy disk recordings use the timestamp of the original JPEG.
+    stamps = group.get('captureTimes', {})
+    stamp = stamps.get(slot) if isinstance(stamps, dict) else None
+    if type(stamp) in (int, float) and math.isfinite(stamp) and stamp > 0:
+        return stamp
+    return path.stat().st_mtime
+
+
 def inspect_group(directory, group, roster, events, previous, data, bounds, *, retry=None):
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
@@ -347,16 +357,18 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
                 for x, y in bars[pt['team']])]
         gear_evidence.recover_opponents(image, gear, bars[1])
         panel = trait_panel(image)
-        start = path.stat().st_mtime
+        start = exposure_time(group, slot, path)
         last = captured(directory, group, 'last')
-        end = min(last.stat().st_mtime+1.5 if last and last.exists() else start+32, start+46)
+        end = min(exposure_time(group, "last", last)+1.5 if last and last.exists() else start+32, start+46)
         # Skip events after the first possible scout switch. The marker can
         # survive even when no saved JPEG shows the brief camera change.
         end = event_cutoff(group, slot, start, end)
         for name in group.get('compactShopFrames', []):
             other = captured(directory, group, name)
-            if other and other.exists() and other.stat().st_mtime > start:
-                end = min(end, other.stat().st_mtime-1)
+            if other and other.exists():
+                observed = exposure_time(group, name, other)
+                if observed > start:
+                    end = min(end, observed-1)
         if not bounds[0]-2 <= start <= end <= bounds[1]+48:
             events = []
         teams = identify_teams(roster, panel, events, start, end, previous, len(bars[0]))
@@ -381,6 +393,11 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
                     _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
+        if not gear.get('points'):
+            # Older records have racks but lack blank health-bar positions.
+            # Preserve indices and only restore after the original models run.
+            row['_legacyPoints'] = [dict(team=t,x=round(x/image.width,4),y=round(y/image.height,4))
+                                    for t,side in enumerate(bars) for x,y in side[:15]]
         covered = (slot in enemy_vision.OPENINGS or slot == 'planning') and enemy_vision.banner(image)
         row['_opponents'] = enemy_vision.scan(image, bars, covered)
         if covered:
@@ -401,6 +418,10 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         row['_scene'] = opening_tracks.remember(group, slot, image, bars, row['_strip'], gear)
         import local_parts
         local_parts.collect(row, image, bars)
+        if (not group.get('compactShopFrames') and not view_breaks(group)
+                and not group.get('captureGaps') and not group.get('unreadableFrames')
+                and (slot in enemy_vision.OPENINGS or slot == 'planning')):
+            local_parts.collect_continuity(row, image, bars, covered)
         if retry is None and loading_racks(image, bars[1]):
             return retry_opening(directory, group, roster, events, previous, data, bounds, row, start)
         return row
@@ -416,6 +437,12 @@ def locate_rear(row, roster):
     ranged = [u['id'] for u in row['teams'][1] if u['id'] not in known and u['id'] in roster
               and (roster[u['id']]['stats'].get('range') or 0)>=4]
     if len(ranged)!=1 or not any(u['id']==ranged[0] and u['source']=='교전 스킬 추정' for u in row['teams'][1]):
+        return
+    # Unnamed item carriers compete with empty bars too. Treating them as
+    # already identified can move the caster onto an unrelated bare tile.
+    if any(y<=.16 and enemy_vision.shape_fits(roster[ranged[0]]['stats'], y, f)
+           and any(not h.get('unitId') and opening_mana.same_point(h,x,y,row['gear']['aspect'])
+                   for h in racks) for x,y,f in row['_readings']):
         return
     free = [(x,y,f) for x,y,f in row['_readings'] if y<=.16 and not any(
         opening_mana.same_point(a,x,y,row['gear']['aspect']) for a in racks+used)]
@@ -644,11 +671,15 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     track_ai.complete(directory, match, groups, cast_counts, roster, data, paused, captured, combat_strip)
     import local_parts
     local_parts.complete(groups, data, roster, paused)
+    for row in groups.values():
+        if '_legacyPoints' in row:
+            row['gear']['points'] = row.pop('_legacyPoints')
+    local_parts.continuity(groups, data, roster, paused)
     if paused():
         return {}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
-                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts'):
+                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity'):
             row.pop(field, None)
     if paused():
         return {}
@@ -750,7 +781,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 21
+CACHE_REVISION = 22
 
 
 def stable_items(items):

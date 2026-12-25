@@ -44,10 +44,26 @@ def guide_button(parent, text, command, label_color=MUTED):
     return button
 
 
+SIGNALS = {
+    'idle': ('#c3c9da','TFT 경기 대기'),
+    'waiting': ('#b1cffb','첫 화면 대기'),
+    'live': ('#40e4bb','기록 중'),
+    'off': ('#9fa8bc','자동 기록 꺼짐'),
+    'review': ('#b79bff','경기 후 분석 중'),
+    'stalled': ('#ffc461','수신 지연 · TFT 창 확인'),
+    'reconnecting': ('#ffc461','캡처 재연결 중'),
+    'error': ('#ff687d','기록 오류 · 앱에서 확인'),
+    'archive': ('#ff687d','저장 오류 · 종료 전 확인'),
+}
+
+
 class DeckOverlay:
-    def __init__(self, root, service, open_app, data_dir, find_game=None, is_minimized=None):
+    def __init__(self, root, service, open_app, data_dir, find_game=None, is_minimized=None, recorder=None):
         self.root = root
         self.service = service
+        self.recorder = recorder
+        self.signal = None
+        self.status_label = None
         self.open_app = open_app
         self.settings = data_dir / 'overlay.json'
         saved = read_json(self.settings, {})
@@ -80,6 +96,13 @@ class DeckOverlay:
                         relief='flat', borderwidth=0, highlightthickness=0,
                         cursor='hand2', takefocus=True)
         mark.pack(expand=True, fill='both')
+        self.dot = tk.Canvas(self.dock, bg=KEY, width=12, height=12, highlightthickness=0)
+        self.lamp = self.dot.create_oval(1,1,11,11,fill=MUTED,outline=WELL,width=2)
+        if recorder:
+            self.dot.place(x=27,y=27)
+        self.dot.bind('<ButtonPress-1>', self._drag_start)
+        self.dot.bind('<B1-Motion>', self._drag_move)
+        self.dot.bind('<ButtonRelease-1>', self._drag_end)
         mark.bind('<ButtonPress-1>', self._drag_start)
         mark.bind('<B1-Motion>', self._drag_move)
         mark.bind('<ButtonRelease-1>', self._drag_end)
@@ -124,6 +147,14 @@ class DeckOverlay:
     def _sync(self):
         if self.closed.is_set():
             return
+        if self.recorder:
+            state = self.recorder.overlay_signal()
+            if state in SIGNALS and self.signal != state:
+                self.signal = state
+                color, label = SIGNALS[state]
+                self.dot.itemconfigure(self.lamp, fill=color)
+                if self.status_label:
+                    self.status_label.configure(text=label,fg=color)
         visible = self.enabled.get() and (self.playing or self.is_minimized())
         if visible and self.dock.state() == 'withdrawn':
             self.dock.deiconify()
@@ -158,6 +189,7 @@ class DeckOverlay:
 
     def _close_guide(self):
         if self.guide_window is not None:
+            self.status_label = None
             self.guide_window.destroy()
             self.guide_window = None
 
@@ -205,6 +237,11 @@ class DeckOverlay:
         guide_button(header, '×', self._close_guide).pack(side='right')
         patch = tk.Label(header, font=('Segoe UI', -12), fg=MUTED, bg=PANEL)
         patch.pack(side='right', padx=4)
+        if self.recorder:
+            color,label = SIGNALS.get(self.signal, (MUTED,'기록 상태 확인 중'))
+            self.status_label = tk.Label(panel,text=label,fg=color,bg=PANEL,anchor='w',
+                                         font=(FONT,-12,'bold'))
+            self.status_label.pack(fill='x',pady=(3,6))
         guides = tuple(self.guides)
         if not guides:
             tk.Label(panel, text='표시할 덱이 없습니다.', width=27, bg=PANEL, fg=MUTED,

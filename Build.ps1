@@ -103,7 +103,11 @@ VSVersionInfo(
         if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed to build the installer.' }
         $setupFile = Join-Path $OutDir 'TFT-Round-Review-Setup.exe'
         Set-HexNoteSignature $setupFile
+        # Preserve legacy download links. Both names must be byte-identical.
+        $branded = Join-Path $OutDir 'HexNote-Setup.exe'
+        Copy-Item -LiteralPath $setupFile -Destination $branded
         $artifacts += $setupFile
+        $artifacts += $branded
     }
 
     $checksums = foreach ($artifact in $artifacts) {

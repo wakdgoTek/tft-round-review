@@ -58,7 +58,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
     def monitor_overlay():
         root = tk.Tk()
         root.withdraw()
-        overlay = DeckOverlay(root, server.tft_stats, focused.set, data_dir, is_minimized=is_minimized)
+        overlay = DeckOverlay(root, server.tft_stats, focused.set, data_dir, is_minimized=is_minimized, recorder=recorder)
 
         def poll():
             if stopped.is_set():
