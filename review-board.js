@@ -99,6 +99,17 @@ const ReviewBoard = (() => {
     b.addEventListener('click',action);
     return b;
   }
+  // All views follow the detected bar, never a projected hex centre.
+  // The item detector searches between +4 and +30 at a height of 804.
+  const lenses=[['주변',224,68],['기물',132,24],['장비',94,26]];
+  function region(point,width,height,lens) {
+    const [,span,above]=lenses[lens], scale=height/804;
+    const size=Math.min(width,height,span*scale);
+    const left=Math.max(0,Math.min(width-size,point.x*width-size/2));
+    const top=Math.max(0,Math.min(height-size,point.y*height-above*scale));
+    return [left,top,size,size];
+  }
+
   function mount(root,review,{entry,example,source,heading,info,nav,sections}) {
     let context, selected, inferred=false, waiting=false, dragging;
     const links=[];
@@ -171,11 +182,12 @@ const ReviewBoard = (() => {
       icon.classList.add('board-portrait');
       return icon;
     }
+    const localFrame=url=>/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url);
     function crop(u) {
       if(!u.point || !inferred || !source?.image) return null;
       const {aspect,capture}=context.observed;
       const url=source.image(capture,null,u.later || undefined);
-      if(!url || !/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url)) return null;
+      if(!localFrame(url)) return null;
       const box=element('span','','board-portrait sprite-crop');
       const w=804*aspect, size=64;
       box.style.backgroundImage='url("'+url+'")';
@@ -210,6 +222,115 @@ const ReviewBoard = (() => {
       note.setAttribute('role','status');
       if(!undo)note.append(button('되돌리기',()=>applyLoad(team,u,edit,edit.load,true)));
       detail.prepend(note);
+    }
+
+    function evidenceViews(u,holder) {
+      if(!inferred || !u.point || !source?.image)return [];
+      const views=[];
+      const add=(point,label,mana)=>{
+        if(![point.x,point.y].every(v=>Number.isFinite(v) && v>=0 && v<=1))return;
+        const url=source.image(point.frame?context.observed.capture:point.capture,point.index,point.frame);
+        if(!localFrame(url) || views.some(v=>v.url===url))return;
+        views.push({point,label,url,mana});
+      };
+      add({...u.point,capture:context.observed.capture,frame:u.later},u.later?'배너 후':'현재 교전',
+          holder?.openingMana??holder?.comparison?.currentMana);
+      if(views.length)for(const ref of GearAdvice.comparisonRefs(holder)){
+        if(ref.frame || Number.isInteger(ref.index))add(ref,ref.frame?'배너 후':ref.stage,ref.openingMana);
+      }
+      return views;
+    }
+
+    function inspectOriginal(views,u,team,edit) {
+      const modal=element('dialog','','rack-dialog original-dialog');
+      modal.setAttribute('aria-label','기물 원본 확대');
+      modal.style.setProperty('--panes',views.length);
+      const heading=element('header');
+      const title=element('div');
+      title.append(element('strong',u.name),element('small',titles[team]+(u.row?' · '+u.row+'열 '+u.column+'칸':' · 위치 미확인')));
+      const portrait=face(context.units.get(u.unitId));
+      if(portrait)heading.append(portrait);
+      const controls=element('div','','rack-filters');
+      controls.setAttribute('role','group');
+      controls.setAttribute('aria-label','확대 범위');
+      const close=()=>modal.close();
+      heading.append(title,controls,button('닫기',close));
+      const strip=element('div','','original-strip');
+      let lens=1;
+      // Load only on demand. Switching lenses redraws the same local images.
+      const panes=views.map(({point,label,url,mana},i)=>{
+        const card=element('figure');
+        const caption=element('figcaption',label);
+        if(!i)for(const id of (u.items||[]).slice(0,3)){
+          const item=context.items.get(id);
+          if(!item?.icon)continue;
+          const icon=element('img');
+          icon.alt=icon.title=item.name;
+          icon.onerror=()=>icon.remove();
+          icon.src=item.icon;
+          caption.append(icon);
+        }
+        const badges=[];
+        if(Number.isFinite(mana))badges.push('마나 '+mana+'%');
+        if(point.sharedItems)badges.push('장비 '+point.sharedItems+'개 일치');
+        caption.append(element('small',badges.join(' · ')));
+        const frame=element('div','','original-frame');
+        const marker=element('i');
+        marker.hidden=true;
+        marker.setAttribute('aria-hidden','true');
+        const canvas=element('canvas');
+        canvas.width=canvas.height=432;
+        canvas.setAttribute('role','img');
+        canvas.setAttribute('aria-label',label+' 기물과 장비');
+        const status=element('span','원본 불러오는 중');
+        status.setAttribute('role','status');
+        const image=new Image();
+        const draw=()=>{
+          if(!image.naturalWidth || !modal.open || !modal.isConnected)return;
+          const box=region(point,image.naturalWidth,image.naturalHeight,lens);
+          const ctx=canvas.getContext('2d');
+          ctx.drawImage(image,...box,0,0,canvas.width,canvas.height);
+          marker.style.left=100*(point.x*image.naturalWidth-box[0])/box[2]+'%';
+          marker.style.top=100*(point.y*image.naturalHeight-box[1])/box[3]+'%';
+          marker.hidden=false;
+          canvas.dataset.ready='true';
+          status.hidden=true;
+        };
+        image.onload=draw;
+        image.onerror=()=>{status.textContent='원본을 읽지 못했어요';};
+        frame.append(canvas,marker,status);
+        card.append(frame,caption);
+        strip.append(card);
+        return {draw,image,url};
+      });
+      function zoom(i){
+        lens=i;
+        for(const [j,b] of [...controls.children].entries())b.setAttribute('aria-pressed',String(j===lens));
+        for(const pane of panes)pane.draw();
+      }
+      lenses.forEach(([label],i)=>controls.append(button(label,()=>zoom(i))));
+      const footer=element('footer');
+      const across=views.slice(1).some(v=>!v.point.frame);
+      footer.append(element('small',across && team?'비슷한 모습과 장비를 비교하세요. 다른 상대일 수 있어요.':
+        views.some(v=>v.point.frame)?'배너가 사라진 뒤 기물이 이동했을 수 있어요.':'체력 막대 아래의 장비와 외형을 확인하세요.'));
+      if(edit)footer.append(button('이름 수정',()=>{
+        close();
+        const panel=detail.querySelector('.piece-editor');
+        if(panel?.hidden)detail.querySelector('.move-name')?.click();
+        panel?.querySelector('input')?.focus();
+      }),button('장비·성급 수정',()=>{close();loadDialog(u,team,edit);},'primary'));
+      modal.append(heading,strip,footer);
+      modal.addEventListener('close',()=>{
+        for(const {image} of panes){
+          image.onload=image.onerror=null;
+          image.removeAttribute('src');
+        }
+        modal.remove();
+      },{once:true});
+      root.append(modal);
+      modal.showModal();
+      zoom(lens);
+      for(const {image,url} of panes)image.src=url;
     }
 
     function loadDialog(u,team,edit) {
@@ -579,6 +700,12 @@ const ReviewBoard = (() => {
         if(rack){rack.open=true;rack.scrollIntoView({block:'nearest'});}
       }));
       const edit=inferred && teams[team].units!==original[team].units && context.editor?.(team,u);
+      const views=evidenceViews(u,holder);
+      if(views.length){
+        const originalButton=button(views.length>1?'확대 비교':'원본 확대',()=>inspectOriginal(views,u,team,edit),'inspect-original');
+        originalButton.setAttribute('aria-haspopup','dialog');
+        head.append(originalButton);
+      }
       if(edit) {
         const open=button('장비·성급 수정',()=>loadDialog(u,team,edit),'open-rack');
         if(edit.load)open.dataset.edited='true';
@@ -814,6 +941,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount};
+  return {project,infer,linksFor,mount,region};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

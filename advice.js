@@ -443,7 +443,7 @@ const GearAdvice = (() => {
     if(!here)return null;
     row.append(here);
     for(const ref of refs){
-      const there=evidenceCrop(source,ref,ref.frame?'배너 후':label(ref.stage,ref.openingMana),true);
+      const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?'배너 후':label(ref.stage,ref.openingMana),true);
       if(!there)continue;
       if(ref.sharedItems)there.title='완성 장비 '+ref.sharedItems+'개 일치';
       row.append(there);
@@ -756,11 +756,15 @@ const GearAdvice = (() => {
         root.textContent='기록 당시와 현재 장비 패치가 달라 아이템 비교를 보류했습니다.';
         return;
       }
+      const frame=source?.frameKey?.(observed.capture);
+      if(source?.frameKey && !frame){
+        root.textContent='실제 교전 장면인지 확인할 수 없어 기물과 장비 표시를 보류했어요. 원본 캡처를 확인하세요.';
+        return;
+      }
       const base=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.';
       const key=base && base+observed.capture;
       const oldKey=key && key+'.racks.v2';
-      const frame=source?.frameKey?.(observed.capture);
-      const editKey=base && source?.frameKey ? (frame && base+frame+'.racks.v3') : oldKey;
+      const editKey=base && frame ? base+frame+'.racks.v3' : oldKey;
       let saved, legacy=false, volatile=!editKey;
       try {
         if(editKey){
@@ -852,10 +856,11 @@ const GearAdvice = (() => {
           const box=element('details','','advice-entry');
           box.open=active===i;
           const head=element('summary');
-          if (source?.image && observed.aspect) {
+          const image=source?.image?.(observed.capture);
+          if (image && observed.aspect) {
             const crop=element('span','','holder-crop');
             const x=h.x*observed.aspect*354, y=h.y*354;
-            crop.style.backgroundImage='url("'+source.image(observed.capture)+'")';
+            crop.style.backgroundImage='url("'+image+'")';
             crop.style.backgroundPosition=(22-x)+'px '+(-y+1)+'px';
             head.append(crop);
           }
@@ -910,7 +915,7 @@ const GearAdvice = (() => {
                 for (const ref of comparisonRefs(h)) {
                   const label=ref.sharedItems ? ' · 장비 '+ref.sharedItems+'개 일치' : h.team?' 재대결 후보':' 아군 배치 대조';
                   const mana=Number.isFinite(ref.openingMana)?' · 시작 마나 '+ref.openingMana+'%':'';
-                  const there=evidenceCrop(source,ref,ref.frame?'같은 교전 · 배너 후':ref.stage+label+mana);
+                  const there=evidenceCrop(source,ref.frame?{...ref,capture:observed.capture}:ref,ref.frame?'같은 교전 · 배너 후':ref.stage+label+mana);
                   if (there) {
                     inspect.append(there);
                     if(!h.unit)inspect.append(element('span',comparisonNote(ref.sharedItems)));
@@ -946,6 +951,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,review,boardComparison,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
+  return {data,drawTeam,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

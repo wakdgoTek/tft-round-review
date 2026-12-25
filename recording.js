@@ -595,8 +595,8 @@ const RecordingView = (() => {
         },
         unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice),
         frameKey: number => {
-          const slot=round.reviewFrames?.[number-1];
-          if(!Object.hasOwn(frameLabels,slot) || !names.includes(slot) || flagged.has(slot))return null;
+          const slot=MatchSummary.evidenceFrame(round,number);
+          if(!Object.hasOwn(frameLabels,slot))return null;
           const time=round.frameTimes?.[slot];
           return slot+'.'+(Number.isFinite(time)?time:'legacy');
         },
@@ -608,9 +608,8 @@ const RecordingView = (() => {
         },
         image: (n,index,slot) => {
           const group=index==null ? round : selectedMatch.groups.find(g=>g.index===index);
-          if (slot) return group?.frames?.includes(slot) ? frameUrl(selectedMatch,group,slot) : null;
-          const frame=group?.reviewFrames?.[n-1];
-          return frame ? frameUrl(selectedMatch,group,frame) : null;
+          const frame=MatchSummary.evidenceFrame(group,n,slot);
+          return Object.hasOwn(frameLabels,frame) ? frameUrl(selectedMatch,group,frame) : null;
         }
       });
       // The original viewer remains mounted while switching review tabs.

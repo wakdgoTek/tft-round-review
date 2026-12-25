@@ -97,6 +97,7 @@ def check_recognition_refresh(browser, folder):
         }""")
         meta = dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',rounds=1,
                     evidenceKey='first',patch=info['patch'])
+        sample['state']['stage']='3-2'
         groups = [dict(index=1,stage='3-2',frames=['opening'],reviewFrames=['opening'],review=sample)]
         status = dict(available=True,matches=[meta],active=True,enabled=True,autoAnalyze=True,provider='local')
         def units(route):
@@ -149,6 +150,17 @@ def check_recognition_refresh(browser, folder):
         expect(tile.locator('.local-face')).to_have_count(1)
         assert tile.get_attribute('title')!=previous
         assert calls==['GET']*4 and not errors, errors
+        # A cached row cannot revive an image sharing a timestamp with a scout.
+        groups[0].update(frames=['opening-alt','both-bars'],reviewFrames=['opening-alt','both-bars'],
+                         frameTimes={'opening-alt':15,'both-bars':15})
+        sample['perspectives']=[dict(number=1,view='내 실제 교전'),dict(number=2,view='정찰')]
+        p.evaluate("()=>RecordingView.open('saved')")
+        button(p,'기물·장비').click()
+        expect(p.locator('#report')).to_contain_text('기물과 장비 표시를 보류')
+        expect(tile).to_have_count(0)
+        button(p,'원본 캡처').click()
+        expect(p.locator('.capture-strip [data-frame="both-bars"]')).to_have_count(1)
+        assert not errors, errors
 
 
 def check_streak_comparison(browser, folder):
@@ -334,6 +346,9 @@ def check_history(browser, folder):
 
 
 def check_rematch_evidence(page):
+    # Simulate three distinct saved captures without private game data.
+    pattern = '**/api/recordings/synthetic/*/*.jpg'
+    page.route(pattern,lambda r:r.fulfill(path=app.ROOT/'review-mascot.webp',content_type='image/webp'))
     page.evaluate("""async () => {
         const {units,items,gear,roster}=await GearAdvice.data();
         const id=units.keys().next().value;
@@ -347,13 +362,15 @@ def check_rematch_evidence(page):
         const root=document.createElement('div');
         root.id='check-rematch';
         document.body.append(root);
-        const source={image:(capture,index,slot)=>'/review-mascot.webp?group='+(index||0)+'&slot='+(slot||''),
+        const source={image:(capture,index,slot)=>'/api/recordings/synthetic/'+(index||1)+'/'+(slot||'opening')+'.jpg',
           patch:roster.patchAtSync, status:'complete', frames:[], recognize:async()=>({row})};
         await GearAdvice.review(root,{},source);
         const sample=await (await fetch('/demo.json')).json();
         sample.analysisProvider='local';
         delete sample.catalogRevision;
         sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+        window.showThree=()=>renderReport(sample,null,false,source);
+        window.showBroken=()=>renderReport(sample,null,false,{...source,image:()=>'/api/recordings/synthetic/1/middle.jpg'});
         window.showRear=()=>{
           holder.unitSource='후열 스킬·장비·마나 추정';
           holder.openingMana=0;
@@ -374,12 +391,38 @@ def check_rematch_evidence(page):
     expect(crops).to_have_count(3)
     expect(crops.nth(1)).to_contain_text('4-2 · 장비 1개 일치')
     expect(crops.nth(2)).to_contain_text('5-1 · 장비 1개 일치')
-    assert 'group=9' in crops.nth(2).locator('div').get_attribute('style')
+    assert '/9/opening.jpg' in crops.nth(2).locator('div').get_attribute('style')
     entry.locator('.advice-edit select').select_option('?')
     expect(crops).to_have_count(1)
     entry.locator('.gear-reset').click()
     expect(crops).to_have_count(3)
     page.locator('#check-rematch').evaluate('root=>root.remove()')
+    page.evaluate('window.showThree()')
+    page.locator('.arena-grid .enemy .occupied').first.click()
+    expand = page.locator('.inspect-original')
+    modal = page.get_by_role('dialog', name='기물 원본 확대')
+    loaded = modal.locator('canvas[data-ready=true]')
+    expect(expand).to_have_text('확대 비교')
+    expect(modal).to_have_count(0)
+    original_size = page.viewport_size
+    page.set_viewport_size({'width':1024, 'height':640})
+    expand.click()
+    expect(loaded).to_have_count(3)
+    expect(modal.locator('figcaption')).to_have_count(3)
+    expect(modal.locator('.original-frame i:visible')).to_have_count(3)
+    expect(modal).to_contain_text('5-1')
+    expect(modal).to_contain_text('다른 상대일 수 있어요')
+    assert modal.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight')
+    expect(modal.get_by_role('button', name='기물', exact=True)).to_have_attribute('aria-pressed','true')
+    for label in ['주변','장비']:
+        toggle = modal.get_by_role('button', name=label, exact=True)
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-pressed','true')
+        expect(loaded).to_have_count(3)
+    page.keyboard.press('Escape')
+    expect(page.locator('.original-dialog')).to_have_count(0)
+    expect(expand).to_be_focused()
+    page.set_viewport_size(original_size)
     page.evaluate('window.showComparison()')
     page.locator('.arena-grid .enemy .occupied').first.click()
     comparison = page.locator('.board-comparison')
@@ -387,17 +430,33 @@ def check_rematch_evidence(page):
     expect(comparison).to_contain_text('현재 · 40%')
     expect(comparison).to_contain_text('4-2 · 42%')
     expect(comparison).to_contain_text('상대 플레이어는 다를 수 있어요')
-    assert 'group=6' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
+    assert '/6/opening.jpg' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
+    expand.click()
+    expect(loaded).to_have_count(2)
+    expect(modal).to_contain_text('마나 42%')
+    modal.get_by_role('button', name='이름 수정').click()
+    expect(page.locator('.piece-editor input')).to_be_focused()
     button(page, '미확인').click()
     expect(comparison).to_have_count(0)
     expect(page.locator('.reserve-unit')).to_have_count(0)
+    expect(expand).to_have_text('원본 확대')
+    expand.click()
+    expect(loaded).to_have_count(1)
+    expect(modal).not_to_contain_text('4-2')
+    modal.get_by_role('button', name='장비·성급 수정').click()
+    expect(page.get_by_role('dialog', name='장비·성급 수정')).to_be_visible()
+    page.keyboard.press('Escape')
     button(page, '자동 복원').click()
     expect(comparison.locator('.gear-zoom')).to_have_count(2)
     page.evaluate('window.showRear()')
     page.locator('.arena-grid .enemy .occupied').first.click()
     expect(comparison).to_contain_text('배너 후')
+    expand.click()
+    expect(loaded).to_have_count(2)
+    expect(modal).to_contain_text('배너 후')
+    modal.get_by_role('button', name='닫기').click()
     expect(page.locator('.arena-inspect')).to_contain_text('원거리 후보')
-    assert 'slot=opening-alt' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
+    assert '/1/opening-alt.jpg' in comparison.locator('.gear-zoom').last.locator('div').get_attribute('style')
     button(page,'기물·장비').click()
     page.locator('#report .advice-entry summary').first.click()
     expect(page.locator('#report .gear-compare').first).to_contain_text('같은 교전 · 배너 후')
@@ -405,6 +464,14 @@ def check_rematch_evidence(page):
     button(page,'미확인').click()
     expect(page.locator('.arena-inspect')).not_to_contain_text('원거리 후보')
     expect(comparison).to_have_count(0)
+    page.unroute(pattern)
+    page.route(pattern,lambda r:r.fulfill(content_type='image/webp',body=b'damaged'))
+    page.evaluate('window.showBroken()')
+    page.locator('.arena-grid .enemy .occupied').first.click()
+    expand.click()
+    expect(modal).to_contain_text('원본을 읽지 못했어요')
+    page.keyboard.press('Escape')
+    page.unroute(pattern)
 
 
 def check(browser, folder):

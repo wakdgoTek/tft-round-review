@@ -93,3 +93,18 @@ test('explicit empty gear and corrected stars survive board import without chang
   assert.deepEqual(draft[1][0].itemIds,[]);
   assert.equal(row.teams[1][0].stars,1);
 });
+
+test('inspection tracks the health bar and the whole item row at different resolutions',()=>{
+  const {region}=require('../review-board.js');
+  const p={x:.5,y:.25};
+  for(const scale of [1,2,3]){
+    const [x,y,w,h]=region(p,1920*scale,804*scale,2);
+    assert.equal(w,h);
+    assert.ok(x<=(960-45)*scale && (x+w)>=(960+40)*scale);
+    assert.ok(y<=201*scale && (y+h)>=(201+30)*scale);
+  }
+  for(const x of [0,1])for(const y of [0,1])for(const lens of [0,1,2]){
+    const [l,t,w,h]=region({x,y},1920,1080,lens);
+    assert.ok(l>=0 && t>=0 && l+w<=1920 && t+h<=1080 && w===h);
+  }
+});

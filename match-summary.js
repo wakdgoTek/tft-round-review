@@ -7,6 +7,43 @@ const MatchSummary = (() => {
     const m=/^(\d+)-(\d+)$/.exec(g.stage||'');
     return m && +m[1]>=2 && pvpSlots.includes(+m[2]);
   }
+  // Cached comparisons can point into a different round. Check its own
+  // camera flags, including other slot names for the same frame.
+  function evidenceFrame(g,number,later) {
+    if(!g || g.captureUnavailable || g.review?.viewBlocked)return null;
+    const {frames,reviewFrames:slots,frameTimes:times={},compactShopFrames:blocked=[],
+      unreadableFrames:missing=[],viewBreaks:breaks=[],captureGaps:gaps=[]}=g;
+    const views=g.review?.perspectives??[];
+    if(![frames,slots,blocked,missing,breaks,gaps,views].every(Array.isArray) ||
+       !times || typeof times!=='object' || Array.isArray(times))return null;
+    const stage=g.review?.state?.stage;
+    if(/^[1-9]-[1-9]$/.test(stage) && stage!==g.stage)return null;
+    if(later && number==null)number=g.review?.factors?.[0]?.captureNumber;
+    if(!Number.isInteger(number) || number<1 || number>slots.length)return null;
+    const base=slots[number-1], target=later||base;
+    const valid=t=>Number.isFinite(t) && t>=0;
+    if(!Object.values(times).every(valid) || !breaks.every(valid))return null;
+    const start=times[base], end=times[target];
+    if(later && (!valid(start) || !valid(end) || end-start<1 || end-start>4.65))return null;
+    if(gaps.length){
+      const stamps=slots.map(k=>times[k]).concat(end);
+      if(!stamps.every(valid))return null;
+      const lo=Math.min(...stamps),hi=Math.max(...stamps);
+      if(gaps.some(c=>!valid(c?.after) || (lo<=c.after && c.after<hi)))return null;
+    }
+    const between=t=>valid(t) && start<=t && t<=end;
+    if([base,target].some(k=>!frames.includes(k) || missing.includes(k) || blocked.includes(k)) ||
+       breaks.some(between) || blocked.some(k=>between(times[k]) || (later && !valid(times[k]))))return null;
+    if(views.length){
+      if(views.filter(v=>v?.number===number).length!==1)return null;
+      for(const v of views){
+        const k=slots[v?.number-1];
+        if((k===base || k===target || between(times[k])) &&
+           (v?.view!=='내 실제 교전' || (v.visibleStage && v.visibleStage!==g.stage)))return null;
+      }
+    }
+    return target;
+  }
   function result(g) {
     if(!g.review)return 'pending';
     if(g.stage && !combat(g))return 'other';
@@ -158,6 +195,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks};
+  return {analyze,make,result,checks,evidenceFrame};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

@@ -73,3 +73,35 @@ test('normal scouting, sparse saves, non-PvP holds and pregame do not trigger fa
   assert.deepEqual([...checks(groups)],[[3,['번호 미확인']]]);
   assert.deepEqual([...checks([groups[0]])],[[1,['번호 미확인']]]);
 });
+
+const {evidenceFrame}=require('../match-summary.js');
+const replay={
+  stage:'3-1',frames:['opening','both-bars','opening-alt','middle'],reviewFrames:['opening','middle'],
+  frameTimes:{opening:5,'both-bars':5,'opening-alt':7,middle:12},
+  review:{factors:[{captureNumber:1}],perspectives:[
+    {number:1,view:'내 실제 교전',visibleStage:'3-1'},{number:2,view:'정찰'}]}
+};
+test('a witness uses its own reviewed combat frame, never a blocked, aliased or missing capture',()=>{
+  assert.equal(evidenceFrame(replay,1),'opening');
+  assert.equal(evidenceFrame(replay,2),null);
+  for(const change of [
+    {compactShopFrames:['both-bars']},{unreadableFrames:['opening']},{captureUnavailable:true},
+    {frames:['middle']},{viewBreaks:[5]},{stage:'4-1'},{review:{viewBlocked:true}},
+    {captureGaps:[{after:5}]},{reviewFrames:['opening','both-bars']},
+    {review:{perspectives:[{number:2,view:'내 실제 교전'}]}}
+  ])assert.equal(evidenceFrame({...replay,...change},1),null);
+  assert.equal(evidenceFrame({...replay,review:{},frameTimes:undefined},1),'opening');
+  assert.equal(evidenceFrame(undefined,1),null);
+  assert.equal(evidenceFrame(replay,'1'),null);
+});
+
+test('post-banner comparisons cannot cross a viewpoint change or an interruption',()=>{
+  const follow=g=>evidenceFrame({...replay,reviewFrames:['opening'],...g},undefined,'opening-alt');
+  assert.equal(follow({}),'opening-alt');
+  assert.equal(follow({viewBreaks:[6]}),null);
+  assert.equal(follow({captureGaps:[{after:5}]}),null);
+  assert.equal(follow({captureGaps:[{after:7}]}),'opening-alt');
+  assert.equal(follow({compactShopFrames:['opening-alt']}),null);
+  assert.equal(follow({frameTimes:{opening:5}}),null);
+  assert.equal(evidenceFrame(replay,1,'middle'),null);
+});
