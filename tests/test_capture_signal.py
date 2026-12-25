@@ -1,3 +1,4 @@
+import errno
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from capture_windows import frame_rgb
-from recordings import Recorder, has_frame_content, review_frames, earlier_frames
+from recordings import LOW_SPACE_BYTES, Recorder, capture_failure, has_frame_content, review_frames, earlier_frames
 
 
 class CaptureSignalTests(unittest.TestCase):
@@ -44,10 +45,40 @@ class CaptureSignalTests(unittest.TestCase):
         group['captureGaps'].append(None)
         self.assertEqual(review_frames(group), [])
 
+    def test_space_warning_is_throttled_advisory_and_recovers(self):
+        with tempfile.TemporaryDirectory() as folder, patch('recordings.time.monotonic') as now, \
+                patch('recordings.shutil.disk_usage') as usage:
+            recorder = Recorder(Path(folder), lambda: '19.2', Mock())
+            usage.side_effect = [SimpleNamespace(free=LOW_SPACE_BYTES-1), OSError(),
+                                 SimpleNamespace(free=LOW_SPACE_BYTES)]
+            for stamp, low in [(0, True), (59, True), (60, True), (119, True), (120, False)]:
+                now.return_value = stamp
+                recorder._check_space()
+                self.assertEqual(recorder.status()['lowSpace'], low)
+                self.assertTrue(recorder.enabled)
+            self.assertEqual(usage.call_count, 3)
+            self.assertFalse(recorder.root.exists())
+
+    def test_disk_failure_is_distinct_from_window_failure_and_contains_no_paths(self):
+        self.assertIn('쓰기 권한', capture_failure(PermissionError(13, 'denied', 'private.jpg')))
+        self.assertIn('캡처 권한', capture_failure(PermissionError(13, 'denied')))
+        with tempfile.TemporaryDirectory() as folder, patch('capture_windows.find_tft_window',return_value=1):
+            recorder = Recorder(Path(folder), lambda: '19.2', Mock())
+            failure = OSError(errno.ENOSPC, 'private message', 'private.jpg')
+            with patch.object(recorder, '_capture', side_effect=failure), \
+                    patch.object(recorder, '_wait', side_effect=lambda _: recorder.shutdown.set()):
+                recorder._run()
+            status = recorder.status()
+            self.assertFalse(status['active'])
+            self.assertIn('저장 공간', status['captureError'])
+            self.assertNotIn('private', str(status))
+            self.assertFalse(recorder.configure(False, False, '')['captureError'])
+
     def test_signals_track_real_frames_through_blackout_and_reconnection(self):
         with tempfile.TemporaryDirectory() as folder, patch('recordings.time.monotonic') as now:
             recorder = Recorder(Path(folder), lambda: '19.2', Mock())
             recorder.unit_review = Mock()
+            recorder.capture_error = 'previous failure'
             first, second, reader = Mock(), Mock(), Mock()
             backend = SimpleNamespace(window_session=lambda _: '1:2', WindowFrames=lambda _: first,
                                       StageReader=lambda: reader, find_tft_window=lambda: None)
@@ -79,6 +110,7 @@ class CaptureSignalTests(unittest.TestCase):
                                         ('reconnecting', 21, True), ('receiving', 1, True)])
             self.assertEqual(reader.read.call_count, 4)
             self.assertIsNone(recorder.status()['captureSignal'])
+            self.assertFalse(recorder.status()['captureError'])
             row, = recorder.matches()
             self.assertEqual(row['rounds'], 1)
             match = recorder.match(row['id'])

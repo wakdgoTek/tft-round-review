@@ -68,6 +68,20 @@ window.Studio = (()=>{
     last=[data,streaming];
     btn.hidden=false;
     const info=captureInfo(data,streaming);
+    if(data.enabled && data.captureError){
+      info.mode='warning';
+      info.label='기록 오류';
+      info.title='자동 기록을 다시 시도하고 있어요';
+      info.hint=info.detail=data.captureError;
+    } else if(data.enabled && data.lowSpace){
+      if(info.mode!=='warning'){
+        info.mode='warning';
+        info.label='저장 공간 부족';
+      }
+      const hint='기록 드라이브의 여유 공간이 512MB 미만입니다. 저장이 중단될 수 있어요.';
+      info.hint+=' '+hint;
+      info.detail+=' '+hint;
+    }
     btn.dataset.mode=info.mode;
     btn.textContent=info.label;
     btn.title=info.detail+' · 자동 기록 설정';

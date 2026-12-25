@@ -49,6 +49,15 @@ def check_capture_signal(browser, folder):
         p.route('**/api/recordings', lambda r:r.fulfill(json=state))
         p.route('**/api/recordings/record',lambda r:r.fulfill(json=dict(meta, groups=[])))
         badge = p.locator('#capture-state')
+        state.update(active=False, lowSpace=True)
+        p.evaluate("()=>RecordingView.open('refresh-only')")
+        expect(badge).to_have_text('저장 공간 부족')
+        expect(p.locator('#recorder-status')).to_contain_text('512MB')
+        state.update(captureError='기록 파일에 접근하지 못했습니다.')
+        p.evaluate("()=>RecordingView.open('refresh-only')")
+        expect(badge).to_have_text('기록 오류')
+        expect(p.locator('#recorder-status')).to_contain_text('기록 파일에 접근')
+        state.update(active=True, lowSpace=False, captureError='')
         for signal, age, received, label in [
             ('waiting', 1, False, 'TFT 감지'),
             ('stalled', 10, False, '화면 수신 지연'),

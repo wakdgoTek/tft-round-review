@@ -1,10 +1,12 @@
 import base64
 import contextlib
+import errno
 import hashlib
 import json
 import math
 import os
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -25,6 +27,7 @@ FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'm
 RECONNECT_GRACE = 20
 SIGNAL_WARNING = 8
 SIGNAL_REOPEN = 18
+LOW_SPACE_BYTES = 512_000_000
 ANALYSIS_ERRORS = {
     401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
     403: '이 OpenAI API 키에 모델 사용 권한이 없습니다.',
@@ -61,6 +64,15 @@ def write_json(path, data):
     temp = path.with_suffix('.tmp')
     temp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     temp.replace(path)
+
+
+def capture_failure(error):
+    # Keep paths and OS exception text out of the local client response.
+    if getattr(error, 'errno', None) == errno.ENOSPC or getattr(error, 'winerror', None) in (39, 112):
+        return '저장 공간이 부족해 기록이 중단됐습니다. 공간을 확보하면 자동으로 다시 시도합니다.'
+    if isinstance(error, PermissionError) and error.filename:
+        return '기록 파일에 접근하지 못했습니다. 저장 폴더의 쓰기 권한과 파일 잠금을 확인해 주세요.'
+    return 'TFT 창을 기록하지 못했습니다. Windows 화면 캡처 권한과 게임 창 상태를 확인해 주세요.'
 
 
 def has_frame_content(frame):
@@ -645,6 +657,9 @@ class Recorder:
             except (OSError, UnicodeError):
                 self.message = 'Windows에 저장한 OpenAI API 키를 읽지 못했습니다.'
         self.active = False
+        self.capture_error = ''
+        self.low_space = False
+        self.next_space_check = 0
         self.signal_since = None
         self.signal_received = False
         self.reconnecting = False
@@ -677,6 +692,20 @@ class Recorder:
     def get_key(self):
         return self.key or os.environ.get('OPENAI_API_KEY', '').strip()
 
+    def _check_space(self):
+        # Run on the existing recorder loop, never in the frame callback or
+        # HTTP request. Low space is advisory and does not delete or stop anything.
+        now = time.monotonic()
+        if now < self.next_space_check:
+            return
+        self.next_space_check = now + 60
+        try:
+            usage = shutil.disk_usage(self.root if self.root.exists() else self.root.parent)
+        except OSError:
+            return
+        with self.lock:
+            self.low_space = usage.free < LOW_SPACE_BYTES
+
     def _signal(self):
         # Called under self.lock. Never persist timing or expose game state.
         if not self.active or self.signal_since is None:
@@ -696,6 +725,7 @@ class Recorder:
                     'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
                     'message': self.message, 'captureSignal': self._signal(),
+                    'lowSpace': self.low_space, 'captureError': self.capture_error,
                     'analysis': {'match': self.processing[0], 'round': self.processing[1],
                                  'builtin': self.processing[0] in self.builtin_runs or self.provider == 'builtin'}
                                 if self.processing else None,
@@ -733,6 +763,8 @@ class Recorder:
             self.share_since = since
             self.provider = provider
             self.enabled = enabled
+            if not enabled:
+                self.capture_error = ''
             self.auto_analyze = auto_analyze
             if key:
                 self.key = key
@@ -837,6 +869,7 @@ class Recorder:
                 self._wait(3)
                 continue
             try:
+                self._check_space()
                 if backend is None:
                     import capture_windows as backend
                     self.lifecycle = MatchLifecycle(self.root.parent.parent / 'TFT' / 'Saved' / 'Logs' / 'TFT.log')
@@ -846,10 +879,11 @@ class Recorder:
                     continue
                 self._capture(backend, hwnd)
                 self._wait(2)
-            except (ImportError, OSError, RuntimeError, ValueError, TypeError):
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError) as error:
                 with self.lock:
                     self.active = False
-                    self.message = 'TFT 창을 기록하지 못했습니다. 윈도우 화면 캡처 권한과 게임 창 상태를 확인해 주세요.'
+                    self.capture_error = capture_failure(error) if self.enabled else ''
+                self.next_space_check = 0
                 self._wait(8)
 
     def _capture(self, backend, hwnd):
@@ -882,6 +916,7 @@ class Recorder:
                         # The first capture may precede the first readable log line.
                         match.manifest['captureSession'] = f'{session}/{observed_start}'
                     game_start = observed_start or game_start
+                self._check_space()
                 sample = source.read(timeout=1)
                 if sample:
                     stamp, frame = sample
@@ -903,6 +938,8 @@ class Recorder:
                             match.signal_gap(self.signal_since, stamp)
                         match.frame(stage, stamp, frame, remaining)
                         with self.lock:
+                            if match.groups:
+                                self.capture_error = ''
                             self.signal_since = stamp
                             self.signal_received = True
                             self.reconnecting = False
