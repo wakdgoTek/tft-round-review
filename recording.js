@@ -725,7 +725,9 @@ const RecordingView = (() => {
   }
 
   function roundVersion(round) {
-    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index)]);
+    const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,
+      g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index),
+      g.review?.state,Boolean(g.error || g.reviewFailed)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
     return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
@@ -737,9 +739,11 @@ const RecordingView = (() => {
     const label = round.stage ? round.stage + ' 라운드' : '시간 구간 ' + round.index;
     const evidence = section(round.review && !match.archived ? '저장된 원본 캡처' : label, 'recording-evidence');
     const navigation = element('div', '', 'round-navigation');
+    const preview=(g,frame)=>!selectedMatch.archived && Object.hasOwn(frameLabels,frame)
+      ? frameUrl(selectedMatch,g,frame)+'?preview=1' : null;
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
-          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups)) : null;
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){

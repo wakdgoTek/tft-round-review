@@ -235,6 +235,72 @@ def check_growth_comparison(browser, folder):
         assert not errors, errors
 
 
+def check_turn_comparison(browser, folder):
+    errors, previews = [], []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='turn1', started='2026-01-02T00:00:00Z', status='complete', rounds=3)
+        groups = []
+        for i, result in enumerate(['승리', '패배', '승리'], 1):
+            stage = f'3-{i}'
+            view = dict(number=1, view='내 실제 교전', visibleStage=stage, basis='교전 화면')
+            state = dict(stage=stage, gold=['미확인', '0', 17][i-1], level=5+i)
+            review = dict(sample, state=state, verdict=result, perspectives=[view],
+                          factors=[dict(sample['factors'][0], captureNumber=1)])
+            groups.append(dict(index=10+i, stage=stage, frames=['opening'], reviewFrames=['opening'], review=review))
+        def frame(route):
+            previews.append(route.request.url.split('/turn1/')[1])
+            if '/13/' in route.request.url:
+                return route.fulfill(status=404, body='')
+            route.fulfill(path=app.ROOT/'review-mascot.webp', content_type='image/webp')
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
+        p.route('**/api/recordings/turn1', lambda route: route.fulfill(json=dict(meta, groups=groups)))
+        p.route('**/api/recordings/turn1/*/*.jpg*', frame)
+        p.evaluate("()=>RecordingView.open('turn1')")
+        p.locator('#recording-rounds [data-index="11"]').click()
+        button(p, '경기 요약').click()
+        expect(p.locator('.growth-card')).to_have_count(0)
+        card = p.locator('.turn-card')
+        expect(card.locator('summary')).to_contain_text('승패 전환 비교 · 2쌍')
+        assert not previews, previews
+        card.locator('summary').click()
+        expect(card.locator('.turn-open')).to_have_count(2)
+        expect(card.locator('.turn-reading').first).to_contain_text('기록 없음')
+        expect(card.locator('.turn-reading').first).to_contain_text('비교 불가')
+        expect(card.locator('.turn-reading').nth(1)).to_contain_text('+1')
+        p.wait_for_function("()=>[...document.querySelectorAll('.turn-open img')].every(i=>i.naturalWidth)")
+        assert sorted(previews) == ['11/opening.jpg?preview=1', '12/opening.jpg?preview=1'], previews
+        for width in (320, 375, 720):
+            card.evaluate('(el,w)=>{el.style.width=w+"px"}', width)
+            assert card.evaluate('el=>el.scrollWidth<=el.clientWidth')
+            assert card.locator('button').evaluate_all(
+                'buttons=>buttons.every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth)')
+        card.get_by_label('비교할 두 교전 선택').select_option(index=1)
+        expect(card.locator('.turn-reading').first).to_contain_text('+17')
+        expect(card.locator('.turn-open').last).to_contain_text('미리보기 없음')
+        button(p, '3-3 승리 복기 열기').click()
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index', '13')
+        button(p, '경기 요약').click()
+        card.locator('summary').click()
+        expect(card.locator('.turn-open').last).to_have_attribute('aria-current', 'true')
+        button(p, '3-2 패배 복기 열기').click()
+        expect(p.locator('.review-top .badge')).to_contain_text('패배')
+        # A single pair needs neither a picker nor access to the local gallery.
+        p.evaluate("""groups=>{
+            for(const g of groups)delete g.review.state;
+            const card=MatchSummary.make(groups,11,()=>{}).querySelector('.turn-card');
+            card.id='standalone-pair';
+            document.body.append(card);
+            card.open=true;
+        }""", groups[:2])
+        standalone = p.locator('#standalone-pair')
+        expect(standalone.locator('.turn-open')).to_have_count(2)
+        expect(standalone.locator('select, img, .turn-reading')).to_have_count(0)
+        expect(standalone).to_contain_text('골드·레벨·체력 기록 없음')
+        assert not errors, errors
+
+
 def check_streak_comparison(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -259,6 +325,7 @@ def check_streak_comparison(browser, folder):
         expect(p.locator('.review-top .badge')).to_contain_text('승리 추정')
         button(p, '경기 요약').click()
         expect(p.locator('.map-jump[data-index="1"]')).to_contain_text('승리 추정')
+        expect(p.locator('.turn-empty')).to_contain_text('비교할 수 있는 연속 교전이 없어요')
         expect(p.locator('.streak-note')).to_contain_text('1건')
         p.locator('.compare-streak').click()
         expect(p.locator('.streak-dialog canvas:visible')).to_have_count(2)
@@ -1414,6 +1481,7 @@ if __name__ == '__main__':
             check_capture_signal(browser, folder / 'signal')
             check_recognition_refresh(browser, folder / 'recognition')
             check_growth_comparison(browser, folder / 'growth')
+            check_turn_comparison(browser, folder / 'turn')
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
             check_account(browser, folder / 'account')

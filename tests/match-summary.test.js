@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {result,analyze}=require('../match-summary.js');
+const {result,analyze,turningPoints,changes}=require('../match-summary.js');
 
 function game(index,stage,verdict,streak) {
   return {index,stage,review:verdict?{verdict,streak}:null};
@@ -205,4 +205,62 @@ test('a cached summary cannot revive a scout frame when drilling into a match',(
   assert.equal(unsafe.focus,undefined);
   const clear=progress(rows,3,[{...current,frameTimes:{...current.frameTimes,'both-bars':6}}]);
   assert.equal(clear.focus.stage,'3-1');
+});
+
+function fight(index,stage,verdict,state={}){
+  return {index,stage,frames:['first','opening'],reviewFrames:['opening'],
+    review:{verdict,state:{stage,...state},factors:[{captureNumber:1}],
+      perspectives:[{number:1,view:'내 실제 교전',visibleStage:stage}]}};
+}
+
+test('compare direct reversals within the first game, in original order without changing key rounds',()=>{
+  const groups=[fight(8,'3-1','승리'),fight(9,'3-2','패배'),fight(10,'3-3','승리'),
+    fight(11,'3-5','패배'),fight(12,'3-6','패배'),fight(13,'4-1','승리')];
+  const before=JSON.stringify(groups), key=analyze(groups).key;
+  const pairs=turningPoints(groups);
+  assert.deepEqual(pairs.map(p=>p.map(s=>s.g.index)),[[8,9],[9,10]]);
+  assert.equal(pairs[0][1].g,groups[1]);
+  assert.equal(pairs[0][1].frame,'opening');
+  assert.deepEqual(analyze(groups).key,key);
+  assert.equal(JSON.stringify(groups),before);
+  assert.equal(turningPoints([fight(11,'3-3','승리'),fight(12,'3-4','패배')]).length,0);
+  assert.equal(turningPoints([fight(11,'3-1','승리'),fight(12,'4-2','패배')]).length,0);
+});
+
+test('intervening groups, duplicated indexes or stages invalidate affected sides even outside the pair',()=>{
+  const a=fight(1,'3-1','승리'), b=fight(2,'3-2','패배'), c=fight(3,'3-3','승리');
+  for(const groups of [[b,a],[a,{index:8},b],[a,{...b,index:3}],[a,{...c,index:2}],
+    [a,b,c,fight(5,'3-2','승리')],[a,b,c,fight(2,'4-1','승리')]]){
+    assert.deepEqual(turningPoints(groups),[]);
+  }
+  assert.equal(turningPoints([a,b,c,{...a,index:7}]).length,1);
+});
+
+test('a change of result never connects estimates, gaps, ambiguous views or failed recordings',()=>{
+  const a=fight(1,'3-1','승리'), b=fight(2,'3-2','패배');
+  const scout={number:2,view:'정찰'};
+  for(const change of [
+    {review:null},{review:{...a.review,verdict:'판단 보류'},streakEstimate:{verdict:'승리'}},
+    {streakEstimate:{verdict:'승리'}},{captureGaps:[{after:5}]},{unreadableFrames:['first']},
+    {viewBreaks:[8]},{captureUnavailable:true},{error:'error'},{reviewFailed:true},
+    {compactShopFrames:['opening']},{frames:[]},{review:{...a.review,viewBlocked:true}},
+    {review:{...a.review,state:{stage:'4-1'}}},{review:{...a.review,perspectives:[]}},
+    {review:{...a.review,factors:[]}},{review:{...a.review,perspectives:[{number:1,view:'내 준비 화면'}]}},
+    {reviewFrames:['opening','first'],review:{...a.review,perspectives:[...a.review.perspectives,scout]}}
+  ])assert.deepEqual(turningPoints([{...a,...change},b]),[]);
+  assert.deepEqual(turningPoints([a,{...b,review:{...b.review,verdict:'판단 보류'}}]),[]);
+});
+
+test('compare individual HUD values without coercing absent gold, levels or health into zero',()=>{
+  const compare=(before,after)=>changes(turningPoints([
+    fight(1,'2-5','패배',before),fight(2,'2-6','승리',after)])[0]);
+  assert.deepEqual(compare({gold:'미확인',level:'6',health:82},{gold:0,level:7,health:'71'}),[
+    {label:'골드',before:null,after:0,delta:null},
+    {label:'레벨',before:6,after:7,delta:1},
+    {label:'체력',before:82,after:71,delta:-11}]);
+  for(const gold of ['',null,'4.5','36 · 전투 전',true,NaN,1.5,-1,[],undefined]){
+    const fields=compare({gold,level:0},{gold:'7',level:11});
+    assert.ok(fields.every(v=>v.delta===null));
+  }
+  assert.equal(compare({gold:0},{gold:'0'})[0].delta,0);
 });

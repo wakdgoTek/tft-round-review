@@ -195,6 +195,16 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 .first-match ol {margin:7px 0;padding-left:19px;font-size:13px;line-height:1.55}
 .first-match li+li {margin-top:4px}
 #capture-state[data-mode="review"] {color:#d6caff;border-color:#7460b4;background:#342756}
+.turn-card {min-width:0;background:#18223a;border:1px solid #3b4c74;border-radius:12px;padding:0 12px;line-height:1.5}
+.turn-card summary {padding:12px 0;font-weight:700;color:#d8e2ff;font-size:14px;cursor:pointer}
+.turn-card select {display:block;width:100%;max-width:320px;min-height:44px;margin:0 auto 12px;font-size:14px}
+.turn-body {display:grid;gap:8px;max-width:680px;margin:0 auto 12px;text-align:center;font-variant-numeric:tabular-nums}
+.turn-rounds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.turn-card button.turn-open {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-height:44px;padding:8px;font-size:14px}
+.turn-open img {width:100%;max-width:320px;aspect-ratio:16/9;object-fit:contain;border-radius:5px;background:#0f1421;justify-self:center}
+.turn-reading {display:grid;grid-template-columns:1fr 1.4fr auto 1.4fr 1fr;gap:4px;align-items:center;padding:8px 4px;border-radius:8px;font-size:13px;background:#26324b;color:#e1ebff}
+.turn-body .turn-reading small {color:#cfdbf9}
+.turn-body p {margin:0;font-size:13px;color:#d5deef;word-break:keep-all}
 .growth-card {container:growth / inline-size;min-width:0;background:#141f34;border:1px solid #364363;border-radius:12px;padding:14px;line-height:1.5}
 .growth-heading {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}
 .growth-card p {margin:8px 0;color:#cfe2ff;font-size:13px;word-break:keep-all}

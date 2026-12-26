@@ -157,6 +157,54 @@ const MatchSummary = (() => {
         !evidenceFrame(g,capture):frameWarnings(g).has(g.reviewFrames?.[capture-1])))return null;
     return g;
   }
+  // A comparison needs two real fight views. Never filter or sort the
+  // source groups first: an intervening unidentified group breaks the pair.
+  function turningPoints(groups){
+    function duplicates(key){
+      const seen=new Set(), repeated=new Set();
+      for(const g of groups){
+        if(seen.has(g[key]))repeated.add(g[key]);
+        seen.add(g[key]);
+      }
+      return repeated;
+    }
+    const repeats=duplicates('stage'), reused=duplicates('index');
+    function fight(g){
+      const r=g.review;
+      if(!/^[2-9]-[12356]$/.test(g.stage) || !Number.isSafeInteger(g.index) || g.index<1 ||
+          repeats.has(g.stage) || reused.has(g.index) || g.error || g.reviewFailed ||
+          g.streakEstimate || !['승리','패배'].includes(r?.verdict) ||
+          [g.captureGaps,g.viewBreaks,g.unreadableFrames].some(v=>v!=null && (!Array.isArray(v) || v.length)))return null;
+      const views=r.perspectives, slot=r.factors?.[0]?.captureNumber;
+      if(!Array.isArray(views) || !views.length || views.length!==g.reviewFrames?.length ||
+          views.some((v,i)=>v?.number!==i+1 || v.view==='정찰' || (v.visibleStage && v.visibleStage!==g.stage)))return null;
+      const frame=evidenceFrame(g,slot);
+      return frame?{g,frame}:null;
+    }
+    const pairs=[];
+    let previous;
+    for(const g of groups){
+      const current=fight(g);
+      if(previous && current && previous.g.index+1===g.index &&
+          previous.g.stage[0]===g.stage[0] && Number(previous.g.stage[2])+1===Number(g.stage[2]) &&
+          previous.g.review.verdict!==g.review.verdict){
+        pairs.push([previous,current]);
+      }
+      previous=current;
+    }
+    return pairs;
+  }
+  function changes(pair){
+    function reading(value,min,max){
+      if(typeof value==='string' && /^(0|[1-9]\d{0,2})$/.test(value))value=Number(value);
+      return Number.isInteger(value) && min<=value && value<=max?value:null;
+    }
+    return [['gold','골드',0,999],['level','레벨',1,10],['health','체력',0,999]].map(([key,label,min,max])=>{
+      const [before,after]=pair.map(({g})=>reading(g.review.state?.[key],min,max));
+      const delta=before==null || after==null?null:after-before;
+      return {label,before,after,delta};
+    });
+  }
   function progress(matches,id,groups){
     // History is newest first. Never reach forward from a selected older game.
     const at=matches.findIndex(m=>m.id===id);
@@ -249,7 +297,64 @@ const MatchSummary = (() => {
     box.append(totals);
     return box;
   }
-  function make(groups,active,open,inspect,history){
+  function turnCard(groups,active,jump,preview){
+    const pairs=turningPoints(groups);
+    if(!pairs.length)return element('small','승패 전환 비교 · 비교할 수 있는 연속 교전이 없어요. 같은 단계에서 승패가 바뀌고 두 교전의 화면이 확인돼야 해요.','turn-empty');
+    const card=element('details','','turn-card');
+    card.append(element('summary','승패 전환 비교 · '+pairs.length+'쌍'));
+    const select=element('select');
+    select.setAttribute('aria-label','비교할 두 교전 선택');
+    const label=({g})=>g.stage+' '+g.review.verdict;
+    pairs.forEach(pair=>select.append(element('option',pair.map(label).join(' → '))));
+    select.selectedIndex=Math.max(0,pairs.findIndex(pair=>pair.some(({g})=>g.index===active)));
+    if(pairs.length>1)card.append(select);
+    const body=element('div','','turn-body');
+    body.setAttribute('aria-live','polite');
+    card.append(body);
+    function draw(){
+      const pair=pairs[select.selectedIndex];
+      const rounds=element('div','','turn-rounds');
+      for(const side of pair){
+        const b=jump(side.g,'','turn-open');
+        b.setAttribute('aria-label',label(side)+' 복기 열기');
+        b.append(element('strong',label(side)+' ›'));
+        const src=preview?.(side.g,side.frame);
+        if(src){
+          const img=element('img');
+          img.alt=side.g.stage+' 교전 미리보기';
+          img.onerror=()=>img.replaceWith(element('small','미리보기 없음'));
+          img.src=src;
+          b.append(img);
+        }
+        rounds.append(b);
+      }
+      body.replaceChildren(rounds);
+      const metrics=changes(pair);
+      const missing=[];
+      for(const {label,before,after,delta} of metrics){
+        if(before==null && after==null){
+          missing.push(label);
+          continue;
+        }
+        const row=element('div','','turn-reading');
+        const difference=delta==null?'비교 불가':delta===0?'같음':delta>0?'+'+delta:String(delta);
+        row.append(element('strong',label),element('span',String(before??'기록 없음')),
+          element('span','→'),element('span',String(after??'기록 없음')),element('small',difference));
+        body.append(row);
+      }
+      const notes=[];
+      if(missing.length)notes.push(missing.join('·')+' 기록 없음');
+      if(missing.length<metrics.length)notes.push('교전 화면에서 읽은 값은 실제와 다를 수 있어요.');
+      body.append(element('small',notes.join(' · ')));
+      body.append(element('p','두 교전에서 달라 보이는 점을 하나 골라 보세요. 라운드를 눌러 전열과 주력 기물의 위치를 비교할 수 있어요.'));
+    }
+    // Keep the normal summary image-free. Only fetch the two small local
+    // previews when this comparison is opened, never the entire gallery.
+    card.ontoggle=()=>{if(card.open && !body.childElementCount)draw();};
+    select.onchange=draw;
+    return card;
+  }
+  function make(groups,active,open,inspect,history,preview){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
@@ -325,6 +430,7 @@ const MatchSummary = (() => {
       timeline.append(row);
     }
     page.append(timeline);
+    page.append(turnCard(groups,active,jump,preview));
     if(history)page.append(growthCard(history,groups,jump));
     if(data.key.length){
       const section=element('section','','key-rounds');
@@ -341,6 +447,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress};
+  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;
