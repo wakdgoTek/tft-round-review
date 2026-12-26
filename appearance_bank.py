@@ -141,6 +141,14 @@ def decide(prediction,peer,point,known,roster,context=None,*,equipped=False):
     if (not equipped and agree and shape>=.50 and colour>=.10 and gap>=.42 and
             not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
         return uid,'기물 윤곽·색상 일치 추정'
+    # Between the two lane bands the range prior is undefined. Never apply
+    # this exception to a contradictory lane, scout frame or off-board crop.
+    if not peer and not hints and not context and agree and shape>=.55:
+        if colour>=.10 and gap>=.40 and fits(uid,lane(point),roster):
+            return uid,'기물 윤곽·색상 일치 추정'
+        lo,hi = (.157,.193) if point['team'] else (.375,.415)
+        if lo<point['y']<hi and colour>=.15 and gap>=.50 and uid in roster:
+            return uid,'중앙열 윤곽·색상 일치 추정'
     if (context and agree and shape>=.23 and (colour>=.12 or (shape>=.30 and colour>=.10)) and gap>=.15
             and uid in context and fits(uid,lane(point),roster)):
         return uid,'복수 외형 모델·교전 대조 추정'

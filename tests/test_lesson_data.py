@@ -8,6 +8,14 @@ import lesson_data
 
 
 class PublicLessons(unittest.TestCase):
+    def test_plate_retries_require_agreement(self):
+        for retries,expected in [([51,51,51,31],None),([51,None,None,None],None),([51,51,None,None],51)]:
+            with patch.object(hud_values,'_plate',side_effect=[None,*retries]):
+                self.assertEqual(hud_values.health(None),expected)
+        with patch.object(hud_values,'_plate',return_value=81) as read:
+            self.assertEqual(hud_values.health(None),81)
+            read.assert_called_once()
+
     def test_local_only_inputs_and_cache(self):
         with patch.multiple(lesson_data,_checked=0,_last=None), patch.object(
                 lesson_data,'urlopen',return_value=io.BytesIO(b'{"schema":1,"decks":[],"videos":[]}')) as read:

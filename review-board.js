@@ -189,7 +189,14 @@ const ReviewBoard = (() => {
     if(source?.overview) tab('경기 요약',source.overview);
     if(gearEnabled) tab('기물·장비',gearPanel);
     const coaching=element('section','','panel lesson-coaching');
-    if(!review.viewBlocked) tab('덱·운영 코칭',coaching);
+    const lessonBrief=button('',()=>activate(coaching));
+    lessonBrief.hidden=true;
+    lessonBrief.className='secondary lesson-brief';
+    lessonBrief.title='덱·운영 코칭에서 근거 확인';
+    if(!review.viewBlocked) {
+      tab('덱·운영 코칭',coaching);
+      info.append(lessonBrief);
+    }
     if(!review.viewBlocked) for(const [name,page] of sections) tab(name,page);
     if(source?.evidence) tab('원본 캡처',source.evidence);
     const top=element('div','','review-top');
@@ -848,7 +855,7 @@ const ReviewBoard = (() => {
     }
     function draw() {
       endDrag();
-      if(!review.viewBlocked) Lessons.review(coaching,copy(),source,context);
+      if(!review.viewBlocked) Lessons.review(coaching,copy(),source,context,lessonBrief);
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();

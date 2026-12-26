@@ -51,6 +51,10 @@
 .lesson-fields input {display:block;margin-top:4px;width:100%;min-width:0;background:#10162b;color:white}
 .lesson-focus {padding:14px 16px;background:#173543;color:#aff9e8;line-height:1.65;font-size:14px;border-radius:12px}
 .lesson-review {margin-top:12px}
+.lesson-brief {width:100%;font-size:13px;margin-top:6px;color:#b3f5ec;white-space:normal}
+.lesson-coaching>p {line-height:1.6;margin:8px 0}
+.lesson-coaching a,.lesson-cards p a {color:#bfc6ff;text-underline-offset:3px}
+.lesson-coaching h3 {margin:16px 0 8px}
 .lesson-coaching .lesson-cards {margin:12px 0}
 .lesson-coaching>button {margin:5px 6px 0 0}
 .lesson-coaching .lesson-note {color:#bdc7e8;font-size:12px}

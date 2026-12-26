@@ -15,13 +15,22 @@ _GLYPHS = np.unpackbits(np.frombuffer(bytes.fromhex(
     '187ec6c3c3ff76060c3830'), dtype=np.uint8)).reshape(20,11,8)
 
 
-def digit(mask):
+# Extra antialiasing variants for the highlighted HP plate only.
+_PLATE = np.unpackbits(np.frombuffer(bytes.fromhex(
+    '7e7e6060607e0303c3fe38 7f7f404060ff0701c3ff3c '
+    '3e674363663c67c3c3e37e 387ec6c6e67ec7c3c3fe38'),dtype=np.uint8)).reshape(2,2,11,8)
+
+
+def digit(mask,*,plate=False):
     y,x=np.where(mask)
     if not len(y) or not 9<=np.ptp(y)+1<=13 or not 4<=np.ptp(x)+1<=10:
         return None
     box=mask[y.min():y.max()+1,x.min():x.max()+1]
     norm=np.asarray(Image.fromarray(box.astype('uint8')*255).resize((8,11),Image.Resampling.BILINEAR))>127
     dist=np.count_nonzero(_GLYPHS!=norm,axis=(1,2)).reshape(2,10).min(axis=0)
+    if plate:
+        variants=np.count_nonzero(_PLATE!=norm,axis=(2,3)).min(axis=1)
+        dist[[5,8]]=np.minimum(dist[[5,8]],variants)
     if x.max()-x.min()>=6:
         dist[1]=90
     else:
@@ -66,7 +75,24 @@ def read(image):
         out['level']=n
     # The highlighted player's health is larger and farther from the right edge.
     side=crop(-110,85,110,575,w)
-    mask=side[:,18:37].min(2)>151
+    hp=health(side)
+    if hp is not None:
+        out['health']=hp
+    return out
+
+
+def health(side):
+    value=_plate(side,151)
+    if value is not None:
+        return value
+    # Retry the small plate only. Multiple thresholds never count as frames.
+    votes=Counter(n for cut in (132,142,160,167) if (n:=_plate(side,cut)) is not None)
+    if len(votes)==1 and sum(votes.values())>=2:
+        return next(iter(votes))
+
+
+def _plate(side,cut):
+    mask=side[:,18:37].min(2)>cut
     values=[]
     for a,b in runs(mask.any(1)):
         if not (10<=b-a<=13 and a>=18 and b+18<len(side)):
@@ -84,24 +110,23 @@ def read(image):
         if ring<40 and (edge[:7].max()<15 or edge[-7:].max()<15):
             continue
         # The third digit at full health can touch the portrait border.
-        if (side[a:b,12:18].min(2)>145).any():
-            wide=side[a:b,12:40].min(2)>151
-            if [digit(wide[:,l:r]) for l,r in runs(wide.any(0))]==[1,0,0]:
+        if (side[a:b,12:18].min(2)>cut).any():
+            wide=side[a:b,12:40].min(2)>cut
+            if [digit(wide[:,l:r],plate=True) for l,r in runs(wide.any(0))]==[1,0,0]:
                 values.append(100)
             continue
         spans=list(runs(mask[a:b].any(0)))
         if len(spans)==1 and 3<=spans[0][0]<=7 and spans[0][1]<=14:
-            n=digit(mask[a:b])
+            n=digit(mask[a:b],plate=True)
             if n:
                 values.append(n)
         if len(spans)!=2:
             continue
-        hi,lo=[digit(mask[a:b,l:r])for l,r in spans]
+        hi,lo=[digit(mask[a:b,l:r],plate=True)for l,r in spans]
         if hi and lo is not None:
             values.append(10*hi+lo)
     if len(values)==1:
-        out['health']=values[0]
-    return out
+        return values[0]
 
 
 def confirmed(images, views):

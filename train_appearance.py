@@ -45,7 +45,7 @@ def validate(ds,data):
         raise ValueError('Duplicate observation')
 
 
-def refine(previous,ds,data,exclude=None):
+def refine(previous,ds,data,exclude=None,*,enemy_only=False):
     """Fit a small residual on reviewed examples, preserving earlier predictions
     on replay data. For validation, previous must also exclude the test match.
     """
@@ -58,6 +58,8 @@ def refine(previous,ds,data,exclude=None):
         raise ValueError('Expected one reviewed flag per observation')
     doc = previous.copy()
     for team,key in enumerate(('own','enemy')):
+        if enemy_only and not team:
+            continue
         mask = ds['side']==team
         if exclude is not None:
             mask &= ds['game']!=exclude
@@ -79,7 +81,14 @@ def refine(previous,ds,data,exclude=None):
             residual = np.zeros((len(z),len(names)),dtype='f')
             residual[fresh] = target-z[fresh]@w.T
             gram = z@z.T + penalty*np.eye(len(z),dtype='f')
-            heads.append(encode(mean,w+np.linalg.solve(gram,residual).T@z))
+            if enemy_only:
+                # The ally pass is already deployed. Keep every unrelated
+                # opponent classifier frozen during a small annotated update.
+                residual[:,~target.any(axis=0)] = 0
+                delta = 1.2*np.linalg.solve(gram,residual).T@z
+            else:
+                delta = np.linalg.solve(gram,residual).T@z
+            heads.append(encode(mean,w+delta))
         doc[key] = dict(ids=names,heads=heads)
     return doc
 
@@ -105,11 +114,14 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset',type=Path)
     parser.add_argument('--refine',type=Path,help='Existing weights to update with newly reviewed examples')
+    parser.add_argument('--enemy-only',action='store_true',help='Only update reviewed opponent classes')
     parser.add_argument('--export',type=Path,required=True)
     args = parser.parse_args()
+    if args.enemy_only and not args.refine:
+        parser.error('--enemy-only requires --refine')
     data = json.loads(bank.MODEL.with_name('catalog.json').read_bytes())
     with np.load(args.dataset,allow_pickle=False) as source:
-        trained = (refine(json.loads(args.refine.read_bytes()),dict(source),data)
+        trained = (refine(json.loads(args.refine.read_bytes()),dict(source),data,enemy_only=args.enemy_only)
                    if args.refine else fit(dict(source),data))
     blob = json.dumps(trained,separators=(',',':'))+'\n'
     if len(blob)>800000 or not bank.decode(trained,data['set'],data['dataVersion']):

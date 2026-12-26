@@ -4,6 +4,39 @@ const coach = require('../advice.js');
 const armory = require('../armory.json');
 const roster = require('../catalog.json');
 const lessons = require('../lesson-guide.js');
+test('reviewed clips require an exact patch, partners, views and visible equipment',()=>{
+  const date='2026-12-27';
+  const clip={id:'m9uFmPpDUww',title:'19.2b',date,views:50000,channel:'노우리'};
+  const units=['세나','자야','오공'].map(name=>({
+    id:roster.units.find(u=>u.name===name).id,name,items:['DA_SpearOfShojin']
+  }));
+  function deck(patch,video,team=units) {
+    return lessons.live({patch,videos:[video],revision:roster.notes.revision,checked:date,
+      decks:[{title:'세나',strategy:'리롤',level:7,top:52,avg:4.34,games:20000,op:'A',tier:'S',units:team}]},roster,date)[0];
+  }
+  const d=deck('19.2b',clip);
+  assert.equal(d.tips[0].at,662);
+  assert.deepEqual(deck('19.2c',clip).tips,[]);
+  assert.deepEqual(deck('19.2b',{...clip,views:49999}).tips,[]);
+  assert.deepEqual(deck('19.2b',{...clip,id:'fakeid12345'}).tips,[]);
+  assert.deepEqual(deck('19.2b',clip,[units[0],units[2],{...units[1],...roster.units.find(u=>u.name==='잭스'),items:[]}]).tips,[]);
+  const own=units.map(u=>({unitId:u.id,items:[]}));
+  const review={boards:{own:{units:own}},state:{stage:'3-1',gold:56,health:76,level:7},streak:'3연승'};
+  const plan=()=>lessons.advice(review,[d]);
+  assert.equal(plan().principle.at,160);
+  assert.equal(plan().options[0].missing.length,1);
+  assert.doesNotMatch(plan().move,/리롤 구간/);
+  own[1].items=['DA_SpearOfShojin'];
+  assert.deepEqual(plan().options[0].worn,[]);
+  assert.doesNotMatch(plan().move,/리롤 구간/);
+  own[0].items=own[1].items;
+  assert.equal(plan().options[0].worn.length,1);
+  assert.match(plan().move,/리롤 구간/);
+  review.streak='10연패';
+  assert.equal(plan().principle.at,355);
+  delete review.state.health;
+  assert.equal(plan().principle,undefined);
+});
 test('live tier evidence is patch-bound and coaching ignores late or scouted units',()=>{
   const sample = {schema:1,checked:'2026-12-27',patch:'19.2b',revision:roster.notes.revision,videos:[],
     decks:[{title:'학살자 비에고',strategy:'리롤',level:7,top:52,avg:4.34,games:20000,op:'A',tier:'S',
@@ -41,15 +74,15 @@ test('deck lessons require the reviewed patch, recent notes and two high ratings
   assert.ok(lessons.rank('19.10')>lessons.rank('19.9c'));
   for(const patch of ['19.2c','19.3','20.1']) assert.deepEqual(select([patch]),[]);
   assert.deepEqual(select([],issue,{...video,patch:'19.2'}),[]);
-  assert.deepEqual(select([],issue,{...video,views:99999}),[]);
-  assert.equal(select([],issue,{...video,views:100000}).length,6);
+  assert.deepEqual(select([],issue,{...video,views:49999}),[]);
+  assert.equal(select([],issue,{...video,views:50000}).length,6);
   assert.deepEqual(select([],issue,{...video,date:'2020-01-01'}),[]);
   assert.deepEqual(select([],issue,video,'2099-01-01'),[]);
   assert.deepEqual(lessons.select({...roster,notes:{...roster.notes,revision:'new'}},[],date),[]);
   for(const key of ['bunny','moba']) {
     assert.deepEqual(select([],{...issue,decks:[{...issue.decks[0],[key]:'B'}]}),[]);
   }
-  assert.ok(lessons.basics.every(([, ,key])=>lessons.sources[key].views>=100000));
+  assert.ok(lessons.basics.every(([, ,key])=>lessons.sources[key].views>=50000));
 });
 test('round calculator handles partial evidence, survival and capped interest',()=>{
   const a=lessons.compare({gold:'36 · 전투 전',health:'24 · 전투 전',damage:12,cost:16});

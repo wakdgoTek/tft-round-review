@@ -12,6 +12,17 @@ from tests.test_lineup_review import fixture
 
 
 class AppearanceTests(unittest.TestCase):
+    def test_middle_band_requires_both_heads_and_no_other_evidence(self):
+        _,_,roster=fixture()
+        def vote(y=.18,agree=True,context=None,peer=None):
+            return bank.decide(('A',.60,.18,.54,agree),peer,dict(team=1,x=.4,y=y),set(),roster,context)
+        self.assertEqual(vote()[0],'A')
+        self.assertIsNone(vote(y=.01))
+        self.assertIsNone(vote(y=.23))
+        self.assertIsNone(vote(agree=False))
+        self.assertIsNone(vote(context={'B'}))
+        self.assertIsNone(vote(peer=('B',True)))
+
     def test_duplicate_requires_distinct_positions_and_independent_support(self):
         _,_,roster=fixture()
         target=dict(team=1,x=.45,y=.11)
@@ -62,6 +73,12 @@ class AppearanceTests(unittest.TestCase):
         base = train_appearance.fit(ds,data,exclude=3)
         self.assertEqual(train_appearance.refine(base,ds,data,exclude=3),base)
         updated = train_appearance.refine(base,ds,data)
+        locked = train_appearance.refine(base,ds,data,enemy_only=True)
+        self.assertEqual(locked['own'],base['own'])
+        self.assertIn('E',locked['enemy']['ids'])
+        old, new = (bank.decode(doc,19,'1')[1][1] for doc in (base,locked))
+        for (_,a),(_,b) in zip(old,new):
+            np.testing.assert_array_equal(a,b[:len(a)])
         self.assertEqual(base['own'],updated['own'])
         self.assertNotIn('E',base['enemy']['ids'])
         model = bank.decode(updated,19,'1')[1]
