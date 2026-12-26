@@ -76,5 +76,16 @@ class StoreSync(unittest.TestCase):
         with self.assertRaises(ValueError):
             actual_upload('https://untrusted.invalid/?test',None)
 
+    def test_safe_diagnostics(self):
+        with patch.object(cloud, 'HTTPSConnection') as conn:
+            response = conn.return_value.getresponse.return_value
+            response.status = 403
+            response.read.return_value = b'{"code":"Forbidden","message":"private"}'
+            with self.assertRaisesRegex(RuntimeError, '^Store product HTTP 403 during GET Forbidden$'):
+                cloud.request(cloud.ROOT + '?private', stage='Store product')
+            response.read.return_value = b'{"code":"private"}'
+            with self.assertRaisesRegex(RuntimeError, '^Store product HTTP 403 during GET$'):
+                cloud.request(cloud.ROOT, stage='Store product')
+
 
 actual_upload = cloud.upload
