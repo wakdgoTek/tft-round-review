@@ -146,6 +146,13 @@
               <button type="button" class="secondary" id="study-toggle">동의하고 참여하기</button>
               <small id="study-message" role="status"></small>
               <div id="account-diagnostics"></div>
+              <div class="account-share">
+                <strong>계정별 진단 공유</strong>
+                <p>운영자가 진단 코드로 경기별 저장 시각, 버전·패치, 인식·복기 수, 학습 표본 수와 오류 유형·횟수를 7일간 확인해요. 이메일과 사진은 제외해요.</p>
+                <div id="account-label" hidden>내 진단 코드 <code id="account-code"></code></div>
+                <button type="button" class="secondary" id="account-toggle"></button>
+                <small id="account-status" role="status"></small>
+              </div>
               <details class="participation-info"><summary>전송 항목과 보관 기간</summary>
                 <p>동의 후 시작한 경기부터 적용해요. 기물의 외형 특징값과 추정 이름, 진영, 중반 여부, 시즌 정보를 Cloudflare에서 학습과 검증에 사용해요. 연구용 사진은 보내지 않아요.</p>
                 <p>변환된 계정과 경기 번호에 연결해 한 판 최대 12개를 7일간 보관해요. 참여를 해제하면 연구 표본을 삭제해요.</p>
@@ -160,14 +167,16 @@
               <div class="consent-summary"></div>
               <details class="choose-options">
                 <summary>항목별로 선택</summary>
-                <label><input type="checkbox" class="accept-all"> 두 항목 모두 동의</label>
+                <label><input type="checkbox" class="accept-all"> 표시된 항목 모두 동의</label>
                 <label><input type="checkbox" value="pose-v1"> 기물 인식 학습 참여</label>
                 <label><input type="checkbox" value="beta-1"> 익명 오류 통계 전송</label>
+                <label><input type="checkbox" value="account-v1"> 관리자에게 계정별 진단 공유</label>
               </details>
               <details><summary>수집 항목과 보관 기간</summary>
                 <p>선택하지 않아도 복기할 수 있어요. 계정에 이미 동의한 항목은 유지되며 로그인 후 변경할 수 있어요.</p>
                 <p><b>기물 학습 · 7일</b> 기물 외형 특징값과 추정 이름, 진영, 중반 여부, 시즌을 인식 개선에 사용해요. 사진은 연구용으로 보내지 않아요. 변환한 계정 및 경기 식별값으로 한 판 최대 12개를 관리하며 해제하면 연구 표본을 삭제해요.</p>
                 <p><b>익명 통계 · 14일</b> 앱 버전, 구간별 기물·착용자 인식 수와 복기·오류·수정 횟수를 합산해요. 사진, ID와 오류 원문은 제외해요. 해제 시 이후 전송이 멈추며 합산된 수치는 개별 삭제할 수 없어요.</p>
+                <p><b>계정별 진단 · 7일</b> 운영자가 임의의 계정 코드로 경기별 저장 시각, 패치, 앱 버전, 구간별 인식·복기 수, 학습 표본 수와 오류 종류·횟수를 확인해요. 이메일, 사진, 오류 원문은 표시하지 않아요. 해제하면 계정별 진단 기록은 삭제됩니다.</p>
                 <p>Cloudflare에 동의 여부를 계정별로 저장해요. IP는 요청 제한에 사용합니다.</p>
               </details>
             </fieldset>

@@ -1,5 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 
+import * as ops from './accounts.mjs';
+
 const keys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const DAY=86400000, TERMS='vault-v1', MAX=512*1024, DAILY=64, TTL=7*DAY;
 const random=()=>crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
@@ -71,14 +73,15 @@ function compare(rows, prior){
 export default {async fetch(req,env){
   const {pathname,search}=new URL(req.url);
   if(pathname==='/health'&&req.method==='GET')return reply(200,{ready:configured(env),terms:TERMS});
-  if(pathname==='/capacity'&&req.method==='GET'&&!search){
+  if(['/accounts','/capacity'].includes(pathname)&&req.method==='GET'&&!search){
+    const verifier=pathname==='/accounts'?env.ACCOUNTS_SHA256:env.CAPACITY_SHA256;
     const auth=req.headers.get('authorization')||'';
-    if(req.headers.has('origin')||!valid(env.CAPACITY_SHA256)||!/^Bearer [a-f0-9]{64}$/.test(auth)
-      ||await digest(auth.slice(7))!==env.CAPACITY_SHA256)return reply(403);
+    if(req.headers.has('origin')||!valid(verifier)||!/^Bearer [a-f0-9]{64}$/.test(auth)
+      ||await digest(auth.slice(7))!==verifier)return reply(403);
     if(!(await env.LIMIT.limit({key:'capacity'})).success)return reply(429);
-    return env.VAULT.get(env.VAULT.idFromName('hexnote-private-v1')).fetch('https://internal/capacity');
+    return env.VAULT.get(env.VAULT.idFromName('hexnote-private-v1')).fetch('https://internal'+pathname);
   }
-  if(req.method!=='POST'||search||!['/challenge','/login','/list','/save','/load','/logout','/delete','/check','/study','/participation'].includes(pathname))return reply(404);
+  if(req.method!=='POST'||search||!['/challenge','/login','/list','/save','/load','/logout','/delete','/check','/study','/incident','/participation'].includes(pathname))return reply(404);
   if(!configured(env))return reply(503);
   if(req.headers.has('Origin')||req.headers.get('x-hexnote-terms')!==TERMS)return reply(403);
   if(!(await env.LIMIT.limit({key:req.headers.get('cf-connecting-ip')||'unknown'})).success)return reply(429);
@@ -89,13 +92,14 @@ export default {async fetch(req,env){
     if(pathname==='/login'){
       const {credential,nonce,notice}=await req.json();
       const who=await verifyGoogle(credential,env.GOOGLE_CLIENT_ID,nonce);
-      return bound.fetch('https://internal/login',{method:'POST',body:JSON.stringify({who,nonce,notice:notice===NOTICE?NOTICE:undefined})});
+      return bound.fetch('https://internal/login',{method:'POST',body:JSON.stringify({who,nonce,notice:[NOTICE,ops.NOTICE2].includes(notice)?notice:undefined})});
     }
     if(pathname==='/challenge')return bound.fetch('https://internal/challenge');
     const raw=req.headers.get('authorization')||'';
     if(!/^Bearer [0-9a-f]{64}$/.test(raw))return reply(401);
     const headers={'x-session':await digest(raw.slice(7)),'x-match':req.headers.get('x-match')||'',
       'x-info':req.headers.get('x-info')||''};
+    if(pathname==='/save')headers['x-account-stats']=req.headers.get('x-account-stats')||'';
     if(headers['x-info'].length>4096)return reply(400);
     return bound.fetch('https://internal'+pathname,{method:'POST',headers,body:req.body});
   }catch{return reply(pathname==='/login'?401:503)}
@@ -106,6 +110,7 @@ export class Vault{
     this.store=ctx.storage;
     this.client=env.GOOGLE_CLIENT_ID;
     this.sql=this.store.sql;
+    ops.init(this.sql);
     this.sql.exec('CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY,until INTEGER);'+
       'CREATE TABLE IF NOT EXISTS members(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
       'CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,owner TEXT,until INTEGER);'+
@@ -130,6 +135,7 @@ export class Vault{
     this.sql.exec('DELETE FROM members WHERE agreed<=? AND owner NOT IN (SELECT owner FROM sessions) AND owner NOT IN (SELECT owner FROM reports)',now-30*DAY);
     this.sql.exec('DELETE FROM participation WHERE owner NOT IN (SELECT owner FROM members)');
     this.sql.exec('DELETE FROM diagnostics_consent WHERE owner NOT IN (SELECT owner FROM members)');
+    ops.clean(this.sql,now);
     this.sql.exec('DELETE FROM seen_notice WHERE owner NOT IN (SELECT owner FROM members)');
   }
   async alarm(){
@@ -139,6 +145,7 @@ export class Vault{
   }
   async fetch(req){
     const path=new URL(req.url).pathname,now=Date.now(),day=Math.floor(now/DAY);
+    if(path==='/accounts')return reply(200,ops.overview(this.sql,now));
     if(path==='/capacity'){
       // Operational counters only. Never read account identifiers, payloads or report metadata.
       return reply(200,{day,used:this.one('SELECT n FROM usage WHERE day=?',day)?.n||0,
@@ -165,44 +172,49 @@ export class Vault{
         this.sql.exec('DELETE FROM sessions WHERE owner=?',who);
         this.sql.exec('INSERT INTO sessions VALUES(?,?,?)',key,who,now+30*DAY);
         // An interactive sign-in already displayed the same optional choices.
-        if(notice===NOTICE)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
+        if(notice===ops.NOTICE2)ops.seen(this.sql,who);
+        if(notice===NOTICE||notice===ops.NOTICE2)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
         return reply(200,{token});
       });
     }
     // Read the upload before authorization so logout/deletion cannot race a pending write.
-    const data=['/save','/participation','/study'].includes(path)?await req.arrayBuffer():null;
+    const data=['/save','/participation','/study','/incident'].includes(path)?await req.arrayBuffer():null;
     const key=req.headers.get('x-session'),id=req.headers.get('x-match')||'';
     const who=this.one('SELECT s.owner FROM sessions s JOIN members m ON m.owner=s.owner WHERE key=? AND until>? AND m.terms=?',key,Date.now(),TERMS)?.owner;
     if(!who)return reply(401);
     const n=this.one('SELECT n FROM usage WHERE day=?',day)?.n||0;
     const enough=n<DAILY && this.sql.databaseSize<400*1024*1024;
     const consent=this.one('SELECT agreed FROM participation WHERE owner=? AND terms=?',who,STUDY);
-    if(path==='/participation'||path==='/study'){
+    if(path==='/participation'||path==='/study'||path==='/incident'){
       if(!data.byteLength||data.byteLength>STUDY_MAX)return reply(413);
       let packet;
       try{packet=JSON.parse(new TextDecoder().decode(data))}catch{return reply(400)}
+      if(path==='/incident')return reply(ops.event(this,who,packet,now));
       if(path==='/participation'){
         // Seeing or closing the dialog grants no permission.
         if(packet?.seen!==undefined){
-          if(packet.seen!==NOTICE||Object.keys(packet).length!==1)return reply(400);
+          if(![NOTICE,ops.NOTICE2].includes(packet.seen)||Object.keys(packet).length!==1)return reply(400);
+          if(packet.seen===ops.NOTICE2)ops.seen(this.sql,who);
           this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
-          return reply(200,{seen:NOTICE});
+          return reply(200,{seen:packet.seen});
         }
         // Login grants are additive. An unchecked box must not delete earlier samples.
         // This database stores the preference only. Anonymous counters use a separate service.
         if(Array.isArray(packet?.accept)){
           const terms=packet.accept;
-          if(Object.keys(packet).length!==1 || terms.length<1 || terms.length>2 ||
-              new Set(terms).size!==terms.length || terms.some(t=>t!==STUDY&&t!==BETA))return reply(400);
+          if(Object.keys(packet).length!==1 || terms.length<1 || terms.length>3 ||
+              new Set(terms).size!==terms.length || terms.some(t=>t!==STUDY&&t!==BETA&&t!==ops.SCOPE))return reply(400);
           return this.store.transactionSync(()=>{
             if(terms.includes(STUDY)&&!consent)
               this.sql.exec('INSERT OR REPLACE INTO participation VALUES(?,?,?)',who,STUDY,Date.now());
             if(terms.includes(BETA))
               this.sql.exec('INSERT OR REPLACE INTO diagnostics_consent VALUES(?,?,?)',who,BETA,Date.now());
-            return reply(200,{accepted:terms});
+            return reply(200,{accepted:terms,...(terms.includes(ops.SCOPE)?{accountCode:ops.change(this,who,true)}:{})});
           });
         }
         if(typeof packet?.enable!=='boolean'||Object.keys(packet).length!==2)return reply(400);
+        if(packet.terms===ops.SCOPE)return this.store.transactionSync(()=>
+          reply(200,{accountCode:ops.change(this,who,packet.enable)}));
         if(packet.terms===BETA){
           if(packet.enable)this.sql.exec('INSERT OR REPLACE INTO diagnostics_consent VALUES(?,?,?)',who,BETA,Date.now());
           else this.sql.exec('DELETE FROM diagnostics_consent WHERE owner=?',who);
@@ -239,13 +251,13 @@ export class Vault{
       const beta=!!this.one('SELECT 1 FROM diagnostics_consent WHERE owner=? AND terms=?',who,BETA);
       const seen=this.one('SELECT 1 FROM seen_notice WHERE owner=? AND version=?',who,NOTICE);
       if(!seen && consent && beta)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
-      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA,
+      return reply(200,{rows,available:enough,...ops.info(this,who),study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA,
         pendingNotice:!seen && !(consent && beta)?NOTICE:null});
     }
     if(path==='/logout'){this.sql.exec('DELETE FROM sessions WHERE key=?',key);return reply(200)}
     if(path==='/delete'){
       this.store.transactionSync(()=>{
-        for(const table of ['sessions','reports','study','participation','diagnostics_consent','seen_notice','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
+        for(const table of ['ops_pref','ops_games','ops_events','sessions','reports','study','participation','diagnostics_consent','seen_notice','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
       });
       return reply(200);
     }
@@ -263,7 +275,8 @@ export class Vault{
       if(prior&&prior.created<=now-TTL)return reply(410);
       if(!prior)this.sql.exec('INSERT INTO usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',day);
       this.sql.exec('INSERT OR REPLACE INTO reports VALUES(?,?,?,?,?)',who,id,prior?.created??now,info,data);
-      return reply(200,{available:enough&&(!!prior||n+1<DAILY),created:prior?.created??now});
+      const shared=ops.attach(this,who,id,prior?.created??now,prior,req.headers.get('x-account-stats'));
+      return reply(200,{available:enough&&(!!prior||n+1<DAILY),created:prior?.created??now,shared});
     });
   }
 }

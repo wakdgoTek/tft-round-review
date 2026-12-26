@@ -249,6 +249,7 @@ def check_account(browser,folder):
         loc('#custom-consents [value="pose-v1"]').uncheck()
         assert loc('#custom-consents .accept-all').evaluate("el=>el.indeterminate")
         loc('#custom-consents [value="beta-1"]').uncheck()
+        loc('#custom-consents [value="account-v1"]').uncheck()
         expect(loc('#vault-all')).to_be_disabled()
         loc('#custom-consents .choose-options summary').click()
         expect(loc('#custom-consents .accept-all')).not_to_be_checked()
@@ -282,7 +283,7 @@ def check_upgrade_options(browser, folder):
     from recordings import Recorder
     from unittest.mock import Mock
     import cloud_archive as ca
-    for mode in ('skip','escape','both','remaining'):
+    for mode in ('skip','escape','both','remaining','account'):
         errors=[]
         sent=[]
         creds=Mock()
@@ -290,13 +291,19 @@ def check_upgrade_options(browser, folder):
         def transport(path,token,payload=None):
             assert token=='a'*64
             if path=='/list':
+                if mode=='account':
+                    return dict(rows=[],available=True,accountTerms=ca.ACCOUNT,accountPrompt=not sent,
+                                study=True,studyTerms=ca.STUDY,beta=True,betaTerms=ca.BETA)
                 return dict(rows=[],available=True,pendingNotice=None if sent else ca.NOTICE,
                             study=mode=='remaining',studyTerms=ca.STUDY)
             assert path=='/participation'
             sent.append(payload)
             if 'seen' in payload:
-                return {'seen':ca.NOTICE}
-            return {'accepted':payload['accept']}
+                return {'seen':ca.NOTICE2 if mode=='account' else ca.NOTICE}
+            if 'enable' in payload:
+                assert payload==dict(terms=ca.ACCOUNT,enable=False)
+                return {'accountCode':''}
+            return {'accepted':payload['accept'],'accountCode':'AB0123456789'}
         rec=Recorder(folder,lambda:'19.2',None,vault_credentials=creds)
         rec.vault.transport=transport
         rec.vault.restore()
@@ -310,17 +317,35 @@ def check_upgrade_options(browser, folder):
                 loc('#upgrade-skip').click()
             elif mode=='escape':
                 page.keyboard.press('Escape')
-            elif mode=='both':
+            elif mode=='account':
+                expect(box.locator('[value="pose-v1"]')).to_have_count(0)
+                expect(box.locator('[value="beta-1"]')).to_have_count(0)
+                expect(box.locator('.consent-summary')).to_contain_text('관리자')
                 loc('#upgrade-all').click()
+            elif mode=='both':
+                box.locator('.choose-options summary').click()
+                box.locator('[value="beta-1"]').check()
+                box.locator('[value="pose-v1"]').check()
+                loc('#upgrade-save').click()
             else:
                 expect(box.locator('[value="pose-v1"]')).to_have_count(0)
-                expect(box.locator('.accept-all')).not_to_be_visible()
-                loc('#upgrade-all').click()
+                box.locator('.choose-options summary').click()
+                box.locator('[value="beta-1"]').check()
+                loc('#upgrade-save').click()
             expect(box).not_to_be_visible()
             page.wait_for_function("()=>document.querySelector('#vault-state').textContent.includes('연결됨')")
             page.reload()
             expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
             expect(box).not_to_be_visible()
+            if mode=='account':
+                assert sent==[dict(seen=ca.NOTICE2),dict(accept=[ca.ACCOUNT])]
+                loc('#study-panel > summary').click()
+                expect(loc('#account-code')).to_have_text('AB0123456789')
+                loc('#account-toggle').click()
+                expect(loc('#account-label')).not_to_be_visible()
+                assert rec.vault.study and rec.beta.since and not rec.vault.account_code
+                assert not errors,errors
+                continue
             assert sent[0]==dict(seen=ca.NOTICE)
             if mode in ('skip','escape'):
                 assert len(sent)==1 and not rec.vault.study and not rec.beta.since
@@ -334,7 +359,7 @@ def check_login_choices(browser, folder):
     from recordings import Recorder
     from unittest.mock import Mock
     import cloud_archive
-    for mode,choices in [('quick',['pose-v1','beta-1']),('custom',['beta-1']),('quick',['pose-v1']),('custom',['pose-v1','beta-1'])]:
+    for mode,choices in [('quick',['pose-v1','beta-1','account-v1']),('custom',['beta-1']),('quick',['pose-v1']),('custom',['pose-v1','beta-1','account-v1'])]:
         rec=Recorder(folder,lambda:'19.2',None,vault_credentials=Mock())
         granted=[]
         def transport(path,token='',payload=None,headers=None):
@@ -342,7 +367,7 @@ def check_login_choices(browser, folder):
                 assert token=='a'*64
                 if 'accept' in payload:
                     granted.extend(payload['accept'])
-                    return {'accepted':list(granted)}
+                    return {'accepted':list(granted),'accountCode':'012345ABCDEF'}
                 assert payload=={'terms':'beta-1','enable':False}
                 return {'beta':False}
             return {'/challenge':{},'/login':{'token':'a'*64},'/list':{'rows':[],'available':True}}[path]
@@ -361,7 +386,7 @@ def check_login_choices(browser, folder):
             root=loc('#'+mode+'-consents')
             expect(root.locator('.accept-all')).not_to_be_checked()
             prefix='#quick' if mode=='quick' else '#vault'
-            if len(choices)==2:
+            if len(choices)==3:
                 expect(loc(prefix+'-all')).to_be_visible()
                 expect(root.locator('.consent-summary')).to_contain_text('익명')
             else:
@@ -369,13 +394,13 @@ def check_login_choices(browser, folder):
                 root.locator(f'[value="{choices[0]}"]').check()
                 expect(loc(prefix+'-all')).not_to_be_visible()
             assert not rec.beta.since and not rec.vault.study
-            loc(prefix+('-all' if len(choices)==2 else '-google')).click()
+            loc(prefix+('-all' if len(choices)==3 else '-google')).click()
             expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
             assert granted==choices
             assert bool(rec.beta.since)==('beta-1' in choices)
             assert rec.vault.study==('pose-v1' in choices)
             expect(loc('#study-state')).to_have_text('참여 중' if rec.vault.study else '꺼짐')
-            expect(loc('#participation-state')).to_have_text('모두 켜짐' if len(choices)==2 else '1개 켜짐')
+            expect(loc('#participation-state')).to_have_text('모두 켜짐' if len(choices)==3 else '1개 켜짐')
             expect(loc('#beta-open')).not_to_be_visible()
             loc('#recorder-settings > summary').click()
             expect(loc('#share-stats')).not_to_be_visible()
@@ -387,7 +412,9 @@ def check_login_choices(browser, folder):
                 loc('#beta-auto').uncheck()
                 expect(loc('#beta-send-state')).to_have_text('자동 전송 꺼짐')
                 assert not rec.beta.since
-                expect(loc('#participation-state')).to_have_text('1개 켜짐' if rec.vault.study else '꺼짐')
+                expect(loc('#participation-state')).to_have_text('2개 켜짐' if rec.vault.study else '꺼짐')
+                if rec.vault.study:
+                    expect(loc('#account-code')).to_have_text('012345ABCDEF')
             assert not errors,errors
 
 

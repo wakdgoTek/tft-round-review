@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>헥스노트 · 베타 현황</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>헥스노트 · 관리자</title>
 <style>
 [hidden]{display:none!important}*{box-sizing:border-box}body{background:#0c101b;color:#edf0fc;font:14px/1.6 'Segoe UI','Malgun Gothic',sans-serif;margin:0;font-variant-numeric:tabular-nums}
 main{max-width:1190px;margin:auto;padding:36px 26px}header,.filters,article div{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
@@ -16,11 +16,52 @@ table{border-collapse:collapse;width:100%;text-align:right}th,td{padding:10px 6p
 footer{margin-top:20px}#warning{color:#ffccb0}
 @media(max-width:800px){section{grid-template-columns:1fr 1fr;gap:9px}.wide{grid-template-columns:1fr}main{padding:16px}article,aside{padding:13px}b{font-size:23px}th,td,td span{font-size:11px;padding:6px 0}td span{padding:0}#trend{gap:3px}#trend div{font-size:10px}#trend small{font-size:10px}th{width:20%}th:first-child{width:16%}}
 </style>
+<style>
+body{background:radial-gradient(ellipse at 80% 0,#1d1e3c 0,transparent 44%),#0c101b;min-height:100vh}
+main{max-width:1290px;padding:25px 30px}nav,.accountTop,.controls,.badges{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+nav{border-bottom:1px solid #32354c;margin-bottom:23px;padding-bottom:14px}
+nav strong{margin-right:auto;color:#d6cbff;font-size:15px;letter-spacing:1px}nav strong:before{content:"⬡";font-size:24px;color:#9982fc;vertical-align:middle;margin-right:8px}
+button,input,select{border:1px solid #343c56;border-radius:10px;padding:9px 13px;font:inherit;color:#d2d9f2;background:#191f33}
+button{cursor:pointer;font-weight:600}button:hover,button[aria-pressed=true]{background:#35305b;border-color:#7363c6;color:white}button:disabled{opacity:.55}
+.accountTop{justify-content:space-between}.accountTop p{margin-top:4px}#stampOps{font-size:12px;color:#aab4cf}
+#stats{grid-template-columns:repeat(4,1fr)}#stats article{background:linear-gradient(120deg,#1c2237,#151b2e);padding:16px 20px}#stats b{font-size:28px;color:#edecff}
+#stats article:nth-child(2) b{color:#b6a6ff}#stats article:nth-child(3) b{color:#79e6ce}#stats article:last-child b{color:#ffba93}
+#listBox{padding:0;overflow:hidden}.controls{padding:16px}.controls input{min-width:170px;flex:1;max-width:335px}
+.controls small{margin-left:auto}#accountTable{min-width:885px}#listBox .scroll{display:block;overflow:auto}
+#listBox td,#listBox th{font-size:13px;padding:12px 15px;white-space:nowrap;width:auto}#listBox th{background:#11182b;color:#afb7d5;font-weight:500}#listBox tr.active{background:#242745}
+#listBox td span{font-size:11px}#listBox td:first-child{font-size:13px}
+#listBox button.account{font-family:Consolas,monospace;padding:7px 9px;color:#c8beff}
+#listBox em{font-size:16px;font-weight:600}#listBox em.low{color:#ffba93}#listBox em.muted{color:#7784a3}
+#listBox .alarm{color:#ffab99}#listBox .each td{background:#101625;padding-block:10px}
+#listBox .each td:first-child{padding-left:42px;color:#d5d9f1}#listBox .notes{background:#101625;white-space:normal;color:#bcc8e6;padding:12px 20px}
+#opsEmpty{text-align:center;padding:46px 12px}#opsEmpty h2{margin-bottom:6px}#ops footer{line-height:1.9;margin:14px 2px}
+@media(max-width:850px){#stats{grid-template-columns:repeat(2,1fr)}main{padding:16px}nav strong{width:100%}}
+</style>
 <main>
+<nav><strong>HEXNOTE &nbsp; / &nbsp; ADMIN</strong><button id="accountsTab" aria-pressed="true">계정별 진단</button><button id="anonTab" aria-pressed="false">익명 통계</button></nav>
+<div id="ops">
+<div class="accountTop"><div><h1>계정별 진단</h1><p>최근 7일 · 공유에 동의한 Google 계정만 표시합니다.</p></div>
+<div class="badges"><span id="stampOps" role="status">불러오는 중…</span><button id="refreshOps">↻ 새로고침</button></div></div>
+<section id="stats"></section>
+<article id="listBox">
+<div class="controls">
+<input id="searchOps" type="search" placeholder="진단 코드 검색" aria-label="진단 코드 검색" maxlength="24">
+<select id="scopeOps" aria-label="교전 구간"><option value="-1">전체 구간</option><option value="0">초반 · 2</option><option value="1">중반 · 3–4</option><option value="2">후반 · 5+</option></select>
+<select id="orderOps" aria-label="정렬"><option value="recent">최근 수신순</option><option value="low">상대 식별률 낮은 순</option><option value="issues">오류 많은 순</option></select>
+<button id="issuesOnly" aria-pressed="false">오류만</button><small>계정 코드를 누르면 경기별로 펼쳐집니다.</small>
+</div>
+<div class="scroll"><table id="accountTable" hidden><thead><tr><th>계정 · 최근 수신</th><th>경기 / 분석 구간</th><th>내 기물</th><th>상대 기물</th><th>내 착용자</th><th>상대 착용자</th><th>학습 표본</th><th>오류</th></tr></thead><tbody id="accountsRows"></tbody></table></div>
+<div id="opsEmpty"><h2>계정 확인 중</h2><p></p></div>
+</article>
+<footer>식별률은 식별 수를 감지 수로 나눈 값입니다. 정답과 대조한 정확도는 아닙니다. 구간 필터는 식별률에만 적용하며, 감지 자료가 없으면 — 로 표시합니다.<br>
+표본은 실제 수신한 연구 표본 수입니다. 오류는 복기 실패 구간과 별도 오류 보고 건수입니다. 통신이 끊긴 경우 일부 보고가 누락될 수 있습니다.<br>
+진단 코드는 앱의 내 복기 보관함 → 앱 개선 참여에서 확인합니다. 공유를 해제하면 계정별 진단 기록이 삭제되며 재참여 시 새 코드가 발급됩니다.</footer>
+</div>
+<div id="anonymous" hidden>
 <header><div><strong>HEXNOTE &nbsp; / &nbsp; BETA</strong><h1>베타 현황</h1><p id="stamp"></p></div>
 <div class="filters"><select id="versions" aria-label="앱 버전"><option value="">전체 버전</option></select>
 <select aria-label="기간" id="range"><option value="1">오늘</option><option value="7" selected>최근 7일</option><option value="14">최근 14일</option></select></div></header>
-<aside hidden id="warning"></aside><aside hidden id="empty">선택한 범위에 수신된 통계가 없습니다. 친구가 ‘기록 점검’에서 전송에 동의하고 새 경기를 마친 뒤 다시 확인하세요.</aside>
+<aside hidden id="warning"></aside><aside hidden id="empty">선택한 범위에 수신된 통계가 없습니다. 친구가 ‘앱 개선 참여’에서 전송에 동의하고 새 경기를 마친 뒤 다시 확인하세요.</aside>
 <div id="body" hidden>
 <section><article>수신 경기<b id="games"></b><small>사람 수와 다릅니다</small></article>
 <article>구간 복기 생성<b id="reviews"></b><small id="n"></small></article>
@@ -31,7 +72,7 @@ footer{margin-top:20px}#warning{color:#ffccb0}
 <p>식별 수 / 감지 수를 표시합니다. 정답과 대조한 정확도는 아닙니다. 위치 분석이 가능한 교전만 포함하며 정찰 등으로 제외한 구간은 빠집니다.</p></article>
 <section class="wide"><article><h2>일별 수신 경기</h2><div id="trend"></div><p id="quality"></p></article><article><h2>오류 및 점검 신호</h2><div id="events"></div></article></section></div>
 <footer>바탕화면의 ‘헥스노트 베타 현황’을 다시 열면 최신 통계를 받습니다. 이 페이지는 조회 시점의 사본입니다.<br>최근 14일간 UTC 기준으로 합산합니다. 익명 전송이므로 누락이나 중복, 잘못된 보고가 있을 수 있습니다.</footer>
-</main>
+</div></main>
 <script>
 const data=JSON.parse(atob('REPLACE_DATA')), el=id=>document.getElementById(id), put=(id,s)=>el(id).textContent=s
 function make(parent,type,text){const x=document.createElement(type);x.textContent=text;parent.append(x);return x}
@@ -68,4 +109,110 @@ if(data.error){
  el('body').hidden=false
  el('versions').onchange=el('range').onchange=draw;draw()
 }
+</script><script>
+(()=>{
+ const get=id=>document.getElementById(id), expanded=new Set()
+ const names=['캡처 실패','저장 오류','기록 중단','프레임 없음','분석 실패','분석 저장 오류']
+ const fmt=t=>t?new Date(t).toLocaleString('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).slice(5):'수신 대기'
+ let raw,loading=false
+ const add=(parent,tag,text,klass='')=>{const e=document.createElement(tag);e.textContent=text;e.className=klass;parent.append(e);return e}
+ function combine(games,events=[]){
+   const out={games,events,p:Array(9).fill(0),groups:0,done:0,samples:0,errors:0,last:0,gaps:0,pending:0,excluded:0}
+   for(const g of games){
+     const [,complete,,r,stages]=g.metrics
+     out.last=Math.max(out.last,g.created)
+     out.groups+=r[0];out.done+=r[1];out.samples+=g.samples||0
+     out.errors+=r[2]+r[7]+(r[2]?0:r[8]);out.gaps+=r[3];out.excluded+=r[5]
+     if(!complete)out.pending++
+     stages.forEach((stage,i)=>{
+       if(get('scopeOps').value==='-1'||i===Number(get('scopeOps').value))stage.forEach((n,j)=>out.p[j]+=n)
+     })
+   }
+   for(const e of events){out.errors+=e.n;out.last=Math.max(out.last,e.last)}
+   return out
+ }
+ const rate=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
+ function draw(){
+   const term=get('searchOps').value.toUpperCase().replace(/[\s-]/g,'')
+   const only=get('issuesOnly').getAttribute('aria-pressed')==='true'
+   const buckets=new Map(raw.accounts.map(c=>[c,{games:[],events:[]}]))
+   raw.games.forEach(g=>buckets.get(g.code)?.games.push(g))
+   raw.events.forEach(e=>buckets.get(e.code)?.events.push(e))
+   const list=[...buckets].filter(([code])=>code.includes(term)).map(([code,r])=>({code,...combine(r.games,r.events)})).filter(a=>!only||a.errors)
+   const order=get('orderOps').value,low=a=>a.p[5]?a.p[6]/a.p[5]:2
+   list.sort((a,b)=>(order==='low'?low(a)-low(b):order==='issues'?b.errors-a.errors:0)||b.last-a.last)
+   const all=combine(list.flatMap(a=>a.games),list.flatMap(a=>a.events)),p=all.p
+   const cards=get('stats')
+   cards.replaceChildren()
+   function card(label,n,detail){const box=add(cards,'article',label);add(box,'b',n);add(box,'small',detail)}
+   card('공유 계정',list.length+'명',all.games.length+'경기 · '+all.done+' / '+all.groups+'구간 분석')
+   card('기물 식별률',rate(p[2]+p[6],p[1]+p[5]),'내 기물 '+rate(p[2],p[1])+' · 상대 '+rate(p[6],p[5]))
+   card('아이템 착용자 연결률',rate(p[4]+p[8],p[3]+p[7]),(p[4]+p[8])+' / '+(p[3]+p[7])+'건 · '+p[0]+'교전')
+   card('학습 표본',all.samples+'개','오류 '+all.errors+'건 · 배치 대기 '+all.pending+'판')
+   const tbody=get('accountsRows');tbody.replaceChildren()
+   get('accountTable').hidden=!list.length
+   const empty=get('opsEmpty');empty.hidden=!!list.length
+   empty.querySelector('h2').textContent=raw.accounts.length?'조건에 맞는 계정이 없어요':'아직 참여한 계정이 없어요'
+   empty.querySelector('p').textContent=raw.accounts.length?'검색어와 필터를 확인해 주세요.':'v0.74.0 이상에서 계정별 진단 공유에 동의하면 다음 경기부터 여기에 표시돼요.'
+   function cell(row,main,sub,klass=''){const td=add(row,'td',main,klass);if(sub)add(td,'span',sub);return td}
+   function fields(row,a,game){
+     cell(row,game?a.done+' / '+a.groups+'구간':a.games.length+'판',game?(game.metrics[1]?'배치 수신':'배치 대기'):a.done+' / '+a.groups+'구간')
+     for(const j of [1,5,3,7]){
+       const d=a.p[j],n=a.p[j+1],td=cell(row,'')
+       add(td,'em',rate(n,d),!d?'muted':n/d<.5?'low':'')
+       add(td,'span',n+' / '+d)
+     }
+     cell(row,a.samples+'개',game?.tested?'대조 '+game.agree+' / '+game.tested:'')
+     cell(row,a.errors+'건',a.gaps?'공백 '+a.gaps+'구간':'',a.errors?'alarm':'')
+   }
+   for(const a of list){
+     const open=expanded.has(a.code),tr=add(tbody,'tr','',open?'active':'')
+     const td=cell(tr,''),btn=add(td,'button',(open?'▾ ':'▸ ')+a.code,'account')
+     btn.setAttribute('aria-expanded',String(open));btn.dataset.code=a.code
+     btn.onclick=()=>{if(open)expanded.delete(a.code);else expanded.add(a.code);draw();tbody.querySelector('[data-code="'+a.code+'"]')?.focus({preventScroll:true})}
+     add(td,'span',fmt(a.last));fields(tr,a)
+     if(!open)continue
+     const note=s=>{const r=add(tbody,'tr','');cell(r,s,'','notes').colSpan=8}
+     if(!a.games.length)note('공유된 경기가 아직 없습니다.')
+     for(const g of a.games){
+       const [patch,,,r]=g.metrics,one=combine([g]),line=add(tbody,'tr','','each')
+       cell(line,fmt(g.created),'v'+g.metrics[2]+' · 패치 '+(patch==='na'?'미확인':patch))
+       fields(line,one,g)
+       const facts=['분석 실패 구간','수신 공백','단계 미확인','시점 제외','캡처 한도','저장 오류','분석 오류'].flatMap((k,i)=>r[i+2]?[k+' '+r[i+2]]:[])
+       if(facts.length)note('↳ '+facts.join('  ·  '))
+     }
+     for(const e of a.events)note(fmt(e.last)+'  ·  '+names[e.kind]+' '+e.n+'건 (계정별 일일 보고)')
+   }
+ }
+ async function refresh(){
+   if(loading||get('ops').hidden)return
+   loading=get('refreshOps').disabled=true
+   try{
+     const response=await fetch('reports',{method:'POST',headers:{'X-HexNote-Admin':'read'},signal:AbortSignal.timeout(18000)})
+     if(!response.ok)throw Error()
+     const next=await response.json()
+     if(next.error)throw Error()
+     raw=next;draw()
+     get('stampOps').textContent='조회 '+new Date().toLocaleTimeString('ko-KR')+' · 1분마다 갱신'
+   }catch{
+     raw=null;get('stats').replaceChildren();get('accountsRows').replaceChildren();get('accountTable').hidden=true
+     const empty=get('opsEmpty');empty.hidden=false
+     empty.querySelector('h2').textContent='진단 정보를 불러오지 못했어요'
+     empty.querySelector('p').textContent='연결을 확인하고 바탕화면에서 관리자 페이지를 다시 열어 주세요.'
+     get('stampOps').textContent='연결 확인 필요'
+   }finally{loading=get('refreshOps').disabled=false}
+ }
+ get('refreshOps').onclick=refresh
+ for(const id of ['searchOps','orderOps','scopeOps'])get(id).oninput=()=>{if(raw)draw()}
+ get('issuesOnly').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'));if(raw)draw()}
+ function tab(anon){
+   get('ops').hidden=anon;get('anonymous').hidden=!anon
+   get('accountsTab').setAttribute('aria-pressed',String(!anon));get('anonTab').setAttribute('aria-pressed',String(anon))
+   if(!anon)refresh()
+ }
+ get('accountsTab').onclick=()=>tab(false);get('anonTab').onclick=()=>tab(true)
+ setInterval(()=>{if(!document.hidden)refresh()},60000)
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
+ refresh()
+})()
 </script></html>

@@ -13,6 +13,7 @@ import zlib
 from PIL import Image
 
 import google_login
+import beta_stats
 from review_archive import clean, fields, record_for_storage, dictionary
 
 HOST = 'hexnote-vault.hexnote.workers.dev'
@@ -20,6 +21,14 @@ TERMS = 'vault-v1'
 STUDY = 'pose-v1'
 BETA = 'beta-1'
 NOTICE = 'review-options-v1'
+ACCOUNT = 'account-v1'
+NOTICE2 = 'review-options-v2'
+
+
+def account_code(value):
+    return value if isinstance(value,str) and re.fullmatch('[A-F0-9]{12}',value) else ''
+
+
 LIMIT = 512 * 1024
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
@@ -28,7 +37,7 @@ NO_AUTH = '로그인이 만료됐어요. Google로 다시 연결하세요.'
 
 
 def valid_choices(choices):
-    return (isinstance(choices,list) and len(choices)<=2 and all(t in (STUDY,BETA) for t in choices)
+    return (isinstance(choices,list) and len(choices)<=3 and all(t in (STUDY,BETA,ACCOUNT) for t in choices)
             and len(set(choices))==len(choices))
 
 
@@ -128,6 +137,11 @@ class CloudArchive:
         self.setup_notice=''
         self.notice_id=''
         self.notice_seen=False
+        self.account_code=''
+        self.account_match=None
+        self.account_message=''
+        self.only_account=False
+        self.incidents={}
         self.study=False
         self.study_message=''
         self.token=''
@@ -145,6 +159,7 @@ class CloudArchive:
 
     def snapshot(self):
         return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
+                    accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
                     study=self.study,studyMessage=self.study_message,quickStart=self.quick_start_available(),
                     setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id)
 
@@ -155,6 +170,11 @@ class CloudArchive:
         self.setup_notice=''
         self.notice_id=''
         self.notice_seen=False
+        self.account_code=''
+        self.account_match=None
+        self.account_message=''
+        self.only_account=False
+        self.incidents={}
         self.study=False
         self.study_message=''
         self.token=''
@@ -204,8 +224,9 @@ class CloudArchive:
         self.rows=rows
         self.study=data.get('study') is True and data.get('studyTerms')==STUDY
         beta=data.get('beta') is True and data.get('betaTerms')==BETA
+        self.account_code=account_code(data.get('accountCode')) if data.get('accountTerms')==ACCOUNT else ''
         # Apply only explicit, new choices after Google authentication and account validation.
-        grants=[t for t in opt_ins if (t==STUDY and not self.study) or (t==BETA and not beta)]
+        grants=[t for t in opt_ins if (t==STUDY and not self.study) or (t==BETA and not beta) or (t==ACCOUNT and not self.account_code)]
         if grants:
             try:
                 ack=self.transport('/participation',token,dict(accept=grants))
@@ -213,12 +234,19 @@ class CloudArchive:
                     raise StorageError(OFFLINE)
                 self.study=self.study or STUDY in grants
                 beta=beta or BETA in grants
+                if ACCOUNT in grants:
+                    self.account_code=account_code(ack.get('accountCode'))
+                    if not self.account_code:
+                        raise StorageError(OFFLINE)
             except NETWORK:
                 self.setup_notice='선택 동의 저장을 확인하지 못했어요. 계정 관리에서 다시 연결해 확인하세요.'
         self.rec.beta.reset((self.rec.beta.since or time.time()) if beta else 0)
         self.study_message=''
-        if (not interactive and data.get('pendingNotice')==NOTICE and not self.notice_seen
-                and not (self.study and beta)):
+        old_pending=data.get('pendingNotice')==NOTICE and not (self.study and beta)
+        new_pending=data.get('accountPrompt') is True and not self.account_code
+        self.only_account=new_pending and not old_pending
+        self.notice_version=NOTICE2 if data.get('accountTerms')==ACCOUNT else NOTICE
+        if not interactive and (old_pending or new_pending) and not self.notice_seen:
             self.notice_id=self.notice_id or secrets.token_hex(16)
         else:
             self.notice_id=''
@@ -244,7 +272,7 @@ class CloudArchive:
                 with self.mutex:
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
-                    token=self.transport('/login',payload=dict(data,notice=NOTICE))['token']
+                    token=self.transport('/login',payload=dict(data,notice=NOTICE2))['token']
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
                     self.connect(token,opt_ins,interactive=True)
@@ -276,19 +304,26 @@ class CloudArchive:
         if payload['action']=='notice-seen':
             if self.notice_seen or set(payload)!={'action','id'}:
                 raise StorageError('안내 상태를 확인하세요.')
-            ack=self.transport('/participation',self.token,dict(seen=NOTICE))
-            if not isinstance(ack,dict) or ack.get('seen')!=NOTICE:
+            ack=self.transport('/participation',self.token,dict(seen=self.notice_version))
+            if not isinstance(ack,dict) or ack.get('seen')!=self.notice_version:
                 raise StorageError(OFFLINE)
             self.notice_seen=True
             return
         choices=payload.get('optIns')
         if not self.notice_seen or not choices or not valid_choices(choices):
             raise StorageError('참여할 항목을 선택하세요.')
-        grants=[t for t in choices if not (self.study if t==STUDY else self.rec.beta.since)]
+        if self.only_account and choices!=[ACCOUNT]:
+            raise StorageError('계정별 진단 선택을 확인하세요.')
+        granted={STUDY:self.study,BETA:self.rec.beta.since,ACCOUNT:self.account_code}
+        grants=[t for t in choices if not granted[t]]
         if grants:
             ack=self.transport('/participation',self.token,dict(accept=grants))
             if not isinstance(ack,dict) or ack.get('accepted')!=grants:
                 raise StorageError(OFFLINE)
+            if ACCOUNT in grants:
+                self.account_code=account_code(ack.get('accountCode'))
+                if not self.account_code:
+                    raise StorageError(OFFLINE)
             if STUDY in grants:
                 self.study=True
                 self.study_message='다음 경기부터 참여합니다.'
@@ -340,6 +375,21 @@ class CloudArchive:
                 self.reset()
                 self.credentials.remove()
                 self.problem=''
+            elif op=='participation' and self.token and payload.get('terms')==ACCOUNT and type(payload.get('enable')) is bool:
+                enabled=payload['enable']
+                try:
+                    res=self.transport('/participation',self.token,{'terms':ACCOUNT,'enable':enabled})
+                    if 'accountCode' not in res or bool(account_code(res['accountCode']))!=enabled:
+                        raise StorageError(OFFLINE)
+                    self.account_code=account_code(res['accountCode'])
+                    self.account_message='다음 경기부터 공유합니다.' if enabled else '계정별 진단 기록을 삭제했어요.'
+                    self.account_match=None
+                    self.notice_id=''
+                except NETWORK as exc:
+                    if not enabled:
+                        self.account_code=''
+                        self.account_match=None
+                    raise StorageError('진단 변경을 확인하지 못했어요. 다시 연결한 뒤 확인해 주세요.') from exc
             elif op=='participation' and self.token and payload.get('terms')==STUDY and type(payload.get('enable')) is bool:
                 enabled=payload['enable']
                 try:
@@ -380,6 +430,40 @@ class CloudArchive:
         rows.sort(key=lambda r:r['started'],reverse=True)
         return rows[:limit],len(rows)
 
+    def start_diagnostics(self, identifier):
+        # Bind only at capture start, never when an older game is opened or edited.
+        self.account_match=(identifier,self.account_code) if self.account_code else None
+
+    def incident(self,kind,identifier=None):
+        code,token=self.account_code,self.token
+        if not code or not token or (identifier and self.account_match!=(identifier,code)):
+            return
+        now=time.monotonic()
+        if now-self.incidents.get(kind,-1e9)<300:
+            return
+        self.incidents[kind]=now
+        def deliver():
+            if self.token==token and self.account_code==code and not self.rec.shutdown.is_set():
+                with contextlib.suppress(*NETWORK):
+                    self.transport('/incident',token,[code,kind])
+        threading.Thread(target=deliver,daemon=True).start()
+
+    def account_header(self,match,units):
+        if not self.account_code or self.account_match!=(match['id'],self.account_code):
+            return ''
+        try:
+            patch=str(match.get('patch',''))
+            if not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}[a-z]?',patch):
+                patch='na'
+            rows=(units or {}).get('groups') or {}
+            version=beta_stats.VERSION.read_text(encoding='ascii').strip()
+            counters=[version,*beta_stats.metrics(match,rows)]
+            return base64.b64encode(json.dumps([self.account_code,patch,bool(rows),counters],
+                                    separators=(',',':')).encode()).decode()
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError,OverflowError):
+            self.account_message='진단 수치를 계산하지 못했어요.'
+            return ''
+
     def save(self,match,summary,key,units=None,catalog=None):
         ident=match['id']
         if not self.token or not match.get('inMemory') or not match.get('ended') or not summary['analyzed']:
@@ -399,7 +483,13 @@ class CloudArchive:
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
                           analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=len(crops))
                 metadata=base64.b64encode(json.dumps(info,separators=(',',':')).encode()).decode()
-                res=self.transport('/save',self.token,raw,{'X-Match':ident,'X-Info':metadata})
+                headers={'X-Match':ident,'X-Info':metadata}
+                packet=self.account_header(match,units)
+                if packet:
+                    headers['X-Account-Stats']=packet
+                res=self.transport('/save',self.token,raw,headers)
+                if packet:
+                    self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[ident]=dict(info,expires=res['created']/1000+7*86400)
                 self.available=bool(res['available'])
                 self.saved=ident
@@ -417,6 +507,7 @@ class CloudArchive:
                         except NETWORK:
                             self.study_message='복기는 저장했어요. 연구 표본은 전송을 확인하지 못했어요.'
             except NETWORK as exc:
+                self.incident(1,ident)
                 self.fail(exc)
 
     def load(self,identifier,*,boards=False):

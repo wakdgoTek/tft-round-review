@@ -170,3 +170,75 @@ test('upgrade dialog is per account and independent of both grants',async()=>{
   assert.equal(db.prepare('SELECT COUNT(*) n FROM seen_notice').get().n,2);
   assert.equal((await list(await login())).pendingNotice,version);
 });
+
+// Admin reports are deliberately separate from the anonymous counters.
+test('account metrics require separate consent, preserve ownership and exclude private saves',async()=>{
+  const {run,login,db,vault}=fixture(),a=await login(),b=await login('d'.repeat(64));
+  const change=async(h,p)=>(await run('participation',h,JSON.stringify(p))).json();
+  const admin=async()=>(await vault.fetch(new Request('https://internal/accounts'))).json();
+  const enable=h=>change(h,{accept:['account-v1']});
+  const prefs=async h=>(await run('list',h)).json();
+  const metric=['0.74.0',[2,2,0,1,0,0,0,0,0],[[1,5,4,3,2,5,2,4,1],[1,6,6,4,4,6,4,2,2],[0,0,0,0,0,0,0,0,0]]];
+  const save=async(h,label,stats=metric)=>(await run('save',{...h,
+    'x-account-stats':btoa(JSON.stringify([label,'19.2',true,stats]))},'do-not-share')).json();
+  assert.equal((await prefs(a)).accountPrompt,true);
+  await change(a,{seen:'review-options-v2'});
+  assert.equal((await prefs(a)).accountPrompt,false);
+  await change(a,{accept:['pose-v1','beta-1']});
+  assert.equal((await save(a,'0123456789AB')).shared,false);
+  assert.deepEqual(await admin(),{accounts:[],games:[],events:[]});
+  const ca=(await enable(a)).accountCode,cb=(await enable(b)).accountCode;
+  assert.match(ca,/^[0-9A-F]{12}$/);
+  assert.notEqual(ca,cb);
+  assert.equal((await enable(a)).accountCode,ca);
+  assert.equal((await save(a,ca)).shared,false);
+  const other={...a,'x-match':'c'.repeat(32)};
+  assert.equal((await save(other,ca)).shared,true);
+  assert.equal((await save(other,ca)).shared,true);
+  assert.equal((await save({...b,'x-match':other['x-match']},ca)).shared,false);
+  assert.equal((await save(b,cb,['0.74.0',[2,2,0,0,0,0,0,0,0],[[1,3,4,0,0,0,0,0,0],...metric[2].slice(1)]])).shared,false);
+  db.prepare('INSERT INTO study VALUES(?,?,?,?,?,?,?,?)').run(owner,other['x-match'],Date.now(),'v1','hidden',7,4,3);
+  const event=(h,c,k)=>run('incident',h,JSON.stringify([c,k]));
+  assert.equal((await event(b,ca,0)).status,403);
+  assert.equal((await event(a,ca,6)).status,403);
+  assert.equal((await event(a,ca,2)).status,200);
+  const result=await admin();
+  assert.equal(result.accounts.length,2);
+  assert.equal(result.games.length,1);
+  assert.equal(result.games[0].samples,7);
+  assert.deepEqual(result.games[0].metrics,['19.2',true,...metric]);
+  assert.equal(result.events[0].kind,2);
+  for(const secret of [owner,other['x-match'],'do-not-share','hidden',a['x-session']])assert.ok(!JSON.stringify(result).includes(secret));
+  const next=await login();
+  assert.equal((await prefs(next)).accountCode,ca);
+  await change(next,{terms:'account-v1',enable:false});
+  assert.deepEqual(await admin(),{accounts:[cb],games:[],events:[]});
+  assert.equal((await run('load',next)).status,200);
+  assert.equal((await prefs(next)).study,true);
+  assert.equal((await prefs(next)).beta,true);
+  const again=(await enable(next)).accountCode;
+  assert.notEqual(again,ca);
+  assert.equal((await save({...next,'x-match':other['x-match']},again)).shared,false);
+  assert.equal((await save({...next,'x-match':'f'.repeat(32)},again)).shared,true);
+  await event(next,again,1);
+  db.exec('UPDATE ops_games SET created=1;UPDATE ops_events SET last=1');
+  assert.equal((await admin()).games.length,0);
+  await vault.alarm();
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM ops_events').get().n,0);
+  await run('delete',next);
+  assert.deepEqual((await admin()).accounts,[cb]);
+});
+
+test('account reader key cannot be replaced by capacity key, browser origin or app session',async()=>{
+  const {vault}=fixture();
+  const token='9'.repeat(64);
+  const request=(value,headers={})=>new Request('https://vault/accounts',{headers:{authorization:'Bearer '+value,...headers}});
+  const env={LIMIT:{limit:async()=>({success:true})},VAULT:{idFromName:x=>x,get:()=>({fetch:url=>vault.fetch(new Request(url))})}};
+  const hash=async value=>Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(value))).toString('hex');
+  env.CAPACITY_SHA256=await hash(owner);
+  assert.equal((await worker.fetch(request(token),env)).status,403);
+  env.ACCOUNTS_SHA256=await hash(token);
+  assert.equal((await worker.fetch(request(owner),env)).status,403);
+  assert.equal((await worker.fetch(request(token,{origin:'https://bad.example'}),env)).status,403);
+  assert.equal((await worker.fetch(request(token),env)).status,200);
+});

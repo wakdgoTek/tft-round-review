@@ -30,6 +30,11 @@
 #study-panel>summary,.study-heading{font-size:13px;font-weight:600}
 #participation-state,#study-state{float:right;color:#88ecd4;font-size:12px}
 .study-heading,#account-diagnostics{margin-top:10px}
+.account-share{margin-top:12px;padding:10px 0;border-block:1px solid #383e5c}
+.account-share p,.account-share small{display:block;color:#bbc4df;font-size:12px;line-height:1.5;margin:5px 0}
+#account-label{color:#a9efda;margin:7px 0}
+#account-code{font-size:13px;user-select:all;letter-spacing:.5px}
+#account-toggle{width:100%;font-size:12px}
 #account-diagnostics .check{display:flex;gap:7px;align-items:center;cursor:pointer}
 #account-diagnostics #beta-send-state,#study-message{font-size:11px;color:#b9bed9}
 .participation-info,#meta-options{font-size:12px;line-height:1.55;margin-top:8px;color:#bfc6dd}

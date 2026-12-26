@@ -18,9 +18,9 @@ const RecordingView = (() => {
     const available=choices.map(c=>c.value);
     const isUpgrade=container==='upgrade-consents';
     picker.hidden=choices.length<2;
-    const labels={'pose-v1':'기물 인식 학습용 외형 특징값(7일)','beta-1':'익명 오류·인식 통계(14일)'};
+    const labels={'pose-v1':'기물 인식 학습용 외형 특징값(7일)','beta-1':'익명 오류·인식 통계(14일)','account-v1':'관리자에게 계정 코드별 경기·인식·표본 수·오류 공유(7일)'};
     slot.querySelector('.consent-summary').textContent='동의 시 다음 경기부터 자동 전송 · '+available.map(t=>labels[t]).join(' · ');
-    if(isUpgrade)allButton.textContent=choices.length===2?'모두 동의하고 참여':'동의하고 참여';
+    if(isUpgrade)allButton.textContent=choices.length>1?'모두 동의하고 참여':'동의하고 참여';
     const selected=()=>choices.filter(c=>c.checked).map(c=>c.value);
     const sync=()=>{
       const count=selected().length;
@@ -76,12 +76,14 @@ const RecordingView = (() => {
     const enabled=[];
     if(v.study)enabled.push('pose-v1');
     if(data.betaConsent)enabled.push('beta-1');
-    if(enabled.length===2)return;
+    if(v.accountCode)enabled.push('account-v1');
+    if(enabled.length===3)return;
     const existing=byId('upgrade-existing'),problem=byId('upgrade-problem');
     existing.hidden=!enabled.length;
-    existing.textContent=enabled.length?(v.study?'기물 인식 학습':'익명 오류 통계')+' 참여는 유지돼요.':'';
+    existing.textContent=enabled.length?'기존 참여 설정은 유지돼요.':'';
+    byId('upgrade-title').textContent=v.onlyAccount?'관리자에게 계정별 진단을 공유할까요?':'앱 개선에 참여할까요?';
     const acceptAll=byId('upgrade-all');
-    const options=consentOptions('upgrade-consents',acceptAll,saveOptions,enabled);
+    const options=consentOptions('upgrade-consents',acceptAll,saveOptions,v.onlyAccount?['pose-v1','beta-1']:enabled);
     acceptAll.disabled=false;
     const update=()=>{saveOptions.disabled=savingOptions || !options.selected().length;};
     byId('upgrade-consents').onchange=update;
@@ -126,8 +128,8 @@ const RecordingView = (() => {
   });
   function participationState(data){
     if(!data.vault)return;
-    const count=Number(!!data.vault.study)+Number(!!data.betaConsent);
-    byId('participation-state').textContent=['꺼짐','1개 켜짐','모두 켜짐'][count];
+    const count=Number(!!data.vault.study)+Number(!!data.betaConsent)+Number(!!data.vault.accountCode);
+    byId('participation-state').textContent=['꺼짐','1개 켜짐','2개 켜짐','모두 켜짐'][count];
   }
   function showAccount(data){
     const v=data.vault;
@@ -142,6 +144,16 @@ const RecordingView = (() => {
       byId('account-meta').append(byId('meta-settings'));
     }
     participationState(data);
+    byId('account-code').textContent=v.accountCode||'';
+    byId('account-label').hidden=!v.accountCode;
+    byId('account-status').textContent=v.accountMessage||'';
+    const share=byId('account-toggle');
+    share.textContent=v.accountCode?'공유 해제 및 진단 기록 삭제':'동의하고 계정별 진단 공유';
+    share.onclick=async()=>{
+      share.disabled=true;
+      try{await account('participation',{terms:'account-v1',enable:!v.accountCode});}
+      finally{share.disabled=false;}
+    };
     if(!optSaving)optState();
     clearTimeout(loginPoll);
     if(v.busy)loginPoll=setTimeout(refresh,850);

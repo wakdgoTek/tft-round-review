@@ -292,6 +292,59 @@ class ArchiveTests(unittest.TestCase):
         self.v.action(dict(action='participation',terms=ca.STUDY,enable=False))
         self.assertFalse(self.v.study)
 
+    def test_diagnostics_share_counts_only_for_new_captures(self):
+        import json
+        v=self.v
+        code='12345678ABCD'
+        sent=[]
+        def transport(path,token,payload=None,headers=None):
+            if path=='/list':
+                return dict(rows=[],available=True,study=True,studyTerms=ca.STUDY,
+                            beta=True,betaTerms=ca.BETA,accountPrompt=True,accountTerms=ca.ACCOUNT)
+            if path=='/participation':
+                if 'seen' in payload:
+                    self.assertEqual(payload,dict(seen=ca.NOTICE2))
+                    return payload
+                if 'accept' in payload:
+                    self.assertEqual(payload['accept'],[ca.ACCOUNT])
+                    return dict(accepted=[ca.ACCOUNT],accountCode=code)
+                self.assertEqual(payload,dict(enable=False,terms=ca.ACCOUNT))
+                return dict(accountCode='')
+            if path=='/save':
+                sent.append(headers)
+                return dict(created=int(time.time()*1000),available=True,shared=True)
+            return self.transport(path,token,payload,headers)
+        v.transport=transport
+        v.connect('a'*64)
+        handle=v.snapshot()['optionNotice']
+        self.assertTrue(handle and v.only_account)
+        v.action(dict(action='notice-seen',id=handle))
+        m=self.sample()
+        v.start_diagnostics(m['id'])
+        self.assertFalse(v.account_header(m,None))
+        v.action(dict(action='notice-accept',id=handle,optIns=[ca.ACCOUNT]))
+        self.assertEqual(v.snapshot()['accountCode'],code)
+        self.assertFalse(v.account_header(m,None))
+        v.start_diagnostics(m['id'])
+        group=m['groups'][0]
+        self.rec._archive_review(m)
+        self.assertEqual(len(sent),1)
+        report=json.loads(base64.b64decode(sent[0]['X-Account-Stats']))
+        self.assertEqual(report[:3],[code,'19.2',False])
+        self.assertNotIn('forbidden',str(report))
+        self.assertNotIn(m['id'],str(report))
+        row=dict(stage=group['stage'],bars=[2,3],gear=dict(aspect=1.7,holders=[
+            dict(team=0,unitId='secret',x=.2,y=.2,items=['sword'])],
+            points=[dict(x=.2,y=.2,team=0)]))
+        packet=v.account_header(m,{'groups':{str(group['index']):row}})
+        report=json.loads(base64.b64decode(packet))
+        self.assertEqual(report[2],True)
+        self.assertEqual(report[3][2][1],[1,2,1,1,1,3,0,0,0])
+        self.assertNotIn('secret',str(report))
+        v.action(dict(action='participation',terms=ca.ACCOUNT,enable=False))
+        self.assertFalse(v.account_code or v.account_header(m,None))
+        self.assertTrue(v.study and self.rec.beta.since)
+
     def test_small_crops_only_for_eligible_views(self):
         self.v.connect('a'*64)
         m=self.sample()

@@ -1119,6 +1119,8 @@ class Recorder:
                 with self.lock:
                     self.active = False
                     self.capture_error = capture_failure(error) if self.enabled else ''
+                if self.vault:
+                    self.vault.incident(1 if '저장' in self.capture_error else 0)
                 self.beta.schedule(self,event='storage' if '저장' in self.capture_error else 'capture',started=attempt)
                 self.next_space_check = 0
                 self._wait(8)
@@ -1198,6 +1200,8 @@ class Recorder:
                                 match = MatchCapture(self.root, self.get_patch(), record_session, previous)
                                 match.manifest['resumeReview'] = ('builtin' if self.auto_analyze
                                                                   and self.provider == 'builtin' else 'manual')
+                                if self.vault and not previous:
+                                    self.vault.start_diagnostics(match.id)
                                 self.current_match_id = match.id
                         if self.signal_received:
                             match.signal_gap(self.signal_since, stamp)
@@ -1248,6 +1252,10 @@ class Recorder:
                     if match and complete:
                         self._snapshots[match.id] = None
                 self.analysis_wake.set()
+        if self.vault and complete and not probing and (not match or not match.groups):
+            self.vault.incident(3)
+        elif self.vault and not complete and match and self.enabled:
+            self.vault.incident(2,match.id)
         if self.beta.since and complete and not probing and (not match or not match.groups):
             self.beta.schedule(self,event='no_frames',started=capture_started)
         elif self.beta.since and not complete and match and self.enabled:
@@ -1520,9 +1528,14 @@ class Recorder:
                         and not finished.get('autoPending') and identifier not in self.pending
                         and any(g.get('review') for g in finished['groups'])):
                     self._set_unit_resume([identifier, recognition_key(finished)])
-                elif self.beta.since and finished and finished.get('analysisError') and identifier not in self.pending:
-                    self.beta.schedule(self,identifier)
+                elif finished and finished.get('analysisError') and identifier not in self.pending:
+                    if self.vault:
+                        self.vault.incident(4,identifier)
+                    if self.beta.since:
+                        self.beta.schedule(self,identifier)
             except OSError:
+                if self.vault:
+                    self.vault.incident(5,identifier)
                 self.beta.schedule(self,identifier,event='analysis')
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
