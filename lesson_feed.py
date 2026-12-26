@@ -109,7 +109,7 @@ def rss(raw):
 MIN_VIEWS = 50_000
 
 
-def search(key, patch, start):
+def search(key, patch, start, durations=None):
     def api(route, **params):
         return json.loads(fetch('https://www.googleapis.com/youtube/v3/'+route+'?'+urlencode(params), key))
     # No channelId or region filter. Bound calls even for a common search.
@@ -129,7 +129,12 @@ def search(key, patch, start):
             params['pageToken'] = page['nextPageToken']
     ids = list(ids)
     for i in range(0,len(ids),50):
-        for info in api('videos',part='snippet,statistics',id=','.join(ids[i:i+50]))['items']:
+        for info in api('videos',part='snippet,statistics,contentDetails,status',id=','.join(ids[i:i+50]))['items']:
+            if info.get('status',{}).get('privacyStatus')!='public':
+                continue
+            if durations is not None:
+                from lesson_video import duration
+                durations[info['id']] = duration(info['contentDetails']['duration'])
             s = info['snippet']
             yield (info['id'],s['title'],s['publishedAt'],int(info['statistics'].get('viewCount',0)),
                    s['description'],s['channelTitle'])
@@ -180,10 +185,11 @@ def collect():
         except (OSError, ValueError, ET.ParseError):
             print('channel unavailable:',channel, file=sys.stderr)
     found = []
+    durations = {}
     if os.getenv('YOUTUBE_DATA_API_KEY'):
         try:
             found = list(search(os.environ['YOUTUBE_DATA_API_KEY'], patch,
-                            (now-timedelta(days=21)).strftime('%Y-%m-%dT%H:%M:%SZ')))
+                            (now-timedelta(days=21)).strftime('%Y-%m-%dT%H:%M:%SZ'),durations))
             rows.extend(found)
         except (OSError, ValueError,KeyError) as error:
             print('public search unavailable',getattr(error,'code',type(error).__name__),file=sys.stderr)
@@ -210,9 +216,17 @@ def collect():
     for clip in clips:
         del clip['marks']
     print('channels',count,'eligible videos',len(clips),'decks',len(decks),'patch',patch,file=sys.stderr)
-    return dict(schema=1, patch=patch, revision=notes['revision'], checked=now.astimezone(KST).date().isoformat(),
+    feed = dict(schema=1, patch=patch, revision=notes['revision'], checked=now.astimezone(KST).date().isoformat(),
                 decks=decks, videos=clips, general=sorted(general.values(),key=lambda v:v['views'],reverse=True)[:30],
                 scope='global' if found else 'channels', channels=len(set(r[5]for r in found)) if found else count)
+    if os.getenv('HEXNOTE_GEMINI_KEY') and durations:
+        from lesson_video import enrich
+        try:
+            previous = json.loads(fetch('https://raw.githubusercontent.com/wakdgoTek/tft-round-review/lesson-data/lessons.json'))
+        except (OSError, ValueError, RecursionError):
+            previous = {}
+        enrich(feed,previous,durations,os.getenv('HEXNOTE_GEMINI_KEY'))
+    return feed
 
 
 if __name__=='__main__':
