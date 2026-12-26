@@ -11,7 +11,8 @@ function simulate(content) {
     'meta[name="hexnote-store-id"]': { content },
     '.actions .primary': { replaceWith(a) { slots.top = a; } },
     '.download-options .primary': { before(a) { slots.bottom = a; } },
-    '.download-note': {}, '#install-guide': {}, '#update-guide': {}
+    '.download-note': { textContent: '설치 전 보안 안내 · 친구 베타 테스트' },
+    '.download-options small': {}, '#install-guide': {}, '#update-guide': {}
   };
   vm.runInNewContext(source, {
     document: {
@@ -37,5 +38,7 @@ test('Stay on classic downloads until a valid public ID and a loaded badge exist
     assert.equal(link.target, '_self');
   }
   assert.equal(fields['.download-options .primary'].className, 'classic-setup');
+  assert.match(fields['.download-note'].textContent, /친구 베타 테스트/);
+  assert.match(fields['.download-options small'].textContent, /GitHub 배포 EXE/);
   assert.match(fields['#update-guide'].textContent, /Microsoft Store/);
 });
