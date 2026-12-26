@@ -76,6 +76,42 @@ through other evidence. `breakdown` and `by_unit` count failures only.
 Unseen, unscored, top-three and lower ranks describe gaps to investigate.
 They do not establish causality. The wearer and middle-stage slices overlap.
 
+## Testing independent round votes
+
+`appearance_consensus` is an offline, post-match experiment. Collect views
+from the frozen groups, opening textures and context **before** the last
+appearance pass. Run that pass separately on a copy to obtain the baseline.
+Use full roster IDs throughout. Supply a separate held-out bank per game.
+
+```python
+from appearance_consensus import collect, propose, score
+
+views = []
+for game, (groups, textures, context) in snapshots.items():
+    views.extend(collect(game, groups, textures, roster, context))
+trial = propose(views, baseline, banks)
+report = score(labels, baseline, trial, games=snapshots)
+```
+
+Only existing gaps can receive proposals. Each other round of the same
+game and camera needs at least three distinct direct names that survived
+the final pass. Repeated names in one round are excluded. The existing
+`appearance_bank.compare` rule checks agreement of shape and colour winners,
+minimum scores of 0.50 and 0.40, and a 0.10 lead with 65/35 weighting.
+Conflicting winners veto a proposal. Group near-clones connected by at
+least 0.97 similarity in both heads and exclude the query's group. Two
+independent groups must remain. Only the offline scorer reads labels.
+
+Inspect `gaps[segment, reason]` and `support[segment, 'two_named']` to
+separate missing references from ranking failures. The latter counts gaps
+whose true ID was present in two eligible rounds before similarity checks.
+`two_verified` also requires both references to have correct frozen labels.
+These counts describe available evidence, not actual gains. Check the
+numbers of incorrect and unverified references among those compared,
+winning a vote and used in proposals. Reject an unchanged result or a
+failed gate. Even an eligible trial needs new matches and manual review
+before any player change. Do not add proposals back into training.
+
 ## Initial dataset
 
 Five historical matches supplied 767 filtered primary examples, 186 further
