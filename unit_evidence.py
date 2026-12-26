@@ -21,8 +21,8 @@ import enemy_vision
 import gear_evidence
 import silhouettes
 import opening_mana
-from recordings import (FRAME_NAMES, combat_slot, compact_shop_button, read_json, recognition_key,
-                        view_breaks, write_json)
+from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
+                        reviewed_combat_span, view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -286,8 +286,13 @@ def retry_opening(directory, group, roster, events, previous, data, bounds, row,
     # any interval containing even one compact-shop (possible scouting) view.
     if group.get('compactShopFrames') or view_breaks(group):
         return row
+    original = combat_slot(group)
+    if not original:
+        return row
     for number, name in enumerate(group.get('reviewFrames', []), 1):
         if name not in ('both-bars', 'opening-alt', 'opening-late'):
+            continue
+        if not reviewed_combat_span(group, original, name):
             continue
         path = captured(directory, group, name)
         try:
@@ -510,8 +515,7 @@ def check_adjacent(directory, group, row, data, paused):
         t = times.get(name)
         if t is None or t in tried or not 1 <= t-times[slot] <= 4.65 or len(tried) >= 2:
             continue
-        slots = group.get('reviewFrames') or []
-        if name in slots and combat_slot(group, slots.index(name)+1) != name:
+        if not reviewed_combat_span(group, slot, name):
             continue
         path = captured(directory, group, name)
         if not path:
@@ -1890,8 +1894,10 @@ def compatible_cache(existing, record, cache):
         groups = {str(g['index']): g for g in record['groups']}
         for key, row in existing['groups'].items():
             group = groups[key]
-            if (row['stage'] != group['stage'] or not combat_slot(group)
-                    or not combat_slot(group, row['gear']['capture'])):
+            primary = combat_slot(group)
+            actual = combat_slot(group, row['gear']['capture'])
+            if (row['stage'] != group['stage'] or not primary or not actual
+                    or not reviewed_combat_span(group, primary, actual) or blocked_followup(group, actual)):
                 return False
         return not record.get('recoveredEnd') or not existing.get('final')
     except (AttributeError, KeyError, TypeError, ValueError, OSError):

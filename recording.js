@@ -820,13 +820,7 @@ const RecordingView = (() => {
       }
     }
     const shortcuts = element('div', '', 'frame-shortcuts');
-    const flagged = new Map();
-    for (const name of names) {
-      if (Array.isArray(round.compactShopFrames) && round.compactShopFrames.includes(name)) flagged.set(name, '상점 접힘');
-      const n = (round.reviewFrames?.indexOf(name) ?? -1) + 1;
-      if (n && round.review?.perspectives?.some(p=>p.number===n && p.view==='정찰'))
-        flagged.set(name, '정찰 추정');
-    }
+    const flagged = MatchSummary.frameWarnings(round);
     let basis;
     function jumpFrame(name) {
       selectFrame(name);
@@ -836,14 +830,14 @@ const RecordingView = (() => {
     const goBasis = button('교전 근거 보기', () => jumpFrame(basis));
     goBasis.hidden = true;
     shortcuts.append(goBasis);
-    const flaggedNames = [...flagged.keys()];
+    const flaggedNames = names.filter(name=>flagged.has(name));
     if (flaggedNames.length) {
       const caution = button('시점 확인 · ' + flaggedNames.length + '장', () => {
         const next = (flaggedNames.indexOf(viewer.dataset.current)+1)%flaggedNames.length;
         jumpFrame(flaggedNames[next]);
       });
       caution.classList.add('frame-caution');
-      caution.title = '정찰 또는 공동 선택일 수 있는 장면을 차례로 확인합니다.';
+      caution.title = '시점이나 라운드 확인이 필요한 장면을 차례로 봅니다.';
       shortcuts.append(caution);
     }
     if (round.viewBreaks?.length) {
@@ -876,7 +870,7 @@ const RecordingView = (() => {
     }
     function markBasis(number) {
       const name = round.reviewFrames?.[number-1];
-      if (!names.includes(name) || flagged.has(name)) return;
+      if (round.review?.viewBlocked || !names.includes(name) || flagged.has(name)) return;
       const follow = !viewer.dataset.current || viewer.dataset.current === basis;
       basis = name;
       goBasis.hidden = false;
@@ -900,7 +894,8 @@ const RecordingView = (() => {
       const seconds = round.frameTimes?.[name];
       caption.textContent = frameLabels[name] + (Number.isFinite(seconds) ? ' · ' + seconds + '초' : '');
       caption.dataset.caution = String(flagged.has(name));
-      if (flagged.has(name)) caption.textContent += ' · ' + flagged.get(name) + ' · 실제 교전인지 확인하세요';
+      if (flagged.get(name)==='판정 보류') caption.textContent += ' · 판정 보류 · 같은 순간의 시점이나 라운드 정보가 달라 교전 근거에서 제외했어요.';
+      else if (flagged.has(name)) caption.textContent += ' · ' + flagged.get(name) + ' · 실제 교전인지 확인하세요';
       else if (basis===name) caption.textContent += ' · 교전 근거';
       for (const tile of strip.children) tile.setAttribute('aria-pressed', String(tile.dataset.frame === name));
     }

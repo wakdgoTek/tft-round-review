@@ -9,7 +9,7 @@ from PIL import Image
 import body_vision as body
 import board_cues
 import opening_mana as mana
-from recordings import compact_shop_button, view_breaks
+from recordings import compact_shop_button, reviewed_combat_span, view_breaks
 
 DIM = 13 * 11 * 9
 OPENINGS = ('before-bars', 'both-bars', 'opening', 'opening-alt', 'opening-late')
@@ -95,6 +95,8 @@ def following(group, slot):
     if not choices:
         return None
     name = min(choices)[1]
+    if not reviewed_combat_span(group, slot, name):
+        return None
     if any(start <= t <= times[name] for t in view_breaks(group)):
         return None
     for blocked in group.get('compactShopFrames', ()):

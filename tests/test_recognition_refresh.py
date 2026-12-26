@@ -103,6 +103,64 @@ class RecognitionRefresh(unittest.TestCase):
         self.assertEqual(recordings.combat_slot(safe),'opening')
         self.assertEqual(self.group['review']['gear']['capture'],2)
 
+    def test_shared_frame_alias_cases(self):
+        slots = self.group['frames']
+        for case in json.loads(Path(__file__).with_name('frame-aliases.json').read_bytes()):
+            with self.subTest(case=case['case']):
+                views = [dict(number=i+1, view=value, visibleStage=case.get('stages', ['']*3)[i])
+                         for i, value in enumerate(case['views'])]
+                g = dict(self.group, reviewFrames=slots, frameTimes=dict(zip(slots, case['time'])),
+                         review=dict(self.group['review'], perspectives=views))
+                expected = [k if ok else None for k, ok in zip(slots, case['use'])]
+                self.assertEqual([recordings.combat_slot(g, n) for n in (1,2,3)], expected)
+                self.assertEqual(recordings.conflicting_frames(g), {slots[n-1] for n in case['hold']})
+
+    def test_conflicting_slot_is_held_before_decoding_and_raw_report_is_preserved(self):
+        self.group['reviewFrames'] = self.group['frames']
+        self.group['review']['perspectives'] += [dict(number=3,view='내 실제 교전')]
+        self.group['review']['perspectives'][1]['view'] = '정찰'
+        before = deepcopy(self.group)
+        held = board_cues.checked_group(self.group)['review']
+        self.assertIn('같은 순간',held['viewBlockedReason'])
+        self.assertNotIn('gear',held)
+        self.assertFalse(held['factors'])
+        with patch.object(unit_evidence, 'captured', side_effect=AssertionError('unsafe access')):
+            self.assertIsNone(unit_evidence.inspect_group(self.directory,self.group,{},[],set(),self.data,(1,2)))
+        self.assertEqual(self.group,before)
+        self.assertEqual(recordings.combat_slot(self.group,3),'opening-alt')
+
+    def test_banner_check_cannot_jump_over_a_scout_or_reuse_an_unreviewed_alias(self):
+        self.group.update(frames=['opening','both-bars','opening-alt','opening-late'],
+                          reviewFrames=['opening','both-bars'],
+                          frameTimes={'opening':2, 'both-bars':3, 'opening-alt':3, 'opening-late':4})
+        self.group['review']['perspectives'][1]['view'] = '정찰'
+        with patch.object(unit_evidence, 'captured', side_effect=AssertionError('crossed scouting view')):
+            unit_evidence.check_adjacent(self.directory,self.group,
+                                         dict(_openingScene=True,gear=dict(capture=1)),{},lambda:False)
+            unit_evidence.retry_opening(self.directory,self.group,{},[],set(),self.data,(1,2),{},0)
+        self.assertEqual(recordings.combat_slot(self.group),'opening')
+        self.assertIsNone(unit_evidence.enemy_vision.following(self.group,'opening'))
+        self.assertFalse(recordings.reviewed_combat_span(self.group,'opening','opening-late'))
+        incomplete = deepcopy(self.group)
+        incomplete['review']['perspectives'].pop()
+        self.assertFalse(recordings.reviewed_combat_span(incomplete,'opening','opening-late'))
+        self.assertEqual(recordings.combat_slot(incomplete),'opening')
+        self.group['frameTimes']['both-bars'] = 5
+        self.assertEqual(unit_evidence.enemy_vision.following(self.group,'opening'),'opening-alt')
+        self.assertTrue(recordings.reviewed_combat_span(self.group,'opening','opening-late'))
+
+    def test_only_affected_followups_invalidate_pre_guard_cache(self):
+        prev = {'groups':{'1':dict(stage='3-2',gear=dict(capture=1))}}
+        path = self.directory/'postgame-units.json'
+        recordings.write_json(path,prev)
+        for view, changed in [('정찰', True), ('내 실제 교전', False)]:
+            self.group['review']['perspectives'][1]['view'] = view
+            with patch.object(recordings, 'blocked_followup', return_value=False):
+                old = recordings.recognition_key(self.match)
+            self.assertEqual(old != recordings.recognition_key(self.match),changed)
+            self.assertEqual(unit_evidence.compatible_cache(prev,self.match,path),not changed)
+            self.assertEqual(recordings.combat_slot(self.group),'opening')
+
     def test_legacy_cache_requires_a_matching_stage_and_safe_slot(self):
         prev = {'groups':{'1':dict(stage='3-2',gear=dict(capture=2))}}
         path = self.directory/'postgame-units.json'

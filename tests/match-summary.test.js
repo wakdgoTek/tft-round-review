@@ -75,6 +75,34 @@ test('normal scouting, sparse saves, non-PvP holds and pregame do not trigger fa
 });
 
 const {evidenceFrame}=require('../match-summary.js');
+test('the gallery and recognizer share same-instant conflict rules',()=>{
+  const {frameWarnings}=require('../match-summary.js');
+  const frames=['opening','both-bars','opening-alt'];
+  for(const item of require('./frame-aliases.json')){
+    const perspectives=item.views.map((view,i)=>({number:i+1,view,visibleStage:item.stages?.[i]||''}));
+    const frameTimes=Object.fromEntries(item.time.map((t,i)=>[frames[i],t]));
+    const g={stage:'3-2',frames,reviewFrames:frames,frameTimes,review:{perspectives}};
+    const warnings=frameWarnings(g);
+    assert.deepEqual(frames.map((_,i)=>evidenceFrame(g,i+1)),frames.map((k,i)=>item.use[i]?k:null),item.case);
+    assert.deepEqual(frames.flatMap((k,i)=>warnings.get(k)==='판정 보류'?[i+1]:[]),item.hold,item.case);
+  }
+});
+
+test('unreviewed aliases carry the warning and cannot become follow-up evidence',()=>{
+  const {frameWarnings}=require('../match-summary.js');
+  const g={stage:'3-2',frames:['opening','both-bars','opening-alt','opening-late'],
+    reviewFrames:['opening','both-bars'],frameTimes:{opening:2,'both-bars':3,'opening-alt':3,'opening-late':4},
+    review:{perspectives:[{number:1,view:'내 실제 교전'},{number:2,view:'정찰'}]}};
+  assert.equal(frameWarnings(g).get('opening-alt'),'정찰 추정');
+  assert.equal(evidenceFrame(g,1,'opening-alt'),null);
+  assert.equal(evidenceFrame(g,1,'opening-late'),null);
+  assert.equal(evidenceFrame(g,1),'opening');
+  const incomplete={...g,review:{perspectives:g.review.perspectives.slice(0,1)}};
+  assert.equal(evidenceFrame(incomplete,1,'opening-late'),null);
+  assert.equal(evidenceFrame(incomplete,1),'opening');
+  assert.equal(evidenceFrame({...g,reviewFrames:[{},'both-bars']},1),null);
+  assert.equal(frameWarnings({...g,compactShopFrames:['opening'],review:{}}).get('opening'),'상점 접힘');
+});
 const replay={
   stage:'3-1',frames:['opening','both-bars','opening-alt','middle'],reviewFrames:['opening','middle'],
   frameTimes:{opening:5,'both-bars':5,'opening-alt':7,middle:12},

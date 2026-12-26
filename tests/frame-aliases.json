@@ -1,0 +1,14 @@
+[
+  {"case":"scout shadow", "time":[0,0,0.1], "views":["내 실제 교전","정찰","내 실제 교전"], "use":[false,false,true], "hold":[1,2]},
+  {"case":"scout first", "time":[5,5,5.1], "views":["정찰","내 실제 교전","내 실제 교전"], "use":[false,false,true], "hold":[1,2]},
+  {"case":"wrong visible stage", "time":[5,5,8], "views":["내 실제 교전","내 실제 교전","내 실제 교전"], "stages":["3-2","3-3","3-2"], "use":[false,false,true], "hold":[1,2]},
+  {"case":"excluded stage even if camera unknown", "time":[5,5,8], "views":["판별 불가","내 실제 교전","내 실제 교전"], "stages":["3-3","3-2",""], "use":[false,false,true], "hold":[1,2]},
+  {"case":"same view", "time":[5,5,8], "views":["내 실제 교전","내 실제 교전","내 실제 교전"], "stages":["3-2","","3-2"], "use":[true,true,true], "hold":[]},
+  {"case":"adjacent scout", "time":[5,5.1,5.2], "views":["내 실제 교전","정찰","내 실제 교전"], "use":[true,false,true], "hold":[]},
+  {"case":"no timestamps", "time":[], "views":["내 실제 교전","정찰","내 실제 교전"], "use":[true,false,true], "hold":[]},
+  {"case":"legacy no views", "time":[], "views":[], "use":[true,true,true], "hold":[]},
+  {"case":"no peer assessment", "time":[3,3,4], "views":["내 실제 교전","판별 불가","내 실제 교전"], "use":[true,false,true], "hold":[]},
+  {"case":"triple aliases", "time":[3,3,3], "views":["내 실제 교전","내 실제 교전","내 결과 화면"], "use":[false,false,false], "hold":[1,2,3]},
+  {"case":"unreviewed peer", "time":[3,3,4], "views":["내 실제 교전"], "use":[true,false,false], "hold":[]},
+  {"case":"preparation and combat", "time":[1,1,2], "views":["내 준비 화면","내 실제 교전","내 실제 교전"], "use":[false,false,true], "hold":[1,2]}
+]

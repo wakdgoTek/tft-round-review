@@ -182,6 +182,12 @@ def check_recognition_refresh(browser, folder):
         expect(tile).to_have_count(0)
         button(p,'원본 캡처').click()
         expect(p.locator('.capture-strip [data-frame="both-bars"]')).to_have_count(1)
+        expect(p.locator('.capture-strip .frame-caution')).to_have_count(2)
+        expect(p.locator('.capture-strip .frame-basis')).to_have_count(0)
+        expect(p.locator('.capture-viewer strong')).to_contain_text('판정 보류')
+        p.locator('.capture-strip [data-frame="both-bars"]').click()
+        expect(p.locator('.capture-viewer strong')).to_contain_text('교전 근거에서 제외')
+        expect(p.locator('.capture-strip [data-frame="opening-alt"]')).to_contain_text('판정 보류')
         assert not errors, errors
 
 

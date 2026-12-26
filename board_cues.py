@@ -6,7 +6,7 @@ from collections import Counter
 import numpy as np
 from PIL import Image
 
-from recordings import FRAME_NAMES, combat_slot, compact_shop_button, excluded_frames
+from recordings import FRAME_NAMES, combat_slot, compact_shop_button, conflicting_frames, excluded_frames
 
 
 # Small binary digit shapes in the streak counter. Reject ambiguous matches.
@@ -217,6 +217,11 @@ def checked_group(group):
         # Keep the report but ask the local reader to inspect the correct slot.
         return dict(group, review={k: v for k, v in report.items() if k != 'gear'})
     reason = '교전 근거와 저장된 시점 표시가 맞지 않아 승패와 기물 판정을 보류했습니다. 원본 캡처를 확인하세요.'
+    factors, slots = report.get('factors'), group.get('reviewFrames')
+    if (isinstance(factors, list) and factors and isinstance(factors[0], dict) and isinstance(slots, list)):
+        n = factors[0].get('captureNumber')
+        if type(n) is int and 1 <= n <= len(slots) and isinstance(slots[n-1], str) and slots[n-1] in conflicting_frames(group):
+            reason = '같은 순간의 시점이나 라운드 정보가 서로 달라 이 장면을 제외하고 승패와 기물 판정을 보류했어요.'
     held = dict(report, viewBlocked=True, viewBlockedReason=reason, summary=reason, analysisModel='시점 확인',
                 factors=[], adjustments=[], evidence=[], decks=[], unknowns=[], streak='', endStreak='',
                 verdict='판단 보류', confidence='낮음', coachFocus=False,

@@ -13,7 +13,7 @@ import enemy_vision as enemy
 import opening_mana as mana
 import board_cues
 from PIL import Image
-from recordings import compact_shop_button, combat_slot, excluded_frames
+from recordings import compact_shop_button, excluded_frames, reviewed_combat_span
 
 MODEL = Path(__file__).with_name('silhouette-weights.json')
 SHAPE = '외형 모델·시작 마나 추정'
@@ -83,12 +83,9 @@ def stationary(directory, group, slot, image, bars, row, data, strip):
                      if n in times and n in group['frames'] and 1<=times[n]-times[slot]<=2)
     if not options:
         return
-    stamp,name = options[0]
-    if name in excluded_frames(group):
+    _,name = options[0]
+    if name in excluded_frames(group) or not reviewed_combat_span(group, slot, name):
         return
-    for i,n in enumerate(group.get('reviewFrames',()),1):
-        if times.get(n)==stamp and not combat_slot(group,i):
-            return
     try:
         with Image.open(directory/f"{int(group['index'])}-{name}.jpg") as later:
             if later.size!=image.size or compact_shop_button(later):

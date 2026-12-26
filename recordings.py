@@ -242,6 +242,40 @@ def gap_boundaries(group):
     return cuts
 
 
+def conflicting_frames(group):
+    """Review aliases for a single group. Times restart at each group_started."""
+    slots = group.get('reviewFrames')
+    times = group.get('frameTimes', {})
+    report = group.get('review')
+    views = report.get('perspectives') if isinstance(report, dict) else None
+    if not isinstance(slots, list) or not isinstance(times, dict) or not isinstance(views, list):
+        return set()
+
+    def moment(name):
+        t = times.get(name)
+        # Missing timestamps must not group unrelated legacy slots together.
+        return t if type(t) in (float, int) and 0 <= t < math.inf else name
+
+    combat, other = set(), set()
+    for view in views:
+        n = view.get('number') if isinstance(view, dict) else None
+        if type(n) is not int or not 1 <= n <= len(slots) or not isinstance(slots[n-1], str):
+            continue
+        key = moment(slots[n-1])
+        if view.get('view') == '내 실제 교전':
+            combat.add(key)
+        elif view.get('view') in ('정찰', '내 준비 화면', '내 결과 화면'):
+            other.add(key)
+        stage = view.get('visibleStage')
+        if (isinstance(stage, str) and re.fullmatch('[1-9]-[1-9]', stage)
+                and group.get('stage') and stage != group['stage']):
+            other.add(key)
+    conflicts = combat & other
+    if not conflicts:
+        return set()
+    return {name for name in FRAME_NAMES if moment(name) in conflicts}
+
+
 def combat_slot(group, number=None):
     """Resolve a recorded combat reference only if all saved viewpoint flags agree."""
     report = group.get('review') or {}
@@ -280,11 +314,46 @@ def combat_slot(group, number=None):
             and state['stage'] != group.get('stage')):
         return None
     if views:
-        candidates = [v for v in views if isinstance(v, dict) and v.get('number') == number]
-        if (len(candidates) != 1 or candidates[0].get('view') != '내 실제 교전'
+        candidates = [v for v in views if isinstance(v, dict) and type(v.get('number')) is int
+                      and v['number'] == number]
+        if (slot in conflicting_frames(group) or len(candidates) != 1 or candidates[0].get('view') != '내 실제 교전'
                 or candidates[0].get('visibleStage') not in (None, '', group.get('stage'))):
             return None
     return slot
+
+
+def reviewed_combat_span(group, first, last):
+    """Reject a follow-up even if the scout timestamp has a different filename."""
+    times = group.get('frameTimes', {})
+    slots = group.get('reviewFrames', [])
+    if not isinstance(times, dict) or not isinstance(slots, list):
+        return False
+    if not slots:
+        return True
+    if not all(isinstance(k, str) for k in slots):
+        return False
+    a, b = times.get(first), times.get(last)
+    for n, key in enumerate(slots, 1):
+        t = times.get(key)
+        if key not in (first, last):
+            if not all(type(v) in (int, float) for v in (t, a, b)) or not min(a, b) <= t <= max(a, b):
+                continue
+        if combat_slot(group, n) != key:
+            return False
+    return True
+
+
+def blocked_followup(group, slot):
+    """An older cache could include an unsafe secondary view of a safe opening."""
+    times = group.get('frameTimes', {})
+    if not slot or slot not in times:
+        return False
+    # Only names used by the opening readers can contribute another crop.
+    candidates = [k for k in ('before-bars', 'both-bars', 'opening', 'opening-alt', 'opening-late', 'planning')
+                  if k in times and k in group['frames'] and 0 < times[k] - times[slot] <= 4.65]
+    if not candidates:
+        return False
+    return not reviewed_combat_span(group, slot, max(candidates, key=times.get))
 
 
 def recognition_key(match):
@@ -295,16 +364,20 @@ def recognition_key(match):
     rows = []
     for group in match['groups']:
         report = group.get('review') or {}
+        slot = combat_slot(group)
         rows.append([[group.get(k) for k in ('index', 'stage', 'frames', 'reviewFrames', 'frameTimes',
                                           'compactShopFrames', 'viewBreaks', 'unreadableFrames', 'captureUnavailable')],
                      [report.get(k) for k in ('analysisProvider', 'viewBlocked', 'gear')],
-                     combat_slot(group),
+                     slot,
                      [f.get('captureNumber') for f in entries(report, 'factors')],
                      [[p.get('number'), p.get('view'), p.get('visibleStage')]
                       for p in entries(report, 'perspectives')]])
         # Keep old keys stable for matches recorded without interruption.
         if group.get('captureGaps'):
             rows[-1].append(group['captureGaps'])
+        # Invalidate a cached secondary crop even if the primary slot is safe.
+        if blocked_followup(group, slot):
+            rows[-1].append('blocked-followup')
     values = [match.get(k) for k in ('started', 'ended', 'patch', 'recoveredEnd')]
     encoded = json.dumps([values, rows], sort_keys=True, separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()

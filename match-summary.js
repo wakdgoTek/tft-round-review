@@ -7,6 +7,38 @@ const MatchSummary = (() => {
     const m=/^(\d+)-(\d+)$/.exec(g.stage||'');
     return m && +m[1]>=2 && pvpSlots.includes(+m[2]);
   }
+  // frameTimes are relative to one recorded group. Never merge missing
+  // timestamps, round times to whole seconds or compare different groups.
+  function frameWarnings(g) {
+    const warnings=new Map();
+    const frames=Array.isArray(g?.frames)?g.frames:[];
+    const slots=Array.isArray(g?.reviewFrames)?g.reviewFrames:[];
+    const views=Array.isArray(g?.review?.perspectives)?g.review.perspectives:[];
+    const moment=name=>{
+      const t=g.frameTimes?.[name];
+      return Number.isFinite(t) && t>=0?t:name;
+    };
+    const own=new Set(), other=new Set(), scout=new Set();
+    const compact=new Set((Array.isArray(g?.compactShopFrames)?g.compactShopFrames:[]).map(moment));
+    for(const v of views){
+      if(!Number.isInteger(v?.number) || v.number<1 || v.number>slots.length)continue;
+      const name=slots[v.number-1];
+      if(typeof name!=='string')continue;
+      const key=moment(name);
+      if(v.view==='내 실제 교전')own.add(key);
+      if(v.view==='정찰')scout.add(key);
+      if(['정찰','내 준비 화면','내 결과 화면'].includes(v.view) ||
+          (typeof v.visibleStage==='string' && /^[1-9]-[1-9]$/.test(v.visibleStage) &&
+            g.stage && v.visibleStage!==g.stage))other.add(key);
+    }
+    for(const name of frames){
+      const key=moment(name);
+      if(own.has(key) && other.has(key))warnings.set(name,'판정 보류');
+      else if(scout.has(key))warnings.set(name,'정찰 추정');
+      else if(compact.has(key))warnings.set(name,'상점 접힘');
+    }
+    return warnings;
+  }
   // Cached comparisons can point into a different round. Check its own
   // camera flags, including other slot names for the same frame.
   function evidenceFrame(g,number,later) {
@@ -15,12 +47,15 @@ const MatchSummary = (() => {
       unreadableFrames:missing=[],viewBreaks:breaks=[],captureGaps:gaps=[]}=g;
     const views=g.review?.perspectives??[];
     if(![frames,slots,blocked,missing,breaks,gaps,views].every(Array.isArray) ||
+       ![frames,slots,blocked,missing].every(list=>list.every(k=>typeof k==='string')) ||
        !times || typeof times!=='object' || Array.isArray(times))return null;
     const stage=g.review?.state?.stage;
     if(/^[1-9]-[1-9]$/.test(stage) && stage!==g.stage)return null;
     if(later && number==null)number=g.review?.factors?.[0]?.captureNumber;
     if(!Number.isInteger(number) || number<1 || number>slots.length)return null;
     const base=slots[number-1], target=later||base;
+    const warnings=frameWarnings(g);
+    if(warnings.has(base) || warnings.has(target))return null;
     const valid=t=>Number.isFinite(t) && t>=0;
     if(!Object.values(times).every(valid) || !breaks.every(valid))return null;
     const start=times[base], end=times[target];
@@ -34,13 +69,15 @@ const MatchSummary = (() => {
     const between=t=>valid(t) && start<=t && t<=end;
     if([base,target].some(k=>!frames.includes(k) || missing.includes(k) || blocked.includes(k)) ||
        breaks.some(between) || blocked.some(k=>between(times[k]) || (later && !valid(times[k]))))return null;
-    if(views.length){
-      if(views.filter(v=>v?.number===number).length!==1)return null;
-      for(const v of views){
-        const k=slots[v?.number-1];
-        if((k===base || k===target || between(times[k])) &&
-           (v?.view!=='내 실제 교전' || (v.visibleStage && v.visibleStage!==g.stage)))return null;
-      }
+    // For a later crop require every reviewed slot along the path. Iterating
+    // only the available perspectives would skip a missing assessment.
+    for(const [i,k] of slots.entries()){
+      if(i+1!==number && !(later && between(times[k])))continue;
+      if(!frames.includes(k) || missing.includes(k) || warnings.has(k))return null;
+      if(!views.length)continue;
+      const rows=views.filter(v=>v?.number===i+1);
+      if(rows.length!==1 || rows[0].view!=='내 실제 교전' ||
+          (rows[0].visibleStage!=null && rows[0].visibleStage!=='' && rows[0].visibleStage!==g.stage))return null;
     }
     return target;
   }
@@ -236,6 +273,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame,progress};
+  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;
