@@ -18,14 +18,19 @@ class VideoTests(unittest.TestCase):
                        videos=[dict(id=self.uid,views=50000)],general=[])
 
     def test_url_and_shape(self):
-        answer=dict(candidates=[dict(finishReason='STOP',content=dict(parts=[dict(text=json.dumps([self.card]))]))])
-        with patch('lesson_video.urlopen',return_value=io.BytesIO(json.dumps(answer).encode())) as call:
+        records=[dict(self.card,at='01:02'),dict(self.card,at='1:99'),self.card]
+        answer=dict(candidates=[dict(finishReason='STOP',content=dict(parts=[dict(text=json.dumps(records))]))])
+        with patch('lesson_video.urlopen',side_effect=lambda *a,**kw:io.BytesIO(json.dumps(answer).encode())) as call:
             self.assertEqual(ask('secret',self.uid,self.cores),[self.card])
+            self.assertEqual(call.call_count,2)
             req=call.call_args.args[0]
             self.assertNotIn('secret',req.full_url)
             self.assertNotIn(b'secret',req.data)
             self.assertEqual(json.loads(req.data)['contents'][0]['parts'][0]['fileData']['fileUri'],
                              'https://www.youtube.com/watch?v='+self.uid)
+        for diff in [dict(at=121),dict(topic='reroll'),dict(partner='브라이어')]:
+            with patch('lesson_video.watch',side_effect=[[self.card],[dict(self.card,**diff)]]):
+                self.assertEqual(ask('secret',self.uid,self.cores),[])
         self.assertEqual(duration('PT3M2S'),182)
         self.assertEqual(duration('PT1H'),3600)
 
