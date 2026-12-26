@@ -12,6 +12,7 @@ on:
       - session_store.py
       - meta_research.py
       - recognition_stats.py
+      - beta_stats.py
       - Dockerfile
       - .dockerignore
       - docs/**

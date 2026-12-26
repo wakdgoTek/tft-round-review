@@ -728,7 +728,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
         if self.path not in ('/api/tft-startup', '/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
-                             '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
+                             '/api/beta-consent', '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if not self.local_request(write=True):
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
@@ -741,7 +741,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
-            if self.path in ('/api/recordings','/api/tft-startup','/api/app-update','/api/window') and size > 16384:
+            if self.path in ('/api/beta-consent','/api/recordings','/api/tft-startup','/api/app-update','/api/window') and size > 16384:
                 return self.send_json(413, {'error':'설정 요청이 너무 큽니다.'})
             if self.path == '/api/experiments' and size > experiments.MAX_BYTES:
                 return self.send_json(413, {'error': '노트 용량을 초과했습니다.'})
@@ -767,11 +767,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.send_json(200, deck_store.request(payload))
             if self.path == '/api/experiments':
                 return self.send_json(200, experiments.request(payload))
+            if self.path == '/api/beta-consent':
+                recorder = getattr(self.server, 'recorder', None)
+                if not recorder or not isinstance(payload,dict) or set(payload)!={'betaV1'}:
+                    return self.send_json(400, {'error':'베타 통계 설정을 확인하세요.'})
+                return self.send_json(200, recorder.beta_consent(payload['betaV1']))
             if self.path == '/api/quality-edit':
                 import recognition_stats
                 recorder = getattr(self.server, 'recorder', None)
-                if recorder and recorder.share_since and isinstance(payload, dict) and isinstance(payload.get('match'), str):
-                    recognition_stats.schedule(recorder, payload['match'])
+                if recorder and isinstance(payload, dict) and isinstance(payload.get('match'), str):
+                    if recorder.share_since:
+                        recognition_stats.schedule(recorder, payload['match'])
+                    if recorder.beta.since:
+                        recorder.beta.schedule(recorder,payload['match'],event='edit')
                 return self.send_json(200, {})
             if self.path == '/api/window':
                 focus = getattr(self.server, 'show_window', None)

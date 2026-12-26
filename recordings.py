@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 import cloud_coach
 import recognition_stats
+import beta_stats
 from review_archive import Archive, ARCHIVE_ERRORS
 from game_lifecycle import MatchLifecycle
 
@@ -739,6 +740,10 @@ class Recorder:
         self.share_since = since if type(since) in (float, int) and 0 < since <= time.time() else 0
         study = saved.get('studyConsentV1')
         self.study_since = study if type(study) in (float,int) and 0<study<=time.time() else 0
+        self.beta_path = Path(data_dir) / 'beta-consent.json'
+        beta = read_json(self.beta_path, {})
+        consent = beta.get('betaV1') if isinstance(beta,dict) else 0
+        self.beta = beta_stats.Beta(consent if type(consent) in (float,int) and 0<consent<=time.time() else 0)
         self.study = meta_research.Study(self.root.parent.parent/'TFT'/'Saved'/'Logs')
         self.key = ''
         self.saved_key = False
@@ -847,12 +852,23 @@ class Recorder:
         finally:
             self.lock.release()
 
+    def beta_consent(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('베타 통계 설정을 확인하세요.')
+        with self.lock:
+            since = (self.beta.since or time.time()) if enabled else 0
+            self.beta_path.parent.mkdir(parents=True, exist_ok=True)
+            write_json(self.beta_path, {'betaV1': since})
+            self.beta.reset(since)
+        return {'betaConsent': bool(since)}
+
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
                     'volatile': isinstance(self.root, session_store.SessionRoot),
                     'archiveNotice': self.archive.problem if self.archive else '',
                     'studyConsent': bool(self.study_since),
+                    'betaConsent': bool(self.beta.since), 'betaNotice': self.beta.notice,
                     'studyNotice': self.study.notice if self.study_since else '',
                     'provider': self.provider, 'shareStats': bool(self.share_since),
                     'keyReady': bool(self.get_key()), 'localKey': bool(self.key), 'savedKey': self.saved_key,
@@ -1047,6 +1063,7 @@ class Recorder:
                 self._wait(3)
                 continue
             try:
+                attempt = time.time()
                 self._check_space()
                 if backend is None:
                     import capture_windows as backend
@@ -1061,6 +1078,7 @@ class Recorder:
                 with self.lock:
                     self.active = False
                     self.capture_error = capture_failure(error) if self.enabled else ''
+                self.beta.schedule(self,event='storage' if '저장' in self.capture_error else 'capture',started=attempt)
                 self.next_space_check = 0
                 self._wait(8)
 
@@ -1069,6 +1087,7 @@ class Recorder:
         source = None
         match = None
         complete = False
+        capture_started = time.time()
         try:
             session = backend.window_session(hwnd)
             phase, game_start = self.lifecycle.poll(session) if self.lifecycle else (None, None)
@@ -1167,6 +1186,10 @@ class Recorder:
                     if match and complete:
                         self._snapshots[match.id] = None
                 self.analysis_wake.set()
+        if self.beta.since and complete and (not match or not match.groups):
+            self.beta.schedule(self,event='no_frames',started=capture_started)
+        elif self.beta.since and not complete and match and self.enabled:
+            self.beta.schedule(self,event='interrupted',started=capture_started)
 
     def unit_review(self, identifier, snapshot_only=False):
         # Optional enrichment must never interrupt capture or the review queue.
@@ -1362,6 +1385,13 @@ class Recorder:
                 self.processing = self._unit_phase = None
             if not snapshot and not retry:
                 self._set_unit_resume(None)
+                if self.beta.since:
+                    self.beta.schedule(self, identifier, (result or {}).get('groups'))
+            elif snapshot and not retry and self.beta.since:
+                # No automatic review targets, e.g. every stage label was unreadable.
+                finished = self.match(identifier)
+                if finished and not finished.get('autoPending') and not any(g.get('stage') for g in finished['groups']):
+                    self.beta.schedule(self, identifier)
         return True
 
     def _review_queue(self):
@@ -1424,7 +1454,10 @@ class Recorder:
                         and not finished.get('autoPending') and identifier not in self.pending
                         and any(g.get('review') for g in finished['groups'])):
                     self._set_unit_resume([identifier, recognition_key(finished)])
+                elif self.beta.since and finished and finished.get('analysisError') and identifier not in self.pending:
+                    self.beta.schedule(self,identifier)
             except OSError:
+                self.beta.schedule(self,identifier,event='analysis')
                 with self.lock:
                     self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
                 self.shutdown.wait(3)

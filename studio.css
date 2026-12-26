@@ -221,3 +221,10 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 #beta-check footer{margin-top:16px}
 #beta-check button{margin:0}
 @media(max-height:680px){#beta-check{padding:15px 20px}#beta-health{margin-top:8px}#beta-check textarea{height:112px}}
+
+#beta-check .beta-auto{margin:12px 0;padding:12px 14px;background:#132a37;border:1px solid #365668;border-radius:12px}
+#beta-check .beta-auto label{display:flex;align-items:center;gap:8px;color:#f0fffa;margin:0}
+#beta-auto{width:17px;height:17px;flex-shrink:0;accent-color:#70e4ce}
+#beta-send-state{font-size:12px;color:#8febda}
+#beta-check #beta-preview{height:135px}
+@media(max-height:760px){#beta-check{padding:14px 18px}#beta-check #beta-preview{height:100px}#beta-check .beta-auto{margin:7px 0;padding:9px 12px}#beta-check label{margin:6px 0}}

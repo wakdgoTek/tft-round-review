@@ -81,3 +81,66 @@ test('only aggregate snapshots in batches of ten, strip identifying headers',asy
   env.LIMIT.limit=async()=>({success:false});
   assert.equal((await submit(group)).status,429);
 });
+
+test('private beta denies unidentified reads and stores only bounded daily totals', async()=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {webcrypto,timingSafeEqual}=await import('node:crypto');
+  const {validBeta,accumulate}=await import('./beta.mjs');
+  const db=new DatabaseSync(':memory:'),saved=new Map();
+  let alarm=null;
+  const storage={sql:{exec:(s,...args)=>{
+    const rows=db.prepare(s).all(...args);
+    return {one:()=>rows[0],toArray:()=>rows};
+  }},transactionSync:f=>f(),get:k=>saved.get(k),put:(k,v)=>saved.set(k,v),
+  getAlarm:()=>alarm,setAlarm:n=>alarm=n};
+  const service=new Summary({storage});
+  const env={LIMIT:{limit:async()=>({success:true})},TOTALS:{idFromName:k=>k,get:()=>({fetch:(...args)=>{
+    const r=new Request(...args);
+    assert.equal(r.headers.has('Authorization'),false);
+    return service.fetch(r);
+  }})}};
+  const version='0.66.0',row=[1,6,4,2,1,8,3,4,2],empty=Array(9).fill(0);
+  const good=[version,[5,4,1,1,0,1,0,0,0],[empty,row,empty]];
+  const post=(data,consent='beta-1',extra={})=>{
+    const body=JSON.stringify(data);
+    return worker.fetch(new Request('https://example.org/v1/beta',{method:'POST',body,
+      headers:{'Content-Length':String(body.length),'Content-Type':'application/json',
+      'X-HexNote-Consent':consent,...extra}}),env);
+  };
+  const read=(key='')=>worker.fetch(new Request('https://example.org/v1/beta/summary',
+    {headers:{Authorization:'Bearer '+key}}),env);
+  assert.equal((await read()).status,503);
+  env.BETA_ADMIN='9'.repeat(64);
+  assert.equal((await read()).status,403);
+  assert.equal((await post(good,'no')).status,403);
+  assert.equal((await post(good,'beta-1',{Origin:'https://example.org'})).status,403);
+  for(const bad of [[version,0],[version,7],['player',1],{},good.concat('secret'),
+    [version,good[1],[empty,[1,1,2,1,0,2,2,1,1],empty]],[version,good[1],[empty,empty,empty.concat('raw')]]]){
+    assert.equal(validBeta(bad),false);
+    assert.equal((await post(bad)).status,400);
+  }
+  assert.equal((await post(good)).status,204);
+  assert.equal((await post([version,1])).status,204);
+  assert.ok(alarm);
+  const subtle=globalThis.crypto?.subtle||webcrypto.subtle;
+  const original=subtle.timingSafeEqual;
+  subtle.timingSafeEqual=timingSafeEqual;
+  try{
+    assert.equal((await read('8'.repeat(64))).status,403);
+    const response=await read(env.BETA_ADMIN);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    const {days}=await response.json();
+    assert.equal(days.length,1);
+    assert.equal(days[0].n,2);
+    assert.deepEqual(days[0].versions[version].phases[1],row);
+    assert.equal(days[0].versions[version].events[0],1);
+    const day=days[0];
+    for(let i=2;i<500;i++)assert.equal(accumulate(day,[version,1]),true);
+    assert.equal(accumulate(day,good),false);
+    db.exec('UPDATE beta_days SET day=day-14');
+    await service.alarm();
+    assert.equal((await (await read(env.BETA_ADMIN)).json()).days.length,0);
+    env.LIMIT.limit=async()=>({success:false});
+    assert.equal((await post(good)).status,429);
+  }finally{if(original)subtle.timingSafeEqual=original;else delete subtle.timingSafeEqual;db.close();}
+});

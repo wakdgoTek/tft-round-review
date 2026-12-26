@@ -226,6 +226,14 @@ def check_first_run(browser, folder):
         expect(loc('#capture-state')).to_have_text('자동 기록 켜짐')
         button(page,'기록 점검').click()
         expect(loc('#beta-health')).to_contain_text('자동 기록 켜짐')
+        expect(loc('#beta-auto')).not_to_be_checked()
+        for wanted in [True,False]:
+            with page.expect_response(lambda r:r.url.endswith('/api/beta-consent')) as saved:
+                loc('#beta-auto').set_checked(wanted)
+            assert saved.value.ok and bool(recorder.beta.since)==wanted
+            assert not recorder.share_since and not recorder.study_since
+            expect(loc('#beta-auto')).to_be_enabled()
+            expect(loc('#beta-send-state')).to_contain_text('동의 후' if wanted else '자동 전송 꺼짐')
         loc('#beta-topic').select_option(label='아이템 착용자')
         expect(loc('#beta-preview')).to_have_value(re.compile('아이템 착용자'))
         page.evaluate('''()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.previewCopy=text}}})''')

@@ -81,11 +81,16 @@
     <div id="beta-health"></div>
     <p id="beta-tip"></p>
     <button type="button" class="secondary" id="beta-jump" hidden>문제 구간 열기</button>
-    <label for="beta-topic">테스트 결과</label>
+    <section class="beta-auto">
+      <label class="check"><input id="beta-auto" type="checkbox" aria-describedby="beta-policy"> 베타 결과 자동 전송에 동의 (선택)</label>
+      <p id="beta-policy" class="fine">체크 즉시 적용됩니다. 이후 경기의 앱 버전, 구간별 양쪽 기물·착용자 식별 수, 복기·오류·수정 횟수를 품질 개선용으로 Cloudflare에 보냅니다. 사진·ID·오류 원문은 제외해요. IP는 요청 제한에 쓰이며 일별 합계는 14일간 보관합니다. 해제하면 이후 전송이 중단돼요. 합산 후 개별 삭제는 어렵습니다.</p>
+      <span id="beta-send-state" role="status"></span>
+    </section>
+    <label for="beta-topic">직접 전달할 항목 (선택)</label>
     <select id="beta-topic"></select>
     <textarea id="beta-preview" readonly rows="6" aria-label="복사할 점검 내용" spellcheck="false"></textarea>
     <p class="fine">이름 표시는 화면에 보이는 칸 기준이며 직접 수정한 이름도 포함해요. 정확도를 뜻하지 않아요.</p>
-    <p class="fine">위 내용만 복사해 초대한 사람에게 전달하세요. 사진과 계정 정보는 포함되지 않으며 자동 전송되지 않아요.</p>
+    <p class="fine">직접 제보할 때만 복사하세요. 선택한 항목과 이 텍스트는 자동 전송되지 않아요.</p>
     <footer><span id="beta-result" role="status"></span><button class="primary" type="button" id="beta-copy">점검 내용 복사</button></footer>
   </dialog>
   <main id="review-view">

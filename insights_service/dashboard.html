@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>헥스노트 · 베타 현황</title>
+<style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{background:#0c101b;color:#edf0fc;font:14px/1.6 'Segoe UI','Malgun Gothic',sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:1190px;margin:auto;padding:36px 26px}header,.filters,article div{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:-1px}h2{font-size:17px;margin-bottom:14px}small,footer,p,td span{color:#aab4cf;font-size:13px}
+strong{color:#b4a2ff;font-size:12px;letter-spacing:2px}select{padding:10px;background:#191e30;color:inherit;border:1px solid #363f5a;border-radius:9px}
+section{display:grid;gap:14px;margin:17px 0;grid-template-columns:repeat(4,minmax(0,1fr))}article,aside{background:#161c2c;border:1px solid #293249;border-radius:17px;padding:21px}
+b{display:block;font-size:30px;margin:5px 0;font-weight:650}em{color:#77e7cd;font-style:normal}aside{background:#1f2741;border-color:#454773;margin-top:15px}
+.wide{grid-template-columns:1.7fr 1fr}#trend{display:flex;flex-wrap:nowrap;align-items:end;height:154px;gap:8px;margin:8px 0}
+#trend div{flex:1;flex-wrap:nowrap;flex-direction:column;gap:2px;font-size:12px;min-width:0}i{display:block;background:#9c90ff;border-radius:5px 5px 1px 1px;width:100%;max-width:60px;min-height:2px}
+#trend div:last-child i{background:#64e1c2}#events{display:block}#events div{padding:4px 0;color:#bdc6dd;gap:0}#events span{color:#fff}
+table{border-collapse:collapse;width:100%;text-align:right}th,td{padding:10px 6px;border-top:1px solid #2b344c}th{font-size:13px;color:#bfc7da}td{font-size:16px}td span{display:block}th:first-child,td:first-child{text-align:left}
+footer{margin-top:20px}#warning{color:#ffccb0}
+@media(max-width:800px){section{grid-template-columns:1fr 1fr;gap:9px}.wide{grid-template-columns:1fr}main{padding:16px}article,aside{padding:13px}b{font-size:23px}th,td,td span{font-size:11px;padding:6px 0}td span{padding:0}#trend{gap:3px}#trend div{font-size:10px}#trend small{font-size:10px}th{width:20%}th:first-child{width:16%}}
+</style>
+<main>
+<header><div><strong>HEXNOTE &nbsp; / &nbsp; BETA</strong><h1>베타 현황</h1><p id="stamp"></p></div>
+<div class="filters"><select id="versions" aria-label="앱 버전"><option value="">전체 버전</option></select>
+<select aria-label="기간" id="range"><option value="1">오늘</option><option value="7" selected>최근 7일</option><option value="14">최근 14일</option></select></div></header>
+<aside hidden id="warning"></aside><aside hidden id="empty">선택한 범위에 수신된 통계가 없습니다. 친구가 ‘기록 점검’에서 전송에 동의하고 새 경기를 마친 뒤 다시 확인하세요.</aside>
+<div id="body" hidden>
+<section><article>수신 경기<b id="games"></b><small>사람 수와 다릅니다</small></article>
+<article>구간 복기 생성<b id="reviews"></b><small id="n"></small></article>
+<article>수신 공백 구간<b id="gaps"></b><small id="unknown"></small></article>
+<article>오늘 수신량 · 전체 버전<b id="used"></b><small>경기와 이벤트 합산 · UTC</small></article></section>
+<article><h2>기물 및 아이템 착용자 식별</h2>
+<table><thead><tr><th>단계</th><th>내 기물</th><th>상대 기물</th><th>내 착용자</th><th>상대 착용자</th></tr></thead><tbody id="rows"></tbody></table>
+<p>식별 수 / 감지 수를 표시합니다. 정답과 대조한 정확도는 아닙니다. 위치 분석이 가능한 교전만 포함하며 정찰 등으로 제외한 구간은 빠집니다.</p></article>
+<section class="wide"><article><h2>일별 수신 경기</h2><div id="trend"></div><p id="quality"></p></article><article><h2>오류 및 점검 신호</h2><div id="events"></div></article></section></div>
+<footer>바탕화면의 ‘헥스노트 베타 현황’을 다시 열면 최신 통계를 받습니다. 이 페이지는 조회 시점의 사본입니다.<br>최근 14일간 UTC 기준으로 합산합니다. 익명 전송이므로 누락이나 중복, 잘못된 보고가 있을 수 있습니다.</footer>
+</main>
+<script>
+const data=JSON.parse(atob('REPLACE_DATA')), el=id=>document.getElementById(id), put=(id,s)=>el(id).textContent=s
+function make(parent,type,text){const x=document.createElement(type);x.textContent=text;parent.append(x);return x}
+const pct=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
+function draw(){
+ const v=el('versions').value, len=Number(el('range').value)
+ const days=Array.from({length:len},(_,i)=>data.today-len+1+i)
+ const entries=days.map(day=>Object.entries(data.days.find(r=>r.day===day)?.versions||{}).filter(([k])=>!v||k===v).map(([,a])=>a))
+ const all=entries.flat(), sum=(f,list=all)=>list.reduce((s,a)=>s+f(a),0), review=i=>sum(a=>a.reviews[i]), event=i=>sum(a=>a.events[i])
+ el('empty').hidden=!!all.length
+ put('games',sum(a=>a.matches)+' 판');put('reviews',pct(review(1),review(0)));put('n',review(1)+' / '+review(0)+' 구간')
+ put('gaps',review(3));put('unknown','단계 미확인 '+review(4)+' 구간')
+ put('used',(data.days.find(r=>r.day===data.today)?.n||0)+' / '+data.limit)
+ put('rows','')
+ for(const [k,name] of ['초반 2','중반 3–4','후반 5+'].entries()){
+  const tr=make(el('rows'),'tr',''), val=i=>sum(a=>a.phases[k][i])
+  make(make(tr,'td',name),'span',val(0)+' 교전')
+  for(const i of [1,5,3,7]){const td=make(tr,'td','');make(td,'em',pct(val(i+1),val(i)));make(td,'span',val(i+1)+' / '+val(i))}
+ }
+ put('trend','')
+ const series=entries.map(d=>sum(a=>a.matches,d))
+ series.forEach((n,i)=>{const col=make(el('trend'),'div',n);make(col,'i','').style.height=100*n/Math.max(1,...series)+'px';make(col,'small',new Date(days[i]*86400000).toISOString().slice(len>7?8:5,10).replace('-','/'))})
+ put('quality','시점 불명확 '+review(5)+'구간 · 캡처 상한 '+review(6)+'판 · 기물 수정 보고 '+event(3)+'건')
+ put('events','')
+ for(const [name,count] of [['캡처 오류',event(0)],['기록 중단 / 프레임 없음',event(2)+' / '+event(4)],['저장 오류 / 보관 실패 경기',event(1)+' / '+review(7)],['분석 저장 오류',event(5)],['분석 실패 경기',review(8)],['복기 실패 구간',review(2)]])make(make(el('events'),'div',name),'span',count)
+}
+put('stamp','조회 '+data.checked+' · PC 시간')
+if(data.error){
+ el('warning').hidden=false
+ put('warning','통계를 가져오지 못했습니다. '+({403:'관리자 인증을 확인하세요.',429:'1분 뒤 다시 열어 주세요.'}[data.error]||'연결과 관리자 설정을 확인하고 다시 열어 주세요.'))
+ document.querySelector('.filters').hidden=true
+}else{
+ for(const v of new Set(data.days.flatMap(d=>Object.keys(d.versions))))el('versions').add(new Option(v==='other'?'기타 버전':'v'+v,v))
+ el('body').hidden=false
+ el('versions').onchange=el('range').onchange=draw;draw()
+}
+</script></html>

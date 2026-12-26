@@ -130,7 +130,30 @@ const RecordingView = (() => {
     preview.value=summary.text;
     copied.textContent='';
   }
+  const opt=byId('beta-auto'), optStatus=byId('beta-send-state');
+  let optRevision=0;
+  function optState(){
+    opt.checked=Boolean(currentState?.betaConsent);
+    optStatus.textContent=opt.checked ? currentState.betaNotice || '동의 후 시작하는 경기부터 전송합니다.' : '자동 전송 꺼짐';
+  }
+  opt.onchange=async()=>{
+    const wanted=opt.checked;
+    opt.disabled=true;
+    optRevision++;
+    try{
+      const response=await fetch('/api/beta-consent',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({betaV1:wanted})});
+      if(!response.ok || (await response.json()).betaConsent!==wanted)throw Error();
+      currentState.betaConsent=wanted;
+      currentState.betaNotice='';
+      optState();
+    }catch{
+      opt.checked=Boolean(currentState?.betaConsent);
+      optStatus.textContent='설정을 확인하지 못했어요. 잠시 후 다시 확인하세요.';
+    }finally{optRevision++;opt.disabled=false;}
+  };
   byId('beta-open').onclick=()=>{
+    if(!opt.disabled)optState();
     topic.value=match?.status==='complete'?'복기 결과':'첫 실행';
     inspect();
     beta.showModal();
@@ -178,7 +201,7 @@ const RecordingView = (() => {
   async function refresh() {
     if (saving) return;
     const request = ++refreshId;
-    const revision = startupRevision;
+    const revision = startupRevision, betaRevision=optRevision;
     try {
       const response = await fetch('/api/recordings' + (includeHistory ? '?history=all' : ''));
       if (!response.ok) throw new Error();
@@ -198,7 +221,12 @@ const RecordingView = (() => {
       byId('history-warning').textContent = data.historyUnavailable ? '기록 폴더를 열 수 없습니다. 다시 확인 중입니다.' :
         data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
       if (data.historyUnavailable) data.matches = currentState?.matches || [];
+      if(betaRevision!==optRevision || opt.disabled){
+        data.betaConsent=currentState?.betaConsent;
+        data.betaNotice=currentState?.betaNotice;
+      }
       currentState = data;
+      if(beta.open && !opt.disabled)optState();
       byId('beta-open').hidden=false;
       connected=true;
       byId('archive-alert').textContent=data.archiveNotice||'';
@@ -693,7 +721,7 @@ const RecordingView = (() => {
         estimate:round.streakEstimate,
         compareStreak:selectedMatch.archived?null:()=>compareStreak(selectedMatch,round),
         edited: () => {
-          if (!selectedMatch.archived && currentState?.shareStats) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
+          if (!selectedMatch.archived && (currentState?.shareStats || currentState?.betaConsent)) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
         unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice),

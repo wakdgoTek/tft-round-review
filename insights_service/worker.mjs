@@ -1,3 +1,4 @@
+import {betaRoute,betaObject,cleanBeta} from './beta.mjs';
 import {route,study} from './study.mjs';
 // One cumulative counter set per recognizer revision. No event log or per-player keys.
 export function valid(data) {
@@ -18,11 +19,12 @@ export function valid(data) {
 export class Summary {
   constructor(ctx) { this.storage=ctx.storage; }
   async alarm() {
-    // Only study objects schedule alarms. Expire both counters and deduplication digests.
+    if(await this.storage.get('betaOnly')===true)return cleanBeta(this.storage);
     if(await this.storage.get('studyOnly')===true)
       await this.storage.deleteAll();
   }
   async fetch(request) {
+    if(new URL(request.url).pathname==='/beta')return betaObject(this.storage,request);
     if(new URL(request.url).pathname==='/study')return study(this.storage,request);
     if (request.method==='GET') {
       const snapshot=await this.storage.get('snapshot');
@@ -48,6 +50,7 @@ export class Summary {
 export default {
   async fetch(request,env) {
     const url=new URL(request.url);
+    if(url.pathname.startsWith('/v1/beta'))return betaRoute(request,env);
     if(url.pathname.startsWith('/v1/study/'))return route(request,env);
     if(url.pathname!=='/v1/recognition/10' || url.search || !['GET','POST'].includes(request.method))
       return new Response(null,{status:404});
