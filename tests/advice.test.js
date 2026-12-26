@@ -4,6 +4,27 @@ const coach = require('../advice.js');
 const armory = require('../armory.json');
 const roster = require('../catalog.json');
 const lessons = require('../lesson-guide.js');
+test('live tier evidence is patch-bound and coaching ignores late or scouted units',()=>{
+  const sample = {schema:1,checked:'2026-12-27',patch:'19.2b',revision:roster.notes.revision,videos:[],
+    decks:[{title:'학살자 비에고',strategy:'리롤',level:7,top:52,avg:4.34,games:20000,op:'A',tier:'S',
+      units:['비에고','브라이어','아무무'].map(name=>({id:roster.units.find(u=>u.name===name).id,name,items:['DA_InfinityEdge']}))}]};
+  const decks=lessons.live(sample,roster,sample.checked);
+  assert.equal(decks.length,1);
+  assert.equal(lessons.live(sample,roster,'2026-12-30').length,0);
+  assert.equal(lessons.live(sample,roster,sample.checked,['19.2c']).length,0);
+  assert.equal(lessons.live({...sample,revision:'later'},roster,sample.checked).length,0);
+  const round={state:{stage:'4-2',gold:'52',health:'16',level:7},
+    boards:{own:{units:decks[0].units.map(u=>({unitId:u.id,items:u.items}))}}};
+  const advice=lessons.advice(round,decks,{state:{stage:'4-1',health:'25'}});
+  assert.equal(advice.damage,9);
+  assert.equal(advice.options[0].have.length,3);
+  assert.match(advice.move,/생존/);
+  assert.equal(lessons.advice(round,decks,{state:{stage:'3-6',health:'25'}}).damage,null);
+  assert.equal(lessons.advice({...round,viewBlocked:true},decks),null);
+  round.boards.own.units[0].later=true;
+  round.boards.own.units[1].later=true;
+  assert.deepEqual(lessons.advice(round,decks).options,[]);
+});
 
 test('deck lessons require the reviewed patch, recent notes and two high ratings',()=>{
   const issue = lessons.edition, date = issue.checked;

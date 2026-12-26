@@ -6,6 +6,7 @@ def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as page:
         page.clock.set_fixed_time("2026-12-27T06:00:00Z")
+        page.route('**/api/lessons', lambda route: route.fulfill(json={}))
         loc = page.locator
         page.set_viewport_size({'width': 1280, 'height': 720})
         loc('#lesson-open').click()
@@ -16,7 +17,7 @@ def check(browser, folder):
         loc('.lesson-review').first.click()
         expect(loc('.lesson-fields input').first).to_have_value('36')
         loc('.lesson-fields input').nth(2).fill('12')
-        expect(loc('.lesson-focus')).to_contain_text('2번')
+        expect(loc('#lesson-guide .lesson-focus')).to_contain_text('2번')
         page.keyboard.press('Escape')
         loc('#hub-tab').click()
         loc('#lesson-decks').click()

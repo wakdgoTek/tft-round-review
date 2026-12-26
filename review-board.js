@@ -188,6 +188,8 @@ const ReviewBoard = (() => {
     tab('배치',shell);
     if(source?.overview) tab('경기 요약',source.overview);
     if(gearEnabled) tab('기물·장비',gearPanel);
+    const coaching=element('section','','panel lesson-coaching');
+    if(!review.viewBlocked) tab('덱·운영 코칭',coaching);
     if(!review.viewBlocked) for(const [name,page] of sections) tab(name,page);
     if(source?.evidence) tab('원본 캡처',source.evidence);
     const top=element('div','','review-top');
@@ -846,6 +848,7 @@ const ReviewBoard = (() => {
     }
     function draw() {
       endDrag();
+      if(!review.viewBlocked) Lessons.review(coaching,copy(),source,context);
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();

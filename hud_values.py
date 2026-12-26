@@ -1,0 +1,117 @@
+"""Post-game numeric HUD evidence. Only inspect confirmed combat frames."""
+from collections import Counter
+import numpy as np
+from PIL import Image
+
+# Normalized digit masks, no portraits or screen captures.
+_GLYPHS = np.unpackbits(np.frombuffer(bytes.fromhex(
+    '386ec6c6c7c3c3c6c6e67c 1c3cfc1c1c1c1c1c1c1c1f 3c66c7c347060c1810307f '
+    'ff86041c383e070383c3fe 0e1e1e362666c6ffff0606 7e606060787e070343c67e '
+    '0c3830607ee7c3c3c3633e ff8606040c0c1818303070 3c7e6666343c3e67e3663c '
+    '3c66c3c3c3e77f06060c38 '
+    '183e666667c3636666763c 061f7fff07070707071f1f 187ec7c3e3460c18307fff '
+    '7f7e040c181e0303c3fe38 0c1c1c3c2c6c6eff0c0c0c 7e606060787e070343e77e '
+    '0c1c30606cffc3c3637e1c ffff06060c1c1818303030 7ec6c6c67c3cc6c3c3e67c '
+    '187ec6c3c3ff76060c3830'), dtype=np.uint8)).reshape(20,11,8)
+
+
+def digit(mask):
+    y,x=np.where(mask)
+    if not len(y) or not 9<=np.ptp(y)+1<=13 or not 4<=np.ptp(x)+1<=10:
+        return None
+    box=mask[y.min():y.max()+1,x.min():x.max()+1]
+    norm=np.asarray(Image.fromarray(box.astype('uint8')*255).resize((8,11),Image.Resampling.BILINEAR))>127
+    dist=np.count_nonzero(_GLYPHS!=norm,axis=(1,2)).reshape(2,10).min(axis=0)
+    if x.max()-x.min()>=6:
+        dist[1]=90
+    else:
+        dist[2:]=90
+        dist[0]=90
+    a,b=dist.argsort()[:2]
+    if dist[a]<=18 and dist[b]-dist[a]>=4:
+        return int(a)
+    return None
+
+
+def runs(mask):
+    edges=np.flatnonzero(np.diff(np.r_[False,mask,False]))
+    return zip(edges[::2],edges[1::2])
+
+
+def read(image):
+    w,h=image.size
+    if h<660 or w/h<1.55:
+        return {}
+    def crop(x,y,dx,dy,base):
+        left=round(base+x*h/804)
+        top=round(y*h/804)
+        box=image.crop((left,top,left+round(dx*h/804),top+round(dy*h/804)))
+        return np.asarray(box.convert('RGB').resize((dx,dy)),dtype=np.int16)
+    out={}
+    cash=crop(-29,656,60,24,w/2)
+    r,g,b=cash.transpose(2,0,1)
+    coin=(r>155)&(g>125)&(r-b>40)
+    white=cash.min(2)>148
+    if coin[5:20,4:22].sum()>30 and white[:,42:].sum()<3:
+        spans=list(runs(white[:,22:42].any(0)))
+        if 1<=len(spans)<=2:
+            ns=[digit(white[:,22+a:22+b])for a,b in spans]
+            if None not in ns and (len(ns)==1 or ns[0]):
+                out['gold']=int(''.join(map(str,ns)))
+    level=crop(-512,653,28,28,w/2)
+    n=digit(level[3:21,4:15].min(2)>148)
+    if n==1:
+        n=10 if digit(level[3:21,15:24].min(2)>148)==0 else None
+    if n and 'gold'in out:
+        out['level']=n
+    # The highlighted player's health is larger and farther from the right edge.
+    side=crop(-110,85,110,575,w)
+    mask=side[:,18:37].min(2)>151
+    values=[]
+    for a,b in runs(mask.any(1)):
+        if not (10<=b-a<=13 and a>=18 and b+18<len(side)):
+            continue
+        y=(a+b)//2
+        dark=side[y-10:y+10,12:42].max(2)<90
+        if dark.sum()<330:
+            continue
+        border=side[y-10:y+10,94:107]
+        ring=((border[:,:,0]>145)&(border[:,:,1]>110)&(border[:,:,0]-border[:,:,2]>50)).sum()
+        # A damaged player's portrait can lose the bright ring. Verify the
+        # enlarged black-and-gold number plate above AND below the digits.
+        band=side[y-17:y+18,19:42]
+        edge=((band[:,:,0]>85)&(band[:,:,1]>60)&(band[:,:,0]-band[:,:,2]>30)).sum(1)
+        if ring<40 and (edge[:7].max()<15 or edge[-7:].max()<15):
+            continue
+        # The third digit at full health can touch the portrait border.
+        if (side[a:b,12:18].min(2)>145).any():
+            wide=side[a:b,12:40].min(2)>151
+            if [digit(wide[:,l:r]) for l,r in runs(wide.any(0))]==[1,0,0]:
+                values.append(100)
+            continue
+        spans=list(runs(mask[a:b].any(0)))
+        if len(spans)==1 and 3<=spans[0][0]<=7 and spans[0][1]<=14:
+            n=digit(mask[a:b])
+            if n:
+                values.append(n)
+        if len(spans)!=2:
+            continue
+        hi,lo=[digit(mask[a:b,l:r])for l,r in spans]
+        if hi and lo is not None:
+            values.append(10*hi+lo)
+    if len(values)==1:
+        out['health']=values[0]
+    return out
+
+
+def confirmed(images, views):
+    readings=[]
+    for im,view in zip(images,views):
+        if view['view']=='내 실제 교전':
+            readings.append(read(im))
+    result={}
+    for field in ('gold','health','level'):
+        votes=Counter(r[field] for r in readings if field in r)
+        if len(votes)==1 and sum(votes.values())>=2:
+            result[field]=str(next(iter(votes)))
+    return result

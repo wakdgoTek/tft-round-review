@@ -496,6 +496,16 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
                 builtin=builtin, analysisModel='배치 규칙' if builtin else ('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
     if recorded:
         report['streakReadings'] = readings
+        if candidate:
+            import hud_values
+            values = hud_values.confirmed(images, frames)
+            for field, value in values.items():
+                if report['state'][field] == '미확인':
+                    report['state'][field] = value
+            if values:
+                labels = {'gold':'골드', 'health':'체력', 'level':'레벨'}
+                report['evidence'].append(dict(fact=' · '.join(labels[k]+' '+v for k,v in values.items()),
+                                               source='교전 화면 2장 이상에서 일치한 추정치'))
     if candidate:
         gear = gear_evidence.inspect(image, catalog_for(payload), number)
         if gear:
@@ -639,6 +649,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return self.send_json(409, {'error': '실험용 패치 데이터를 확인할 수 없습니다.'})
         if self.path == '/api/catalog':
             return self.send_json(200, catalog.load())
+        if self.path == '/api/lessons':
+            import lesson_data
+            return self.send_json(200, lesson_data.current() or {})
         if self.path.startswith('/item-art/'):
             content = item_icon(self.path)
             if content:

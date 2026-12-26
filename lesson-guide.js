@@ -102,13 +102,228 @@ const Lessons = (() => {
       '작게 지고 있다면 이자를 유지하고, 큰 피해가 이어지면 앞줄 2성이나 방어 장비로 피해를 줄여 보세요.';
     return {save,roll,level,focus:risk+focus,hits,rolls};
   }
+  let feed, loading, retryAfter=0, currentReview;
+  function refresh() {
+    if (loading || Date.now()<retryAfter) return;
+    loading=fetch('/api/lessons',{signal:AbortSignal.timeout(8000)})
+      .then(r=>r.ok?r.json():null).then(data=>{
+        if(data?.schema===1 && Array.isArray(data.decks) && Array.isArray(data.videos)) feed=data;
+      }).catch(()=>{}).finally(()=>{
+        retryAfter=Date.now()+(feed?3600000:300000);
+        loading=null;
+        if(modal?.open && active==='decks') showDecks();
+        if(currentReview?.[0].isConnected) review(...currentReview);
+      });
+  }
+  function live(data,roster,date=today(),observed=[]) {
+    if(!data || !roster || !/^\d{1,2}\.\d{1,2}[a-z]?$/.test(data.patch) ||
+       data.revision!==roster.notes?.revision || !data.revision ||
+       data.patch.replace(/[a-z]$/,'')!==roster.patchAtSync || roster.notes.patch!==roster.patchAtSync ||
+       observed.some(p=>rank(p)>rank(data.patch)) ||
+       !(day(date)>=day(data.checked) && day(date)-day(data.checked)<3)) return [];
+    const units=new Map(roster.units.map(u=>[u.id,u]));
+    return data.decks.slice(0,30).filter(d=>d && typeof d.title==='string' &&
+      ['S','A','OP'].includes(d.op) && ['S','A'].includes(d.tier) && ['리롤','빠른 레벨업'].includes(d.strategy) &&
+      Number.isInteger(d.level) && d.level>=5 && d.level<=9 &&
+      Number.isFinite(d.avg) && d.avg>=1 && d.avg<=4.5 && d.top>=50 && d.top<=100 && d.games>=1000 &&
+      Array.isArray(d.units) && d.units.length>=3 && d.units.length<=11 &&
+      new Set(d.units.map(u=>u?.id)).size===d.units.length &&
+      d.units.every(u=>u && units.get(u.id)?.name===u.name && units.has(u.id) && Array.isArray(u.items)))
+      .map(d=>{
+        const carry=d.units[0].name;
+        const practice=d.units.slice(0,3).map((u,i)=>({...u,row:units.get(u.id).stats.range>=3?4:1,column:[2,4,6][i],stars:1,items:[]}));
+        const learned=edition.patch===data.patch && edition.notesRevision===data.revision &&
+          eligibleVideos(data,date).some(v=>v.id===sources[edition.video].id) &&
+          edition.decks.find(e=>e.core[0][0]===carry && e.core.filter(([n])=>d.units.slice(0,3).some(u=>u.name===n)).length>=2);
+        return {...d,practice,learned,method:d.level+'레벨 '+(d.strategy==='리롤'?'리롤':'도달')};
+      });
+  }
+  function eligibleVideos(data,date=today()) {
+    return data.videos.filter(v=>v && /^[\w-]{11}$/.test(v.id) && Number.isInteger(v.views) &&
+      v.views>=100000 && typeof v.title==='string' && typeof v.channel==='string' &&
+      day(v.date)<=day(date) && day(date)-day(v.date)<=21).slice(0,20);
+  }
+  function clipLink(data,d) {
+    if (!Array.isArray(d.clip)) return null;
+    const [id,t]=d.clip;
+    const clip=eligibleVideos(data).find(v=>v.id===id);
+    if(!clip || !Number.isInteger(t) || t<0 || t>36000) return null;
+    return link(clip.channel+' · '+Math.floor(t/60)+':'+String(t%60).padStart(2,'0'),
+      'https://www.youtube.com/watch?v='+id+'&t='+t+'s');
+  }
+  function ratings(d) {
+    return 'OP.GG '+d.op+' · TFT Desk '+d.tier+' · 평균 '+d.avg+'등 · 순방 '+d.top+'%';
+  }
+  function showLive(decks) {
+    const refs=element('div','','lesson-refs');
+    refs.append(link('OP.GG','https://op.gg/ko/tft/meta-trends/comps'),link('TFT Desk','https://tftdesk.com/'),
+      element('small','패치 '+feed.patch+' · '+feed.checked+' 수집 · 등수와 순방률은 OP.GG 기준','lesson-note'));
+    const videos=element('div','','lesson-refs');
+    for(const v of eligibleVideos(feed))
+      videos.append(link(v.title+' · '+v.channel+' · '+Math.floor(v.views/10000)+'만 회','https://www.youtube.com/watch?v='+v.id));
+    if(!videos.childElementCount) videos.append(element('small','이번 패치에서 10만 조회 이상인 새 강의를 기다리고 있어요.'));
+    const grid=element('div','','lesson-cards');
+    const filters=element('div','','lesson-filters');
+    const search=element('input');
+    search.type='search';
+    search.placeholder='기물 · 덱 · 아이템 검색';
+    search.setAttribute('aria-label',search.placeholder);
+    const empty=element('p','조건에 맞는 덱이 없어요.');
+    let choice='';
+    const gear=new Map();
+    function filter() {
+      const q=search.value.toLowerCase().replace(/\s/g,'');
+      for(const [i,d] of decks.entries()) {
+        const words=[d.title,d.learned?.entry,d.learned?.aliases,d.learned?.start,d.method,
+          ...d.units.flatMap(u=>[u.name,...u.items.map(id=>gear.get(id))])];
+        grid.children[i].hidden=(choice && choice!==d.strategy) ||
+          !words.some(w=>w?.toLowerCase().replace(/\s/g,'').includes(q));
+      }
+      for(const b of filters.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.value===choice));
+      empty.hidden=!!grid.querySelector('article:not([hidden])');
+    }
+    filters.append(search);
+    for(const s of ['','리롤','빠른 레벨업']) {
+      const b=button(s||'전체',()=>{choice=s;filter();});b.value=s;filters.append(b);
+    }
+    search.oninput=filter;
+    body.replaceChildren(refs,videos,filters,empty,grid);
+    for(const d of decks) {
+      const box=element('article'), header=element('header'), more=element('details'), footer=element('footer');
+      header.append(element('strong',d.title),element('small',d.method));
+      const items=element('p');
+      more.append(element('summary','추천 장비와 운영'),items,element('p',d.learned?.plan ||
+        (d.strategy==='리롤'?'목표 레벨에서 핵심 기물이 얼마나 모였는지 먼저 확인하세요.':'레벨을 올린 뒤 핵심 기물을 살 돈과 앞줄을 함께 확보하세요.')));
+      if(d.learned) more.append(element('p',d.learned.exit));
+      const clip=clipLink(feed,d);
+      if(clip) footer.append(clip);
+      footer.append(button('핵심 3명 연구실로',()=>{
+        if(!live(feed,catalog,today(),patches).some(u=>u.title===d.title)) return showDecks();
+        modal.close(); Lab.loadDeck({title:d.title+' 핵심 3명',units:d.practice});
+      }));
+      box.append(header,element('span',ratings(d),'lesson-ratings'),drawLineup(d.practice),
+        element('p',d.learned?.entry||'핵심 기물 · '+d.practice.map(u=>u.name).join(' / ')),more,footer);
+      grid.append(box);
+    }
+    filter();
+    GearAdvice.data().then(ctx=>{
+      if(!grid.isConnected) return;
+      for(const [id,item] of ctx.items) gear.set(id,item.name);
+      for(const [i,d] of decks.entries()) grid.children[i].querySelector('details p').textContent=
+        d.units.slice(0,3).map(u=>[u.name,...u.items.map(id=>gear.get(id)).filter(Boolean)].join(' · ')).join(' / ');
+      filter();
+    }).catch(()=>{});
+    body.append(element('p','영상 링크는 제목과 목차에서 같은 기물을 찾은 구간입니다. 티어표의 세부 조합과 다를 수 있어요. 연구실로 보내면 내 배치가 교체되며 실행 취소할 수 있어요.','lesson-note'));
+  }
+  function advice(round,decks,previous) {
+    if(round.viewBlocked) return null;
+    const own=(round.boards?.own?.units||[]).filter(u=>u.unitId && !u.later);
+    const seen=new Map(own.map(u=>[u.unitId,u]));
+    const gear=new Set(own.flatMap(u=>u.items||[]));
+    const state=round.state||{}, hp=number(state.health,999), gold=number(state.gold,999);
+    const level=number(state.level,10);
+    const options=[];
+    for(const d of decks) {
+      const core=d.units.slice(0,3), have=core.filter(u=>seen.has(u.id));
+      const onBoard=d.units.filter(u=>seen.has(u.id));
+      const carry=seen.get(core[0].id);
+      const matches=core[0].items.filter(item=>gear.has(item));
+      if(have.length<2 && !(carry && (matches.length || onBoard.length>=3))) continue;
+      if(!carry && !matches.length && onBoard.length<4) continue;
+      const score=have.length*3+(carry?3:0)+matches.length*2+Math.min(3,onBoard.length-have.length)
+        +have.filter(u=>seen.get(u.id).stars>=2).length;
+      options.push({deck:d,score,have,matches,need:core.filter(u=>!seen.has(u.id))});
+    }
+    options.sort((a,b)=>b.score-a.score || a.deck.avg-b.deck.avg);
+    const prev=previous?.state, before=number(prev?.health,999);
+    const cur=/^(\d)-(\d)$/.exec(state.stage);
+    const adjacent=cur && prev?.stage===cur[1]+'-'+(+cur[2]-1) && !previous.viewBlocked;
+    const damage=adjacent && before!==null && hp>0 && before>hp ? before-hp : null;
+    const budget=compare({...state,damage});
+    const risky=hp!==null && (hp<=20 || (budget.hits && budget.hits<=2));
+    const target=options[0]?.deck;
+    const pairs=[...seen.keys()].filter(id=>own.filter(u=>u.unitId===id && u.stars===1).length===2);
+    let move='저축과 전투력 보강을 비교하세요. 체력이나 골드가 불명확하면 지출액을 정하기 어려워요.';
+    if(risky) move='생존 우선 · 앞줄 2성을 먼저 보강하고 바로 추가할 기물이 없다면 레벨업보다 리롤을 비교하세요.';
+    else if(gold!==null && hp!==null) {
+      if(target && level && level<target.level && gold>=50) move='레벨업 준비 · '+target.level+'레벨을 목표로 구매비까지 남겼어야 해요. 투입할 기물이 없으면 이자를 지키세요.';
+      else if(target?.strategy==='리롤' && level===target.level && gold>=50) move=budget.rolls
+        ? '리롤 구간 · 주력 기물이 겹치지 않으면 50G를 지키면서 모으고, 목표를 달성하면 레벨업으로 넘겨요.'
+        : '저축 우선 · 리롤 레벨이지만 구매비 4G까지 감안하면 이번에는 쉬는 편이 좋아요. 56G부터 이자를 지키며 한 번 돌릴 수 있어요.';
+      else if(/^[2-9]연패/.test(round.streak) && !damage) move='연패 점검 · 피해량을 모르는 상태에서 저축을 고집하지 말고 앞줄이 버티는지 먼저 보세요.';
+      else move='저축 우선 · 다음 이자 구간을 지키되, 당장 2성을 만들거나 연승을 지킬 수 있다면 투자와 비교하세요.';
+    }
+    if(!risky && hp!==null && gold!==null && target?.learned && target.level===8 && level===8) {
+      const fours=own.filter(u=>u.stars>=2 && u.cost===4).length;
+      move+=fours>=3?' 4코스트 2성이 '+fours+'명이라 9레벨 비용을 비교할 만했어요.':
+        ' 4코스트 2성이 '+fours+'명으로 확인돼요. 9레벨을 서두르기 전에 8레벨에서 앞줄과 캐리 보강을 비교하세요.';
+    }
+    if(pairs.length) move+=' 보드에서 1성 두 장이 보이는 기물 '+pairs.length+'종이 있어요.';
+    return {options:options.slice(0,2),budget,damage,move};
+  }
+  function review(target,round,source,context) {
+    currentReview=[target,round,source,context];
+    refresh();
+    const patch=source?.patch || round.reviewPatch;
+    const valid=!!catalog && [catalog.patchAtSync,feed?.patch].filter(Boolean).includes(patch)
+      && (!round.catalogRevision || round.catalogRevision===catalog.dataRevision);
+    const decks=valid?live(feed,catalog,today(),patches):[];
+    const own=round.boards.own;
+    const augmented={...own,units:own.units.map(u=>({...u,cost:context?.units?.get(u.unitId)?.cost}))};
+    const result=advice({...round,boards:{own:augmented}},decks,source?.previousReview);
+    target.replaceChildren();
+    if(!result) return;
+    const {options,budget,damage,move}=result;
+    const heading=element('h2','이 판에서 갈 수 있었던 덱');
+    const grid=element('div','','lesson-cards');
+    target.append(heading,grid);
+    for(const [index,{deck:d,have,need,matches}] of options.entries()) {
+      const box=element('article');
+      const items=matches.map(k=>context?.items?.get(k)?.name).filter(Boolean);
+      box.append(element('strong',(index?'대안 · ':'우선 비교 · ')+d.title),
+        element('small',ratings(d)+' · '+d.games.toLocaleString('ko-KR')+'판','lesson-note'),
+        drawLineup(d.practice),element('p','확인한 핵심 기물 · '+have.map(u=>u.name).join(', ')+
+        (matches.length?' / 추천 장비와 일치 · '+(items.join(', ')||matches.length+'개'):'')),
+        element('p',d.method+' · '+(need.length?'보드에서 미확인 · '+need.map(u=>u.name).join(', '):'핵심 3명이 이미 보여요. 무리하게 전환할 이유가 적어요.')));
+      if(d.learned) box.append(element('p','강의 적용 조건 · '+d.learned.entry),element('p',d.learned.exit));
+      const carry=d.units[0];
+      const suggested=carry.items.map(id=>context?.items?.get(id)?.name).filter(Boolean);
+      if(suggested.length) box.append(element('p',carry.name+' 추천 장비 · '+suggested.join(', ')));
+      const clip=clipLink(feed,d);
+      if(clip) box.append(clip);
+      else if(d.learned) box.append(video(edition.video,d.learned.at));
+      grid.append(box);
+    }
+    if(!options.length) target.append(element('p',!decks.length?'이 경기와 맞는 최신 티어 자료가 없어 덱 추천을 보류했어요.':
+      '핵심 기물이나 장비가 충분히 확인되지 않아 억지로 덱을 정하지 않았어요.'));
+    if(decks.length) target.append(element('small',feed.patch+' · '+feed.checked+' 기준으로 보드와 장비를 대조한 가정이에요. 당시 세부 패치와 다를 수 있고, 순방률은 개인 승률이 아닙니다.','lesson-note'));
+    const g=number(round.state.gold,999),h=number(round.state.health,999);
+    target.append(element('h3','골드와 체력 · '+(g===null?'골드 미확인':g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
+      element('div',move,'lesson-focus'),
+      element('p',budget.save+' / '+budget.roll+(g===null?'':' (기본 2G 기준)')),
+      element('p',damage?'직전 라운드 대비 체력 −'+damage+' · 같은 감소폭이면 '+budget.hits+'번 뒤 탈락해요.':'연속된 체력 기록이 부족하거나 감소하지 않아 탈락 시점은 추정하지 않았어요.'),
+      button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage})),
+      button('강의실 열기',()=>open('decks')));
+    const links=element('div','','lesson-refs');
+    links.append(video('tft',330),video('guru',266));
+    if(options[0]?.deck.learned && options[0].deck.level===8) links.append(video(edition.video,29));
+    target.append(links);
+    if(g!==null && g>=10 && g<60) {
+      const limit=Math.floor(g/10)*10;
+      const alternative=Math.floor((g-limit+10-4)/2);
+      target.append(element('p','이자를 한 단계 포기한다면 '+(limit-10)+'G를 하한으로 구매비 4G를 남기고 최대 '+alternative+
+        '회까지 돌릴 수 있어요. 핵심 2성이 붙으면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
+    }
+  }
   let modal, body, drawLineup, catalog, patches=[], active, state={}, expiry;
   function catalogChanged(data) {
     catalog=data;
+    if(currentReview?.[0].isConnected) review(...currentReview);
     if(modal?.open && active==='decks') showDecks();
   }
   function patchesChanged(observed) {
     patches=[...new Set([...patches,...observed])];
+    if(currentReview?.[0].isConnected) review(...currentReview);
     if(modal?.open && active==='decks') showDecks();
   }
   function button(title,handler,style='secondary') {
@@ -130,7 +345,10 @@ const Lessons = (() => {
     return link(s.name+' · '+time,'https://www.youtube.com/watch?v='+s.id+'&t='+seconds+'s');
   }
   function showDecks() {
-    const decks=select(catalog,patches);
+    refresh();
+    const fresh=live(feed,catalog,today(),patches);
+    if(fresh.length) return showLive(fresh);
+    const decks=feed?[]:select(catalog,patches);
     const refs=element('div','','lesson-refs');
     refs.append(link('Riot '+edition.patch.replace(/[a-z]$/,''),edition.riot),
       link('BunnyMuffins',edition.bunny),link('Mobalytics',edition.moba));
@@ -248,7 +466,7 @@ const Lessons = (() => {
     body.scrollTop=0;
   }
   function open(page,round={}) {
-    state={gold:round.gold,health:round.health,stage:round.stage,level:round.level};
+    state={gold:round.gold,health:round.health,stage:round.stage,level:round.level,damage:round.damage};
     switchTo(page);
     modal.showModal();
   }
@@ -275,6 +493,6 @@ const Lessons = (() => {
     byId('lesson-open').addEventListener('click',()=>open('basics'));
     byId('lesson-decks').addEventListener('click',()=>open('decks'));
   }
-  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics};
+  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics,live,review,advice,eligibleVideos};
 })();
 if(typeof module!=='undefined') module.exports=Lessons;

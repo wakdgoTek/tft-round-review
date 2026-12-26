@@ -51,6 +51,9 @@
 .lesson-fields input {display:block;margin-top:4px;width:100%;min-width:0;background:#10162b;color:white}
 .lesson-focus {padding:14px 16px;background:#173543;color:#aff9e8;line-height:1.65;font-size:14px;border-radius:12px}
 .lesson-review {margin-top:12px}
+.lesson-coaching .lesson-cards {margin:12px 0}
+.lesson-coaching>button {margin:5px 6px 0 0}
+.lesson-coaching .lesson-note {color:#bdc7e8;font-size:12px}
 @media (min-width:1050px) and (max-height:900px) {
   #lesson-guide {width:min(1130px,96vw);max-height:96vh}
   .lesson-bar {padding:12px 18px}

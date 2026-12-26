@@ -970,6 +970,7 @@ const RecordingView = (() => {
       renderReport(round.review, null, false, {
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
+        previousReview:selectedMatch.groups[selectedMatch.groups.indexOf(round)-1]?.review,
         compareStreak:selectedMatch.archived?null:()=>compareStreak(selectedMatch,round),
         edited: () => {
           if (!selectedMatch.archived && (currentState?.shareStats || currentState?.betaConsent)) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
