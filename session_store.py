@@ -11,14 +11,21 @@ class SessionFull(OSError):
 
 
 class SessionRoot:
-    def __init__(self, directory, limit=160*1024*1024):
+    def __init__(self, directory, limit=160*1024*1024, *, legacy=True):
         self.legacy = Path(directory)
+        self.include_legacy = legacy
         self.parent = self.legacy.parent
         self.limit = limit
         self.lock = threading.RLock()
         self.active = None
         self.files = {}
         self.size = 0
+
+    def clear(self):
+        with self.lock:
+            self.active = None
+            self.files.clear()
+            self.size = 0
 
     def begin(self, name):
         with self.lock:
@@ -32,7 +39,7 @@ class SessionRoot:
         with self.lock:
             if name == 'unit-resume.json':
                 return Entry(Folder(self, None), name)
-            if self.active != name and (self.legacy / name).is_dir():
+            if self.include_legacy and self.active != name and (self.legacy / name).is_dir():
                 return self.legacy / name
             return Folder(self, name)
 
@@ -44,6 +51,8 @@ class SessionRoot:
                 yield_folder = None
         if yield_folder:
             yield yield_folder
+        if not self.include_legacy:
+            return
         try:
             yield from self.legacy.iterdir()
         except FileNotFoundError:

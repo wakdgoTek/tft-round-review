@@ -1,0 +1,145 @@
+import base64
+from io import BytesIO
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+import cloud_archive as ca
+from recordings import Recorder, MatchCapture, recognition_key, summarize_match
+
+
+class ArchiveTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.db={}
+        self.creds=Mock()
+        self.creds.load.return_value=''
+        self.rec=self.restart()
+        self.v=self.rec.vault
+
+    def restart(self):
+        rec=Recorder(self.root,lambda:'19.2',lambda *_:None,vault_credentials=self.creds)
+        rec.vault.transport=self.transport
+        return rec
+
+    def transport(self,path,token='',payload=None,headers=None):
+        self.assertEqual(token,'a'*64)
+        if path=='/list':
+            return {'rows':[row[0] for row in self.db.values()],'available':True}
+        if path=='/load':
+            return self.db[headers['X-Match']][1]
+        if path=='/save':
+            meta={'info':headers['X-Info'],'created':int(time.time()*1000)}
+            self.db[headers['X-Match']]=(meta,payload)
+            return dict(meta,available=True)
+        if path=='/delete':
+            self.db.clear()
+        return {'available':True}
+
+    def sample(self):
+        game=MatchCapture(self.rec.root,'19.2')
+        for t in (100,103,106):
+            game.frame('3-1',t,Image.new('RGB',(640,360),'orange'))
+        game.finish(True,True)
+        m=self.rec.match(game.id)
+        row=m['groups'][0]
+        row['review']={'verdict':'승리','summary':'테스트','image':'forbidden','factors':[{'captureNumber':1}]}
+        row['reviewFrames']=['first']
+        row['apiKey']='forbidden'
+        return m
+
+    def test_no_login_no_network_no_disk(self):
+        self.v.transport=Mock()
+        self.assertFalse(self.v.permitted())
+        backend=Mock()
+        self.rec._capture(backend,42)
+        backend.WindowFrames.assert_not_called()
+        self.assertFalse(self.rec.history()['matches'])
+        self.v.transport.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.v.action({'action':'login','terms':ca.TERMS,'agree':False})
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_reopen_on_another_client_logout_delete_and_no_local_files(self):
+        self.v.connect('a'*64)
+        m=self.sample()
+        key=m['id']
+        units={'groups':{'1':{'bars':[6,6]}},'evidenceKey':recognition_key(m)}
+        self.rec._archive_review(m,units)
+        self.assertFalse(self.v.problem)
+        self.assertEqual(len(self.db),1)
+        self.assertNotIn('forbidden',str(ca.decode(self.db[key][1],key)))
+        new=self.restart()
+        self.assertEqual(new.history()['total'],0)
+        new.vault.connect('a'*64)
+        self.assertEqual(new.history()['total'],1)
+        self.assertTrue(new.match(key)['archived'])
+        self.assertEqual(new.unit_review(key)['groups']['1']['bars'],[6,6])
+        self.v.action({'action':'logout'})
+        self.assertEqual(self.rec.root.size,0)
+        self.assertIsNone(self.rec.match(key))
+        self.assertFalse(self.v.permitted())
+        new.vault.action({'action':'delete','confirm':'DELETE'})
+        self.assertEqual(self.db,{})
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_failure_full_and_expired_never_write_files(self):
+        for ex in (ca.StorageError(ca.FULL),OSError(),ca.StorageError(ca.NO_AUTH)):
+            self.v.transport=self.transport
+            self.v.connect('a'*64)
+            self.v.transport=Mock(side_effect=ex)
+            self.rec._archive_review(self.sample())
+            self.assertTrue(self.v.problem)
+            self.assertFalse(self.v.permitted())
+            self.assertFalse(list(self.root.iterdir()))
+        self.assertFalse(self.v.token)
+
+    def test_small_crops_only_for_eligible_views(self):
+        self.v.connect('a'*64)
+        m=self.sample()
+        gear={'capture':1,'points':[{'x':.5,'y':.21,'team':1},{'x':.99,'y':.7,'team':0}]}
+        units={'groups':{'1':{'gear':gear}}}
+        def run():
+            return ca.samples(m,units,self.rec.root/m['id'],lambda:False)
+        with patch('recordings.combat_slot',return_value='first'),patch('unit_evidence.verified_opening',return_value=True):
+            result=run()
+            self.assertEqual(len(result),1)
+            self.assertEqual(Image.open(BytesIO(base64.b64decode(result[0][2]))).size,(48,48))
+            m['groups'][0]['compactShopFrames']=['first']
+            self.assertFalse(run())
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_expired_and_legacy_records_never_returned(self):
+        (self.root/'recordings'/('b'*32)).mkdir(parents=True)
+        self.v.connect('a'*64)
+        self.assertEqual(list(self.rec.root.iterdir()),[])
+        self.assertFalse(isinstance(self.rec.root/('b'*32),Path))
+        self.v.rows['b'*32]={'expires':0}
+        self.assertIsNone(self.v.load('b'*32))
+        self.assertEqual(self.v.history(None,None),([],0))
+
+    def test_do_not_enable_storage_on_missing_terms_or_interrupted_signin(self):
+        self.v.transport=Mock()
+        with self.assertRaises(ValueError):
+            self.v.action({'action':'login','terms':'old','agree':True})
+        self.v.transport.assert_not_called()
+        with patch('google_login.authenticate',return_value=None):
+            self.v.login(False)
+        self.assertFalse(self.v.token)
+        self.creds.save.assert_not_called()
+        self.assertFalse(self.v.permitted())
+
+    def test_expired_session_clears_unsaved_frames_before_next_login(self):
+        self.v.connect('a'*64)
+        m=self.sample()
+        self.assertTrue(self.rec.root.size)
+        self.v.fail(ca.StorageError(ca.NO_AUTH))
+        self.assertFalse(self.rec.root.size)
+        self.v.connect('a'*64)
+        self.assertIsNone(self.rec.match(m['id']))

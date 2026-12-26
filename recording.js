@@ -2,6 +2,56 @@
 
 const RecordingView = (() => {
   const panel = byId('recorder-panel');
+  const vaultDialog=byId('vault-dialog');
+  const agree=byId('vault-agree'), googleLogin=byId('vault-google');
+  const editMemory=new Map();
+  const editStore={getItem:key=>editMemory.get(key)??null,setItem:(key,value)=>editMemory.set(key,value)};
+  const vaultStatus=message=>{
+    byId('vault-message').textContent=message;
+    byId('vault-progress').textContent=message;
+  };
+  async function account(action,fields={}){
+    try{
+      const response=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action,...fields})});
+      const r=await response.json();
+      if(!response.ok)throw Error(r.error||'계정 연결에 실패했어요.');
+      if(action==='logout'||action==='delete'){location.reload();return;}
+      await refresh();
+    }catch(e){vaultStatus(e.message);}
+  }
+  function showAccount(data){
+    const v=data.vault;
+    byId('vault').hidden=!v;
+    if(!v)return;
+    byId('vault-open').hidden=v.connected;
+    byId('vault-account').hidden=!v.connected;
+    byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.connected?
+      (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
+    byId('vault-open').disabled=v.busy;
+    googleLogin.disabled=!agree.checked||v.busy;
+    vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||'');
+    if(v.connected && vaultDialog.open)vaultDialog.close();
+  }
+  byId('vault-open').onclick=()=>{
+    agree.checked=byId('vault-remember').checked=false;
+    googleLogin.disabled=true;
+    vaultDialog.showModal();
+  };
+  agree.onchange=()=>{googleLogin.disabled=!agree.checked||currentState?.vault?.busy;};
+  byId('vault-close').onclick=()=>vaultDialog.close();
+  vaultDialog.onclose=()=>{if(currentState?.vault?.busy)account('cancel');};
+  googleLogin.onclick=()=>{
+    if(!agree.checked)return;
+    googleLogin.disabled=true;
+    account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked});
+  };
+  byId('vault-sync').onclick=()=>account('refresh');
+  byId('vault-out').onclick=()=>account('logout');
+  byId('vault-delete').onclick=()=>{
+    if(confirm('헥스노트 계정과 서버에 보관한 모든 복기를 영구 삭제할까요? 복구할 수 없어요. Google 계정은 유지됩니다.'))
+      account('delete',{confirm:'DELETE'});
+  };
   const matchSelect = byId('recording-match');
   const savedDate = new Intl.DateTimeFormat('ko-KR', {
     year:'2-digit',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,
@@ -225,7 +275,9 @@ const RecordingView = (() => {
         data.betaConsent=currentState?.betaConsent;
         data.betaNotice=currentState?.betaNotice;
       }
+      if(currentState?.vault?.connected && !data.vault?.connected){location.reload();return;}
       currentState = data;
+      showAccount(data);
       if(beta.open && !opt.disabled)optState();
       byId('beta-open').hidden=false;
       connected=true;
@@ -258,6 +310,7 @@ const RecordingView = (() => {
       analyzeMatch.textContent = data.provider==='builtin' ? '남은 라운드 복기' : '남은 라운드 AI 분석';
       status.textContent = [captureState, data.message, data.provider === 'cloud' ? (data.autoAnalyze && data.enabled ? '무료 AI 자동 복기 켜짐' : '공용 AI · 무료') : data.provider==='builtin' ? '기본 복기 · PC 내 처리' : keyless ? '로컬 AI · API 요금 없음' :
         data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
+      if(data.vault&&!data.vault.available)status.textContent=data.vault.connected?'서버 보관 대기 중':'로그인하면 자동 기록을 시작해요.';
       if (data.historyUnavailable) return;
       historyMore.hidden = total <= data.matches.length;
       byId('history-count').textContent = total ? (historyMore.hidden ? total : data.matches.length + '/' + total) + '판' : '';
@@ -697,6 +750,7 @@ const RecordingView = (() => {
       actions.append(analyze);
     }
     const source = {
+      ...(currentState?.vault?{editStore}:{}),
       archived:selectedMatch.archived,
       patch:selectedMatch.patch, status:selectedMatch.status, key:selectedMatch.id + '.' + round.index,
       frames:names.map(name=>({
@@ -716,6 +770,15 @@ const RecordingView = (() => {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
       unitNotice.roundKey=selectedMatch.id+'.'+round.index;
+      if(selectedMatch.archived && currentState?.vault){
+        for(const [idx,team,jpeg] of selectedMatch.samples||[]){
+          if(idx!==round.index||![0,1].includes(team)||!/^\/9j\/[A-Za-z0-9+/=]{1,12000}$/.test(jpeg))continue;
+          const image=element('img','','vault-crop');
+          image.alt=image.title=team?'상대 기물 일부':'내 기물 일부';
+          image.src='data:image/jpeg;base64,'+jpeg;
+          unitNotice.append(image);
+        }
+      }
       renderReport(round.review, null, false, {
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
@@ -866,7 +929,7 @@ const RecordingView = (() => {
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
       const savedRow = currentState?.matches.find(r=>r.id===match.id);
-      const saved = match.archived ? '보관된 복기 · 사진 제외' :
+      const saved = match.archived ? (currentState?.vault?'서버 보관 · 기물 사진 '+(match.samples?.length||0)+'장':'보관된 복기 · 사진 제외') :
         savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :
         savedRow?.savedReview ? '완료된 조언 저장됨' : '';
       analysisStatus.textContent = [saved,progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');

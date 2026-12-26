@@ -728,7 +728,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         review_path = RECORDING_REVIEW_ROUTE.fullmatch(self.path)
         if self.path not in ('/api/tft-startup', '/api/decks', '/api/experiments', '/api/review', '/api/catalog/refresh', '/api/app-update', '/api/recordings', '/api/window',
-                             '/api/beta-consent', '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
+                             '/api/account', '/api/beta-consent', '/api/quality-edit', '/api/tft/history', '/api/tft/tiers', '/api/tft/review', '/api/tft/pin') and not review_path:
             return self.send_json(404, {'error': '요청 경로를 찾을 수 없습니다.'})
         if not self.local_request(write=True):
             return self.send_json(403, {'error': '로컬 앱 화면에서 요청을 실행해 주세요.'})
@@ -741,13 +741,22 @@ class ReviewHandler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= MAX_BODY_BYTES:
                 return self.send_json(413, {'error': '요청이 비어 있거나 캡처 용량이 너무 큽니다.'})
-            if self.path in ('/api/beta-consent','/api/recordings','/api/tft-startup','/api/app-update','/api/window') and size > 16384:
+            if self.path in ('/api/account','/api/beta-consent','/api/recordings','/api/tft-startup','/api/app-update','/api/window') and size > 16384:
                 return self.send_json(413, {'error':'설정 요청이 너무 큽니다.'})
             if self.path == '/api/experiments' and size > experiments.MAX_BYTES:
                 return self.send_json(413, {'error': '노트 용량을 초과했습니다.'})
             if self.path == '/api/decks' and size > deck_store.MAX_BYTES:
                 return self.send_json(413, {'error': '덱 용량을 초과했습니다.'})
             payload = json.loads(self.rfile.read(size))
+            if self.path == '/api/account':
+                vault=getattr(getattr(self.server,'recorder',None),'vault',None)
+                if vault is None or not isinstance(payload,dict):
+                    return self.send_json(400,{'error':'Windows 설치판에서 사용할 수 있어요.'})
+                try:
+                    vault.action(payload)
+                except (OSError,ValueError,TypeError) as exc:
+                    return self.send_json(409,{'error':str(exc) if isinstance(exc,ValueError) else '계정 연결을 확인하세요.'})
+                return self.send_json(200,vault.snapshot())
             if self.path == '/api/tft-startup':
                 startup = getattr(self.server, 'startup', None)
                 if not startup:

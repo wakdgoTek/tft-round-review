@@ -44,7 +44,8 @@ class WindowsCredential:
         raw = key.encode('utf-8')
         blob = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
         credential = Credential(Type=self.GENERIC, TargetName=self.target, CredentialBlobSize=len(raw),
-                                CredentialBlob=blob, Persist=self.LOCAL_MACHINE, UserName='OpenAI API')
+                                CredentialBlob=blob, Persist=self.LOCAL_MACHINE,
+                                UserName='HexNote' if self.target=='HexNote.Vault.v1' else 'OpenAI API')
         if not self.api.CredWriteW(ctypes.byref(credential), 0):
             raise ctypes.WinError(ctypes.get_last_error())
 

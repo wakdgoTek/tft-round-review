@@ -713,11 +713,18 @@ class MatchCapture:
 
 
 class Recorder:
-    def __init__(self, data_dir, get_patch, analyze, credentials=None, *, volatile=False):
+    def __init__(self, data_dir, get_patch, analyze, credentials=None, *, volatile=False, vault_credentials=None):
         self.root = Path(data_dir) / 'recordings'
-        if volatile:
+        self.vault = None
+        if vault_credentials is not None:
+            from cloud_archive import CloudArchive
+            self.root = session_store.SessionRoot(self.root,legacy=False)
+            self.archive = self.vault = CloudArchive(self,vault_credentials)
+        elif volatile:
             self.root = session_store.SessionRoot(self.root)
-        self.archive = Archive(data_dir) if volatile else None
+            self.archive = Archive(data_dir)
+        else:
+            self.archive = None
         self.settings = Path(data_dir) / 'recorder.json'
         self.get_patch = get_patch
         self.analyze = analyze
@@ -787,11 +794,15 @@ class Recorder:
 
     def start(self):
         if self.worker.ident is None:
+            if self.vault:
+                threading.Thread(target=self.vault.restore,daemon=True).start()
             self.worker.start()
             self.analysis_worker.start()
 
     def stop(self):
         self.shutdown.set()
+        if self.vault:
+            self.vault.cancel.set()
         self.wake.set()
         self.analysis_wake.set()
         if self.worker.ident is not None:
@@ -851,7 +862,7 @@ class Recorder:
                 return 'waiting'
             if self.processing or self._unit_resume or self.pending or self._snapshots:
                 return 'review'
-            return 'idle' if self.enabled else 'off'
+            return 'idle' if self.enabled and (not self.vault or self.vault.available) else 'off'
         finally:
             self.lock.release()
 
@@ -868,6 +879,7 @@ class Recorder:
     def status(self):
         with self.lock:
             return {'available': True, 'enabled': self.enabled, 'active': self.active, 'autoAnalyze': self.auto_analyze,
+                    'vault': self.vault.snapshot() if self.vault else None,
                     'volatile': isinstance(self.root, session_store.SessionRoot),
                     'archiveNotice': self.archive.problem if self.archive else '',
                     'studyConsent': bool(self.study_since),
@@ -953,6 +965,8 @@ class Recorder:
         return None
 
     def match(self, identifier):
+        if self.vault and not self.vault.token:
+            return None
         if not MATCH_ID.fullmatch(identifier):
             return None
         match = read_json(self.root / identifier / 'match.json', {})
@@ -969,6 +983,8 @@ class Recorder:
         return {**match, 'status': status}
 
     def history(self, limit=20):
+        if self.vault and not self.vault.token:
+            return dict(matches=[],total=0,unreadable=0)
         # Recording and review both replace match.json atomically. Keep only
         # small summaries, never frames, review bodies or volatile live status.
         with self._index_lock:
@@ -1033,6 +1049,8 @@ class Recorder:
         return self.history()['matches']
 
     def image(self, identifier, group_index, name, *, preview=False):
+        if self.vault and not self.vault.token:
+            return None
         if (not MATCH_ID.fullmatch(identifier) or type(group_index) is not int
                 or group_index < 1 or name not in FRAME_NAMES):
             return None
@@ -1075,6 +1093,9 @@ class Recorder:
                 if hwnd is None:
                     self._wait(3)
                     continue
+                if self.vault and not self.vault.permitted():
+                    self._wait(5)
+                    continue
                 self._capture(backend, hwnd)
                 self._wait(2)
             except (ImportError, OSError, RuntimeError, ValueError, TypeError) as error:
@@ -1094,6 +1115,8 @@ class Recorder:
             self.message = '' if reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
 
     def _capture(self, backend, hwnd):
+        if self.vault and not self.vault.permitted():
+            return
         stage_reader = None
         source = None
         match = None
@@ -1113,6 +1136,8 @@ class Recorder:
             if not probing:
                 self._start_signal(start, stage_reader)
             while self.enabled and not self.shutdown.is_set():
+                if self.vault and not self.vault.token:
+                    break
                 if self.lifecycle:
                     phase, observed_start = self.lifecycle.poll(session)
                     if phase == 'lobby' or (game_start and observed_start and game_start != observed_start):

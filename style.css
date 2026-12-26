@@ -1,3 +1,22 @@
+#vault{background:linear-gradient(120deg,#272741,#1a2033);border:1px solid #434364;border-radius:15px;padding:14px}
+.vault-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+#vault-state,#vault-message:not(:empty){display:block;font-size:12px;color:#c0bbf8}
+#vault-account summary,.vault-sheet summary{color:#c1b7ff;cursor:pointer}
+#vault-account button{margin:8px 0 0}
+#vault-dialog{position:fixed;inset:0;max-height:90vh;width:min(420px,92vw);margin:auto;padding:26px;border:1px solid #474460;background:radial-gradient(ellipse at top left,#30284d,#191d2d 48%);border-radius:24px;color:#f5f4fa;text-align:center;box-shadow:0 24px 56px #06060d77}
+#vault-dialog::backdrop{background:#060815ba;backdrop-filter:blur(5px)}
+#vault-dialog #vault-welcome{font-size:22px;margin:12px 0 7px}
+#vault-dialog p{font-size:13px;color:#c8ccdf;line-height:1.6;word-break:keep-all}
+#vault-dialog .fine{font-size:11px;color:#aaaec6;margin:7px 0 19px;text-align:left;padding-left:24px}
+#vault-dialog .check{font-size:13px;text-align:left;margin-top:11px;justify-content:flex-start}
+#vault-close{position:absolute;right:14px;top:12px;background:none;color:#c8c1e4;font-size:22px;padding:5px;border:none}
+.vault-sheet{text-align:left;background:#101424a8;border:1px solid #383f59;border-radius:14px;padding:13px;margin:18px 0;font-size:13px}
+#vault-dialog .vault-sheet p{margin:7px 0;font-size:12px}
+#vault-open,#vault-google{width:100%;border:none;border-radius:12px;background:#f0edff;color:#21203a;padding:11px;font-weight:700}
+#vault-google:disabled{opacity:.45}
+#vault-open:hover,#vault-google:enabled:hover{background:white}
+#vault-progress:empty{display:none}
+.vault-crop{width:40px;height:40px;border:1px solid #61578a;border-radius:8px}
 :root {
   color-scheme: dark;
   font-family: "Segoe UI Variable", "Malgun Gothic", "Segoe UI", sans-serif;

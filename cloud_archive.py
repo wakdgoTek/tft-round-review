@@ -1,0 +1,293 @@
+"""Google-scoped server archive. No photo cache, offline DB or retry files."""
+import base64
+import contextlib
+from http.client import HTTPSConnection, HTTPException
+import io
+import json
+import re
+import threading
+import time
+import zlib
+
+from PIL import Image
+
+import google_login
+from review_archive import clean, fields, record_for_storage, dictionary
+
+HOST = 'hexnote-vault.hexnote.workers.dev'
+TERMS = 'vault-v1'
+LIMIT = 512 * 1024
+NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
+OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
+FULL = '무료 보관 한도에 도달해 새 기록을 중지했어요.'
+NO_AUTH = '로그인이 만료됐어요. Google로 다시 연결하세요.'
+
+
+class StorageError(ValueError):
+    pass
+
+
+def exchange(path, token='', payload=None, headers=None):
+    conn=HTTPSConnection(HOST,timeout=9)
+    try:
+        binary=isinstance(payload,bytes)
+        body=payload if binary else json.dumps(payload or {},separators=(',',':')).encode()
+        h={'X-HexNote-Terms':TERMS,'Content-Type':'application/octet-stream' if binary else 'application/json'}
+        if token:
+            h['Authorization']='Bearer '+token
+        conn.request('POST',path,body,dict(h,**(headers or {})))
+        r=conn.getresponse()
+        if r.status!=200:
+            raise StorageError({401:NO_AUTH,403:'약관을 다시 확인하세요.',413:'한 경기의 보관 용량을 초과했어요.',
+                429:'요청이 많아요. 잠시 후 다시 확인하세요.',507:FULL,
+                503:'Google 로그인 서비스가 아직 준비되지 않았어요.'}.get(r.status,OFFLINE))
+        raw=r.read(2*1024*1024+1)
+        if len(raw)>2*1024*1024:
+            raise StorageError(OFFLINE)
+        return raw if path=='/load' else json.loads(raw)
+    finally:
+        conn.close()
+
+
+def samples(match,units,folder,paused):
+    """Only small central board regions below bars in verified combat views."""
+    from recordings import combat_slot
+    from unit_evidence import verified_opening
+    out=[]
+    for g in match['groups']:
+        if paused() or len(out)>=12:
+            break
+        if not str(g.get('stage','')).startswith(('3-','4-')):
+            continue
+        row=units.get('groups',{}).get(str(g['index'])) or {}
+        gear=row.get('gear') or {}
+        slot=combat_slot(g,gear.get('capture'))
+        if not slot or not verified_opening(g,slot) or slot in g.get('compactShopFrames',[]):
+            continue
+        points=gear.get('points',[])
+        with contextlib.suppress(OSError,ValueError,TypeError,KeyError):
+            raw=(folder/f"{g['index']}-{slot}.jpg").read_bytes()
+            with Image.open(io.BytesIO(raw)) as im:
+                w,h=im.size
+                for team in [1,0]:
+                    if len(out)>=12 or paused():
+                        break
+                    point=next((p for p in points if p['team']==team and
+                                .30<p['x']<.70 and .07<p['y']<.57),None)
+                    if not point:
+                        continue
+                    x,y=w*point['x'],h*point['y']
+                    # Exclude the top, sidebar, player list, chat, HUD and the source nameplate.
+                    box=tuple(round(t) for t in (x-.028*h,y+.034*h,x+.028*h,y+.090*h))
+                    crop=im.crop(box).resize((48,48)).convert('RGB')
+                    stream=io.BytesIO()
+                    crop.save(stream,'JPEG',quality=75)
+                    out.append([g['index'],team,base64.b64encode(stream.getvalue()).decode('ascii')])
+    return out
+
+
+def encode(match,units,catalog,crops):
+    record=record_for_storage(match)
+    boards=fields(units or {},'groups final patch version catalogRevision evidenceKey revision')
+    if boards and catalog:
+        boards['dictionary']=dictionary(catalog)
+    # Clean structured reports before attaching the strictly bounded JPEG samples.
+    packet=clean({'record':record,'boards':boards})
+    packet['samples']=crops
+    return zlib.compress(json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode(),3)
+
+
+def decode(raw,ident):
+    if len(raw)>LIMIT:
+        raise StorageError('보관된 경기 크기를 확인하세요.')
+    z=zlib.decompressobj()
+    value=z.decompress(raw,8*1024*1024)
+    if not z.eof or z.unused_data:
+        raise StorageError('보관된 경기를 읽을 수 없어요.')
+    result=json.loads(value)
+    if result['record']['id']!=ident or not result['record'].get('archived'):
+        raise StorageError('경기 정보가 일치하지 않아요.')
+    return result
+
+
+class CloudArchive:
+    def __init__(self,rec,credentials,transport=exchange):
+        self.rec=rec
+        self.credentials=credentials
+        self.transport=transport
+        self.mutex=threading.RLock()
+        self.token=''
+        self.problem=''
+        self.busy=False
+        self.available=False
+        self.last_check=0
+        self.rows={}
+        self.saved=self.units_saved=self.cached=None
+        self.cancel=threading.Event()
+
+    def snapshot(self):
+        return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS)
+
+    def reset(self):
+        self.rows.clear()
+        self.saved=self.units_saved=self.cached=None
+        self.token=''
+        self.available=False
+        self.last_check=0
+        self.rec.root.clear()
+        self.rec._preview.cache_clear()
+        self.rec._listed.cache_clear()
+        self.rec._summaries.clear()
+
+    def fail(self,exc):
+        self.problem=str(exc) if isinstance(exc,StorageError) else OFFLINE
+        self.available=False
+        if self.problem==NO_AUTH:
+            self.reset()
+            with contextlib.suppress(OSError):
+                self.credentials.remove()
+
+    def connect(self,token):
+        if not re.fullmatch('[a-f0-9]{64}',token):
+            raise StorageError(NO_AUTH)
+        data=self.transport('/list',token)
+        rows={}
+        for r in data['rows']:
+            info=json.loads(base64.b64decode(r['info'],validate=True))
+            if re.fullmatch('[a-f0-9]{32}',info['id']):
+                rows[info['id']]=dict(info,expires=r['created']/1000+7*86400)
+        if self.token!=token:
+            self.reset()
+        self.rows=rows
+        self.token=token
+        self.available=bool(data['available'])
+        self.problem='' if self.available else FULL
+        self.last_check=time.monotonic()
+        self.rec.wake.set()
+
+    def restore(self):
+        try:
+            with self.mutex:
+                token=self.credentials.load()
+                if token:
+                    self.connect(token)
+        except NETWORK as exc:
+            self.fail(exc)
+
+    def login(self,remember):
+        try:
+            challenge=self.transport('/challenge')
+            def complete(data):
+                with self.mutex:
+                    if self.cancel.is_set() or self.rec.shutdown.is_set():
+                        raise StorageError('로그인이 취소됐어요.')
+                    token=self.transport('/login',payload=data)['token']
+                    self.connect(token)
+                    try:
+                        self.credentials.remove()
+                        if remember:
+                            self.credentials.save(token)
+                    except OSError:
+                        self.problem='이 기기에 로그인 정보를 저장하지 못했어요. 이번 실행 동안만 연결됩니다.'
+            google_login.authenticate(challenge,complete,self.cancel)
+            if not self.token:
+                self.problem='로그인이 취소되었거나 시간이 지났어요. 다시 시도하세요.'
+        except NETWORK as exc:
+            self.fail(exc)
+        finally:
+            self.busy=False
+
+    def action(self,payload):
+        op=payload.get('action')
+        if op=='cancel':
+            self.cancel.set()
+            return
+        with self.mutex:
+            if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
+                raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
+            if op=='login' and not self.token and payload.get('terms')==TERMS and payload.get('agree') is True:
+                self.problem=''
+                self.cancel.clear()
+                self.busy=True
+                threading.Thread(target=self.login,args=(payload.get('remember') is True,),daemon=True).start()
+            elif op in ('logout','delete') and self.token:
+                if op=='delete' and payload.get('confirm')!='DELETE':
+                    raise ValueError('삭제 확인이 필요합니다.')
+                try:
+                    self.transport('/'+op,self.token)
+                except NETWORK as exc:
+                    if op=='delete':
+                        raise ValueError('서버에서 삭제를 확인하지 못했어요.') from exc
+                self.reset()
+                self.credentials.remove()
+                self.problem=''
+            elif op=='refresh' and self.token:
+                try:
+                    self.connect(self.token)
+                except NETWORK as exc:
+                    self.fail(exc)
+            else:
+                raise ValueError('로그인 정보와 동의를 확인하세요.')
+
+    def permitted(self):
+        if not self.token or self.busy:
+            return False
+        with self.mutex:
+            now=time.monotonic()
+            if now-self.last_check>=60:
+                self.last_check=now
+                try:
+                    self.available=self.transport('/check',self.token)['available'] is True
+                    self.problem='' if self.available else FULL
+                except NETWORK as exc:
+                    self.fail(exc)
+            return self.available and bool(self.token)
+
+    def history(self,limit,exclude):
+        rows=[s for i,s in self.rows.copy().items() if i!=exclude and s['expires']>time.time()]
+        rows.sort(key=lambda r:r['started'],reverse=True)
+        return rows[:limit],len(rows)
+
+    def save(self,match,summary,key,units=None,catalog=None):
+        ident=match['id']
+        if not self.token or not match.get('inMemory') or not match.get('ended') or not summary['analyzed']:
+            return
+        if units is not None and units.get('evidenceKey')!=key:
+            return
+        with self.mutex:
+            if not self.token or self.rec.root.active!=ident or self.rec.active or self.units_saved==(ident,key):
+                return
+            if units is None and self.saved==ident and self.rows[ident].get('evidenceKey')==key:
+                return
+            try:
+                crops=samples(match,units,self.rec.root/ident,lambda:self.rec.active) if units else []
+                raw=encode(match,units,catalog,crops)
+                if len(raw)>LIMIT:
+                    raise StorageError('경기 보관 용량 512 KiB를 초과했어요. PC에는 저장하지 않았어요.')
+                info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
+                          analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=len(crops))
+                metadata=base64.b64encode(json.dumps(info,separators=(',',':')).encode()).decode()
+                res=self.transport('/save',self.token,raw,{'X-Match':ident,'X-Info':metadata})
+                self.rows[ident]=dict(info,expires=res['created']/1000+7*86400)
+                self.available=bool(res['available'])
+                self.saved=ident
+                self.units_saved=(ident,key) if units else None
+                self.cached=None
+                self.problem='' if self.available else FULL
+            except NETWORK as exc:
+                self.fail(exc)
+
+    def load(self,identifier,*,boards=False):
+        with self.mutex:
+            if not self.token or self.rows.get(identifier,{}).get('expires',0)<=time.time():
+                return None
+            if not self.cached or self.cached['record']['id']!=identifier:
+                try:
+                    payload=self.transport('/load',self.token,headers={'X-Match':identifier})
+                    self.cached=decode(payload,identifier)
+                except NETWORK as exc:
+                    self.fail(exc)
+                    return None
+            if boards:
+                return self.cached['boards'] or {'groups':{}}
+            return dict(self.cached['record'],samples=self.cached.get('samples',[])[:12])

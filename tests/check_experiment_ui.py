@@ -216,6 +216,38 @@ def check_streak_comparison(browser, folder):
         assert not errors, errors
 
 
+def check_account(browser,folder):
+    from recordings import Recorder
+    from unittest.mock import Mock
+    import cloud_archive
+    errors=[]
+    credentials=Mock()
+    rec=Recorder(folder,lambda:'19.2',None,vault_credentials=credentials)
+    def fake(path,*args,**kwargs):
+        return {'/challenge':{},'/login':{'token':'a'*64},'/list':{'rows':[],'available':True},'/logout':{}}[path]
+    rec.vault.transport=fake
+    def authenticate(challenge,done,cancel):
+        done({'credential':'offline-test'})
+    with session(browser,folder,errors,rec) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
+        loc=page.locator
+        expect(loc('#vault-state')).to_have_text('로그인 후 자동 기록')
+        loc('#vault-open').click()
+        expect(loc('#vault-dialog > img')).to_have_js_property('complete',True)
+        assert loc('#vault-dialog > img').evaluate('(img)=>img.naturalWidth>0')
+        expect(loc('#vault-google')).to_be_disabled()
+        expect(loc('#vault-remember')).not_to_be_checked()
+        loc('#vault-agree').check()
+        expect(loc('#vault-google')).to_be_enabled()
+        loc('#vault-google').click()
+        expect(loc('#vault-dialog')).not_to_be_visible(timeout=12000)
+        expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
+        credentials.save.assert_not_called()
+        loc('#vault-account summary').click()
+        loc('#vault-out').click()
+        expect(loc('#vault-state')).to_have_text('로그인 후 자동 기록',timeout=12000)
+        assert not errors,errors
+
+
 def check_first_run(browser, folder):
     from recordings import Recorder
     recorder = Recorder(folder, lambda: '19.2', None)
@@ -1083,6 +1115,7 @@ if __name__ == '__main__':
             check_recognition_refresh(browser, folder / 'recognition')
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
+            check_account(browser, folder / 'account')
             check_history(browser, folder / 'archive')
             check_builtin_recovery(browser, folder / 'recovery')
             check(browser, folder)

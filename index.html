@@ -107,6 +107,39 @@
     <div class="layout">
       <aside>
         <section id="recorder-panel" class="panel recorder-panel" aria-labelledby="recorder-title" hidden>
+          <section id="vault" hidden aria-labelledby="vault-title">
+            <div class="vault-head"><img src="/app.ico" alt="" width="38" height="38">
+              <div><strong id="vault-title">내 복기 보관함</strong><span id="vault-state" role="status"></span></div>
+            </div>
+            <button type="button" id="vault-open">Google로 계속하기</button>
+            <details id="vault-account" hidden><summary>계정 관리</summary>
+              <p class="fine">로그아웃하면 현재 화면과 임시 사진이 지워져요.</p>
+              <button type="button" id="vault-sync" class="secondary">다시 연결</button>
+              <button type="button" id="vault-out" class="secondary">로그아웃</button>
+              <button type="button" id="vault-delete" class="remove">계정과 서버 복기 삭제</button>
+            </details>
+            <small id="vault-message" role="alert"></small>
+          </section>
+          <dialog id="vault-dialog" aria-labelledby="vault-welcome">
+            <button type="button" id="vault-close" aria-label="로그인 창 닫기">×</button>
+            <img src="/app.ico" width="66" height="66" alt="">
+            <h2 id="vault-welcome">내 경기를 한곳에서</h2>
+            <p>Google로 로그인하면 내 복기 보관함이 생겨요.</p>
+            <div class="vault-sheet">
+              <strong>경기 후 자동 보관 · 7일</strong>
+              <p>배치, 아이템, 분석과 3~4단계 기물 부분 사진을 한 판에 최대 12장 저장해요. 원본은 임시 메모리에서만 처리해요.</p>
+              <details><summary>이용 조건과 개인정보 처리 안내</summary>
+              <p>헥스노트가 계정별 복기를 제공하기 위해 Google 계정 식별값을 변환해 사용합니다. 이메일 주소는 저장하지 않아요. 사진에는 주변 기물이 섞일 수 있어요. 전체 경기 화면은 보관 서버에 보내지 않아요. 별도로 OpenAI 분석을 켜면 분석할 화면을 해당 서비스에 보내요.</p>
+              <p>Cloudflare에 한 판 최대 512 KiB, 서비스 전체 하루 64판까지 보관해요. 연결이 끊기거나 한도에 도달하면 기록이 중단될 수 있어요. 보관 기간이 지나면 복기는 만료돼요. 계정 관리에서 삭제할 수 있고, 로그아웃하면 자동 기록을 중지해요. 한 번에 한 기기만 로그인할 수 있어요.</p>
+              <p>로그인과 동의는 자동 기록에 필요해요. 덱 연구실은 로그인 없이 이용할 수 있어요. 익명 베타 통계와 연구 참여는 별도로 선택합니다. 추정한 배치와 조언에는 오류가 있을 수 있어요.</p>
+              </details>
+            </div>
+            <label class="check"><input type="checkbox" id="vault-agree">이용 조건과 서버 자동 보관에 동의합니다</label>
+            <label class="check"><input type="checkbox" id="vault-remember">이 기기에서 30일간 로그인 유지 (선택)</label>
+            <p class="fine">로그인 유지 시 Windows 자격 증명에 연결 정보만 저장해요.</p>
+            <button type="button" id="vault-google" disabled>Google로 계속하기</button>
+            <p id="vault-progress" role="status"></p>
+          </dialog>
           <h2 id="recorder-title">자동 경기 기록</h2>
           <details id="first-match-guide" class="first-match" hidden>
             <summary>첫 경기 준비 · 3단계</summary>
@@ -122,7 +155,7 @@
             <p id="tft-startup-info" class="fine" role="status">다음에도 TFT만 켜고 싶다면 이 옵션을 켜세요. Windows 로그인 후 감지기가 대기하고 TFT를 열면 앱이 최소화 상태로 시작돼요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
-          <p class="fine" id="memory-policy" hidden>분석이 끝난 배치·아이템·조언은 이 PC에 자동 저장돼요. 사진은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 저장이 끝날 때까지 앱을 열어 두세요.</p>
+          <p class="fine" id="memory-policy" hidden>원본은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 자동 복기와 서버 보관이 끝날 때까지 앱을 열어 두세요.</p>
           <p class="fine analysis-failed" id="archive-alert" role="alert" hidden></p>
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>
@@ -212,7 +245,7 @@
         </form>
         </details>
         <section class="panel history" aria-labelledby="history-title">
-          <h2 id="history-title">저장된 라운드</h2>
+          <h2 id="history-title">이 창의 수동 복기</h2>
           <div id="history"></div>
         </section>
       </aside>

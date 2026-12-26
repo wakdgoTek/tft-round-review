@@ -17,3 +17,5 @@ RUNTIME-LICENSES.txt
 *.npz
 *.npy
 vision-private/
+node_modules/
+vault_service/.dev.vars

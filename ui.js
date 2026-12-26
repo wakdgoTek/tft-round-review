@@ -10,11 +10,11 @@ function selectAppView(name) {
 }
 const form = byId('review-form');
 const report = byId('report');
-const historyKey = 'tft-review.rounds.v1';
 const phases = ['미지정', '전투 전', '전투 중', '전투 후'];
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 let captures = [];
-let archive = loadArchive();
+// Manual screenshots and their reports live only for this view.
+let archive = [];
 let activeRound = null;
 let configured = false;
 
@@ -30,23 +30,6 @@ function setStatus(message, error = false) {
   byId('status').classList.toggle('error', error);
 }
 
-function loadArchive() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(historyKey) || '[]');
-    return Array.isArray(saved) ? saved.filter((entry) => entry?.id && entry.review?.boards) : [];
-  } catch {
-    return [];
-  }
-}
-
-function storeArchive() {
-  try {
-    localStorage.setItem(historyKey, JSON.stringify(archive));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function renderArchive() {
   const list = byId('history');
@@ -267,7 +250,6 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
     remove.addEventListener('click', () => {
       if (!window.confirm('이 라운드의 저장된 분석 결과를 삭제할까요?')) return;
       archive = archive.filter((item) => item.id !== entry.id);
-      if (!storeArchive()) setStatus('브라우저 저장소에 삭제를 반영하지 못했습니다.', true);
       activeRound = null;
       if (archive.length) selectRound(archive[0]);
       else { renderArchive(); showEmpty(); }
@@ -435,9 +417,8 @@ form.addEventListener('submit', async (event) => {
     if (!response.ok) throw new Error(review.error || '분석을 완료하지 못했습니다.');
     const entry = {id: crypto.randomUUID(), match, review};
     archive.unshift(entry);
-    const saved = storeArchive();
     selectRound(entry);
-    setStatus(saved ? '분석을 저장했습니다. 캡처를 추가해 다른 라운드를 복기할 수 있습니다.' : '분석을 마쳤습니다. 브라우저 저장소를 사용할 수 없어 이 창에만 표시됩니다.');
+    setStatus('수동 복기는 현재 화면에서만 표시돼요. 앱을 닫거나 새로고침하면 사라집니다.');
     for (const capture of captures) URL.revokeObjectURL(capture.url);
     captures = [];
     renderPreviews();

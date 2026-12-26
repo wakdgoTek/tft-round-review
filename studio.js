@@ -43,6 +43,12 @@ window.Studio = (()=>{
   }
   let last;
   function captureInfo(data,streaming){
+    if(data.vault && !data.vault.available && !data.active){
+      const login=!data.vault.connected;
+      const hint=login?'왼쪽 보관함에서 Google로 로그인하면 새 경기를 기록합니다.':'연결과 무료 한도를 확인하세요. PC에는 저장하지 않아요.';
+      return {mode:login?'idle':'warning',label:login?'로그인 필요':'보관 대기',detail:hint,
+        title:login?'내 복기 보관함을 연결하세요':'서버 보관을 기다리고 있어요',hint};
+    }
     const signal=data.active && data.captureSignal;
     const saved=streaming ? streaming.rounds+'구간 · 캡처 '+streaming.captures+'장 저장' : '';
     if(signal && ['stalled','reconnecting'].includes(signal.state)){
@@ -71,8 +77,8 @@ window.Studio = (()=>{
     const info=captureInfo(data,streaming);
     if(data.archiveNotice){
       info.mode='warning';
-      info.label='복기 저장 오류';
-      info.title='저장 위치를 확인해 주세요';
+      info.label=data.vault?'서버 보관 대기':'복기 저장 오류';
+      info.title=data.vault?'내 복기 보관함을 확인하세요':'저장 위치를 확인해 주세요';
       info.hint=info.detail=data.archiveNotice;
     } else if(data.enabled && data.captureError){
       info.mode='warning';

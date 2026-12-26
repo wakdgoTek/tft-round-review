@@ -140,7 +140,8 @@ def run_desktop(port, target, previous_error, open_on_launch=True, browser_mode=
                                   builtin=payload.get('builtin', False))
 
     recorder = Recorder(app.catalog.DATA_DIR, lambda: app.catalog.load()['patchAtSync'], review_recording,
-                        WindowsCredential(), volatile=True) if target else None
+                        WindowsCredential(), volatile=True,
+                        vault_credentials=WindowsCredential('HexNote.Vault.v1')) if target else None
     if recorder:
         updater.install_hold = lambda: update_hold(recorder)
     try:
