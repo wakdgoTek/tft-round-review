@@ -147,7 +147,50 @@ const ReviewBoard = (() => {
     return [left,top,size,size];
   }
 
-  function practice(teams){
+  function fullOpening(teams,views){
+    const number=teams[0].captureNumber;
+    if(!Number.isInteger(number) || number<1 || !Array.isArray(views))return false;
+    const frames=views.filter(v=>v?.number===number);
+    if(frames.length!==1 || frames[0].view!=='내 실제 교전' || frames[0].beforeMovement!==true)return false;
+    return teams.every(side=>{
+      if(side.captureNumber!==number || side.coverage!=='확인 가능' || side.unplaced?.length)return false;
+      const cells=new Set();
+      for(const u of side.units){
+        const key=u.row*10+u.column;
+        if(u.estimate || u.later || u.frame || !Number.isInteger(u.row) || u.row<1 || u.row>4 ||
+           !Number.isInteger(u.column) || u.column<1 || u.column>7 || cells.has(key))return false;
+        cells.add(key);
+      }
+      return cells.size>0;
+    });
+  }
+
+  // Use board coordinates only. Columns are screen-relative on both sides
+  // and alternate rows have a half-hex offset. A one-hex gap must survive
+  // dropping any one frontliner, otherwise one outlier could dictate the move.
+  function frontDrill(teams){
+    const fronts=teams.map(side=>side.units.filter(u=>u.row<=2));
+    if(fronts.some(group=>group.length<2))return '';
+    const centers=fronts.map((group,t)=>{
+      const xs=group.map(u=>u.column+lanes[t][u.row-1][2]);
+      const sum=xs.reduce((a,b)=>a+b,0);
+      return [sum/xs.length,...xs.map(x=>(sum-x)/(xs.length-1))];
+    });
+    const [ours,theirs]=centers;
+    const step=Math.sign(theirs[0]-ours[0]);
+    if(!step || ours.some(x=>(theirs[0]-x)*step<1) || theirs.some(x=>(x-ours[0])*step<1))return '';
+    const canMove=u=>{
+      const col=u.column+step;
+      return u.unitId && u.name && col>=1 && col<=7 && !teams[0].units.some(p=>p.row===u.row && p.column===col);
+    };
+    const pick=fronts[0].filter(canMove).sort((a,b)=>a.row-b.row || step*(b.column-a.column))[0];
+    if(!pick)return '';
+    const where=pick.row+'열 '+pick.column+'칸';
+    return '시작 배치에서 상대 전열 중심이 더 '+(step>0?'오른쪽':'왼쪽')+'에 있어요. 덱 연구실에서 '+
+      where+'의 '+pick.name+'만 '+(pick.column+step)+'칸으로 옮겨 원래 배치와 비교하세요. 후열이 첫 스킬을 쓰기 전에 공격받는지 살펴보세요.';
+  }
+
+  function practice(teams,views){
     const own=teams[0].units, enemy=teams[1].units;
     if(!own.length || !enemy.length)return '';
     const unknown=[...own,...enemy].filter(u=>!u.unitId && u.items?.length)
@@ -159,12 +202,14 @@ const ReviewBoard = (() => {
         '개는 착용자가 미확인입니다. 이 칸의 이름과 장비를 먼저 확인한 뒤 배분을 비교하세요.';
     }
     if([own,enemy].some(side=>side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
+    const verified=fullOpening(teams,views);
     const threats=enemy.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
     const focus=own.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
-    if(!threats.length || focus.length!==1)return '';
+    if(!threats.length || focus.length!==1)return verified?frontDrill(teams):'';
     const carry=focus[0];
     const lane=threats.filter(u=>Math.abs(u.column-carry.column)<=1);
-    if(!lane.length)return '';
+    if(!lane.length)return verified?frontDrill(teams):'';
+    if(!verified)return '시작 위치가 불확실해요. '+carry.name+'의 장비를 고정하고 첫 스킬을 쓰기 전에 공격받았는지 확인하세요.';
     const choices=[1,2,3,4,5,6,7].filter(col=>!own.some(u=>u.row===carry.row && u.column===col)
       && threats.every(u=>Math.abs(u.column-col)>1));
     if(!choices.length)return '';
@@ -911,7 +956,8 @@ const ReviewBoard = (() => {
       grid.replaceChildren();
       tray.replaceChildren();
       if(source?.unitNotice)source.unitNotice.boardCounts=waiting || review.viewBlocked || !teams.some(t=>t.units.length) ? null : BetaCheck.coverage(teams);
-      const note=compact && !review.viewBlocked && !waiting ? practice(teams) : '';
+      const showDrill=compact || fullOpening(teams,review.perspectives);
+      const note=showDrill && !review.viewBlocked && !waiting ? practice(teams,review.perspectives) : '';
       drill.hidden=!note;
       drill.replaceChildren();
       if(note){

@@ -149,10 +149,39 @@ test('coaching prioritizes unresolved racks and never moves a unit onto an occup
   const {practice}=require('../review-board.js');
   const u=(column,id)=>({row:4,column,unitId:id,name:id,items:['a','b']});
   const board=[{units:[u(1,'Lux'),{...u(3,'Tank'),items:[]}]},
-    {units:[u(1,'Senna'),{...u(6,'Other'),items:[]}]}];
-  assert.match(practice(board),/4칸으로/);
+    {units:[u(1,'Senna'),{...u(6,'Other'),items:[]}]}].map(b=>({...b,captureNumber:1,coverage:'확인 가능'}));
+  const views=[{number:1,beforeMovement:true,view:'내 실제 교전'}];
+  assert.match(practice(board),/시작 위치가 불확실/);
+  assert.match(practice(board,views),/4칸으로/);
+  board[1].units[0].later='opening-late';
+  assert.doesNotMatch(practice(board,views),/칸으로/);
   board[1].units[0].unitId='';
   assert.match(practice(board),/착용자가 미확인/);
   board[1].units=[];
   assert.equal(practice(board),'');
+});
+
+test('front-row practice requires one complete opening and a stable one-hex gap',()=>{
+  const {practice}=require('../review-board.js');
+  const side=(...cols)=>({coverage:'확인 가능',captureNumber:2,units:cols.map(column=>({
+    row:1,column,unitId:'u'+column,name:'기물'+column,items:[]}))});
+  const views=[{number:2,beforeMovement:true,view:'내 실제 교전'}];
+  const boards=[side(1,2),side(5,6)];
+  assert.match(practice(boards,views),/오른쪽.*2칸의 기물2만 3칸으로/);
+  assert.match(practice([...boards].reverse(),views),/왼쪽.*5칸의 기물5만 4칸으로/);
+  for(const v of [[],[...views,...views],[{...views[0],beforeMovement:false}],[{...views[0],view:'정찰'}]]){
+    assert.equal(practice(boards,v),'');
+  }
+  for(const changed of [{coverage:'일부 확인'},{captureNumber:3},{unplaced:[{}]}]){
+    assert.equal(practice([boards[0],{...boards[1],...changed}],views),'');
+  }
+  // Mean difference alone would pick right. Dropping the outlier flips it.
+  assert.equal(practice([side(4,5),side(3,7)],views),'');
+  assert.equal(practice([side(4,5),side(4,5)],views),'');
+  assert.equal(practice([side(1,1),side(6,7)],views),'');
+  for(const change of [{estimate:true},{later:'opening'},{row:4},{column:8}]){
+    const enemy=side(5,6);
+    Object.assign(enemy.units[0],change);
+    assert.equal(practice([boards[0],enemy],views),'');
+  }
 });

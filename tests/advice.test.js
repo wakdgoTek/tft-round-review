@@ -449,6 +449,24 @@ test('round synthesis separates conditional income, confirmed results and random
   assert.equal(coach.roundPlan(packet,{...r,viewBlocked:true}),null);
 });
 
+test('bar-only coaching explains missing evidence without prescribing a direction',()=>{
+  const r={factors:[{}],adjustments:[{action:'왼쪽으로',condition:'오른쪽으로'}]};
+  const left={team:0,x:.3,y:.32},right={team:1,x:.7,y:.22};
+  const plan=(points,bars=[1,1],more={})=>coach.roundPlan({row:{bars,...more},items,holders:[],
+    observed:{points,aspect:2}},r);
+  for(const p of [plan([left,right]),plan([left,right],[2,2]),plan([left],[1,0]),
+        plan([left,right],[2]),plan([left,right],[]),plan([left,{...right,frame:'opening'}]),
+        plan([left,right],[1,1],{followup:[{frame:'opening'},{frame:'opening-late'}]})]){
+    assert.match(p.title,/판단 보류/);
+    assert.match(p.test,/전투 시작 화면.*첫 공격/);
+    assert.doesNotMatch(JSON.stringify(p),/왼쪽|오른쪽|한 칸|undefined/);
+  }
+  assert.match(plan([left,right],[2,2]).proof,/달라요/);
+  assert.match(plan([left],[1,0]).proof,/양쪽 전열/);
+  assert.match(plan([left,right]).proof,/이동 전/);
+  assert.match(plan([left,right],[1,1],{bodyMatches:[{frame:'opening'}]}).proof,/교전 도중/);
+});
+
 test('defense comparison uses fixed stats and respects slots, components and mixed damage',()=>{
   const foe={...wearer('DA_Draven19','Deathblade','InfinityEdge'),team:1,index:1};
   const tank={...wearer('DA_Lillia19','WarmogsArmor'),team:0,index:0};

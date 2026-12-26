@@ -147,6 +147,8 @@ def check_recognition_refresh(browser, folder):
         tile=p.locator('.arena-grid .enemy .occupied')
         expect(tile.locator('.local-face')).to_have_count(1)
         expect(p.locator('.round-brief [data-round-advice]')).to_contain_text('계산된 패배')
+        expect(p.locator('.round-brief [data-round-advice]')).to_contain_text('전열 이동 방향 판단 보류')
+        expect(p.locator('.round-brief [data-round-advice] .coach-test')).to_contain_text('첫 공격')
         button(p,'기록 점검').click()
         expect(p.locator('#beta-preview')).to_have_value(re.compile('상대 기물 1/1'))
         assert 'saved' not in p.locator('#beta-preview').input_value()

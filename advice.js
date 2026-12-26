@@ -237,6 +237,25 @@ const GearAdvice = (() => {
       '입니다. 기본 능력치와 장비 고정 수치만 계산했습니다. 관통·특성·추가 효과는 제외했습니다.';
   }
 
+  // A detected bar count is not a roster size. Even perfect agreement with
+  // the points cannot certify a complete, pre-movement board.
+  function checkOpening(row,observed) {
+    const bars=row.bars;
+    const points=Array.isArray(observed.points)?observed.points:[];
+    const valid=bars.length===2 && [0,1].every(i=>Number.isInteger(bars[i]) && bars[i]>=0);
+    const count=valid?'감지한 체력바는 아군 '+bars[0]+'개, 상대 '+bars[1]+'개예요. ':'';
+    const mixed=points.some(p=>p?.frame) || row.followup?.length ||
+      row.bodyMatches?.some(m=>m.frame) || row.positionMatches?.some(m=>m.frame);
+    const located=team=>points.filter(p=>p?.team===team && Number.isFinite(p.x) && Number.isFinite(p.y)
+      && p.x>0 && p.x<1 && p.y>0 && p.y<1).length;
+    const reason=mixed?'교전 도중 찍힌 장면이 포함돼 있어요.':
+      !valid || bars.includes(0)?'양쪽 전열을 함께 확인하기 어려워요.':
+      bars.some((n,i)=>located(i)!==n)?'체력바 수와 위치를 대조할 수 있는 기물 수가 달라요.':
+      '체력바만으로는 이동 전 배치를 확인할 수 없어요.';
+    return {title:'전열 이동 방향 판단 보류',proof:count+reason,
+      test:'전투 시작 화면에서 양쪽 전열을 비교하세요. 첫 공격이 탱커와 후열 중 누구에게 닿았는지 확인해 보세요.'};
+  }
+
   function roundPlan({row,holders,items,observed},review) {
     if(!row || review.viewBlocked || !review.factors?.length)return null;
     const stable=holders.filter(h=>!hasGloves(h) && !h.unknownEquipment && h.items.length);
@@ -314,14 +333,8 @@ const GearAdvice = (() => {
       targets=[threat];
       title=holderTitle(threat)+' · '+spell(threat)+' 대응';
       proof=kit(threat)+' 확인. 상대 첫 시전 때 주 딜러가 맞는다면 후열만 반대편으로 옮겨 피해 대상이 달라지는지 비교하세요.';
-    } else if(row.bars?.every(n=>n>0)){
-      const points=observed.points||[];
-      const front=points.filter(p=>p.team===0 && p.y<.39);
-      const enemy=points.filter(p=>p.team===1 && p.y>.16);
-      const center=a=>a.reduce((n,p)=>n+p.x,0)/a.length;
-      const delta=(center(enemy)-center(front))*observed.aspect;
-      title=Number.isFinite(delta) && Math.abs(delta)>.1?'전열 중심을 '+(delta>0?'오른쪽':'왼쪽')+'으로 한 칸 이동':'전열 간격과 첫 타깃 비교';
-      proof='아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개 체력바 기준입니다. '+(first?.condition||'전열이 쓰러지기 전 후열의 시전 횟수를 확인하세요.');
+    } else if(Array.isArray(row.bars)){
+      ({title,proof,test}=checkOpening(row,observed));
     }
     const focus=targets.filter(h=>h?.unit && Number.isInteger(h.index)).map(h=>h.index);
     return title?{title,proof,test,focus,augments,economics}:null;
