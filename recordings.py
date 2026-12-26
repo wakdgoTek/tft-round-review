@@ -845,6 +845,11 @@ class Recorder:
             state = 'receiving' if self.signal_received else 'waiting'
         return {'state': state, 'seconds': age, 'received': self.signal_received}
 
+    def review_busy(self):
+        # Called with the recorder lock held. Include work between capture,
+        # review and archive writes, even before the worker picks it up.
+        return bool(self.processing or self._unit_resume or self.pending or self._snapshots)
+
     def overlay_signal(self):
         # Do not scan history, read credentials or block the Tk event loop.
         if not self.lock.acquire(blocking=False):
@@ -861,7 +866,7 @@ class Recorder:
                 if signal and signal['received'] and self.current_match_id:
                     return 'live'
                 return 'waiting'
-            if self.processing or self._unit_resume or self.pending or self._snapshots:
+            if self.review_busy():
                 return 'review'
             return 'idle' if self.enabled and (not self.vault or self.vault.available) else 'off'
         finally:

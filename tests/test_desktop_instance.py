@@ -101,6 +101,31 @@ class UpdateSafetyTests(unittest.TestCase):
             log.write_bytes(prefix + b'EndOfGameSummary]\n')
             self.assertFalse(desktop.update_hold(self.recorder))
 
+    def test_home_update_then_queue_match_result_and_work_draining(self):
+        from tests.test_game_lifecycle import screen, transition
+        log = self.root / 'TFT' / 'Saved' / 'Logs' / 'TFT.log'
+        log.parent.mkdir(parents=True)
+        log.write_bytes(screen('Home'))
+        rec = self.recorder
+        def append(phase):
+            with log.open('ab') as stream:
+                stream.write(transition('Client', 3, phase))
+            return desktop.update_hold(rec)
+        with patch.object(desktop.game_window, 'find_tft_window', return_value=1), \
+                patch.object(desktop.game_window, 'window_session', return_value='12:900'):
+            self.assertFalse(desktop.update_hold(rec))
+            self.assertIn('확인할 수 없어', append('Unknown'))
+            self.assertFalse(append('SoloMode'))
+            self.assertIn('매칭', append('Matchmaking'))
+            self.assertFalse(append('SoloMode'))
+            self.assertIn('경기 중', append('InGame'))
+            self.assertFalse(append('EndOfGameSummary'))
+            for attr, value in [('pending', {'match': {}}), ('_snapshots', {'match': None}),
+                                ('_unit_resume', ['match', 'key']), ('vault', SimpleNamespace(busy=True))]:
+                with self.subTest(attr=attr), patch.object(rec, attr, value):
+                    self.assertTrue(desktop.update_hold(rec))
+            self.assertFalse(desktop.update_hold(rec))
+
     def test_guard_blocks_startup_and_manual_install_then_allows_retry(self):
         app = updater.Updater(self.root / 'app.exe', '0.1.0', 8746)
         app.install_hold = lambda: 'recording'

@@ -17,7 +17,56 @@ def transition(context, second, phase):
             f'TFTLobbySubsystem_56: Entering LobbyState[ETFTLobbyState::{phase}]\n').encode()
 
 
+def screen(name, season=19):
+    return (f'[2026.12.26-12.44.56:967][804]TFT: [Standalone] BP_Mode_Frontend{season}_C_2147475094: '
+            f'Exiting state [ETFTFrontendState::None], Entering state [ETFTFrontendState::{name}]\r\n').encode()
+
+
 class LifecycleTests(unittest.TestCase):
+    def test_home_without_lobby_subsystem_never_opens_capture_or_replaces_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = Recorder(Path(folder), lambda: '19.2', None)
+            rec.enabled = True
+            rec.lifecycle = MatchLifecycle(Path(folder) / 'TFT.log')
+            backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=Mock(), StageReader=Mock())
+            rec.beta = Mock(since=1)
+            for i, name in enumerate(('Home', 'Journal', 'Home', 'Lobby')):
+                with rec.lifecycle.path.open('ab') as stream:
+                    stream.write(screen(name, 19+i))
+                with patch('game_lifecycle.time.monotonic', return_value=100+i*120):
+                    rec._capture(backend, 1)
+                self.assertEqual(rec.lifecycle.lobby_phase, name.encode())
+            backend.WindowFrames.assert_not_called()
+            backend.StageReader.assert_not_called()
+            rec.beta.schedule.assert_not_called()
+            self.assertFalse(rec.matches())
+
+    def test_frontend_signals_cannot_end_match_or_forge_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'TFT.log'
+            tracker = MatchLifecycle(path)
+            path.write_bytes(screen('Home') + transition('Client', 2, 'InGame') + screen('Lobby') + screen('Home'))
+            self.assertEqual(tracker.poll('12:900', 2), ('game', '2026.12.23-15.00.02:000'))
+            self.assertIsNone(tracker.result)
+            with path.open('ab') as stream:
+                stream.write(transition('Client', 20, 'EndOfGameSummary') + screen('Home'))
+            self.assertEqual(tracker.poll('12:900', 4)[0], 'lobby')
+            self.assertEqual(tracker.result, '2026.12.23-15.00.20:000')
+
+    def test_partial_or_untrusted_frontend_text_and_old_sessions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'TFT.log'
+            tracker = MatchLifecycle(path)
+            line = screen('Home')
+            path.write_bytes(b'other: ' + line + screen('Unknown') + line[:-4])
+            self.assertEqual(tracker.poll('12:900', 2), (None, None))
+            with path.open('ab') as stream:
+                stream.write(line[-4:])
+            self.assertEqual(tracker.poll('12:900', 4), ('lobby', None))
+            future = int((time.time() + 11644473600 + 60) * 10_000_000)
+            self.assertEqual(tracker.poll(f'13:{future}', 6), (None, None))
+            self.assertEqual(tracker.poll(f'13:{future}', 7), (None, None))
+
     def test_two_games_in_one_client_partial_lines_and_missing_log(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'TFT.log'

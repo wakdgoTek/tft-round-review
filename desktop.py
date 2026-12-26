@@ -98,8 +98,10 @@ def update_hold(recorder):
     with recorder.lock:
         if recorder.active or recorder.current_match_id:
             return '경기를 기록하고 있어요. 경기 종료 후 업데이트해 주세요.'
-        if recorder.processing:
-            return '복기를 분석하고 있어요. 분석 완료 후 업데이트해 주세요.'
+        if recorder.review_busy():
+            return '복기를 분석하거나 저장하고 있어요. 완료 후 업데이트해 주세요.'
+        if recorder.vault and recorder.vault.busy:
+            return '로그인을 마친 뒤 업데이트해 주세요.'
     try:
         hwnd = game_window.find_tft_window()
         if not hwnd:
@@ -107,14 +109,17 @@ def update_hold(recorder):
         session = game_window.window_session(hwnd)
         if session:
             log = recorder.root.parent.parent / 'TFT' / 'Saved' / 'Logs' / 'TFT.log'
-            phase, _ = MatchLifecycle(log).poll(session)
+            lifecycle = MatchLifecycle(log)
+            phase, _ = lifecycle.poll(session)
+            if phase == 'lobby' and lifecycle.lobby_phase == b'Matchmaking':
+                return '매칭 중에는 설치를 미뤄요. 매칭을 취소하거나 경기가 끝난 뒤 다시 시도해 주세요.'
             if phase == 'lobby':
                 return ''
             if phase == 'game':
                 return 'TFT 경기 중에는 업데이트를 미룹니다. 경기 종료 후 다시 시도해 주세요.'
     except (OSError, ValueError):
         pass
-    return '경기 종료를 확인할 수 없어 설치를 미뤘어요. TFT를 닫고 다시 시도해 주세요.'
+    return 'TFT 상태를 확인할 수 없어 설치를 미뤘어요. 홈 화면이 뜨면 다시 시도해 주세요. 계속되면 TFT를 종료한 뒤 업데이트해 주세요.'
 
 
 def packaged_install():

@@ -6,6 +6,11 @@ from pathlib import Path
 TRANSITION = re.compile(
     rb'^\[([\d.:-]+)\]\[\s*\d+\]TFT: \[(?:Standalone|Client)\] TFTLobbySubsystem_\d+: '
     rb'Entering LobbyState\[ETFTLobbyState::([A-Za-z]+)\]')
+# The first Home screen may remain open indefinitely before TFT creates
+# a lobby subsystem. Only accept the mode's own completed state transitions.
+FRONTEND = re.compile(
+    rb'^\[([\d.:-]+)\]\[\s*\d+\]TFT: \[Standalone\] BP_Mode_Frontend\d*_C_\d+: '
+    rb'Exiting state \[ETFTFrontendState::\w+\], Entering state \[ETFTFrontendState::(Home|Lobby|Journal)\]')
 LOBBY = {b'Frontend', b'SoloMode', b'Matchmaking', b'EndOfGameInterstitial', b'EndOfGameSummary'}
 
 
@@ -15,7 +20,7 @@ class MatchLifecycle:
     def __init__(self, path):
         self.path = Path(path)
         self.session = self.file_id = None
-        self.state = self.start = self.result = None
+        self.lobby_phase = self.state = self.start = self.result = None
         self.offset = 0
         self.partial = b''
         self.next_check = 0.0
@@ -33,13 +38,14 @@ class MatchLifecycle:
             # A previous client's log can remain on disk while the new one opens.
             birth = (session or '').partition(':')[2]
             if birth.isdigit() and stat.st_mtime + 2 < int(birth) / 10_000_000 - 11644473600:
+                self.lobby_phase = self.state = self.start = self.result = self.file_id = None
                 return None, None
             identity = stat.st_dev, stat.st_ino
             if self.file_id != identity or stat.st_size < self.offset:
                 self.file_id = identity
                 self.offset = max(0, stat.st_size - 8 * 1024 * 1024)
                 self.partial = b''
-                self.state = self.start = self.result = None
+                self.lobby_phase = self.state = self.start = self.result = None
             if stat.st_size != self.offset:
                 with self.path.open('rb') as stream:
                     stream.seek(self.offset)
@@ -48,6 +54,13 @@ class MatchLifecycle:
                         self.partial = lines.pop()[-8192:]
                         for line in lines:
                             if b'Entering LobbyState[' not in line:
+                                # Frontend can return a few seconds BEFORE the actual
+                                # end result. Never use it to end an observed match.
+                                if self.state != 'game' and b'Entering state [ETFTFrontendState::' in line:
+                                    screen = FRONTEND.match(line)
+                                    if screen and self.lobby_phase != b'Matchmaking':
+                                        self.state = 'lobby'
+                                        self.lobby_phase = screen[2]
                                 continue
                             transition = TRANSITION.match(line)
                             if transition:
@@ -57,11 +70,17 @@ class MatchLifecycle:
                                         self.start = stamp.decode('ascii')
                                         self.result = None
                                     self.state = 'game'
+                                    self.lobby_phase = None
                                 elif phase in LOBBY:
                                     if self.state == 'game' and phase in (b'EndOfGameInterstitial', b'EndOfGameSummary'):
                                         self.result = stamp.decode('ascii')
                                     self.state = 'lobby'
+                                    self.lobby_phase = phase
+                                elif self.state == 'lobby':
+                                    # A new, unrecognised transition invalidates old
+                                    # evidence that the client is safe to restart.
+                                    self.lobby_phase = self.state = None
                         self.offset = stream.tell()
         except OSError:
-            self.state = self.start = self.result = self.file_id = None
+            self.lobby_phase = self.state = self.start = self.result = self.file_id = None
         return self.state, self.start
