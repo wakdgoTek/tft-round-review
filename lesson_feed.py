@@ -106,16 +106,30 @@ def rss(raw):
                media.findtext('{*}description',''),entry.findtext('{*}author/{*}name',''))
 
 
+MIN_VIEWS = 50_000
+
+
 def search(key, patch, start):
     def api(route, **params):
-        return json.loads(fetch('https://www.googleapis.com/youtube/v3/'+route+'?'+urlencode(params), key))['items']
-    ids = []
-    for term in ['롤토체스 강의 '+patch, 'TFT guide '+patch]:
-        ids.extend(r['id']['videoId'] for r in api('search', part='id', type='video', q=term,
-                   publishedAfter=start, maxResults=50, order='viewCount'))
-    ids = list(dict.fromkeys(ids))
+        return json.loads(fetch('https://www.googleapis.com/youtube/v3/'+route+'?'+urlencode(params), key))
+    # No channelId or region filter. Bound calls even for a common search.
+    ids = {}
+    for term in ('롤토체스 강의 '+patch, '롤체 공략 '+patch, 'TFT guide '+patch,
+                 'TFT best comps '+patch, '롤토체스 운영 강의', 'TFT economy fundamentals'):
+        params = dict(part='snippet', type='video', q=term, maxResults=50, order='viewCount',
+                      publishedAfter=start, fields='items(id/videoId),nextPageToken')
+        if patch not in term:
+            del params['publishedAfter']
+        for _ in range(2):
+            page = api('search', **params)
+            for result in page['items']:
+                ids[result['id']['videoId']] = True
+            if not page.get('nextPageToken'):
+                break
+            params['pageToken'] = page['nextPageToken']
+    ids = list(ids)
     for i in range(0,len(ids),50):
-        for info in api('videos',part='snippet,statistics',id=','.join(ids[i:i+50])):
+        for info in api('videos',part='snippet,statistics',id=','.join(ids[i:i+50]))['items']:
             s = info['snippet']
             yield (info['id'],s['title'],s['publishedAt'],int(info['statistics'].get('viewCount',0)),
                    s['description'],s['channelTitle'])
@@ -128,14 +142,14 @@ def videos(rows, patch, now):
             published = datetime.fromisoformat(stamp.replace('Z','+00:00'))
         except ValueError:
             continue
-        if not VIDEO.fullmatch(uid) or views < 100000 or not published.tzinfo:
+        if not VIDEO.fullmatch(uid) or views < MIN_VIEWS or not published.tzinfo:
             continue
         if not timedelta(0) <= now-published <= timedelta(days=21):
             continue
         if set(re.findall(PATCH,title.lower())) != {patch}:
             continue
-        if not re.search(r'롤체|롤토체스|전략적 팀 전투|\bTFT\b',title,re.I) or not re.search(
-                r'강의|공략|가이드|운영|티어|guide|tier list|how to|best comps',title,re.I):
+        if not re.search(r'롤체|롤토체스|전략적 팀 전투|\bTFT\b|Teamfight Tactics',title,re.I) or not re.search(
+                r'강의|공략|가이드|운영|티어|빌드업|추천덱|guide|tier list|how to|best comps',title,re.I):
             continue
         if re.search(r'패치 전|패치 예상|미리보기|pbe|preview|#shorts',title,re.I):
             continue
@@ -165,15 +179,26 @@ def collect():
             count += bool(feed)
         except (OSError, ValueError, ET.ParseError):
             print('channel unavailable:',channel, file=sys.stderr)
+    found = []
     if os.getenv('YOUTUBE_DATA_API_KEY'):
         try:
-            rows.extend(list(search(os.environ['YOUTUBE_DATA_API_KEY'], patch,
-                            (now-timedelta(days=21)).strftime('%Y-%m-%dT%H:%M:%SZ'))))
-        except (OSError, ValueError,KeyError):
-            print('optional API unavailable',file=sys.stderr)
+            found = list(search(os.environ['YOUTUBE_DATA_API_KEY'], patch,
+                            (now-timedelta(days=21)).strftime('%Y-%m-%dT%H:%M:%SZ')))
+            rows.extend(found)
+        except (OSError, ValueError,KeyError) as error:
+            print('public search unavailable',getattr(error,'code',type(error).__name__),file=sys.stderr)
     if not rows:
         raise ValueError('no video feeds')
     clips = videos(rows,patch,now)
+    general = {}
+    for uid,title,stamp,views,desc,channel in found:
+        if not VIDEO.fullmatch(uid) or views < MIN_VIEWS or re.search(PATCH+'|시즌|#shorts|PBE|덱 공략|set '+r'\d', title,re.I):
+            continue
+        if (re.search(r'롤체|롤토체스|전략적 팀 전투|\bTFT\b|teamfight tactics',title,re.I)
+                and re.search(r'골드|레벨업|이자|돈 관리|운영법|연패|연승|체력 관리|economy|fundamentals|econ guide|leveling',title,re.I)):
+            general[uid] = dict(id=uid,title=title[:100],channel=channel[:45],views=views,date=stamp[:10])
+    print('global candidates',len(found),'global channels',len(set(r[5]for r in found)),
+          'general lessons',len(general),file=sys.stderr)
     for deck in decks:
         core = [unit['name'] for unit in deck['units'][:3]]
         matches = [(sum(name in caption for name in core)+(deck['title'].split()[0] in caption),clip['id'],seconds)
@@ -186,7 +211,8 @@ def collect():
         del clip['marks']
     print('channels',count,'eligible videos',len(clips),'decks',len(decks),'patch',patch,file=sys.stderr)
     return dict(schema=1, patch=patch, revision=notes['revision'], checked=now.astimezone(KST).date().isoformat(),
-                decks=decks, videos=clips)
+                decks=decks, videos=clips, general=sorted(general.values(),key=lambda v:v['views'],reverse=True)[:30],
+                scope='global' if found else 'channels', channels=len(set(r[5]for r in found)) if found else count)
 
 
 if __name__=='__main__':
