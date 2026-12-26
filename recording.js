@@ -6,11 +6,15 @@ const RecordingView = (() => {
   const agree=byId('vault-agree'), googleLogin=byId('vault-google');
   const quick=byId('vault-quick'),quickGoogle=byId('quick-google'),openLogin=byId('vault-open');
   document.querySelectorAll('#vault-dialog details p').forEach(p=>byId('quick-policy').append(p.cloneNode(true)));
-  function consentOptions(container){
+  function consentOptions(container,already=[]){
     const slot=byId(container);
-    slot.append(byId('login-consents').content.cloneNode(true));
+    slot.replaceChildren(byId('login-consents').content.cloneNode(true));
+    for(const input of slot.querySelectorAll('input[value]')){
+      if(already.includes(input.value))input.closest('label').remove();
+    }
     const all=slot.querySelector('.accept-all');
     const choices=[...slot.querySelectorAll('input[value]')];
+    all.closest('label').hidden=choices.length<2;
     const selected=()=>choices.filter(c=>c.checked).map(c=>c.value);
     const sync=()=>{
       const count=selected().length;
@@ -31,16 +35,76 @@ const RecordingView = (() => {
     byId('vault-message').textContent=message;
     byId('vault-progress').textContent=message;
   };
+  async function accountRequest(action,fields={}){
+    const response=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,...fields}),keepalive:action==='notice-seen'});
+    const r=await response.json();
+    if(!response.ok)throw Error(r.error||'계정 연결에 실패했어요.');
+    return r;
+  }
   async function account(action,fields={}){
     try{
-      const response=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({action,...fields})});
-      const r=await response.json();
-      if(!response.ok)throw Error(r.error||'계정 연결에 실패했어요.');
+      await accountRequest(action,fields);
       if(action==='logout'||action==='delete'){location.reload();return;}
       await refresh();
     }catch(e){vaultStatus(e.message);}
   }
+  const upgrade=byId('upgrade-options'),saveOptions=byId('upgrade-save');
+  let lastNotice='',savingOptions=false;
+  function offerOptions(data){
+    const v=data.vault,id=v?.optionNotice;
+    if(!id || id===lastNotice || !v.connected || v.busy || data.active || data.analysis ||
+        data.unitPending || data.queued?.length || data.matches?.some(m=>m.status==='recording') ||
+        document.hidden || !document.hasFocus() || !panel.getClientRects().length ||
+        document.querySelector('dialog[open]') || document.activeElement?.matches('input,textarea,select'))return;
+    const enabled=[];
+    if(v.study)enabled.push('pose-v1');
+    if(data.betaConsent)enabled.push('beta-1');
+    if(enabled.length===2)return;
+    const existing=byId('upgrade-existing'),problem=byId('upgrade-problem');
+    existing.hidden=!enabled.length;
+    existing.textContent=enabled.length?(v.study?'기물 인식 학습':'익명 오류 통계')+' 참여는 유지돼요.':'';
+    const options=consentOptions('upgrade-consents',enabled);
+    const update=()=>{saveOptions.disabled=savingOptions || !options.selected().length;};
+    byId('upgrade-consents').onchange=update;
+    problem.textContent='';
+    update();
+    upgrade.showModal();
+    lastNotice=id;
+    // Record display separately from grants, even when dismissed with Escape.
+    const acknowledge=()=>accountRequest('notice-seen',{id}).then(()=>true).catch(()=>{
+      problem.textContent='안내 확인을 저장하지 못했어요. 연결이 복구되면 다시 표시될 수 있어요.';
+      return false;
+    });
+    let receipt=acknowledge();
+    saveOptions.onclick=async()=>{
+      const optIns=options.selected();
+      if(!optIns.length || savingOptions)return;
+      savingOptions=true;
+      options.lock(true);
+      byId('upgrade-close').disabled=byId('upgrade-skip').disabled=true;
+      update();
+      try{
+        if(!await receipt)receipt=acknowledge();
+        if(!await receipt)return;
+        await accountRequest('notice-accept',{id,optIns});
+        upgrade.close();
+        await refresh();
+      }catch(e){
+        problem.textContent=e.message||'선택을 저장하지 못했어요. 다시 시도하세요.';
+      }finally{
+        savingOptions=false;
+        byId('upgrade-close').disabled=byId('upgrade-skip').disabled=false;
+        options.lock(false);
+        update();
+      }
+    };
+  }
+  byId('upgrade-close').onclick=byId('upgrade-skip').onclick=()=>upgrade.close();
+  upgrade.oncancel=e=>{if(savingOptions)e.preventDefault();};
+  window.addEventListener('focus',()=>{
+    if(currentState?.vault?.optionNotice && !upgrade.open)refresh();
+  });
   function showAccount(data){
     const v=data.vault;
     byId('vault').hidden=!v;
@@ -336,7 +400,7 @@ const RecordingView = (() => {
       byId('history-warning').textContent = data.historyUnavailable ? '기록 폴더를 열 수 없습니다. 다시 확인 중입니다.' :
         data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
       if (data.historyUnavailable) data.matches = currentState?.matches || [];
-      if(betaRevision!==optRevision || opt.disabled){
+      if(betaRevision!==optRevision || optSaving){
         data.betaConsent=currentState?.betaConsent;
         data.betaNotice=currentState?.betaNotice;
       }
@@ -351,6 +415,7 @@ const RecordingView = (() => {
       if (data.active || data.matches.some(m=>m.status==='recording'))
         window.dispatchEvent(new Event('experiment-recording'));
       panel.hidden = false;
+      offerOptions(data);
       byId('recorder-enabled').checked = data.enabled;
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
       if (!settingsDirty) byId('share-stats').checked = Boolean(data.shareStats);

@@ -15,9 +15,9 @@ function fixture(){
   }},getAlarm:async()=>null,setAlarm:async()=>{},transactionSync:fn=>fn()};
   const vault=new Vault({storage:store},{GOOGLE_CLIENT_ID:client});
   const run=(path,headers={},body='{}')=>vault.fetch(new Request('https://internal/'+path,{method:'POST',headers,body}));
-  async function login(who=owner) {
+  async function login(who=owner,notice) {
     const {nonce}=await (await run('challenge')).json();
-    const data=JSON.stringify({who,nonce});
+    const data=JSON.stringify({who,nonce,notice});
     const {token}=await (await run('login',{},data)).json();
     assert.equal((await run('login',{},data)).status,401);
     const hash=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(token))).toString('hex');
@@ -143,4 +143,30 @@ test('login choices are validated atomically, isolated and independent on withdr
   await run('delete',same);
   assert.deepEqual(await prefs(await login()),[false,false]);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM diagnostics_consent').get().n,1);
+});
+
+test('upgrade dialog is per account and independent of both grants',async()=>{
+  const {login,run,db}=fixture(),version='review-options-v1';
+  const list=async h=>(await run('list',h)).json();
+  const send=(h,data)=>run('participation',h,JSON.stringify(data));
+  const a=await login(),b=await login('e'.repeat(64),version);
+  assert.equal((await list(a)).pendingNotice,version);
+  assert.equal((await list(b)).pendingNotice,null);
+  assert.equal((await send(a,{seen:'wrong'})).status,400);
+  assert.equal((await send(a,{seen:version,accept:['beta-1']})).status,400);
+  assert.equal((await list(a)).pendingNotice,version);
+  assert.equal((await send(a,{seen:version})).status,200);
+  const again=await login();
+  const saved=await list(again);
+  assert.deepEqual([saved.pendingNotice,saved.study,saved.beta],[null,false,false]);
+  const c=await login('c'.repeat(64));
+  await send(c,{accept:['pose-v1']});
+  assert.equal((await list(c)).pendingNotice,version);
+  await send(c,{accept:['beta-1']});
+  assert.equal((await list(c)).pendingNotice,null);
+  await send(c,{terms:'beta-1',enable:false});
+  assert.equal((await list(c)).pendingNotice,null);
+  await run('delete',again);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM seen_notice').get().n,2);
+  assert.equal((await list(await login())).pendingNotice,version);
 });

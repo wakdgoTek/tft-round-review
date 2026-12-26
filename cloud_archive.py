@@ -5,6 +5,7 @@ from http.client import HTTPSConnection, HTTPException
 import io
 import json
 import re
+import secrets
 import threading
 import time
 import zlib
@@ -18,11 +19,17 @@ HOST = 'hexnote-vault.hexnote.workers.dev'
 TERMS = 'vault-v1'
 STUDY = 'pose-v1'
 BETA = 'beta-1'
+NOTICE = 'review-options-v1'
 LIMIT = 512 * 1024
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
 FULL = '무료 보관 한도에 도달해 새 기록을 중지했어요.'
 NO_AUTH = '로그인이 만료됐어요. Google로 다시 연결하세요.'
+
+
+def valid_choices(choices):
+    return (isinstance(choices,list) and len(choices)<=2 and all(t in (STUDY,BETA) for t in choices)
+            and len(set(choices))==len(choices))
 
 
 class StorageError(ValueError):
@@ -119,6 +126,8 @@ class CloudArchive:
         self.transport=transport
         self.mutex=threading.RLock()
         self.setup_notice=''
+        self.notice_id=''
+        self.notice_seen=False
         self.study=False
         self.study_message=''
         self.token=''
@@ -137,13 +146,15 @@ class CloudArchive:
     def snapshot(self):
         return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
                     study=self.study,studyMessage=self.study_message,quickStart=self.quick_start_available(),
-                    setupNotice=self.setup_notice)
+                    setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id)
 
     def reset(self):
         self.rec.beta.reset(0)
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
         self.setup_notice=''
+        self.notice_id=''
+        self.notice_seen=False
         self.study=False
         self.study_message=''
         self.token=''
@@ -177,7 +188,7 @@ class CloudArchive:
             self.rec.beta.reset((self.rec.beta.since or time.time()) if enabled else 0)
             return {'betaConsent':enabled}
 
-    def connect(self,token,opt_ins=()):
+    def connect(self,token,opt_ins=(),*,interactive=False):
         if not re.fullmatch('[a-f0-9]{64}',token):
             raise StorageError(NO_AUTH)
         data=self.transport('/list',token)
@@ -206,6 +217,11 @@ class CloudArchive:
                 self.setup_notice='선택 동의 저장을 확인하지 못했어요. 계정 관리에서 다시 연결해 확인하세요.'
         self.rec.beta.reset((self.rec.beta.since or time.time()) if beta else 0)
         self.study_message=''
+        if (not interactive and data.get('pendingNotice')==NOTICE and not self.notice_seen
+                and not (self.study and beta)):
+            self.notice_id=self.notice_id or secrets.token_hex(16)
+        else:
+            self.notice_id=''
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
@@ -228,10 +244,10 @@ class CloudArchive:
                 with self.mutex:
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
-                    token=self.transport('/login',payload=data)['token']
+                    token=self.transport('/login',payload=dict(data,notice=NOTICE))['token']
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
-                    self.connect(token,opt_ins)
+                    self.connect(token,opt_ins,interactive=True)
                     try:
                         self.credentials.remove()
                         if remember:
@@ -253,6 +269,33 @@ class CloudArchive:
         finally:
             self.busy=False
 
+    def _notice(self, payload):
+        # The UI handle is random, local and invalidated on account changes.
+        if not self.token or not self.notice_id or payload.get('id')!=self.notice_id:
+            raise StorageError('계정 상태가 바뀌었어요. 보관함에서 설정을 확인하세요.')
+        if payload['action']=='notice-seen':
+            if self.notice_seen or set(payload)!={'action','id'}:
+                raise StorageError('안내 상태를 확인하세요.')
+            ack=self.transport('/participation',self.token,dict(seen=NOTICE))
+            if not isinstance(ack,dict) or ack.get('seen')!=NOTICE:
+                raise StorageError(OFFLINE)
+            self.notice_seen=True
+            return
+        choices=payload.get('optIns')
+        if not self.notice_seen or not choices or not valid_choices(choices):
+            raise StorageError('참여할 항목을 선택하세요.')
+        grants=[t for t in choices if not (self.study if t==STUDY else self.rec.beta.since)]
+        if grants:
+            ack=self.transport('/participation',self.token,dict(accept=grants))
+            if not isinstance(ack,dict) or ack.get('accepted')!=grants:
+                raise StorageError(OFFLINE)
+            if STUDY in grants:
+                self.study=True
+                self.study_message='다음 경기부터 참여합니다.'
+            if BETA in grants:
+                self.rec.beta.reset(time.time())
+        self.notice_id=''
+
     def action(self,payload,*,startup=None):
         op=payload.get('action')
         if op=='cancel':
@@ -261,10 +304,16 @@ class CloudArchive:
         with self.mutex:
             if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
                 raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
+            if op in ('notice-seen','notice-accept'):
+                try:
+                    return self._notice(payload)
+                except NETWORK as exc:
+                    if isinstance(exc,StorageError):
+                        raise
+                    raise StorageError(OFFLINE) from exc
             if op=='login' and not self.token and payload.get('terms')==TERMS and payload.get('agree') is True:
                 opt_ins=payload.get('optIns',[])
-                if (not isinstance(opt_ins,list) or len(opt_ins)>2 or any(t not in (STUDY,BETA) for t in opt_ins)
-                        or len(set(opt_ins))!=len(opt_ins)):
+                if not valid_choices(opt_ins):
                     raise ValueError('선택 동의 항목을 확인하세요.')
                 remember=payload.get('remember') is True
                 launch=None

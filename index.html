@@ -154,6 +154,20 @@
               </details>
             </fieldset>
           </template>
+          <dialog id="upgrade-options" aria-labelledby="upgrade-title" aria-describedby="upgrade-info">
+            <button type="button" id="upgrade-close" aria-label="안내 닫기">×</button>
+            <header><img src="/app.ico" width="40" height="40" alt="">헥스노트 업데이트</header>
+            <h2 id="upgrade-title">앱 개선에 참여할까요?</h2>
+            <p id="upgrade-info">로그인은 유지됐어요. 원하는 항목만 선택하면 다음 경기부터 적용돼요.</p>
+            <p id="upgrade-existing" hidden></p>
+            <div id="upgrade-consents"></div>
+            <p class="upgrade-help">건너뛰어도 복기는 그대로 이용할 수 있어요. 나중에 내 복기 보관함에서 변경할 수 있어요.</p>
+            <p id="upgrade-problem" role="alert"></p>
+            <footer>
+              <button type="button" id="upgrade-skip" class="secondary">건너뛰기</button>
+              <button type="button" id="upgrade-save" class="primary" disabled>선택한 항목에 동의</button>
+            </footer>
+          </dialog>
           <dialog id="vault-dialog" aria-labelledby="vault-welcome">
             <button type="button" id="vault-close" aria-label="로그인 창 닫기">×</button>
             <img src="/app.ico" width="66" height="66" alt="">

@@ -121,6 +121,60 @@ class ArchiveTests(unittest.TestCase):
         self.creds.save.assert_not_called()
         start.configure.assert_not_called()
 
+    def test_restore_notice_is_not_permission_and_cannot_cross_accounts(self):
+        v=self.v
+        seen=set()
+        def transport(path,token,payload=None):
+            if path=='/list':
+                return dict(rows=[],available=True,study=True,studyTerms=ca.STUDY,
+                            pendingNotice=None if token in seen else ca.NOTICE)
+            self.assertEqual(path,'/participation')
+            if payload==dict(seen=ca.NOTICE):
+                seen.add(token)
+                return payload
+            self.assertEqual(payload,dict(accept=[ca.BETA]))
+            return dict(accepted=payload['accept'])
+        v.transport=transport
+        self.creds.load.return_value='a'*64
+        with patch('google_login.authenticate') as auth:
+            v.restore()
+            auth.assert_not_called()
+        handle=v.snapshot()['optionNotice']
+        self.assertTrue(handle)
+        save=dict(action='notice-accept',id=handle,optIns=[ca.BETA])
+        with self.assertRaises(ValueError):
+            v.action(save)
+        v.action(dict(action='notice-seen',id=handle))
+        self.assertTrue(v.study)
+        self.assertFalse(v.snapshot()['optionNotice'] or self.rec.beta.since)
+        for invalid in [[],['old'],[ca.BETA,ca.BETA],True]:
+            with self.assertRaises(ValueError):
+                v.action(dict(save,optIns=invalid))
+        v.action(save)
+        self.assertTrue(self.rec.beta.since and v.study)
+        v.reset()
+        v.restore()
+        self.assertFalse(v.snapshot()['optionNotice'])
+        v.connect('b'*64)
+        self.assertTrue(v.snapshot()['optionNotice'])
+        with self.assertRaises(ValueError):
+            v.action(save)
+        self.assertFalse(self.rec.beta.since)
+
+    def test_interactive_login_never_repeats_choices_and_failed_notice_is_retryable(self):
+        v=self.v
+        v.transport=Mock(return_value=dict(rows=[],available=True,pendingNotice=ca.NOTICE))
+        v.connect('a'*64,interactive=True)
+        self.assertFalse(v.snapshot()['optionNotice'])
+        v.connect('b'*64)
+        handle=v.snapshot()['optionNotice']
+        v.transport.side_effect=OSError()
+        with self.assertRaises(ca.StorageError):
+            v.action(dict(action='notice-seen',id=handle))
+        self.assertEqual(v.snapshot()['optionNotice'],handle)
+        self.assertTrue(v.available)
+        self.assertFalse(self.rec.beta.since or v.study)
+
     def test_scoped_opt_ins_survive_same_account_only(self):
         self.rec.beta_path.write_text('{"betaV1":1}')
         rec=self.restart()

@@ -18,7 +18,7 @@ export async function verifyGoogle(jwt,client,nonce,jwks=keys){
 }
 
 // Models are rebuilt from live, consenting samples. No persistent weights or public sample API.
-const STUDY='pose-v1', BETA='beta-1', STUDY_MAX=24*1024;
+const NOTICE='review-options-v1', STUDY='pose-v1', BETA='beta-1', STUDY_MAX=24*1024;
 function parseStudy(packet){
   if(packet?.terms!==STUDY || !Number.isSafeInteger(packet.season) || packet.season<1 || packet.season>999 ||
      typeof packet.version!=='string' || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(packet.version) ||
@@ -87,9 +87,9 @@ export default {async fetch(req,env){
   const bound=env.VAULT.get(env.VAULT.idFromName('hexnote-private-v1'));
   try{
     if(pathname==='/login'){
-      const {credential,nonce}=await req.json();
+      const {credential,nonce,notice}=await req.json();
       const who=await verifyGoogle(credential,env.GOOGLE_CLIENT_ID,nonce);
-      return bound.fetch('https://internal/login',{method:'POST',body:JSON.stringify({who,nonce})});
+      return bound.fetch('https://internal/login',{method:'POST',body:JSON.stringify({who,nonce,notice:notice===NOTICE?NOTICE:undefined})});
     }
     if(pathname==='/challenge')return bound.fetch('https://internal/challenge');
     const raw=req.headers.get('authorization')||'';
@@ -113,6 +113,7 @@ export class Vault{
       'CREATE INDEX IF NOT EXISTS expiry ON reports(created);'+
       'CREATE INDEX IF NOT EXISTS valid_until ON sessions(until);'+
       'CREATE INDEX IF NOT EXISTS nonce_until ON challenge(until);'+
+      'CREATE TABLE IF NOT EXISTS seen_notice(owner TEXT PRIMARY KEY,version TEXT);'+
       'CREATE TABLE IF NOT EXISTS diagnostics_consent(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
       'CREATE TABLE IF NOT EXISTS participation(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
       'CREATE TABLE IF NOT EXISTS study(owner TEXT,id TEXT,created INTEGER,model TEXT,payload TEXT,n INTEGER,tested INTEGER,agree INTEGER,PRIMARY KEY(owner,id));'+
@@ -129,6 +130,7 @@ export class Vault{
     this.sql.exec('DELETE FROM members WHERE agreed<=? AND owner NOT IN (SELECT owner FROM sessions) AND owner NOT IN (SELECT owner FROM reports)',now-30*DAY);
     this.sql.exec('DELETE FROM participation WHERE owner NOT IN (SELECT owner FROM members)');
     this.sql.exec('DELETE FROM diagnostics_consent WHERE owner NOT IN (SELECT owner FROM members)');
+    this.sql.exec('DELETE FROM seen_notice WHERE owner NOT IN (SELECT owner FROM members)');
   }
   async alarm(){
     this.clean(Date.now());
@@ -153,7 +155,7 @@ export class Vault{
       return reply(200,{nonce,client:this.client});
     }
     if(path==='/login'){
-      const {nonce,who}=await req.json();
+      const {nonce,who,notice}=await req.json();
       const token=random(),key=await digest(token);
       return this.store.transactionSync(()=>{
         if(!valid(who)||!this.one('SELECT 1 FROM challenge WHERE nonce=? AND until>?',nonce,Date.now()))return reply(401);
@@ -162,6 +164,8 @@ export class Vault{
         this.sql.exec('INSERT OR REPLACE INTO members VALUES(?,?,?)',who,TERMS,now);
         this.sql.exec('DELETE FROM sessions WHERE owner=?',who);
         this.sql.exec('INSERT INTO sessions VALUES(?,?,?)',key,who,now+30*DAY);
+        // An interactive sign-in already displayed the same optional choices.
+        if(notice===NOTICE)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
         return reply(200,{token});
       });
     }
@@ -178,6 +182,12 @@ export class Vault{
       let packet;
       try{packet=JSON.parse(new TextDecoder().decode(data))}catch{return reply(400)}
       if(path==='/participation'){
+        // Seeing or closing the dialog grants no permission.
+        if(packet?.seen!==undefined){
+          if(packet.seen!==NOTICE||Object.keys(packet).length!==1)return reply(400);
+          this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
+          return reply(200,{seen:NOTICE});
+        }
         // Login grants are additive. An unchecked box must not delete earlier samples.
         // This database stores the preference only. Anonymous counters use a separate service.
         if(Array.isArray(packet?.accept)){
@@ -227,12 +237,15 @@ export class Vault{
     if(path==='/list'){
       const rows=this.sql.exec('SELECT info,created FROM reports WHERE owner=? AND created>? ORDER BY created DESC',who,now-TTL).toArray();
       const beta=!!this.one('SELECT 1 FROM diagnostics_consent WHERE owner=? AND terms=?',who,BETA);
-      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA});
+      const seen=this.one('SELECT 1 FROM seen_notice WHERE owner=? AND version=?',who,NOTICE);
+      if(!seen && consent && beta)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
+      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA,
+        pendingNotice:!seen && !(consent && beta)?NOTICE:null});
     }
     if(path==='/logout'){this.sql.exec('DELETE FROM sessions WHERE key=?',key);return reply(200)}
     if(path==='/delete'){
       this.store.transactionSync(()=>{
-        for(const table of ['sessions','reports','study','participation','diagnostics_consent','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
+        for(const table of ['sessions','reports','study','participation','diagnostics_consent','seen_notice','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
       });
       return reply(200);
     }

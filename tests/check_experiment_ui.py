@@ -255,6 +255,60 @@ def check_account(browser,folder):
         assert not errors,errors
 
 
+def check_upgrade_options(browser, folder):
+    from recordings import Recorder
+    from unittest.mock import Mock
+    import cloud_archive as ca
+    for mode in ('skip','escape','both','remaining'):
+        errors=[]
+        sent=[]
+        creds=Mock()
+        creds.load.return_value='a'*64
+        def transport(path,token,payload=None):
+            assert token=='a'*64
+            if path=='/list':
+                return dict(rows=[],available=True,pendingNotice=None if sent else ca.NOTICE,
+                            study=mode=='remaining',studyTerms=ca.STUDY)
+            assert path=='/participation'
+            sent.append(payload)
+            if 'seen' in payload:
+                return {'seen':ca.NOTICE}
+            return {'accepted':payload['accept']}
+        rec=Recorder(folder,lambda:'19.2',None,vault_credentials=creds)
+        rec.vault.transport=transport
+        rec.vault.restore()
+        with session(browser,folder,errors,rec) as page:
+            loc=page.locator
+            box=loc('#upgrade-options')
+            expect(box).to_be_visible()
+            expect(loc('#upgrade-save')).to_be_disabled()
+            expect(loc('#vault-dialog')).not_to_be_visible()
+            if mode=='skip':
+                loc('#upgrade-skip').click()
+            elif mode=='escape':
+                page.keyboard.press('Escape')
+            elif mode=='both':
+                box.locator('.accept-all').check()
+                loc('#upgrade-save').click()
+            else:
+                expect(box.locator('[value="pose-v1"]')).to_have_count(0)
+                expect(box.locator('.accept-all')).not_to_be_visible()
+                box.locator('[value="beta-1"]').check()
+                loc('#upgrade-save').click()
+            expect(box).not_to_be_visible()
+            page.wait_for_function("()=>document.querySelector('#vault-state').textContent.includes('연결됨')")
+            page.reload()
+            expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
+            expect(box).not_to_be_visible()
+            assert sent[0]==dict(seen=ca.NOTICE)
+            if mode in ('skip','escape'):
+                assert len(sent)==1 and not rec.vault.study and not rec.beta.since
+            else:
+                assert sent[1:]==[dict(accept=[ca.STUDY,ca.BETA] if mode=='both' else [ca.BETA])]
+                assert rec.vault.study and rec.beta.since
+            assert not errors,errors
+
+
 def check_login_choices(browser, folder):
     from recordings import Recorder
     from unittest.mock import Mock
@@ -1215,6 +1269,7 @@ if __name__ == '__main__':
             check_account(browser, folder / 'account')
             check_quick_start(browser, folder / 'quick')
             check_login_choices(browser, folder / 'choices')
+            check_upgrade_options(browser, folder / 'upgrade')
             check_history(browser, folder / 'archive')
             check_builtin_recovery(browser, folder / 'recovery')
             check(browser, folder)
