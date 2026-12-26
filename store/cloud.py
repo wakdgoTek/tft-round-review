@@ -98,6 +98,26 @@ def previous_package(row):
     return items[0]
 
 
+def free_pricing(row):
+    pricing = row.get('pricing') or {}
+    return (pricing.get('priceId') == 'Free' and not pricing.get('marketSpecificPricings'))
+
+
+def inspect_pending(row):
+    # Diagnostic only. Never log the returned submission, URLs or untrusted fields.
+    print('Free base price without overrides', free_pricing(row),
+          'immediate publication', row.get('targetPublishMode') == 'Immediate')
+    try:
+        package = previous_package(row)
+        number = package['version']
+        if re.fullmatch(r'[0-9]{1,5}([.][0-9]{1,5}){3}', number):
+            print('Pending x64 package', number)
+            return
+    except (KeyError, ValueError, TypeError, AttributeError):
+        pass
+    print('Pending package metadata not ready or not single x64')
+
+
 def replacement(draft, published, package_name):
     require(draft['status'] == 'PendingCommit', 'Unexpected draft status')
     copy = deepcopy(draft)
@@ -131,11 +151,15 @@ def sync(store, release, publish):
     app = store()
     require(app['id'] == PRODUCT and app['packageIdentityName'] == os.environ['STORE_IDENTITY'],
             'Partner Center ID mismatch')
-    print('Partner Center product verified', PRODUCT, flush=True)
+    if os.environ.get('STORE_MODE'):
+        print('Partner Center product verified', PRODUCT, flush=True)
     pending = app.get('pendingApplicationSubmission')
     if pending:
-        status = store('/submissions/' + submission_id(pending) + '/status')['status']
+        path = '/submissions/' + submission_id(pending)
+        status = store(path + '/status')['status']
         require(status in BUSY, 'Existing draft, rejection or failed submission. Inspect Partner Center.')
+        if not publish:
+            inspect_pending(store(path))
         return 'Waiting for current submission: ' + status
     live = app.get('lastPublishedApplicationSubmission')
     if not live:
@@ -146,6 +170,7 @@ def sync(store, release, publish):
     state, target = plan(tag, current, False)
     if state == 'current':
         return 'Store is current: ' + current
+    require(free_pricing(published), 'Check Store free pricing before submission')
     require(published['targetPublishMode'] == 'Immediate', 'Review Store publishing settings')
     package = Path(prepare(release, target)['package'])
     if not publish:
@@ -182,6 +207,7 @@ def main():
     require(mode in ('check','publish'), 'Invalid operation')
     if mode == 'publish':
         require(os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_run'), 'Manual submit is disabled')
+    print('Store operation', mode, 'for', release['tag_name'], flush=True)
     print(sync(partner(access_token()), release, mode == 'publish'))
 
 

@@ -41,6 +41,22 @@ class StoreSync(unittest.TestCase):
         self.assertIn('Read-only',cloud.sync(call,self.release,False))
         cloud.upload.assert_not_called()
 
+    def test_check_pending_inspects_without_writing(self):
+        pending = dict(self.app, pendingApplicationSubmission={'id':'8'})
+        call = Mock(side_effect=[pending, dict(status='PreProcessing'), self.published])
+        self.assertIn('Waiting', cloud.sync(call, self.release, False))
+        self.assertEqual([item.args for item in call.call_args_list],
+                         [(), ('/submissions/8/status',), ('/submissions/8',)])
+        cloud.prepare.assert_not_called()
+
+    def test_unverified_pricing_stops_before_draft(self):
+        for price in (None, {}, {'priceId':'Tier1'}, {'priceId':'Free','marketSpecificPricings':{'KR':'Tier2'}}):
+            call = Mock(side_effect=[self.app,dict(self.published,pricing=price)])
+            with self.assertRaisesRegex(ValueError,'free pricing'):
+                cloud.sync(call, self.release, True)
+            self.assertEqual(call.call_count,2)
+        cloud.prepare.assert_not_called()
+
     def test_changed_state_stops_before_draft(self):
         call=Mock(side_effect=[self.app,self.published,dict(self.app,pendingApplicationSubmission={'id':'5'})])
         with self.assertRaises(ValueError):
