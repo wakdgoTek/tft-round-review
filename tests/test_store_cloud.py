@@ -1,0 +1,80 @@
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+from store import cloud
+
+
+class StoreSync(unittest.TestCase):
+    def setUp(self):
+        self.release = dict(tag_name='v0.66.0', id=10)
+        self.app = dict(id=cloud.PRODUCT, packageIdentityName='HexNote', lastPublishedApplicationSubmission={'id':'1'})
+        self.published = dict(id='1', status='Published', pricing={'priceId':'Free'}, targetPublishMode='Immediate',
+                              applicationPackages=[dict(version='1.0.0.0', fileStatus='Uploaded', architecture='X64')])
+        self.draft = dict(self.published, id='2', status='PendingCommit', fileUploadUrl='https://test.blob.core.windows.net/x?test')
+        for p in [patch.dict(os.environ, STORE_IDENTITY='HexNote'),
+                  patch.object(cloud, 'prepare', return_value={'package':'HexNote-1.66.0.0-x64.msix'}),
+                  patch.object(cloud, 'api', return_value=self.release), patch.object(cloud, 'upload')]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_no_first_publication_or_current_or_newer(self):
+        call=Mock(return_value=dict(self.app, lastPublishedApplicationSubmission=None))
+        self.assertIn('first',cloud.sync(call,self.release,True))
+        for v in ('1.66.0.0','1.67.0.0'):
+            self.published['applicationPackages'][0]['version']=v
+            call=Mock(side_effect=[self.app,self.published])
+            self.assertIn('current',cloud.sync(call,self.release,True))
+        cloud.prepare.assert_not_called()
+
+    def test_never_mutate_pending_submission(self):
+        pending=dict(self.app,pendingApplicationSubmission={'id':'8'})
+        for status in ('PendingCommit','CertificationFailed','CommitFailed','PublishFailed'):
+            with self.assertRaises(ValueError):
+                cloud.sync(Mock(side_effect=[pending,dict(status=status)]),self.release,True)
+        for status in cloud.BUSY:
+            self.assertIn('Waiting',cloud.sync(Mock(side_effect=[pending,dict(status=status)]),self.release,True))
+        cloud.prepare.assert_not_called()
+
+    def test_check_never_writes(self):
+        call=Mock(side_effect=[self.app,self.published])
+        self.assertIn('Read-only',cloud.sync(call,self.release,False))
+        cloud.upload.assert_not_called()
+
+    def test_changed_state_stops_before_draft(self):
+        call=Mock(side_effect=[self.app,self.published,dict(self.app,pendingApplicationSubmission={'id':'5'})])
+        with self.assertRaises(ValueError):
+            cloud.sync(call,self.release,True)
+        cloud.upload.assert_not_called()
+
+    def test_commit_after_upload(self):
+        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,self.draft,{},dict(status='CommitStarted')])
+        self.assertIn('CommitStarted',cloud.sync(call,self.release,True))
+        self.assertEqual(call.call_args_list[5].args,('/submissions/2/commit','POST'))
+        data=call.call_args_list[4].args[2]
+        self.assertEqual(data['pricing'],self.published['pricing'])
+        self.assertEqual([p['fileStatus'] for p in data['applicationPackages']],['PendingDelete','PendingUpload'])
+        cloud.upload.assert_called_once()
+
+    def test_no_commit_if_upload_failed(self):
+        cloud.upload.side_effect=RuntimeError('upload error')
+        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,self.draft])
+        with self.assertRaises(RuntimeError):
+            cloud.sync(call,self.release,True)
+        self.assertEqual(call.call_count,5)
+
+    def test_invalid_identity_and_changed_price_blocked(self):
+        with self.assertRaises(ValueError):
+            cloud.sync(Mock(return_value=dict(self.app,id='unknown')),self.release,True)
+        with self.assertRaises(ValueError):
+            cloud.replacement(dict(self.draft,pricing={'priceId':'Tier1'}),self.published,'a.msix')
+        with self.assertRaises(ValueError):
+            cloud.replacement(dict(self.draft,targetPublishMode='Manual'),self.published,'a.msix')
+
+    def test_no_redirected_upload(self):
+
+        with self.assertRaises(ValueError):
+            actual_upload('https://untrusted.invalid/?test',None)
+
+
+actual_upload = cloud.upload

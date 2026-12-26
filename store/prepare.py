@@ -1,6 +1,7 @@
 """Prepare the latest verified HexNote MSIX for Partner Center, without storing credentials."""
 import argparse
 import hashlib
+import os
 import json
 from pathlib import Path
 import re
@@ -102,7 +103,7 @@ def prepare(release, target):
     require(len(assets) == 1 and re.fullmatch('sha256:[a-f0-9]{64}', assets[0].get('digest') or ''),
             'Missing release EXE digest')
     runs = api('actions/runs?event=push&status=success&head_sha=' + sha)['workflow_runs']
-    identity = {k: gh('variable', 'get', k, '-R', REPO) for k in (
+    identity = {k: os.environ[k] if os.environ.get('GITHUB_ACTIONS') == 'true' else gh('variable', 'get', k, '-R', REPO) for k in (
         'STORE_IDENTITY', 'STORE_PUBLISHER', 'STORE_PUBLISHER_NAME', 'STORE_APP_NAME')}
     require(all(identity.values()), 'Missing Partner Center identity')
     OUT.mkdir(parents=True, exist_ok=True)
