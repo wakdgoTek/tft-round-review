@@ -230,12 +230,9 @@ python -m pip install -r requirements-build.txt
 
 `dist/`에 EXE, `SHA256SUMS.txt`, 런타임 라이선스가 생성됩니다. `Build.ps1`은 EXE를 실행해 임베드된 화면 파일, 로컬 서버, 예시 데이터와 기물 도감을 확인한 뒤 체크섬을 기록합니다.
 
-GitHub의 **Actions → Windows build and release → Run workflow**에서 Windows 빌드를 실행할 수 있습니다. 정식 배포는 `VERSION`을 올린 커밋과 같은 버전의 태그를 푸시하면 시작됩니다. 테스트, 설치와 바로가기 확인, EXE 실행 확인, 체크섬 검증이 끝나면 설치 EXE와 휴대용 EXE를 GitHub Releases에 공개합니다. 예를 들어 `VERSION`이 `0.6.2`이면 다음 명령을 사용합니다.
+현재 배포 브랜치의 `VERSION`을 더 높은 정식 버전으로 올려 푸시하면 GitHub Actions에서 테스트와 Windows 설치 검증을 진행합니다. 검증이 끝나면 해당 커밋에 버전 태그를 붙이고 설치판과 포터블을 GitHub Releases에 공개합니다. 버전이 그대로인 일반 코드 수정은 배포하지 않습니다. 기존 방식의 정식 태그 푸시도 지원합니다.
 
-```powershell
-git tag v0.6.2
-git push --atomic origin main v0.6.2
-```
+같은 빌드의 MSIX는 별도 보관합니다. 헥스노트 관리 PC의 예약 작업이 3시간마다 GitHub 최신판과 Microsoft Store를 대조하고 파트너 센터의 제출이 가능해지면 최신판을 심사에 제출합니다. 로그인 만료나 심사 반려 등은 관리자 확인이 필요합니다. [검증과 운영 절차](store/README.md)를 참고하세요.
 
 GitHub 토큰과 OpenAI API 키는 소스나 빌드에 포함되지 않습니다.
 

@@ -8,6 +8,10 @@ on:
         required: false
         type: string
   push:
+    # Only version changes on the release branches or an explicit stable tag publish.
+    # GitHub does not evaluate paths for tag pushes.
+    branches: [feature/round-experiment-p0, main]
+    paths: [VERSION]
     tags:
       - 'v*.*.*'
 
@@ -16,7 +20,10 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,12 +35,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-build.txt
       - name: Check release version
-        if: github.ref_type == 'tag'
+        id: version
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $expected = 'v' + (Get-Content -Raw VERSION).Trim()
-          if ($expected -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Use a stable version in VERSION." }
-          if ($env:GITHUB_REF_NAME -cne $expected) { throw "Tag must match VERSION ($expected)." }
+          if ($expected -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw "Use a stable version in VERSION." }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $expected) { throw "Tag must match VERSION ($expected)." }
+          "tag=$expected" >> $env:GITHUB_OUTPUT
       - name: Install pinned build dependencies
         run: python -m pip install -r requirements-build.txt
       - name: Verify combat rules and equipment analysis
@@ -41,7 +50,7 @@ jobs:
       - name: Test the release updater
         run: python -m unittest discover -s tests
       - name: Verify the live server for shared data builds
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         env:
           TFT_RELEASE_TEST_RIOT_ID: ${{ secrets.TFT_RELEASE_TEST_RIOT_ID }}
           TFT_RELEASE_TEST_PLATFORM: ${{ vars.TFT_RELEASE_TEST_PLATFORM || 'KR' }}
@@ -50,7 +59,6 @@ jobs:
         shell: pwsh
         run: ./Build.ps1 -Installer
       - name: Build an isolated Store package
-        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.STORE_IDENTITY != '')
         shell: pwsh
         env:
           STORE_VERSION: ${{ inputs.store_version }}
@@ -59,7 +67,7 @@ jobs:
           STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
           STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
             $v = [version](Get-Content -Raw VERSION).Trim()
             $env:STORE_VERSION = "$($v.Major+1).$($v.Minor).$($v.Build).0"
           }
@@ -69,7 +77,6 @@ jobs:
             ./store/Build-Msix.ps1 -Preview
           }
       - name: Keep unsigned MSIX out of the public EXE release
-        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.STORE_IDENTITY != '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: HexNote-Unsigned-MSIX
@@ -150,10 +157,10 @@ jobs:
 
   release:
     needs: build
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: github.event_name == 'push' && needs.build.outputs.tag != ''
     runs-on: ubuntu-latest
     concurrency:
-      group: windows-release-${{ github.ref }}
+      group: windows-release-${{ needs.build.outputs.tag }}
     permissions:
       contents: write
     steps:
@@ -165,23 +172,39 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
           GH_REPO: ${{ github.repository }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS.txt && cmp HexNote-Setup.exe TFT-Round-Review-Setup.exe)
-          if is_draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+          # Never retarget an existing version, including a simultaneous tag push.
+          latest=$(gh release view --json tagName --jq .tagName)
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$TAG" != "$latest" && "$(printf '%s\n' "$TAG" "$latest" | sort -V | tail -1)" != "$TAG" ]]; then
+            echo "A newer version is already available. Skipping $TAG."
+            exit 0
+          fi
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Version $TAG is already assigned to another commit."
+            exit 1
+          fi
+          if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
             if [[ "$is_draft" == "false" ]]; then
               echo "Release is already published."
               exit 0
             fi
           else
-            gh release create "$GITHUB_REF_NAME" \
-              --verify-tag --draft --title "HexNote $GITHUB_REF_NAME" --generate-notes
+            gh release create "$TAG" \
+              --verify-tag --draft --title "HexNote $TAG" --generate-notes
           fi
           assets=(
             dist/TFT-Round-Review.exe dist/TFT-Round-Review-Setup.exe dist/HexNote-Setup.exe
             dist/SHA256SUMS.txt dist/RUNTIME-LICENSES.txt
             dist/hexnote-review.png dist/hexnote-experiment.png dist/hexnote-lab.png dist/hexnote-stats.png
           )
-          gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
-          release_id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)
+          gh release upload "$TAG" "${assets[@]}" --clobber
+          release_id=$(gh release view "$TAG" --json databaseId --jq .databaseId)
           gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -F draft=false -f make_latest=legacy --jq .html_url
