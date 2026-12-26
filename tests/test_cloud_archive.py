@@ -74,6 +74,10 @@ class ArchiveTests(unittest.TestCase):
         self.rec._archive_review(m,units)
         self.assertFalse(self.v.problem)
         self.assertEqual(len(self.db),1)
+        recent = self.rec.history()['matches'][0]
+        self.assertTrue(recent['savedReview'])
+        self.assertEqual(recent['sampleCount'],0)
+        self.assertAlmostEqual(recent['expires'],time.time()+7*86400,delta=10)
         self.assertNotIn('forbidden',str(ca.decode(self.db[key][1],key)))
         new=self.restart()
         self.assertEqual(new.history()['total'],0)

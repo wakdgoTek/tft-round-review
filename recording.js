@@ -302,7 +302,7 @@ const RecordingView = (() => {
       keyField.placeholder = data.savedKey ? '이 PC에 저장된 키 있음' : data.keyReady ? '설정된 키 사용 중' : 'sk-…';
       configured = keyless || data.keyReady;
       const guide = byId('first-match-guide');
-      const showGuide = !data.active && !total && data.enabled && data.volatile && !data.historyUnavailable;
+      const showGuide = (!data.vault || data.vault.available) && !data.active && !total && data.enabled && data.volatile && !data.historyUnavailable;
       if (showGuide && guide.hidden) guide.open = true;
       guide.hidden = !showGuide;
       const streaming = data.matches.find(match => match.status === 'recording');
@@ -929,7 +929,11 @@ const RecordingView = (() => {
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
       const recovery = match.recoveredEnd ? '경기 종료 확인 · 기록 중단 전 장면만 복기할 수 있어요' : '';
       const savedRow = currentState?.matches.find(r=>r.id===match.id);
-      const saved = match.archived ? (currentState?.vault?'서버 보관 · 기물 사진 '+(match.samples?.length||0)+'장':'보관된 복기 · 사진 제외') :
+      const until = Number.isFinite(savedRow?.expires) ? new Date(savedRow.expires*1000).toLocaleString('ko-KR',
+        {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 만료' : '';
+      const saved = currentState?.vault && (match.archived || savedRow?.savedReview) ?
+        [savedRow?.hasBoards?'서버 저장 완료':'복기 서버 저장 완료','기물 사진 '+(match.samples?.length??savedRow?.sampleCount??0)+'장',until].filter(Boolean).join(' · ') :
+        match.archived ? '보관된 복기 · 사진 제외' :
         savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :
         savedRow?.savedReview ? '완료된 조언 저장됨' : '';
       analysisStatus.textContent = [saved,progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');

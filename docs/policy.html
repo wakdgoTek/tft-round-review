@@ -21,7 +21,7 @@
   <section>
     <h2>공개된 Windows 앱의 개인정보</h2>
     <section id="vault">
-      <h3>계정형 베타 · Google 로그인과 7일 보관</h3>
+      <h3>v0.69부터 · Google 로그인과 7일 보관</h3>
       <p>계정형 버전에서는 Google로 로그인하고 서비스 이용 조건과 서버 자동 보관에 동의해야 자동 기록이 시작됩니다. 계정별 복기 제공을 위해 인증 시 Google의 이메일 인증 여부와 계정 식별값을 확인합니다. 서버는 변환된 식별값, 동의 버전과 시각, 세션 확인값을 보관합니다. 이메일 주소는 저장하지 않습니다. 한 기기에서만 로그인할 수 있으며 로그인 유지 선택 시 Windows 자격 증명에 최대 30일 유효한 세션을 저장합니다.</p>
       <p>경기 후 Cloudflare 보관함으로 라운드, 배치, 장비, 기물 정보, 분석 결과 및 3~4단계 전투 장면의 기물 부분 사진(48×48픽셀, 한 판 최대 12장)을 자동 전송합니다. 주변 기물이나 시각 효과가 섞일 수 있습니다. 전체 화면, 채팅창, 플레이어 목록을 보관하는 용도가 아닙니다. 사진은 익명 베타 집계나 공개 연구용으로 제공하지 않습니다. 접속 IP는 요청 제한에 사용합니다.</p>
       <p>한 판 최대 512 KiB, 서비스 전체 하루 64판까지 지원합니다. 기록은 최초 저장 후 7일에 만료되고 시간별 정리 대상이 됩니다. 로그아웃하면 기록을 중단합니다. 계정 관리에서 서버 복기와 계정을 삭제할 수 있습니다. 만료된 세션과 30일 이상 사용하지 않고 보관 기록이 없는 계정은 정리합니다. 저장 실패 시 PC에 대체 파일을 만들지 않습니다. 수동 복기·수정은 해당 창에서만 유지됩니다. 기존 버전의 로컬 자료를 이전하거나 삭제하지 않습니다.</p>
@@ -51,7 +51,7 @@
   </section>
   <section lang="en">
     <h2>Privacy summary for reviewers</h2>
-    <p>From v0.63, photos stay in memory until the next capture or app exit. Completed reports, positions and equipment remain in a local database until deleted. Legacy files, manual reviews and preferences stay on the device. Optional meta research sends numerical composition and equipment counts from completed lobbies to Cloudflare. Aggregates and duplicate detection hashes expire on a 90-day cycle. Opting out stops future contributions. Free cloud reviews send numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. Saved OpenAI keys use Windows Credential Manager. Shared Riot API history remains pending approval.</p>
+    <p>Starting with v0.69, automatic recording requires Google sign-in and agreement to cloud storage. Cloudflare stores a pseudonymous account ID, agreement timestamp and version, and session hashes. Email addresses are not retained. Completed reviews, positions, equipment and up to twelve 48×48 unit crops per match expire after seven days. Full frames stay in memory until the next match or exit. Users can delete their account and reports in the app. Sign-out stops recording. Older records are not migrated. In v0.63–0.68, photos stay in memory until the next capture or app exit. Completed reports, positions and equipment remain in a local database until deleted. Legacy files, manual reviews and preferences stay on the device. Optional meta research sends numerical composition and equipment counts from completed lobbies to Cloudflare. Aggregates and duplicate detection hashes expire on a 90-day cycle. Opting out stops future contributions. Free cloud reviews send numerical round and formation summaries to Cloudflare Workers AI. IP addresses are used for rate limiting. Only the separate OpenAI mode sends selected match details or screenshots to OpenAI. Saved OpenAI keys use Windows Credential Manager. Shared Riot API history remains pending approval.</p>
   </section>
 </main>
 <footer class="site-footer"><div class="container footer-layout"><a href="https://github.com/wakdgoTek/tft-round-review/issues">앱 오류 신고</a></div></footer>

@@ -1036,6 +1036,11 @@ class Recorder:
                 saved,count = self.archive.history(limit,active if active in entries else None)
                 for row in rows:
                     if row['id']==self.archive.saved:
+                        if self.vault:
+                            stored = self.vault.rows.get(row['id'])
+                            if not stored or stored['expires'] <= time.time():
+                                continue
+                            row.update(expires=stored['expires'], sampleCount=stored.get('sampleCount',0))
                         row['savedReview'] = True
                         row['hasBoards'] = self.archive.units_saved == (row['id'],row.get('evidenceKey'))
                 rows = sorted(rows+saved,key=lambda row:row['started'],reverse=True)[:limit]

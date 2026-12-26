@@ -4,6 +4,17 @@ const assert=require('node:assert/strict');
 const {describe,coverage}=require('../beta-check.js');
 
 const ready={enabled:true,volatile:true,autoAnalyze:true,provider:'builtin'};
+test('cloud account checks do not promise recording before sign-in or suggest local storage',()=>{
+  for(const [vault,labels] of [
+    [{connected:false},['Google 로그인 필요','보관함 미연결']],
+    [{connected:true,available:false},['자동 기록 대기','서버 보관 중지']],
+    [{connected:true,available:true},['자동 기록 켜짐','서버 보관 가능']]
+  ]){
+    const result=describe({...ready,vault,archiveNotice:'private-test-value'});
+    assert.deepEqual(result.checks.slice(0,2).map(c=>c.label),labels);
+    assert.doesNotMatch(JSON.stringify(result),/private-test-value|폴더/);
+  }
+});
 test('beta report never copies user input, credentials, file paths, match ids or raw errors',()=>{
   const secret='private-test-value';
   const record={id:secret,groups:[{index:9,stage:secret,error:secret,frames:[secret]}]};

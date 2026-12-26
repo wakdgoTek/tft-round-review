@@ -23,6 +23,8 @@ const BetaCheck = (() => {
     if(!state)add(false,'연결 확인 중','앱 연결이 돌아오면 다시 열어 주세요.');
     else {
       if(!d.enabled)add(false,'자동 기록 꺼짐','자동 경기 기록에서 TFT 게임 창 자동 기록을 켜세요.');
+      else if(d.vault && !d.vault.connected)add(false,d.vault.busy?'로그인 진행 중':'Google 로그인 필요','내 복기 보관함에서 로그인과 자동 보관 동의를 완료하세요.');
+      else if(d.vault && !d.vault.available && !live)add(false,'자동 기록 대기','서버 연결과 무료 보관 한도를 확인하세요.');
       else if(d.captureError){
         const error=String(d.captureError);
         if(error.includes('임시 메모리'))add(false,'캡처 한도 도달','현재 경기의 추가 캡처가 멈췄어요. 경기 종료 후 복기 저장을 기다리세요.');
@@ -35,7 +37,12 @@ const BetaCheck = (() => {
         const shots=count(d.matches?.find(m=>m.status==='recording')?.captures);
         add(true,shots?'기록 중 · '+shots+'장':'TFT 감지','첫 캡처 이후 초록 점과 기록 장수를 확인하세요.');
       } else add(true,'자동 기록 켜짐','앱을 닫지 말고 최소화한 뒤 TFT 한 판을 플레이하세요.');
-      if(d.historyUnavailable||d.archiveNotice)add(false,'저장 오류','앱을 닫기 전에 저장 공간과 기록 폴더 접근 권한을 확인하세요.');
+      if(d.vault){
+        if(!d.vault.connected)add(false,'보관함 미연결','로그인 전에는 새 경기 화면을 수집하지 않아요.');
+        else if(!d.vault.available||d.historyUnavailable)add(false,'서버 보관 중지','내 복기 보관함의 안내를 확인한 후 계정 관리에서 다시 연결하세요.');
+        else add(true,'서버 보관 가능','저장 완료까지 앱을 열어 두세요. 서버에 7일간 보관해요.');
+      }
+      else if(d.historyUnavailable||d.archiveNotice)add(false,'저장 오류','앱을 닫기 전에 저장 공간과 기록 폴더 접근 권한을 확인하세요.');
       else if(d.lowSpace && checks[0].label!=='저장 공간 부족')add(false,'저장 공간 부족','기록 드라이브의 여유 공간을 512MB 이상 확보하세요.');
       else add(true,d.volatile?'사진 임시 보관':'기록 폴더 사용','분석이 끝날 때까지 앱을 열어 두세요.');
       if(!d.autoAnalyze)add(false,'자동 복기 꺼짐','분석 설정에서 자동 복기를 켠 뒤 저장하세요.');
