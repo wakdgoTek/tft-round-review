@@ -15,7 +15,7 @@
 .lesson-bar {padding:18px 22px 10px}
 .lesson-tabs,.lesson-refs {justify-content:flex-start}
 .lesson-tabs {padding:0 22px 15px;border-bottom:1px solid #ffffff19}
-.lesson-tabs [aria-pressed=true],.lesson-filters [aria-pressed=true],#lesson-open,#lesson-decks {
+.lesson-tabs [aria-pressed=true],.lesson-filters [aria-pressed=true],.lesson-prices [aria-pressed=true],#lesson-open,#lesson-decks {
   color:#f7f5ff;border-color:#8976e5;background:linear-gradient(115deg,#5843ad,#323168)
 }
 #lesson-guide button {font-size:13px;min-height:34px;padding:6px 13px}
@@ -48,6 +48,17 @@
 .lesson-cards .lineup-name {font-size:12px}
 .lesson-cards .lineup-gear {display:none}
 .lesson-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
+.lesson-prices {display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+.lesson-prices strong {margin-right:5px}
+#lesson-guide .lesson-prices button {min-width:44px;padding-inline:10px}
+.lesson-prices [aria-pressed=true] {box-shadow:inset 0 -3px #bcafff;font-weight:700}
+.lesson-cards [data-roll-budget] p {font-variant-numeric:tabular-nums;color:#a9f2df}
+@media (min-width:760px) and (max-width:1049px) {
+  .lesson-content:has(.lesson-prices) {padding:10px 14px;gap:8px}
+  .lesson-prices ~ .lesson-cards {grid-template-columns:1fr 1.25fr 1fr;gap:8px}
+  .lesson-prices ~ .lesson-cards article {gap:5px;padding:12px}
+  .lesson-prices ~ .lesson-focus {padding:9px 12px}
+}
 .lesson-fields input {display:block;margin-top:4px;width:100%;min-width:0;background:#10162b;color:white}
 .lesson-focus {padding:14px 16px;background:#173543;color:#aff9e8;line-height:1.65;font-size:14px;border-radius:12px}
 .lesson-review {margin-top:12px}

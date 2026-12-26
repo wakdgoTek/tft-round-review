@@ -58,6 +58,7 @@ test('reviewed clips require an exact patch, partners, views and visible equipme
   const plan=()=>lessons.advice(review,[d]);
   assert.equal(plan().principle.at,160);
   assert.equal(plan().options[0].missing.length,1);
+  assert.equal(plan().budget.purchase,null);
   assert.doesNotMatch(plan().move,/리롤 구간/);
   own[1].items=['DA_SpearOfShojin'];
   assert.deepEqual(plan().options[0].worn,[]);
@@ -65,6 +66,25 @@ test('reviewed clips require an exact patch, partners, views and visible equipme
   own[0].items=own[1].items;
   assert.equal(plan().options[0].worn.length,1);
   assert.match(plan().move,/리롤 구간/);
+  assert.equal(plan().budget.purchase,3);
+  assert.equal(plan().budget.candidate,'세나');
+  review.state.gold=54;
+  assert.match(plan().move,/세나.*55G/);
+  review.state.gold=55;
+  assert.match(plan().move,/세나.*최대 1회/);
+  assert.equal(lessons.advice(review,[d,{...d,title:'대안'}]).budget.purchase,null);
+  own[0].estimate=true;
+  assert.equal(plan().budget.purchase,null);
+  review.state.gold=52;
+  assert.match(plan().move,/저축 우선.*53G/);
+  review.state.gold=55;
+  own[0].manualName=true;
+  assert.equal(plan().budget.purchase,3);
+  delete own[0].manualName;
+  delete own[0].estimate;
+  own[0].stars=3;
+  assert.equal(plan().budget.purchase,null);
+  delete own[0].stars;
   review.streak='10연패';
   assert.equal(plan().principle.at,355);
   delete review.state.health;
@@ -118,15 +138,46 @@ test('deck lessons require the reviewed patch, recent notes and two high ratings
   assert.ok(lessons.basics.every(([, ,key])=>lessons.sources[key].views>=50000));
 });
 test('round calculator handles partial evidence, survival and capped interest',()=>{
-  const a=lessons.compare({gold:'36 · 전투 전',health:'24 · 전투 전',damage:12,cost:16});
+  const a=lessons.compare({gold:'36 · 전투 전',health:'24 · 전투 전',damage:12,cost:16,purchase:4});
   assert.equal(a.hits,2);
   assert.equal(a.rolls,1);
   assert.match(a.level,/잔액 20G · 이자 −1G/);
-  assert.equal(lessons.compare({gold:60}).rolls,3);
+  assert.equal(lessons.compare({gold:60,purchase:4}).rolls,3);
   assert.equal(lessons.compare({gold:50}).rolls,0);
   assert.equal(lessons.compare({gold:'미확인',damage:0}).rolls,null);
   assert.equal(lessons.compare({health:50,damage:0}).hits,null);
   assert.equal(lessons.compare({gold:'36 → 18'}).rolls,null);
+});
+test('a one-copy reserve respects interest cliffs, free cash and uncertain targets',()=>{
+  const calc=(gold,purchase)=>lessons.compare({gold,purchase});
+  assert.deepEqual([1,2,3,4,5,7].map(p=>calc(60,p).rolls),[4,4,3,3,2,1]);
+  assert.deepEqual([49,50,51,54,55,56].map(g=>calc(g,4).rolls),[2,0,0,0,0,1]);
+  assert.match(calc(51,4).roll,/구매비 3G 부족/);
+  assert.match(calc(54,4).roll,/구매 가능.*0회/);
+  assert.equal(calc(9,5).alternative,null);
+  assert.equal(calc(60,2).alternative.rolls,9);
+  assert.equal(calc(60,2).alternative.keep,40);
+  assert.match(calc(50).roll,/구매 여유 없음/);
+  assert.match(calc(52).roll,/2G 이하만/);
+  for(const invalid of [null,undefined,'',0,-1,2.5,100]){
+    const result=calc(60,invalid);
+    assert.equal(result.rolls,null);
+    assert.match(result.roll,/1~5G 가정.*2~4회/);
+    assert.match(result.alternative.text,/7~9회/);
+  }
+  assert.equal(calc('미확인',2).alternative,null);
+});
+
+test('each paid roll ceiling is maximal after reserving a copy and the interest floor',()=>{
+  for(let gold=0;gold<=120;gold++)for(const purchase of [1,2,3,4,5,7]){
+    const {current,alternative}=lessons.compare({gold,purchase});
+    for(const b of [current,alternative].filter(Boolean)){
+      assert.ok(b.rolls>=0 && Number.isInteger(b.rolls));
+      if(b.keep+purchase>gold)assert.equal(b.rolls,0);
+      else assert.ok(gold-2*b.rolls-purchase>=b.keep);
+      assert.ok(gold-2*(b.rolls+1)-purchase<b.keep);
+    }
+  }
 });
 const items = new Map(armory.items.map(i=>[i.id,i]));
 function wearer(id, ...equipment) {

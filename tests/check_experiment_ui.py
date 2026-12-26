@@ -815,6 +815,29 @@ def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
         loc = p.locator
+        # Price scenarios are transient and independent of the XP input.
+        p.evaluate("Lessons.open('economy', {gold:60, purchase:2})")
+        guide=loc('#lesson-guide')
+        cap=guide.locator('[data-roll-budget] p')
+        expect(cap).to_contain_text('최대 4회')
+        guide.get_by_role('button',name='5G',exact=True).press('Enter')
+        expect(cap).to_contain_text('최대 2회')
+        guide.get_by_label('레벨업 비용(G)').fill('20')
+        expect(cap).to_contain_text('최대 2회')
+        guide.get_by_label('보유 골드').fill('54')
+        expect(cap).to_contain_text('구매비 1G 부족')
+        guide.get_by_label('보유 골드').fill('55')
+        expect(cap).to_contain_text('구매 가능 · 유료 리롤 최대 0회')
+        guide.get_by_role('button',name='닫기',exact=True).click()
+        p.evaluate("Lessons.open('economy', {gold:60})")
+        expect(guide.locator('[data-price=""]')).to_have_attribute('aria-pressed','true')
+        expect(cap).to_contain_text('2~4회')
+        expect(guide.locator('[data-roll-budget] small')).to_contain_text('7~9회')
+        p.set_viewport_size({'width':1024,'height':640})
+        assert guide.locator('.lesson-content').evaluate(
+            '(e)=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight+1')
+        p.keyboard.press('Escape')
+        p.set_viewport_size({'width':1370,'height':980})
         # An unarmed body match should be inspectable without loading the
         # capture until the user expands the local evidence.
         p.evaluate('''async () => {

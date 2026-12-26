@@ -89,6 +89,26 @@ const Lessons = (() => {
     const m = /^(\d{1,3})(?:\s*·\s*전투 전)?$/.exec(String(value).trim());
     return m && +m[1]<=max ? +m[1] : null;
   }
+  // A buying budget covers one copy, not a roll or the XP purchase.
+  // With no selected target, quote the ordinary 1–5G scenarios as a range.
+  function rollBudget(gold,purchase,keep) {
+    const available=gold-keep;
+    const maxRolls=price=>Math.max(0,Math.floor((available-price)/2));
+    const low=maxRolls(purchase??5), high=maxRolls(purchase??1);
+    const rolls=low===high?low:null;
+    const cap='유료 리롤 최대 '+(rolls??(low+'~'+high))+'회';
+    let text;
+    if(purchase===null){
+      text='한 장 1~5G 가정 · '+cap;
+      if(available<1)text+=' · 구매 여유 없음';
+      else if(available<5)text+=' · '+available+'G 이하만 구매 가능';
+    } else if(available<purchase){
+      text='한 장 '+purchase+'G · 구매비 '+(purchase-available)+'G 부족 · 유료 리롤 0회';
+    } else {
+      text='한 장 '+purchase+'G 구매 가능 · '+cap;
+    }
+    return {keep,rolls,low,high,text};
+  }
   function compare(state) {
     const gold = number(state.gold,999), hp = number(state.health,999);
     const damage = number(state.damage,999), cost = number(state.cost,999);
@@ -97,14 +117,16 @@ const Lessons = (() => {
     const risk = hits ? '같은 피해를 '+hits+'번 더 받으면 탈락해요. ' : '';
     const save = gold===null ? '현재 골드를 넣으면 이자 경계를 계산해요.' :
       '기본 이자 +'+interest(gold)+'G · '+(gold<50 ? '다음 구간까지 '+(10-gold%10)+'G' : '최대 이자 확보');
-    const rolls = gold===null ? null : Math.floor(Math.max(0,gold-interest(gold)*10-4)/2);
-    const roll = rolls===null ? '상점에 쓸 돈과 기물을 살 돈을 나눠 두세요.' :
-      '현재 이자와 구매비 4G를 남기면 유료 리롤 최대 '+rolls+'회. '+(gold-interest(gold)*10<4?'구매만 해도 이자가 줄 수 있어요.':'');
+    const purchase=Number.isInteger(state.purchase) && state.purchase>=1 && state.purchase<=9 ? state.purchase : null;
+    const current=gold===null?null:rollBudget(gold,purchase,interest(gold)*10);
+    const rolls=current?.rolls??null;
+    const roll=current?'이자 유지 '+current.keep+'G · '+current.text:'보유 골드를 입력하면 유료 리롤 상한을 계산해요.';
+    const alternative=current?.keep>=10?rollBudget(gold,purchase,current.keep-10):null;
     const level = cost===null || gold===null ? '필요한 골드와 현재 골드를 넣어 잔액을 비교하세요.' :
       cost>gold ? (cost-gold)+'G 부족해요.' : '잔액 '+(gold-cost)+'G · 이자 −'+(interest(gold)-interest(gold-cost))+'G. 추가할 기물을 정해 두세요.';
     const focus = hits && hits<=2 ? '이자보다 생존을 우선해요. 바로 넣을 탱커가 있으면 레벨업, 주력 기물이 두 장씩 있다면 리롤부터 비교하세요.' :
       '작게 지고 있다면 이자를 유지하고, 큰 피해가 이어지면 앞줄 2성이나 방어 장비로 피해를 줄여 보세요.';
-    return {save,roll,level,focus:risk+focus,hits,rolls};
+    return {save,roll,level,focus:risk+focus,hits,rolls,purchase,current,alternative};
   }
   let feed, loading, retryAfter=0, currentReview;
   function refresh() {
@@ -219,7 +241,7 @@ const Lessons = (() => {
         const learned=edition.patch===data.patch && edition.notesRevision===data.revision &&
           eligibleVideos(data,date).some(v=>v.id===sources[edition.video].id) &&
           edition.decks.find(e=>e.core[0][0]===carry && e.core.filter(([n])=>d.units.slice(0,3).some(u=>u.name===n)).length>=2);
-        return {...d,practice,learned,tips:reviewed(data,d,date),general,insights:videoNotes(data,date,d),method:d.level+'레벨 '+(d.strategy==='리롤'?'리롤':'도달')};
+        return {...d,carryCost:units.get(d.units[0].id).cost,practice,learned,tips:reviewed(data,d,date),general,insights:videoNotes(data,date,d),method:d.level+'레벨 '+(d.strategy==='리롤'?'리롤':'도달')};
       });
   }
   function eligibleVideos(data,date=today()) {
@@ -337,17 +359,26 @@ const Lessons = (() => {
     const cur=/^(\d)-(\d)$/.exec(state.stage);
     const adjacent=cur && prev?.stage===cur[1]+'-'+(+cur[2]-1) && !previous.viewBlocked;
     const damage=adjacent && before!==null && hp>0 && before>hp ? before-hp : null;
-    const budget=compare({...state,damage});
+    const eligible=options.filter(o=>!o.missing.length);
+    const target=eligible[0]?.deck;
+    // This is a conditional scenario, not evidence of what the player bought.
+    const lead=target?.units[0],held=seen.get(lead?.id);
+    const priced=eligible.length===1 && target.strategy==='리롤' && held &&
+      (!held.estimate || held.manualName) && !(held.stars>=3);
+    const budget=compare({...state,damage,purchase:priced?target.carryCost:null});
+    if(budget.purchase)budget.candidate=lead.name;
     const risky=hp!==null && (hp<=20 || (budget.hits && budget.hits<=2));
-    const target=options.find(o=>!o.missing.length)?.deck;
     const pairs=[...seen.keys()].filter(id=>own.filter(u=>u.unitId===id && u.stars===1).length===2);
     let move='저축과 전투력 보강을 비교하세요. 체력이나 골드가 불명확하면 지출액을 정하기 어려워요.';
     if(risky) move='생존 우선 · 앞줄 2성을 먼저 보강하고 바로 추가할 기물이 없다면 레벨업보다 리롤을 비교하세요.';
     else if(gold!==null && hp!==null) {
       if(target && level && level<target.level && gold>=50) move='레벨업 준비 · '+target.level+'레벨을 목표로 구매비까지 남겼어야 해요. 투입할 기물이 없으면 이자를 지키세요.';
-      else if(target?.strategy==='리롤' && level===target.level && gold>=50) move=budget.rolls
-        ? '리롤 구간 · 주력 기물이 겹치지 않으면 50G를 지키면서 모으고, 목표를 달성하면 레벨업으로 넘겨요.'
-        : '저축 우선 · 리롤 레벨이지만 구매비 4G까지 감안하면 이번에는 쉬는 편이 좋아요. 56G부터 이자를 지키며 한 번 돌릴 수 있어요.';
+      else if(target?.strategy==='리롤' && level===target.level && gold>=50){
+        if(budget.purchase===null && !budget.current.high)move='저축 우선 · 50G를 남기려면 1코스트 한 장과 유료 리롤 1회에도 최소 53G가 필요해요.';
+        else if(budget.purchase===null)move='리롤 구간 · 목표 기물의 가격에 따라 달라져요. ‘내 수치로 다시 계산’에서 코스트를 골라 보세요.';
+        else if(budget.rolls)move='리롤 구간 · '+lead.name+' 한 장을 더 산다면 50G를 남기고 최대 '+budget.rolls+'회예요. 목표가 나오면 멈추세요.';
+        else move='저축 우선 · '+lead.name+' 한 장과 유료 리롤 1회에 '+(52+budget.purchase)+'G가 있어야 50G를 유지해요.';
+      }
       else if(/^[2-9]연패/.test(round.streak) && !damage) move='연패 점검 · 피해량을 모르는 상태에서 저축을 고집하지 말고 앞줄이 버티는지 먼저 보세요.';
       else move='저축 우선 · 다음 이자 구간을 지키되, 당장 2성을 만들거나 연승을 지킬 수 있다면 투자와 비교하세요.';
     }
@@ -430,9 +461,9 @@ const Lessons = (() => {
     const g=number(round.state.gold,999),h=number(round.state.health,999);
     target.append(element('h3','골드와 체력 · '+(g===null?'골드 미확인':g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
       element('div',move,'lesson-focus'),
-      element('p',budget.save+' / '+budget.roll+(g===null?'':' (기본 2G 기준)')),
+      element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+(g===null?'':' (기본 2G 기준)')),
       element('p',damage?'직전 라운드 대비 체력 −'+damage+' · 같은 감소폭이면 '+budget.hits+'번 뒤 탈락해요.':'연속된 체력 기록이 부족하거나 감소하지 않아 탈락 시점은 추정하지 않았어요.'),
-      button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage})),
+      button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage,purchase:budget.purchase})),
       button('강의실 열기',()=>open('decks')));
     const links=element('div','','lesson-refs');
     if(result.general)showVideo(target,result.general);
@@ -445,11 +476,9 @@ const Lessons = (() => {
     links.append(video('tft',330),video('guru',266));
     if(options[0]?.deck.learned && options[0].deck.level===8) links.append(video(edition.video,29));
     target.append(links);
-    if(g!==null && g>=10 && g<60) {
-      const limit=Math.floor(g/10)*10;
-      const alternative=Math.floor((g-limit+10-4)/2);
-      target.append(element('p','이자를 한 단계 포기한다면 '+(limit-10)+'G를 하한으로 구매비 4G를 남기고 최대 '+alternative+
-        '회까지 돌릴 수 있어요. 핵심 2성이 붙으면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
+    if(budget.alternative) {
+      target.append(element('p','이자 1G를 포기하면 '+budget.alternative.keep+'G 유지 · '+budget.alternative.text+
+        '. 핵심 2성이 붙으면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
     }
   }
   let modal, body, drawLineup, catalog, patches=[], active, state={}, expiry;
@@ -562,16 +591,39 @@ const Lessons = (() => {
   }
   function calculator() {
     const fields=element('div','','lesson-fields');
+    const prices=element('div','','lesson-prices');
+    prices.setAttribute('role','group');
+    prices.setAttribute('aria-label','목표 기물 한 장 구매비');
+    prices.append(element('strong','기물 한 장'));
+    const costs=new Set([1,2,3,4,5]);
+    for(const u of catalog?.units||[])if(Number.isInteger(u.cost) && u.cost>5 && u.cost<=9)costs.add(u.cost);
+    if(!costs.has(state.purchase))state.purchase=null;
+    for(const price of [null,...[...costs].sort((a,b)=>a-b)]){
+      const pick=button(price?price+'G':'미정',()=>{state.purchase=price;render();});
+      pick.dataset.price=price??'';
+      prices.append(pick);
+    }
     const advice=element('div','','lesson-focus');
     advice.setAttribute('aria-live','polite');
     const results=element('div','','lesson-cards');
     function render() {
       const values=compare(state);
+      for(const pick of prices.querySelectorAll('button')){
+        pick.setAttribute('aria-pressed',String(pick.dataset.price===String(values.purchase??'')));
+      }
       advice.textContent=values.focus;
       results.replaceChildren();
       for(const [key,label,src,at] of [['save','저축','tft',330],['roll','리롤','guru',266],['level','레벨업','guru',150]]) {
         const box=element('article');
         box.append(element('strong',label),element('p',values[key]),video(src,at));
+        if(key==='roll'){
+          box.setAttribute('aria-live','polite');
+          box.dataset.rollBudget='';
+          if(values.alternative){
+            const a=values.alternative;
+            box.lastChild.before(element('small','이자 1G 포기 · '+a.keep+'G 유지 · '+a.text,'lesson-note'));
+          }
+        }
         results.append(box);
       }
     }
@@ -587,7 +639,7 @@ const Lessons = (() => {
     const context=[/^\d+-\d+$/.test(state.stage) ? state.stage+' 라운드' : '',number(state.level,20) ? number(state.level,20)+'레벨' : ''].filter(Boolean);
     body.append(element('h3',context.join(' · ')||'내 상황으로 비교하기'),
       element('p','패배당 피해에 직전 교전에서 잃은 체력을 넣어 비교해 보세요.','lesson-note'),
-      fields,advice,results,element('p','일반 규칙을 적용한 가정입니다. 리롤 2G, 구매 예산 4G, 최대 이자 5G 기준이며 연승·연패 수입, 특수 증강과 피해 변화는 제외해요.','lesson-note'));
+      fields,prices,advice,results,element('p','기물 한 장 구매비를 뺀 상한이에요. 미정은 1~5G 기준이며 리롤 2G, 최대 이자 5G를 적용해요. 연승·연패 수입과 특수 증강은 제외해요.','lesson-note'));
     render();
   }
   function switchTo(page) {
@@ -603,7 +655,7 @@ const Lessons = (() => {
     body.scrollTop=0;
   }
   function open(page,round={}) {
-    state={gold:round.gold,health:round.health,stage:round.stage,level:round.level,damage:round.damage};
+    state={gold:round.gold,health:round.health,stage:round.stage,level:round.level,damage:round.damage,purchase:round.purchase};
     switchTo(page);
     modal.showModal();
   }
