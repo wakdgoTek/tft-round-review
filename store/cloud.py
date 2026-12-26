@@ -19,7 +19,7 @@ AUDIENCE = 'api://AzureADTokenExchange'
 BUSY = {'CommitStarted', 'PreProcessing', 'Certification', 'Publishing', 'PendingPublication', 'Release'}
 
 
-def request(url, method='GET', data=None, headers=None):
+def request(url, method='GET', data=None, headers=None, *, stage='Blob upload'):
     # No redirects. Never include tokens, SAS URLs, API responses or raw errors in job logs.
     parts = urlsplit(url)
     require(parts.scheme == 'https' and not parts.username and parts.port in (None, 443), 'Invalid URL')
@@ -28,7 +28,22 @@ def request(url, method='GET', data=None, headers=None):
         conn.request(method, parts.path + ('?' + parts.query if parts.query else ''), data, headers or {})
         response = conn.getresponse()
         if not 200 <= response.status < 300:
-            raise RuntimeError(f'HTTP {response.status} during {method}')
+            detail = ''
+            try:
+                error = json.loads(response.read(16384))
+                code = error.get('code') or error.get('error')
+                if isinstance(code, dict):
+                    code = code.get('code')
+                if code in ('Forbidden', 'Unauthorized', 'AccessDenied', 'InvalidOperation',
+                            'InvalidRequest', 'NotFound', 'InvalidApplication', 'invalid_client'):
+                    detail = ' ' + code
+                if stage == 'Entra':
+                    match = re.search(r'AADSTS[0-9]{4,10}', str(error.get('error_description')))
+                    if match:
+                        detail += ' ' + match.group()
+            except (ValueError, AttributeError):
+                pass
+            raise RuntimeError(f'{stage} HTTP {response.status} during {method}{detail}')
         if hasattr(data, 'read'):
             return None
         return json.loads(response.read() or b'{}')
@@ -45,18 +60,28 @@ def access_token():
     host = urlsplit(endpoint).hostname or ''
     require(host.endswith('.actions.githubusercontent.com'), 'Unexpected OIDC provider')
     url = endpoint + ('&' if '?' in endpoint else '?') + urlencode({'audience': AUDIENCE})
-    jwt = request(url, headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})['value']
+    jwt = request(url, headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']},
+                  stage='GitHub OIDC')['value']
     body = urlencode(dict(grant_type='client_credentials', client_id=str(client), scope=RESOURCE + '/.default',
                           client_assertion_type='urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
                           client_assertion=jwt))
     return request(f'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token', 'POST', body,
-                   {'Content-Type':'application/x-www-form-urlencoded'})['access_token']
+                   {'Content-Type':'application/x-www-form-urlencoded'}, stage='Entra')['access_token']
 
 
 def partner(token):
     def call(path='', method='GET', data=None):
         headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
-        return request(ROOT + path, method, json.dumps(data).encode() if data is not None else None, headers)
+        stage = 'Store product' if not path else 'Store status' if path.endswith('/status') else 'Store submission'
+        try:
+            return request(ROOT + path, method, json.dumps(data).encode() if data is not None else None,
+                           headers, stage=stage)
+        except RuntimeError as exc:
+            if not path and method == 'GET' and str(exc).startswith(('Store product HTTP 403','Store product HTTP 404')):
+                listing = request(ROOT.rsplit('/', 1)[0], headers=headers, stage='Store list')
+                print('Store list accessible, product included', any(row.get('id') == PRODUCT
+                      for row in listing.get('value', [])), flush=True)
+            raise
     return call
 
 
@@ -106,6 +131,7 @@ def sync(store, release, publish):
     app = store()
     require(app['id'] == PRODUCT and app['packageIdentityName'] == os.environ['STORE_IDENTITY'],
             'Partner Center ID mismatch')
+    print('Partner Center product verified', PRODUCT, flush=True)
     pending = app.get('pendingApplicationSubmission')
     if pending:
         status = store('/submissions/' + submission_id(pending) + '/status')['status']
