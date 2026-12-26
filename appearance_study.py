@@ -11,8 +11,7 @@ def select(match, groups, data, paused):
     if match.get('recoveredEnd') or not match.get('ended') or not match.get('inMemory'):
         return []
     known = {u['id'] for u in data['units']}
-    candidates = [[], []]
-    seen = set()
+    best = {}
     for g in match['groups']:
         if paused():
             return []
@@ -30,17 +29,21 @@ def select(match, groups, data, paused):
                     continue
                 h = holder(r,pose)
                 if (not h or h.get('frame') or h.get('unitSource') not in ('결과 장비 대조','교전 장비·결과 대조')
-                        or h.get('unitId') not in known or (side,h['unitId']) in seen):
+                        or h.get('unitId') not in known):
                     continue
-                items = items_of(h)
-                if len(set(items))<2 or any('Component_' in k for k in items):
+                finished = {k for k in items_of(h) if 'Component_' not in k}
+                if len(finished)<2:
                     continue
                 vector = pose.features[center].tobytes()
-                if len(vector)!=dim:
+                if len(vector)!=dim or not 400**2<=sum(x*x for x in memoryview(vector).cast('b'))<=540**2:
                     continue
-                seen.add((side,h['unitId']))
-                candidates[side].append([side,h['unitId'],int(stage[0] in '34'),base64.b64encode(vector).decode('ascii')])
-    # Balance sides with a preference for mid-game, without duplicating labels.
-    for rows in candidates:
-        rows.sort(key=lambda x:-x[2])
-    return [rows[i] for i in range(12) for rows in reversed(candidates) if i<len(rows)][:12]
+                # Pick the best exposure before deduplication. An early 2-x
+                # observation must not mask a clearer 3-x or 4-x of the wearer.
+                key = side,h['unitId']
+                rank = (int(stage[0] in '34'),len(finished),
+                        min(m['similarity'] for m in h['items'] if m['id'] in finished))
+                if key not in best or rank>best[key][0]:
+                    best[key] = rank,vector
+    order = sorted(best,key=lambda key:(best[key][0][0],key[0],*best[key][0][1:]),reverse=True)
+    return [[side,uid,best[side,uid][0][0],base64.b64encode(best[side,uid][1]).decode('ascii')]
+            for side,uid in order[:12]]

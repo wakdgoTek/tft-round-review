@@ -723,7 +723,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
     import formation_evidence
     import formation_model
     model = formation_model.load(data.get('set'), data.get('dataVersion'))
-    formation_evidence.complete(groups, roster, tracks, paused, model)
+    context = {}
+    formation_evidence.complete(groups, roster, tracks, paused, model, context)
     if paused():
         return {}
     if study is not None:
@@ -732,6 +733,7 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
             study.extend(appearance_study.select(match, groups, data, paused))
         except Exception:
             study.clear()  # Optional research must never block the primary review.
+    textures = {k:r['_textures'] for k,r in groups.items() if r.get('_textures')}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
                       '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
@@ -743,7 +745,11 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
     import lineup_review
     result = dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
     opponents = [b for b in end_boards if b != final['own']] if final and final.get('own') else []
-    return lineup_review.enrich(match, result, roster, paused, opponents)
+    result = lineup_review.enrich(match, result, roster, paused, opponents)
+    if result.get('lineupRevision') and not match.get('recoveredEnd'):
+        import appearance_bank
+        appearance_bank.complete(result,textures,data,roster,paused,context)
+    return result
 
 def clean_boards(players, data):
     """Keep only the public end-board fields used for matching, never account fields."""
@@ -839,7 +845,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 26
+CACHE_REVISION = 27
 
 
 def stable_items(items):

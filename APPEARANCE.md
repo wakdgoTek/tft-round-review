@@ -1,0 +1,40 @@
+# Post-match appearance model
+
+The two ridge heads in `appearance-weights.json` use outline and locally
+centred colour. Allied and opposing views have separate weights. The final
+pass reuses verified opening crops, compares against other fights in the same
+match and fills missing names only. It never feeds its own predictions into
+the reference set or the optional study upload.
+
+## Retraining
+
+Use reviewed, permitted captures. Keep all crops, feature arrays, match
+identifiers and private labels out of the repository. The optional server
+study has a different feature format. Its rows cannot be used as these labels.
+
+1. Resolve the start with `recordings.combat_slot` and require
+   `unit_evidence.verified_opening`. Exclude obstructed views. For a second
+   exposure use `opening_tracks.neighbors`, a stable two-sided scene, and a
+   mutually unique stationary bar. Require the same icon strip for wearers.
+   Reject near-identical frames and any ambiguous identity or item transfer.
+2. For every verified label call `appearance_bank.features` on the RGB crop
+   returned by `local_parts.crop`. Store a private NPZ with scalar `season`
+   and `version` matching the catalog, plus arrays `game` (local match
+   number), `uid` (catalog ID), `side` (0 or 1), `shape` (N × 2304) and
+   `colour` (N × 300). All exposures of one match share its game number.
+3. Evaluate `train_appearance.fit(ds, data, exclude=game)` on the excluded
+   match for each game. Score original views only. Also compare the full
+   pipeline on a new match that provided no training examples. Report named
+   bars and linked holders separately from agreement with reviewed labels.
+4. Run `python train_appearance.py private.npz --export appearance-weights.json`
+   and `python -m unittest tests.test_appearance_bank`. Ship the weights
+   only for the catalog season and version used in training.
+
+## Initial dataset
+
+Five historical matches supplied 767 filtered primary examples, 186 further
+exposures, and 10 wearers linked by at least two distinct finished items
+and a unique result entry. The last two groups are weak labels. Of 963
+observations, 430 are enemy views, including 90 mid-game enemy wearers.
+Separate camera models cover 40 allied and 57 opposing IDs. Missing classes,
+occlusion and low-confidence matches still leave unknowns.

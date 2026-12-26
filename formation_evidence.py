@@ -354,7 +354,7 @@ def choose(slot, i, rows, snapshots, neighbors, side, known, roster, nearby):
     return uid, ('시작 마나·명단 대조 추정' if vote else '교전 간 장비·배치 대조 추정')
 
 
-def complete(groups, roster, tracks, paused, model=None):
+def complete(groups, roster, tracks, paused, model=None, context=None):
     rows = list(groups.values())
     for side in (0,1):
         if paused():
@@ -379,6 +379,14 @@ def complete(groups, roster, tracks, paused, model=None):
             for slot in snapshots[i]:
                 if slot.uid:
                     continue
+                if context is not None and slot.scores:
+                    # Save only corroborated candidates in memory for the last pass.
+                    p = slot.point
+                    choices = sorted(slot.scores,key=slot.scores.get,reverse=True)[:2]
+                    supported = {uid for uid in choices if slot.scores[uid]>=.48 and
+                                 (uid==slot.peer or uid in nearby or uid in known)}
+                    if supported:
+                        context.setdefault(str(row['index']),{})[side,p['x'],p['y']] = supported
                 choice = choose(slot,i,rows,snapshots,neighbors,side,known,roster,nearby)
                 if choice:
                     uid,source = choice

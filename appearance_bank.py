@@ -1,0 +1,227 @@
+"""Post-match, camera-specific body descriptors. No frame access or I/O on capture."""
+import base64
+from collections import defaultdict
+from functools import lru_cache
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+MODEL = Path(__file__).with_name('appearance-weights.json')
+WIDTHS = (2304,300)
+LIMIT = 96
+
+
+def features(rgb):
+    # local_parts.crop starts seven pixels below the centre of the health bar.
+    # Mask the top strip BEFORE computing gradients to exclude equipment icons.
+    body = np.ascontiguousarray(rgb[23:75,8:68])
+    gray = cv2.cvtColor(body,cv2.COLOR_RGB2GRAY)
+    keypoints = [cv2.KeyPoint(x,y,size,0) for size in (3,6)
+                 for y in (5,15,25,35,45) for x in (10,20,30,40,50)]
+    desc = cv2.SIFT_create().compute(gray,keypoints)[1]
+    desc = np.sqrt(desc / np.maximum(1,desc.sum(1,keepdims=True)))
+    shape = desc.reshape(2,5,5,128)[:,1:4,1:4].reshape(-1)
+    # Locally centred colour is less sensitive to arena lighting and team tint.
+    blurred = cv2.GaussianBlur(body,(7,7),1.4).astype(np.float32)
+    colours = cv2.resize(blurred[2:50,6:54],(10,10),interpolation=cv2.INTER_AREA)
+    colours -= colours.mean((0,1),keepdims=True)
+    return shape, colours.reshape(-1)
+
+
+def normalize(x):
+    return x/np.maximum(1e-5,np.linalg.norm(x,axis=1,keepdims=True))
+
+
+def decode(doc,season,version):
+    if (doc['schema'],doc['season'],doc['version'])!=(1,season,version):
+        return
+
+    def unpack(s,dtype,shape):
+        a = np.frombuffer(base64.b64decode(s,validate=True),dtype).reshape(shape)
+        if not np.isfinite(a).all() or np.max(np.abs(a.astype('f')))>255:
+            raise ValueError('Invalid coefficients')
+        return a
+
+    banks = []
+    for side in ('own','enemy'):
+        group = doc[side]
+        names = group['ids']
+        if (not isinstance(names,list) or not 2<=len(names)<=100 or
+                any(not isinstance(k,str) or not k for k in names) or len(set(names))!=len(names)):
+            return
+        params = []
+        for width,head in zip(WIDTHS,group['heads'],strict=True):
+            mean = unpack(head['mean'],'<f4',(1,width))
+            scale = unpack(head['scale'],'<f4',(len(names),1))
+            if (scale<=0).any() or (scale>.1).any():
+                return
+            params.append((mean,unpack(head['w'],'i1',(len(names),width))*scale))
+        banks.append((names,params))
+    return banks
+
+
+@lru_cache(maxsize=1)
+def load(season,version):
+    try:
+        if MODEL.stat().st_size<=800000:
+            return decode(json.loads(MODEL.read_bytes()),season,version)
+    except (OSError,KeyError,ValueError,TypeError,RecursionError):
+        return
+
+
+def classify(bank,descriptors):
+    names,heads = bank
+    scores = []
+    for (mean,w),vectors in zip(heads,zip(*descriptors)):
+        z = normalize(np.stack(vectors)-mean)
+        scores.append(cv2.gemm(z,w,1,None,0,flags=cv2.GEMM_2_T))
+    for shape,colour in zip(*scores):
+        mix = shape+.55*colour
+        best,other = np.argsort(-mix)[:2]
+        yield (names[best],float(shape[best]),float(colour[best]),float(mix[best]-mix[other]),
+               bool(best==shape.argmax()==colour.argmax()))
+
+
+def compare(bank,queries,anchors):
+    """Compare only with observations already identified in *other* rounds."""
+    if not anchors:
+        return [None]*len(queries)
+    scores = []
+    for k,(mean,_) in enumerate(bank[1]):
+        left = normalize(np.stack([a[-1][k] for a in queries])-mean)
+        right = normalize(np.stack([a[-1][k] for a in anchors])-mean)
+        scores.append(cv2.gemm(left,right,1,None,0,flags=cv2.GEMM_2_T))
+    out = []
+    for (key,*_),shape,colour in zip(queries,*scores):
+        valid = [j for j,(other,_,_) in enumerate(anchors) if other!=key]
+        if len({anchors[j][1] for j in valid})<3:
+            out.append(None)
+            continue
+        combined = .65*shape+.35*colour
+        first = max(valid,key=combined.__getitem__)
+        uid = anchors[first][1]
+        margin = combined[first]-max(combined[j] for j in valid if anchors[j][1]!=uid)
+        if (shape[first]>=.50 and colour[first]>=.40 and margin>=.10 and
+                all(anchors[max(valid,key=v.__getitem__)][1]==uid for v in (shape,colour))):
+            out.append((uid,shape[first]>=.58 and colour[first]>=.50 and margin>=.14))
+        else:
+            out.append(None)
+    return out
+
+
+def decide(prediction,peer,point,known,roster,context=None):
+    from lineup_review import fits,lane
+    uid,shape,colour,gap,agree = prediction
+    hints = {s['id'] for s in point.get('suggestions',())}
+    supported = known | hints
+    strong = agree and shape>=.28 and colour>=.18 and gap>=.35
+    if peer:
+        name,clear = peer
+        if name!=uid and strong:
+            return
+        if (not hints or name in hints) and (name in supported or
+                (clear and fits(name,lane(point),roster)) or
+                (name==uid and shape>=.18 and gap>=.10)):
+            return name,'다른 교전의 윤곽·색상 대조 추정'
+    if hints and uid not in hints:
+        return
+    if (context and agree and shape>=.23 and colour>=.12 and gap>=.15
+            and uid in context and fits(uid,lane(point),roster)):
+        return uid,'복수 외형 모델·교전 대조 추정'
+    if (strong and fits(uid,lane(point),roster) or
+            (uid in supported and agree and shape>=.20 and colour>=.10 and gap>=.16) or
+            (uid in known and hints=={uid} and shape>=.18 and gap>=.10)):
+        return uid,'기물 윤곽·색상 모델 추정'
+
+
+def _proposals(groups,textures,roster,banks,paused,context):
+    from local_parts import landmarks
+    from formation_evidence import used_names
+    from gear_evidence import GLOVES
+    pending = defaultdict(list)
+    for side in (1,0):
+        bank = banks[side]
+        if not set(bank[0])<=roster.keys():
+            continue
+        refs,targets = [],[]
+        for key,views in textures.items():
+            if paused():
+                return {}
+            row = groups[key]
+            if not views:
+                continue
+            used = used_names(row,side)
+            known = {u['id'] for u in row['teams'][side]}-used
+            for team,x,y,pixels in views:
+                if team!=side:
+                    continue
+                names,racks,points,invalid = landmarks(row,x,y,side)
+                if invalid or len(points)!=1 or len(names)>1:
+                    continue
+                p = points[0]
+                rack = racks[0] if racks else None
+                mid = row['stage'][0] in '34'
+                if names:
+                    name = next(iter(names))
+                    if name in roster:
+                        refs.append((key,name,pixels))
+                elif not rack or not any(m.get('recovered') or m['id'] in GLOVES for m in rack['items']):
+                    targets.append((key,p,rack,known,used,mid,pixels))
+        if not targets:
+            continue
+        # Keep high-value gaps first. The existing crops are reused, never
+        # retained between matches or added to the global training set.
+        targets.sort(key=lambda a:(not a[5],a[2] is None))
+        queries,anchors = [],[]
+        for key,p,rack,known,used,_,pixels in targets[:LIMIT]:
+            if paused():
+                return {}
+            queries.append((key,p,rack,known,used,features(pixels)))
+        for key,name,pixels in refs[:144]:
+            if paused():
+                return {}
+            anchors.append((key,name,features(pixels)))
+        peers = compare(bank,queries,anchors)
+        votes = classify(bank,[q[-1] for q in queries])
+        for (key,p,rack,known,used,_),pred,peer in zip(queries,votes,peers):
+            if paused():
+                return {}
+            evidence = context.get(key,{}).get((side,p['x'],p['y']))
+            vote = decide(pred,peer,p,known,roster,evidence)
+            if not vote:
+                continue
+            uid,reason = vote
+            row = groups[key]
+            if (uid in used or uid not in roster or
+                    (side in row.get('confirmed',()) and uid not in known) or
+                    sum(u['id']==uid for u in row['teams'][side])>1):
+                continue
+            pending[key,side,uid].append((p,rack,reason))
+    return pending
+
+
+def complete(result,textures,data,roster,paused,context=None):
+    """Optional last pass. Do not influence earlier evidence or research labels."""
+    if not textures or paused() or not hasattr(cv2,'SIFT_create'):
+        return
+    try:
+        banks = load(data.get('set'),data.get('dataVersion'))
+        if not banks:
+            return
+        pending = _proposals(result['groups'],textures,roster,banks,paused,context or {})
+    except (AttributeError,KeyError,TypeError,IndexError,ValueError,cv2.error):
+        return
+    if paused():
+        return
+    for (key,side,uid),hits in pending.items():
+        if len(hits)!=1:
+            continue
+        p,rack,reason = hits[0]
+        if rack:
+            rack.update(unitId=uid,unitSource=reason)
+        p.pop('suggestions',None)
+        row = result['groups'][key]
+        row.setdefault('bodyMatches',[]).append(dict(team=side,id=uid,x=p['x'],y=p['y'],
+                                                       source=reason,equipped=bool(rack)))
