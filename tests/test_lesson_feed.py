@@ -6,10 +6,10 @@ from lesson_feed import videos, tiers, rss
 class LessonFeedTests(unittest.TestCase):
     def test_filter(self):
         now = datetime(2026,12,27,tzinfo=timezone.utc)
-        row = ['abcdefghijk','19.2B 롤토체스 강의','2026-12-18T00:00:00Z',100000,'02:47 - 키아나','test']
+        row = ['abcdefghijk','19.2B 롤토체스 강의','2026-12-18T00:00:00Z',50000,'02:47 - 키아나','test']
         self.assertEqual(videos([row,row], '19.2b', now)[0]['marks'],[(167,'키아나')])
         for i,value in [(0,'../secrets'),(1,'19.2 롤토체스 강의'),(1,'19.2b 롤토체스 강의 PBE'),
-                        (3,99999),(2,'2026-11-01T00:00:00Z'),(2,'2027-01-01T00:00:00Z')]:
+                        (3,49999),(2,'2026-11-01T00:00:00Z'),(2,'2027-01-01T00:00:00Z')]:
             bad = row.copy()
             bad[i]=value
             self.assertEqual(videos([bad],'19.2b',now),[])
