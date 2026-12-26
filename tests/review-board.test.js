@@ -2,6 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {project,infer} = require('../review-board.js');
 const units = new Map(['a','b'].map(id=>[id,{id,label:id}]));
+test('pending checks prioritize wearers across both boards and respect manual skips',()=>{
+  const {pendingChecks}=require('../review-board.js');
+  const p=(col,n=0)=>({column:col,row:1,items:Array(n).fill('gear')});
+  const teams=[{units:[p(2),p(1,2),p(4,3)]},{units:[p(5),p(3),p(1,1),p(6,3),{...p(2,3),unitId:'a'}]}];
+  const snapshot=JSON.stringify(teams);
+  const pending=pendingChecks(teams,(team,u)=>u.column===4?null:{
+    value:u.column===6?'?':'',set(){assert.fail('navigation saved an edit');}
+  });
+  assert.deepEqual(pending.map(({team,u})=>[team,u.column]),[[0,1],[1,1],[1,3],[1,5],[0,2]]);
+  assert.equal(JSON.stringify(teams),snapshot);
+  assert.deepEqual(pendingChecks(teams,()=>null),[]);
+});
 test('evidence comes from recorded observations, not assigned items or user corrections',()=>{
   const {evidenceFor}=require('../review-board.js');
   const p={unitId:'a',estimate:true,detail:'다른 교전의 윤곽·색상 대조 추정',items:['x']};

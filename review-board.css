@@ -91,6 +91,13 @@
 .unit-proof small {overflow-wrap:anywhere;line-height:1.5}
 .arena-grid .gear-icon {cursor:pointer;width:27%}
 .arena-grid .lab-cell:has(.gear-icon) .cell-label {bottom:26%}
+.arena-grid .occupied[data-unidentified]:where(:not(:hover,:focus-visible,[aria-pressed=true],.can-link,.link-focus))::before {background:#8394ad}
+.arena-grid .lab-cell[data-unidentified] .cell-label {
+  display:grid;place-items:center;min-width:15px;width:34%;aspect-ratio:1;padding:0;
+  border:1px solid #b7c6df;border-radius:50%;background:#10192def;line-height:1;font-weight:800;
+  font-size:clamp(11px,22cqi,16px);box-shadow:0 1px 4px #0007
+}
+.arena-grid .lab-cell[data-wearer] .cell-label {border-color:#ffdf9d;color:#ffdf9d;background:#372a19}
 .arena-legend {text-align:center;white-space:pre-wrap;padding:6px 0 10px}
 .arena-buttons {flex:1}
 .arena-buttons button {flex:1;font-size:13px;padding:8px 6px;white-space:nowrap}
@@ -335,6 +342,7 @@
 .piece-pages small {margin-right:auto}
 .piece-pages button {padding:0 8px;line-height:22px;font-size:17px}
 .piece-tools {flex-wrap:wrap}
+.piece-tools .skip-unknown {margin-left:auto;color:#d5d8ff}
 @container report (min-width:360px) {
   .piece-editor .piece-options {grid-template-columns:repeat(4,minmax(0,1fr));max-height:none}
   .piece-editor .piece-choice {padding-block:3px}

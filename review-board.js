@@ -116,6 +116,20 @@ const ReviewBoard = (() => {
     return {sources,targets};
   }
 
+  // Navigation is read-only. Keep explicit "unknown" corrections out of the queue.
+  function pendingChecks(teams,editor) {
+    const pending=[];
+    teams.forEach((side,team)=>{
+      for(const u of side.units){
+        if(u.unitId)continue;
+        const edit=editor(team,u);
+        if(edit && !edit.value)pending.push({team,u});
+      }
+    });
+    return pending.sort((a,b)=>(b.u.items?.length||0)-(a.u.items?.length||0) ||
+      b.team-a.team || a.u.row-b.u.row || a.u.column-b.u.column);
+  }
+
   function button(text,action,css='secondary') {
     const b=element('button',text,css);
     b.type='button';
@@ -695,10 +709,24 @@ const ReviewBoard = (() => {
       head.append(element('strong',u.unitId?'기물 수정':'기물 확인'));
       const apply=id=>applyName(team,u,edit,id);
       const remaining=teams[team].units.filter(p=>p!==u && !p.unitId && context.editor(team,p));
-      if(remaining.length){
-        const current=u.row*10+u.column;
-        const next=remaining.sort((a,b)=>(a.row-b.row)*10+a.column-b.column).find(p=>p.row*10+p.column>current)||remaining[0];
-        head.append(button('다음 ? ›',()=>jumpTo(team,next)));
+      const queue=pendingChecks(teams,(t,p)=>teams[t].units!==original[t].units && context.editor(t,p));
+      if(queue.length){
+        const index=queue.findIndex(item=>item.u===u);
+        const next=queue[(index+1)%queue.length];
+        const last=next.u===u;
+        const skip=button(index<0?'미확인 보기 ›':last?'건너뛰기':'건너뛰기 ›',()=>{
+          if(last){
+            selected.setAttribute('aria-pressed','false');
+            selected.focus({preventScroll:true});
+            selected=null;
+            detail.replaceChildren(element('strong','미확인으로 남겼어요'),element('p','나중에 물음표를 눌러 다시 확인할 수 있어요.'));
+            return;
+          }
+          jumpTo(next.team,next.u);
+          detail.querySelector('.skip-unknown')?.focus();
+        },'secondary skip-unknown');
+        skip.title=last?'저장 없이 닫기':'저장 없이 '+titles[next.team]+' '+next.u.row+'열 '+next.u.column+'칸 보기';
+        head.append(skip);
       }
       if(edit.value)head.append(button('자동 복원',()=>apply('')));
       if(u.unitId)head.append(button('미확인',()=>apply('?')));
@@ -806,7 +834,8 @@ const ReviewBoard = (() => {
       const evidence=!comparison && unit && crop(u);
       if(evidence)head.append(evidence);
       const identity=element('div');
-      identity.append(element('strong',u.name),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
+      const label=!u.unitId && u.estimate && u.items?.length?'장비 '+u.items.length+'개 · 착용자 미확인':u.name;
+      identity.append(element('strong',label),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
         unit?unit.cost+'코스트':'',u.stars?u.stars+'성':'성급 미확인'].filter(Boolean).join(' · ')));
       head.append(identity);
       detail.replaceChildren(head);
@@ -907,7 +936,7 @@ const ReviewBoard = (() => {
       if(sparse)state.textContent='이름 표시 '+named+'/'+total+'칸 · 교전 중 이동 가능';
       state.classList.toggle('arena-sparse',sparse);
       compare.hidden=!sparse;
-      legend.textContent=(inferred?'?  이름 미확인 · 캡처 일부 표시   ·   ':'')+'테두리  코스트   ·   별  성급';
+      legend.textContent=(inferred?'?  미확인   ·   ≈  이름 추정   ·   ':'')+'테두리  코스트   ·   별  성급';
       toLab.disabled=!total;
       experiment.disabled=Boolean(review.viewBlocked);
       detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 눌러 장비와 근거를 확인하세요. 물음표를 누르면 후보를 비교하고 이름을 고칠 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
@@ -986,6 +1015,13 @@ const ReviewBoard = (() => {
               }
               const unit=context?.units.get(u.unitId);
               tile.title=titles[team]+' '+row+'열 '+column+'칸 · '+describe(u)+(tile.draggable?' · 드래그로 이름만 이동·교환':'');
+              if(!u.unitId && u.estimate){
+                tile.dataset.unidentified='true';
+                if(u.items?.length){
+                  tile.dataset.wearer='true';
+                  tile.title+=' · 착용자 미확인';
+                }
+              }
               if(evidenceFor(u)){
                 tile.title+=' · 추정 근거 보기';
                 const badge=element('span','≈','unit-estimate');
@@ -1148,6 +1184,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region,practice,evidenceFor};
+  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;
