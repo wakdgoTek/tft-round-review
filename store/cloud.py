@@ -144,14 +144,38 @@ def replacement(draft, published, package_name):
     return copy
 
 
+def package_zip(package, directory):
+    path = Path(directory) / 'payload.zip'
+    with ZipFile(path, 'w') as archive:
+        archive.write(package, package.name)
+    return path
+
+
+def rehearse(row, release):
+    """Simulate the next draft locally, without using the live submission's upload URL."""
+    current = previous_package(row)['version']
+    state, target = plan(release['tag_name'], current, False)
+    if state != 'ready':
+        return
+    require(free_pricing(row), 'Check Store free pricing before submission')
+    package = Path(prepare(release, target)['package'])
+    payload = replacement(dict(row, status='PendingCommit'), row, package.name)
+    old, new = payload['applicationPackages']
+    require(old['fileStatus'] == 'PendingDelete' and new['fileStatus'] == 'PendingUpload'
+            and payload['pricing'] == row['pricing'], 'Unexpected simulated replacement')
+    with tempfile.TemporaryDirectory() as directory:
+        with ZipFile(package_zip(package, directory)) as archive:
+            require(archive.namelist() == [new['fileName']] and archive.testzip() is None,
+                    'Invalid simulated upload')
+    print('Read-only replacement and ZIP verified', current, 'to', target, 'no upload or commit')
+
+
 def upload(url, package):
     parts = urlsplit(url)
     require(parts.scheme == 'https' and re.fullmatch('[a-z0-9]+[.]blob[.]core[.]windows[.]net', parts.netloc)
             and parts.query, 'Unexpected upload destination')
     with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / 'payload.zip'
-        with ZipFile(path, 'w') as archive:
-            archive.write(package, package.name)
+        path = package_zip(package, directory)
         with path.open('rb') as stream:
             request(url, 'PUT', stream, {'x-ms-blob-type':'BlockBlob', 'x-ms-version':'2021-12-02',
                                          'Content-Type':'application/zip','Content-Length':str(path.stat().st_size)})
@@ -170,7 +194,9 @@ def sync(store, release, publish):
         status = store(path + '/status')['status']
         require(status in BUSY, 'Existing draft, rejection or failed submission. Inspect Partner Center.')
         if not publish:
-            inspect_pending(store(path))
+            row = store(path)
+            inspect_pending(row)
+            rehearse(row, release)
         return 'Waiting for current submission: ' + status
     live = app.get('lastPublishedApplicationSubmission')
     if not live:

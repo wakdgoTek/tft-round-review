@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -44,10 +46,17 @@ class StoreSync(unittest.TestCase):
     def test_check_pending_inspects_without_writing(self):
         pending = dict(self.app, pendingApplicationSubmission={'id':'8'})
         call = Mock(side_effect=[pending, dict(status='PreProcessing'), self.published])
-        self.assertIn('Waiting', cloud.sync(call, self.release, False))
+        with TemporaryDirectory() as directory, patch.object(cloud, 'request') as network:
+            package = Path(directory) / 'test.msix'
+            package.write_bytes(b'mock package')
+            cloud.prepare.return_value = {'package':str(package)}
+            self.assertIn('Waiting', cloud.sync(call, self.release, False))
+            network.assert_not_called()
         self.assertEqual([item.args for item in call.call_args_list],
                          [(), ('/submissions/8/status',), ('/submissions/8',)])
-        cloud.prepare.assert_not_called()
+        cloud.prepare.assert_called_once_with(self.release, '1.66.0.0')
+        cloud.upload.assert_not_called()
+        self.assertEqual(self.published['applicationPackages'][0]['fileStatus'], 'Uploaded')
 
     def test_unverified_pricing_stops_before_draft(self):
         self.assertTrue(cloud.free_pricing({'pricing':{'priceId':'Free',
