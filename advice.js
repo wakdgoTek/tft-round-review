@@ -763,8 +763,10 @@ const GearAdvice = (() => {
       const back=h.back ?? (h.team===0 && h.y>.41);
       const location=(h.team?'상대':back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
       const recovered=manualGear?[]:h.items.filter((m,j)=>m.recovered && !changes[i+'-'+j]).map(m=>items.get(m.id)?.name).filter(Boolean);
+      const fromResult=manualGear || changes[i]?[]:h.items.filter((m,j)=>m.fromResult && !changes[i+'-'+j]).map(m=>items.get(m.id)?.name).filter(Boolean);
       const reason=(changes[i]?'직접 선택':manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
-        (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'');
+        (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
+        (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,manualName:!!changes[i],
         manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,

@@ -17,15 +17,73 @@ export async function verifyGoogle(jwt,client,nonce,jwks=keys){
   return digest('google:'+p.sub);
 }
 
+// Models are rebuilt from live, consenting samples. No persistent weights or public sample API.
+const STUDY='pose-v1', STUDY_MAX=24*1024;
+function parseStudy(packet){
+  if(packet?.terms!==STUDY || !Number.isSafeInteger(packet.season) || packet.season<1 || packet.season>999 ||
+     typeof packet.version!=='string' || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(packet.version) ||
+     !Array.isArray(packet.rows) || !packet.rows.length || packet.rows.length>12)return;
+  const seen=new Set(), rows=[];
+  for(const r of packet.rows){
+    if(!Array.isArray(r)||r.length!==4)return;
+    const [side,uid,mid,code]=r;
+    if(![0,1].includes(side)||![0,1].includes(mid)||typeof uid!=='string'||!/^[a-zA-Z0-9_]{2,64}$/.test(uid)
+        ||seen.has(side+uid)||typeof code!=='string'||code.length!==(side?1716:960)||!/^[A-Za-z0-9+/]+$/.test(code))return;
+    const raw=atob(code);
+    let norm=0;
+    for(let i=0;i<raw.length;i++){const x=raw.charCodeAt(i);norm+=(x>127?x-256:x)**2}
+    if(norm<400**2||norm>540**2)return;
+    seen.add(side+uid);
+    rows.push([side,uid,mid,code]);
+  }
+  return rows;
+}
+
+// Score before insertion, against earlier matches from OTHER accounts only.
+// These are weak labels, never ground truth or an automatic release gate.
+function compare(rows, prior){
+  const banks=[new Map(),new Map()];
+  for(const game of prior)for(const [side,uid,,code] of JSON.parse(game.payload)){
+    const value=atob(code), bank=banks[side];
+    if(!bank.has(uid))bank.set(uid,new Float32Array(value.length));
+    const sum=bank.get(uid);
+    for(let i=0;i<sum.length;i++){const x=value.charCodeAt(i);sum[i]+=x>127?x-256:x}
+  }
+  let tested=0,agree=0;
+  for(const [side,uid,,code] of rows){
+    const bank=banks[side];
+    if(bank.size<2||!bank.has(uid))continue;
+    const value=atob(code);
+    let best=-Infinity,top=null;
+    for(const [key,v] of bank){
+      let norm=0,dot=0;
+      for(let i=0;i<v.length;i++){const x=value.charCodeAt(i);dot+=v[i]*(x>127?x-256:x);norm+=v[i]*v[i]}
+      const score=dot/Math.sqrt(norm||1);
+      if(score===best)top=null;
+      if(score>best){top=key;best=score}
+    }
+    tested++;
+    if(top===uid)agree++;
+  }
+  return {tested,agree};
+}
+
 export default {async fetch(req,env){
   const {pathname,search}=new URL(req.url);
   if(pathname==='/health'&&req.method==='GET')return reply(200,{ready:configured(env),terms:TERMS});
-  if(req.method!=='POST'||search||!['/challenge','/login','/list','/save','/load','/logout','/delete','/check'].includes(pathname))return reply(404);
+  if(pathname==='/capacity'&&req.method==='GET'&&!search){
+    const auth=req.headers.get('authorization')||'';
+    if(req.headers.has('origin')||!valid(env.CAPACITY_SHA256)||!/^Bearer [a-f0-9]{64}$/.test(auth)
+      ||await digest(auth.slice(7))!==env.CAPACITY_SHA256)return reply(403);
+    if(!(await env.LIMIT.limit({key:'capacity'})).success)return reply(429);
+    return env.VAULT.get(env.VAULT.idFromName('hexnote-private-v1')).fetch('https://internal/capacity');
+  }
+  if(req.method!=='POST'||search||!['/challenge','/login','/list','/save','/load','/logout','/delete','/check','/study','/participation'].includes(pathname))return reply(404);
   if(!configured(env))return reply(503);
   if(req.headers.has('Origin')||req.headers.get('x-hexnote-terms')!==TERMS)return reply(403);
   if(!(await env.LIMIT.limit({key:req.headers.get('cf-connecting-ip')||'unknown'})).success)return reply(429);
   const size=Number(req.headers.get('content-length'));
-  if(!Number.isSafeInteger(size)||size<1||size>(pathname==='/save'?MAX:8192))return reply(413);
+  if(!Number.isSafeInteger(size)||size<1||size>(pathname==='/save'?MAX:pathname==='/study'?STUDY_MAX:8192))return reply(413);
   const bound=env.VAULT.get(env.VAULT.idFromName('hexnote-private-v1'));
   try{
     if(pathname==='/login'){
@@ -55,15 +113,20 @@ export class Vault{
       'CREATE INDEX IF NOT EXISTS expiry ON reports(created);'+
       'CREATE INDEX IF NOT EXISTS valid_until ON sessions(until);'+
       'CREATE INDEX IF NOT EXISTS nonce_until ON challenge(until);'+
+      'CREATE TABLE IF NOT EXISTS participation(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
+      'CREATE TABLE IF NOT EXISTS study(owner TEXT,id TEXT,created INTEGER,model TEXT,payload TEXT,n INTEGER,tested INTEGER,agree INTEGER,PRIMARY KEY(owner,id));'+
+      'CREATE INDEX IF NOT EXISTS by_model ON study(model,created);'+
       'CREATE TABLE IF NOT EXISTS usage(day INTEGER PRIMARY KEY,n INTEGER)');
   }
   one(sql,...args){return this.sql.exec(sql,...args).toArray()[0]}
   clean(now){
     this.sql.exec('DELETE FROM reports WHERE created<=?',now-TTL);
+    this.sql.exec('DELETE FROM study WHERE created<=?',now-TTL);
     this.sql.exec('DELETE FROM challenge WHERE until<=?',now);
     this.sql.exec('DELETE FROM sessions WHERE until<=?',now);
     this.sql.exec('DELETE FROM usage WHERE day<?',Math.floor(now/DAY));
     this.sql.exec('DELETE FROM members WHERE agreed<=? AND owner NOT IN (SELECT owner FROM sessions) AND owner NOT IN (SELECT owner FROM reports)',now-30*DAY);
+    this.sql.exec('DELETE FROM participation WHERE owner NOT IN (SELECT owner FROM members)');
   }
   async alarm(){
     this.clean(Date.now());
@@ -72,6 +135,13 @@ export class Vault{
   }
   async fetch(req){
     const path=new URL(req.url).pathname,now=Date.now(),day=Math.floor(now/DAY);
+    if(path==='/capacity'){
+      // Operational counters only. Never read account identifiers, payloads or report metadata.
+      return reply(200,{day,used:this.one('SELECT n FROM usage WHERE day=?',day)?.n||0,
+        limit:DAILY,...this.one('SELECT COALESCE(SUM(n),0) samples,COALESCE(SUM(tested),0) tested,COALESCE(SUM(agree),0) agree FROM study WHERE created>?',now-TTL),
+        bytes:this.one('SELECT COALESCE(SUM(length(data)),0) n FROM reports WHERE created>?',now-TTL).n,
+        retained:this.one('SELECT COUNT(*) n FROM reports WHERE created>?',now-TTL).n});
+    }
     if(path==='/challenge'){
       if(await this.store.getAlarm()===null)await this.store.setAlarm(now+3600000);
       this.sql.exec('DELETE FROM challenge WHERE until<=?',now);
@@ -94,21 +164,52 @@ export class Vault{
       });
     }
     // Read the upload before authorization so logout/deletion cannot race a pending write.
-    const data=path==='/save'?await req.arrayBuffer():null;
+    const data=['/save','/participation','/study'].includes(path)?await req.arrayBuffer():null;
     const key=req.headers.get('x-session'),id=req.headers.get('x-match')||'';
     const who=this.one('SELECT s.owner FROM sessions s JOIN members m ON m.owner=s.owner WHERE key=? AND until>? AND m.terms=?',key,Date.now(),TERMS)?.owner;
     if(!who)return reply(401);
     const n=this.one('SELECT n FROM usage WHERE day=?',day)?.n||0;
     const enough=n<DAILY && this.sql.databaseSize<400*1024*1024;
+    const consent=this.one('SELECT agreed FROM participation WHERE owner=? AND terms=?',who,STUDY);
+    if(path==='/participation'||path==='/study'){
+      if(!data.byteLength||data.byteLength>STUDY_MAX)return reply(413);
+      let packet;
+      try{packet=JSON.parse(new TextDecoder().decode(data))}catch{return reply(400)}
+      if(path==='/participation'){
+        if(packet?.terms!==STUDY||typeof packet.enable!=='boolean')return reply(400);
+        return this.store.transactionSync(()=>{
+          if(packet.enable){
+            if(!consent)this.sql.exec('INSERT OR REPLACE INTO participation VALUES(?,?,?)',who,STUDY,Date.now());
+          }else{
+            this.sql.exec('DELETE FROM participation WHERE owner=?',who);
+            this.sql.exec('DELETE FROM study WHERE owner=?',who);
+          }
+          return reply(200,{study:packet.enable});
+        });
+      }
+      if(!consent||!/^[0-9a-f]{32}$/.test(id))return reply(403);
+      const report=this.one('SELECT created FROM reports WHERE owner=? AND id=?',who,id);
+      if(!report||report.created<=consent.agreed||report.created<=now-TTL)return reply(403);
+      if(this.sql.databaseSize>=400*1024*1024)return reply(507);
+      if(this.one('SELECT 1 FROM study WHERE owner=? AND id=?',who,id))return reply(409);
+      const rows=parseStudy(packet);
+      if(!rows)return reply(400);
+      const model=STUDY+'-'+packet.season+'-'+packet.version;
+      const prior=this.sql.exec('SELECT payload FROM study WHERE model=? AND owner<>? AND created>? AND created<? ORDER BY created DESC LIMIT 6',
+        model,who,now-TTL,report.created).toArray();
+      const {tested,agree}=compare(rows,prior);
+      this.sql.exec('INSERT INTO study VALUES(?,?,?,?,?,?,?,?)',who,id,report.created,model,JSON.stringify(rows),rows.length,tested,agree);
+      return reply(200,{accepted:rows.length});
+    }
     if(path==='/check')return reply(200,{available:enough});
     if(path==='/list'){
       const rows=this.sql.exec('SELECT info,created FROM reports WHERE owner=? AND created>? ORDER BY created DESC',who,now-TTL).toArray();
-      return reply(200,{rows,available:enough});
+      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY});
     }
     if(path==='/logout'){this.sql.exec('DELETE FROM sessions WHERE key=?',key);return reply(200)}
     if(path==='/delete'){
       this.store.transactionSync(()=>{
-        for(const table of ['sessions','reports','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
+        for(const table of ['sessions','reports','study','participation','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
       });
       return reply(200);
     }

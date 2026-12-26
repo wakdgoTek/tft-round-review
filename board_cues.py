@@ -226,6 +226,21 @@ def checked_group(group):
     return dict(group, review=held)
 
 
+def _before_neutral(group):
+    cuts = group.get('viewBreaks')
+    if not cuts:
+        return _start(group)
+    readings = group['review'].get('streakReadings')
+    slots = group.get('reviewFrames')
+    if (not isinstance(cuts,list) or not isinstance(readings,dict) or len(readings)<3
+            or not isinstance(slots,list) or 'last' in slots or 'last' in readings):
+        return
+    value = _start(dict(group,viewBreaks=[]))
+    if value and all(type(t) in (float,int) and max(group['frameTimes'][k] for k in [*slots,*readings])+2<t<math.inf
+                     for t in cuts):
+        return value
+
+
 def for_display(match):
     """Resolve missing end readings only on the local detail response.
 
@@ -244,14 +259,28 @@ def for_display(match):
     display = list(groups)
     for i, (current, following) in enumerate(zip(groups, groups[1:])):
         stage, other = current.get('stage'), following.get('stage')
-        if (not stage or not re.fullmatch(r'[2-9]-[125]', stage) or other != stage[:2] + str(int(stage[2]) + 1)
+        if (not stage or not re.fullmatch(r'[2-9]-[12356]', stage) or other != stage[:2] + str(int(stage[2]) + 1)
                 or following['index'] != current['index'] + 1 or counts[stage] != 1 or counts[other] != 1
                 or indexes[current['index']] != 1 or indexes[following['index']] != 1):
+            continue
+        bridge = stage[-1] in '36'
+        if bridge:
+            neutral = following.get('review')
+            if (i+2>=len(groups) or not isinstance(neutral,dict) or neutral.get('factors') or neutral.get('gear')
+                    or neutral.get('verdict')!='판단 보류' or following.get('error') or following.get('captureGaps')
+                    or following.get('captureUnavailable') or following.get('reviewFailed')):
+                continue
+            following = groups[i+2]
+            other = stage[:2]+'5' if stage[-1]=='3' else str(int(stage[0])+1)+'-1'
+            if (following['index']!=current['index']+2 or following.get('stage')!=other
+                    or counts[other]!=1 or indexes[following['index']]!=1):
+                continue
+        if not following.get('review'):
             continue
         report = current.get('review')
         if not isinstance(report, dict) or report.get('verdict') != '판단 보류' or report.get('endStreak'):
             continue
-        outcome = transition(_start(current), _start(following))
+        outcome = transition(_before_neutral(current) if bridge else _start(current), _start(following))
         if not outcome:
             continue
         # Legacy local reviews predate the structured per-slot readings.

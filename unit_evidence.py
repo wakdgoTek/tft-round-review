@@ -640,7 +640,7 @@ def resolve_opening(row, roster, board, boards):
             h.update(unitId=pick, unitSource=source, openingMana=round(100*reads[0]))
 
 
-def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
+def analyze(directory, match, data, logs, boards=None, paused=lambda: False, study=None):
     if not match.get('ended') or match.get('status', 'complete') != 'complete':
         return {}
     library_meta = library()[0]
@@ -672,7 +672,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     cast_counts = {key: Counter(uid for _, uid in r['_casts']) for key, r in groups.items()}
     tracks = {}
     linked = {}
-    final = reconcile(groups, result_boards(logs, match, data) if boards is None else boards,
+    end_boards = result_boards(logs, match, data) if boards is None else boards
+    final = reconcile(groups, end_boards,
                       roster, eligible_last=eligible_last, tracks=tracks, paused=paused, linked=linked)
     if paused():
         return {}
@@ -725,6 +726,12 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     formation_evidence.complete(groups, roster, tracks, paused, model)
     if paused():
         return {}
+    if study is not None:
+        try:
+            import appearance_study
+            study.extend(appearance_study.select(match, groups, data, paused))
+        except Exception:
+            study.clear()  # Optional research must never block the primary review.
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
                       '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
@@ -733,7 +740,10 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
         return {}
     import round_augments
     round_augments.attach(directory, match, groups, data, paused)
-    return dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
+    import lineup_review
+    result = dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
+    opponents = [b for b in end_boards if b != final['own']] if final and final.get('own') else []
+    return lineup_review.enrich(match, result, roster, paused, opponents)
 
 def clean_boards(players, data):
     """Keep only the public end-board fields used for matching, never account fields."""
@@ -829,7 +839,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 24
+CACHE_REVISION = 25
 
 
 def stable_items(items):
@@ -1930,7 +1940,9 @@ def cached(recorder, identifier, data, snapshot_only=False):
                     write_json(snapshot, boards)
         if snapshot_only or not fingerprint:
             return {}
-        result = analyze(directory, record, data, logs, boards, paused)
+        vault = getattr(recorder, 'vault', None)
+        study = [] if record.get('inMemory') and getattr(vault, 'study', False) is True else None
+        result = analyze(directory, record, data, logs, boards, paused, study)
         if result and not paused():
             # A manual request can fill another round while this pass is running.
             latest = recorder.match(identifier)
@@ -1939,6 +1951,8 @@ def cached(recorder, identifier, data, snapshot_only=False):
             result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint, evidenceKey=key,
                           patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
             write_json(cache, result)
+            if study:
+                result = dict(result, _study=study)
             return result
         return {}
 

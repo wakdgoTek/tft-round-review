@@ -50,6 +50,15 @@ class StreakReview(unittest.TestCase):
         self.match['groups'].append(group(3, '3-2', 1))
         self.assertIsNone(self.estimate())
 
+    def test_explicit_neutral_only(self):
+        for a,b,c in [('3-3','3-4','3-5'),('4-6','4-7','5-1')]:
+            self.match['groups'] = [group(1,a,-2),dict(index=2,stage=b,review=dict(verdict='판단 보류')),group(3,c,-3)]
+            self.assertEqual(self.estimate()['verdict'],'패배')
+            self.match['groups'][1]['review']['factors']=[{}]
+            self.assertIsNone(self.estimate())
+            del self.match['groups'][1]
+            self.assertIsNone(self.estimate())
+
     def test_never_replace_observed_or_ambiguous_end(self):
         for extra in [dict(verdict='패배'), dict(endStreak='1연승'),
                       dict(streakReadings={'planning': -2, 'opening': -2, 'last': -2})]:

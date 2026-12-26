@@ -104,6 +104,33 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(list(self.root.iterdir()))
         self.assertFalse(self.v.token)
 
+    def test_research_requires_distinct_opt_in_and_failure_preserves_archive(self):
+        self.v.connect('a'*64)
+        self.assertFalse(self.v.study)
+        calls=[]
+        def send(path,token,payload=None,headers=None):
+            calls.append(path)
+            if path=='/participation':
+                return {'study':payload['enable']}
+            if path=='/study':
+                raise OSError()
+            return self.transport(path,token,payload,headers)
+        self.v.transport=send
+        with self.assertRaises(ValueError):
+            self.v.action(dict(action='participation',terms=ca.TERMS,enable=True))
+        self.v.action(dict(action='participation',terms=ca.STUDY,enable=True))
+        self.assertTrue(self.v.study)
+        m=self.sample()
+        units={'groups':{},'evidenceKey':recognition_key(m),'_study':[['dummy']]}
+        with patch('cloud_archive.dictionary',return_value={}):
+            self.rec._archive_review(m,units,{'dataVersion':'1.2.3','set':19})
+        self.assertEqual(calls[-2:],['/save','/study'])
+        self.assertNotIn('dummy',str(ca.decode(self.db[m['id']][1],m['id'])))
+        self.assertFalse(self.v.problem)
+        self.assertTrue(self.v.study_message)
+        self.v.action(dict(action='participation',terms=ca.STUDY,enable=False))
+        self.assertFalse(self.v.study)
+
     def test_small_crops_only_for_eligible_views(self):
         self.v.connect('a'*64)
         m=self.sample()

@@ -107,7 +107,7 @@ class Archive:
                         return
                     boards, revision = prior[1:]
                 if units is not None:
-                    boards = pack(fields(units,'groups final patch version catalogRevision evidenceKey revision'))
+                    boards = pack(fields(units,'groups final patch version catalogRevision evidenceKey revision lineupRevision'))
                     revision = str(catalog.get('dataRevision') or catalog['dataVersion'])
                     if not db.execute('SELECT 1 FROM catalogs WHERE revision=?',(revision,)).fetchone():
                         labels = dictionary(catalog)

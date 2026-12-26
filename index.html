@@ -118,6 +118,13 @@
               <button type="button" id="vault-out" class="secondary">로그아웃</button>
               <button type="button" id="vault-delete" class="remove">계정과 서버 복기 삭제</button>
             </details>
+            <details id="study-panel" hidden>
+              <summary>기물 인식 개선 참여 · <span id="study-state">꺼짐</span></summary>
+              <p class="fine">선택 사항이에요. 다음 경기부터 장비로 대조한 기물의 외형 특징값, 추정 이름, 아군·상대 구분, 중반 여부와 시즌 정보를 Cloudflare에서 인식 모델 학습과 검증에 사용해요. 연구용 사진은 보내지 않아요.</p>
+              <p class="fine">한 판 최대 12개(24 KiB)를 변환된 계정과 경기 번호에 연결해 복기와 함께 7일 보관해요. 참여를 해제하면 내 연구 표본이 삭제돼요. 복기는 그대로 이용할 수 있어요.</p>
+              <button type="button" class="secondary" id="study-toggle">동의하고 참여하기</button>
+              <small id="study-message" role="status"></small>
+            </details>
             <small id="vault-message" role="alert"></small>
           </section>
           <dialog id="vault-dialog" aria-labelledby="vault-welcome">

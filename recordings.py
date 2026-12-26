@@ -1247,6 +1247,9 @@ class Recorder:
             if self.archive and identifier!=self.root.active:
                 stored = self._stored(identifier,boards=True)
                 if stored is not None:
+                    if stored.get('groups') and not stored.get('lineupRevision'):
+                        import lineup_review
+                        return lineup_review.archived(self.match(identifier), stored)
                     return stored
             import catalog
             import unit_evidence
@@ -1254,6 +1257,7 @@ class Recorder:
             result = unit_evidence.cached(self, identifier, data, snapshot_only)
             if self.archive and result.get('groups') and not snapshot_only:
                 self._archive_review(self.match(identifier),result,data)
+            result.pop('_study', None)
             if self.share_since and not snapshot_only and result.get('groups'):
                 recognition_stats.schedule(self, identifier, result['groups'])
             return result

@@ -16,6 +16,7 @@ from review_archive import clean, fields, record_for_storage, dictionary
 
 HOST = 'hexnote-vault.hexnote.workers.dev'
 TERMS = 'vault-v1'
+STUDY = 'pose-v1'
 LIMIT = 512 * 1024
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
@@ -88,7 +89,7 @@ def samples(match,units,folder,paused):
 
 def encode(match,units,catalog,crops):
     record=record_for_storage(match)
-    boards=fields(units or {},'groups final patch version catalogRevision evidenceKey revision')
+    boards=fields(units or {},'groups final patch version catalogRevision evidenceKey revision lineupRevision')
     if boards and catalog:
         boards['dictionary']=dictionary(catalog)
     # Clean structured reports before attaching the strictly bounded JPEG samples.
@@ -116,6 +117,8 @@ class CloudArchive:
         self.credentials=credentials
         self.transport=transport
         self.mutex=threading.RLock()
+        self.study=False
+        self.study_message=''
         self.token=''
         self.problem=''
         self.busy=False
@@ -126,11 +129,14 @@ class CloudArchive:
         self.cancel=threading.Event()
 
     def snapshot(self):
-        return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS)
+        return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
+                    study=self.study,studyMessage=self.study_message)
 
     def reset(self):
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
+        self.study=False
+        self.study_message=''
         self.token=''
         self.available=False
         self.last_check=0
@@ -159,6 +165,8 @@ class CloudArchive:
         if self.token!=token:
             self.reset()
         self.rows=rows
+        self.study=data.get('study') is True and data.get('studyTerms')==STUDY
+        self.study_message=''
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
@@ -221,6 +229,18 @@ class CloudArchive:
                 self.reset()
                 self.credentials.remove()
                 self.problem=''
+            elif op=='participation' and self.token and payload.get('terms')==STUDY and type(payload.get('enable')) is bool:
+                enabled=payload['enable']
+                try:
+                    res=self.transport('/participation',self.token,{'terms':STUDY,'enable':enabled})
+                    if res.get('study') is not enabled:
+                        raise StorageError(OFFLINE)
+                    self.study=enabled
+                    self.study_message='다음 경기부터 참여합니다.' if enabled else '참여를 해제하고 연구 표본을 삭제했어요.'
+                except NETWORK as exc:
+                    if not enabled:
+                        self.study=False
+                    raise StorageError('서버에서 변경을 확인하지 못했어요. 다시 연결하고 확인하세요.') from exc
             elif op=='refresh' and self.token:
                 try:
                     self.connect(self.token)
@@ -274,6 +294,16 @@ class CloudArchive:
                 self.units_saved=(ident,key) if units else None
                 self.cached=None
                 self.problem='' if self.available else FULL
+                if self.study and units and catalog and not self.rec.active:
+                    rows=units.get('_study')
+                    self.study_message='이번 경기에서 기준에 맞는 표본이 없어요.'
+                    if rows:
+                        try:
+                            packet=dict(terms=STUDY,season=catalog['set'],version=catalog['dataVersion'],rows=rows)
+                            ack=self.transport('/study',self.token,packet,{'X-Match':ident})
+                            self.study_message=f"이번 경기 연구 표본 {int(ack['accepted'])}개 전송 완료"
+                        except NETWORK:
+                            self.study_message='복기는 저장했어요. 연구 표본은 전송을 확인하지 못했어요.'
             except NETWORK as exc:
                 self.fail(exc)
 

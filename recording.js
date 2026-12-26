@@ -26,6 +26,16 @@ const RecordingView = (() => {
     if(!v)return;
     byId('vault-open').hidden=v.connected;
     byId('vault-account').hidden=!v.connected;
+    byId('study-panel').hidden=!v.connected;
+    byId('study-state').textContent=v.study?'참여 중':'꺼짐';
+    byId('study-message').textContent=v.studyMessage||'';
+    byId('study-toggle').textContent=v.study?'참여 해제 및 내 표본 삭제':'동의하고 참여하기';
+    byId('study-toggle').onclick=async()=>{
+      const button=byId('study-toggle');
+      button.disabled=true;
+      try{await account('participation',{terms:'pose-v1',enable:!v.study});}
+      finally{button.disabled=false;}
+    };
     byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.connected?
       (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
     byId('vault-open').disabled=v.busy;
@@ -432,7 +442,7 @@ const RecordingView = (() => {
     const header=element('header');
     const title=element('div');
     title.append(element('strong',round.stage+' · '+(estimate?.verdict || round.review.verdict)+' 추정'),
-      element('small',estimate?'다음 라운드의 연속 기록과 비교':'같은 라운드의 시작과 종료 표시 비교'));
+      element('small',estimate?'다음 대인전의 연속 기록과 비교':'같은 라운드의 시작과 종료 표시 비교'));
     header.append(title,button('닫기',()=>dialog.close()));
     const cards=element('div','','streak-cards');
     function card(group,end,label) {

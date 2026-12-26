@@ -66,3 +66,54 @@ test('capacity and size caps do not double count updates or extend expiry',async
   await vault.alarm();
   assert.equal(db.prepare('SELECT count(*) n FROM reports').get().n,0);
 });
+test('capacity is admin-only and reports counts without identifiers or data',async()=>{
+  const {login,run,vault}=fixture(), a=await login();
+  const read=secret=>new Request('https://vault/capacity',{headers:{authorization:'Bearer '+secret}});
+  const env={LIMIT:{limit:async()=>({success:true})},VAULT:{idFromName:x=>x,get:()=>({fetch:url=>vault.fetch(new Request(url))})}};
+  assert.equal((await worker.fetch(read(owner),env)).status,403);
+  env.CAPACITY_SHA256=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(owner))).toString('hex');
+  assert.equal((await worker.fetch(read('c'.repeat(64)),env)).status,403);
+  await run('save',a,'private');
+  await run('save',a,'updated');
+  const count=async()=> (await worker.fetch(read(owner),env)).json();
+  const expected={day:Math.floor(Date.now()/86400000),used:1,limit:64,retained:1,samples:0,tested:0,agree:0,bytes:7};
+  assert.deepEqual(await count(),expected);
+  await run('delete',a);
+  assert.deepEqual(await count(),{...expected,retained:0,bytes:0});
+});
+
+test('separate consent, new games only, bounded study, withdrawal and cross-account shadow scoring',async()=>{
+  const {login,run,db,vault}=fixture(),a=await login(),b=await login('e'.repeat(64));
+  const terms='pose-v1', change=(h,enable)=>run('participation',h,JSON.stringify({enable,terms}));
+  const vec=n=>Buffer.alloc(720,n).toString('base64');
+  const rows=[[0,'DA_A',1,vec(19)],[0,'DA_B',0,vec(237)]];
+  const send=(h,r=rows)=>run('study',h,JSON.stringify({terms,season:19,version:'16.24.1',rows:r}));
+  await run('save',a);
+  assert.equal((await send(a)).status,403);
+  assert.equal((await run('participation',a,'{"enable":true}')).status,400);
+  for(const h of [a,b])assert.equal((await change(h,true)).status,200);
+  assert.equal((await send(a)).status,403);
+  db.exec('UPDATE participation SET agreed=1');
+  assert.equal((await send(b)).status,403);
+  for(const bad of [[],[rows[0],rows[0]],[[0,'bad name',1,vec(19)]],[[1,'DA_A',0,vec(19)]],[[0,'DA_A',0,vec(0)]]])
+    assert.equal((await send(a,bad)).status,400);
+  assert.equal((await send(a)).status,200);
+  assert.equal((await send(a)).status,409);
+  const other={...a,'x-match':'d'.repeat(32)};
+  await run('save',other);
+  await send(other);
+  assert.equal(db.prepare('SELECT SUM(tested) n FROM study').get().n,0);
+  db.exec('UPDATE study SET created=created-1000');
+  await run('save',b);
+  assert.equal((await send(b)).status,200);
+  assert.equal(db.prepare('SELECT SUM(agree) n FROM study').get().n,2);
+  await change(a,false);
+  assert.equal((await send(a)).status,403);
+  assert.equal((await run('load',a)).status,200);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM study').get().n,1);
+  db.exec('UPDATE study SET created=1');
+  await vault.alarm();
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM study').get().n,0);
+  await run('delete',b);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM participation').get().n,0);
+});
