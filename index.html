@@ -18,6 +18,8 @@
   <script src="/beta-check.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/match-summary.js" defer></script>
+  <link rel="stylesheet" href="/lesson-guide.css">
+  <script src="/lesson-guide.js" defer></script>
   <script src="/review-board.js" defer></script>
   <script src="/ui.js" defer></script>
   <script src="/trial-review.js" defer></script>
@@ -104,6 +106,7 @@
         <p>전투 배치, 덱 전환, 골드 운용을 돌아보세요.</p>
         <button id="experiment-example" class="primary" type="button">60초 예시 실험</button>
         <button id="beta-open" class="secondary" type="button" hidden>기록 점검</button>
+        <button id="lesson-open" class="secondary" type="button">운영 강의</button>
         <button id="demo" class="secondary" type="button">예시 분석 보기</button>
       </div>
       <img class="review-mascot" src="/review-mascot.webp" width="768" height="576" alt="">
@@ -348,7 +351,7 @@
     </section>
     <div class="hub-layout">
       <section class="panel hub-panel tier-panel" aria-labelledby="tier-heading">
-        <div class="hub-heading"><h2 id="tier-heading">패치별 티어덱</h2><button id="hub-refresh-tiers" class="secondary" type="button">랭크 표본 갱신</button></div>
+        <div class="hub-heading"><h2 id="tier-heading">패치별 티어덱</h2><button type="button" class="secondary" id="lesson-decks">최신 덱 강의</button><button id="hub-refresh-tiers" class="secondary" type="button">랭크 표본 갱신</button></div>
         <div class="tier-filters">
           <label>덱 또는 기물 검색<input id="hub-deck-query" type="search" maxlength="50" placeholder="예시 · 애니" autocomplete="off"></label>
           <label>패치<select id="hub-meta-patch"></select></label>

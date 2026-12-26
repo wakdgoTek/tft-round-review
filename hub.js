@@ -45,6 +45,8 @@
     return tile;
   }
 
+  Lessons.mount(lineup);
+
   function lineup(units) {
     const group = element('div', '', 'lineup');
     artRequest ??= request('/api/armory').then(({portraits, portraitRoster, costs, items}) => ({
@@ -273,6 +275,7 @@
     const previous = metaPatch.value;
     const wasViewingExamples = previous === 'example' && Object.keys(tierData?.patches || {}).length > 0;
     tierData = data;
+    Lessons.patchesChanged(Object.keys(data.patches));
     const patches = Object.keys(data.patches).sort((a, b) => b.localeCompare(a, 'ko-KR', {numeric: true}));
     metaPatch.replaceChildren(...patches.map((value) => new Option(value, value)), new Option(`${data.examples.patch} 연구 예시`, 'example'));
     const season = data.examples.patch.split('.')[0];

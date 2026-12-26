@@ -1655,6 +1655,7 @@ const Lab = (() => {
       resetComparison();
     }
     catalogData = data;
+    Lessons.catalogChanged(data);
     showCompatibility();
     drawCosts();
     if (assetsChanged) drawItems();

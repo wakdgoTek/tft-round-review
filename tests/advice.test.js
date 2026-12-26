@@ -3,6 +3,44 @@ const assert = require('node:assert/strict');
 const coach = require('../advice.js');
 const armory = require('../armory.json');
 const roster = require('../catalog.json');
+const lessons = require('../lesson-guide.js');
+
+test('deck lessons require the reviewed patch, recent notes and two high ratings',()=>{
+  const issue = lessons.edition, date = issue.checked;
+  const video = lessons.sources[issue.video];
+  const select = (patches=[], data=issue, src=video, now=date) =>
+    lessons.select(roster,patches,now,data,src);
+  const cards = select(['19.2','19.1']);
+  assert.equal(cards.length,6);
+  for(const card of cards) {
+    assert.equal(new Set(card.units.map(u=>u.id)).size,3);
+    assert.equal(new Set(card.units.map(u=>[u.row,u.column].join())).size,3);
+    assert.ok(card.units.every(u=>u.row>=1 && u.row<=4 && u.column>=1 && u.column<=7));
+  }
+  assert.ok(lessons.rank('19.10')>lessons.rank('19.9c'));
+  for(const patch of ['19.2c','19.3','20.1']) assert.deepEqual(select([patch]),[]);
+  assert.deepEqual(select([],issue,{...video,patch:'19.2'}),[]);
+  assert.deepEqual(select([],issue,{...video,views:99999}),[]);
+  assert.equal(select([],issue,{...video,views:100000}).length,6);
+  assert.deepEqual(select([],issue,{...video,date:'2020-01-01'}),[]);
+  assert.deepEqual(select([],issue,video,'2099-01-01'),[]);
+  assert.deepEqual(lessons.select({...roster,notes:{...roster.notes,revision:'new'}},[],date),[]);
+  for(const key of ['bunny','moba']) {
+    assert.deepEqual(select([],{...issue,decks:[{...issue.decks[0],[key]:'B'}]}),[]);
+  }
+  assert.ok(lessons.basics.every(([, ,key])=>lessons.sources[key].views>=100000));
+});
+test('round calculator handles partial evidence, survival and capped interest',()=>{
+  const a=lessons.compare({gold:'36 · 전투 전',health:'24 · 전투 전',damage:12,cost:16});
+  assert.equal(a.hits,2);
+  assert.equal(a.rolls,1);
+  assert.match(a.level,/잔액 20G · 이자 −1G/);
+  assert.equal(lessons.compare({gold:60}).rolls,3);
+  assert.equal(lessons.compare({gold:50}).rolls,0);
+  assert.equal(lessons.compare({gold:'미확인',damage:0}).rolls,null);
+  assert.equal(lessons.compare({health:50,damage:0}).hits,null);
+  assert.equal(lessons.compare({gold:'36 → 18'}).rolls,null);
+});
 const items = new Map(armory.items.map(i=>[i.id,i]));
 function wearer(id, ...equipment) {
   const unit=roster.units.find(u=>u.id===id);

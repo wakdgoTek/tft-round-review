@@ -289,6 +289,10 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
     econGrid.append(tile);
   }
   economy.append(econGrid);
+  const learn = element('button', '이 라운드로 골드·체력 계산하기', 'secondary lesson-review');
+  learn.type = 'button';
+  learn.addEventListener('click', () => Lessons.open('economy', data.state));
+  economy.append(learn);
 
   const next = section('다음 라운드에서 바꿀 점');
   next.dataset.roundActions='true';
