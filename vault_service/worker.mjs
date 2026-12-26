@@ -18,7 +18,7 @@ export async function verifyGoogle(jwt,client,nonce,jwks=keys){
 }
 
 // Models are rebuilt from live, consenting samples. No persistent weights or public sample API.
-const STUDY='pose-v1', STUDY_MAX=24*1024;
+const STUDY='pose-v1', BETA='beta-1', STUDY_MAX=24*1024;
 function parseStudy(packet){
   if(packet?.terms!==STUDY || !Number.isSafeInteger(packet.season) || packet.season<1 || packet.season>999 ||
      typeof packet.version!=='string' || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(packet.version) ||
@@ -113,6 +113,7 @@ export class Vault{
       'CREATE INDEX IF NOT EXISTS expiry ON reports(created);'+
       'CREATE INDEX IF NOT EXISTS valid_until ON sessions(until);'+
       'CREATE INDEX IF NOT EXISTS nonce_until ON challenge(until);'+
+      'CREATE TABLE IF NOT EXISTS diagnostics_consent(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
       'CREATE TABLE IF NOT EXISTS participation(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
       'CREATE TABLE IF NOT EXISTS study(owner TEXT,id TEXT,created INTEGER,model TEXT,payload TEXT,n INTEGER,tested INTEGER,agree INTEGER,PRIMARY KEY(owner,id));'+
       'CREATE INDEX IF NOT EXISTS by_model ON study(model,created);'+
@@ -127,6 +128,7 @@ export class Vault{
     this.sql.exec('DELETE FROM usage WHERE day<?',Math.floor(now/DAY));
     this.sql.exec('DELETE FROM members WHERE agreed<=? AND owner NOT IN (SELECT owner FROM sessions) AND owner NOT IN (SELECT owner FROM reports)',now-30*DAY);
     this.sql.exec('DELETE FROM participation WHERE owner NOT IN (SELECT owner FROM members)');
+    this.sql.exec('DELETE FROM diagnostics_consent WHERE owner NOT IN (SELECT owner FROM members)');
   }
   async alarm(){
     this.clean(Date.now());
@@ -176,7 +178,27 @@ export class Vault{
       let packet;
       try{packet=JSON.parse(new TextDecoder().decode(data))}catch{return reply(400)}
       if(path==='/participation'){
-        if(packet?.terms!==STUDY||typeof packet.enable!=='boolean')return reply(400);
+        // Login grants are additive. An unchecked box must not delete earlier samples.
+        // This database stores the preference only. Anonymous counters use a separate service.
+        if(Array.isArray(packet?.accept)){
+          const terms=packet.accept;
+          if(Object.keys(packet).length!==1 || terms.length<1 || terms.length>2 ||
+              new Set(terms).size!==terms.length || terms.some(t=>t!==STUDY&&t!==BETA))return reply(400);
+          return this.store.transactionSync(()=>{
+            if(terms.includes(STUDY)&&!consent)
+              this.sql.exec('INSERT OR REPLACE INTO participation VALUES(?,?,?)',who,STUDY,Date.now());
+            if(terms.includes(BETA))
+              this.sql.exec('INSERT OR REPLACE INTO diagnostics_consent VALUES(?,?,?)',who,BETA,Date.now());
+            return reply(200,{accepted:terms});
+          });
+        }
+        if(typeof packet?.enable!=='boolean'||Object.keys(packet).length!==2)return reply(400);
+        if(packet.terms===BETA){
+          if(packet.enable)this.sql.exec('INSERT OR REPLACE INTO diagnostics_consent VALUES(?,?,?)',who,BETA,Date.now());
+          else this.sql.exec('DELETE FROM diagnostics_consent WHERE owner=?',who);
+          return reply(200,{beta:packet.enable});
+        }
+        if(packet.terms!==STUDY)return reply(400);
         return this.store.transactionSync(()=>{
           if(packet.enable){
             if(!consent)this.sql.exec('INSERT OR REPLACE INTO participation VALUES(?,?,?)',who,STUDY,Date.now());
@@ -204,12 +226,13 @@ export class Vault{
     if(path==='/check')return reply(200,{available:enough});
     if(path==='/list'){
       const rows=this.sql.exec('SELECT info,created FROM reports WHERE owner=? AND created>? ORDER BY created DESC',who,now-TTL).toArray();
-      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY});
+      const beta=!!this.one('SELECT 1 FROM diagnostics_consent WHERE owner=? AND terms=?',who,BETA);
+      return reply(200,{rows,available:enough,study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA});
     }
     if(path==='/logout'){this.sql.exec('DELETE FROM sessions WHERE key=?',key);return reply(200)}
     if(path==='/delete'){
       this.store.transactionSync(()=>{
-        for(const table of ['sessions','reports','study','participation','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
+        for(const table of ['sessions','reports','study','participation','diagnostics_consent','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
       });
       return reply(200);
     }

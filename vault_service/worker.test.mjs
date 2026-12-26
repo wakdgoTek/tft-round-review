@@ -117,3 +117,30 @@ test('separate consent, new games only, bounded study, withdrawal and cross-acco
   await run('delete',b);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM participation').get().n,0);
 });
+
+test('login choices are validated atomically, isolated and independent on withdrawal',async()=>{
+  const {login,run,db}=fixture();
+  const a=await login(),b=await login('f'.repeat(64));
+  const change=(h,p)=>run('participation',h,JSON.stringify(p));
+  const prefs=async h=>{const r=await (await run('list',h)).json();return [r.study,r.beta]};
+  const both=['pose-v1','beta-1'];
+  assert.equal((await change({}, {accept:both})).status,401);
+  for(const accept of [true,[],['beta-1','beta-1'],['pose-v1','bad'],[1],null])
+    assert.equal((await change(a,{accept})).status,400);
+  assert.deepEqual(await prefs(a),[false,false]);
+  assert.deepEqual((await (await change(a,{accept:both})).json()).accepted,both);
+  assert.deepEqual(await prefs(a),[true,true]);
+  assert.deepEqual(await prefs(b),[false,false]);
+  await change(b,{accept:['beta-1']});
+  assert.deepEqual(await prefs(b),[false,true]);
+  const same=await login();
+  assert.deepEqual(await prefs(same),[true,true]);
+  await change(same,{terms:'beta-1',enable:false});
+  assert.deepEqual(await prefs(same),[true,false]);
+  await change(same,{accept:['beta-1']});
+  await change(same,{terms:'pose-v1',enable:false});
+  assert.deepEqual(await prefs(same),[false,true]);
+  await run('delete',same);
+  assert.deepEqual(await prefs(await login()),[false,false]);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM diagnostics_consent').get().n,1);
+});

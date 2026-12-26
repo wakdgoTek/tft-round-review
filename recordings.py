@@ -751,7 +751,8 @@ class Recorder:
         study = saved.get('studyConsentV1')
         self.study_since = study if type(study) in (float,int) and 0<study<=time.time() else 0
         self.beta_path = Path(data_dir) / 'beta-consent.json'
-        beta = read_json(self.beta_path, {})
+        # Device-wide consent cannot identify which Google account opted in.
+        beta = {} if self.vault else read_json(self.beta_path, {})
         consent = beta.get('betaV1') if isinstance(beta,dict) else 0
         self.beta = beta_stats.Beta(consent if type(consent) in (float,int) and 0<consent<=time.time() else 0)
         self.study = meta_research.Study(self.root.parent.parent/'TFT'/'Saved'/'Logs')
@@ -869,6 +870,8 @@ class Recorder:
     def beta_consent(self, enabled):
         if type(enabled) is not bool:
             raise ValueError('베타 통계 설정을 확인하세요.')
+        if self.vault:
+            return self.vault.beta_consent(enabled)
         with self.lock:
             since = (self.beta.since or time.time()) if enabled else 0
             self.beta_path.parent.mkdir(parents=True, exist_ok=True)

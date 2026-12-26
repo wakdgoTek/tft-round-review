@@ -6,6 +6,24 @@ const RecordingView = (() => {
   const agree=byId('vault-agree'), googleLogin=byId('vault-google');
   const quick=byId('vault-quick'),quickGoogle=byId('quick-google'),openLogin=byId('vault-open');
   document.querySelectorAll('#vault-dialog details p').forEach(p=>byId('quick-policy').append(p.cloneNode(true)));
+  function consentOptions(container){
+    const slot=byId(container);
+    slot.append(byId('login-consents').content.cloneNode(true));
+    const all=slot.querySelector('.accept-all');
+    const choices=[...slot.querySelectorAll('input[value]')];
+    const selected=()=>choices.filter(c=>c.checked).map(c=>c.value);
+    const sync=()=>{
+      const count=selected().length;
+      all.checked=count===choices.length;
+      all.indeterminate=count>0 && !all.checked;
+    };
+    const set=on=>{choices.forEach(c=>c.checked=on);sync();};
+    all.onchange=()=>set(all.checked);
+    choices.forEach(c=>c.onchange=sync);
+    set(false);
+    return {selected,reset:()=>set(false),lock:busy=>slot.querySelector('fieldset').disabled=busy};
+  }
+  const quickChoices=consentOptions('quick-consents'),customChoices=consentOptions('custom-consents');
   let loginPoll,loginPending=false;
   const editMemory=new Map();
   const editStore={getItem:key=>editMemory.get(key)??null,setItem:(key,value)=>editMemory.set(key,value)};
@@ -29,6 +47,8 @@ const RecordingView = (() => {
     if(!v)return;
     clearTimeout(loginPoll);
     if(v.busy)loginPoll=setTimeout(refresh,850);
+    if(v.connected || v.busy){quickChoices.reset();customChoices.reset();}
+    customChoices.lock(v.busy);
     const personal=!!v.quickStart && !v.busy && !v.connected;
     const launch=typeof data.tftStartup==='boolean';
     quick.hidden=!personal;
@@ -40,7 +60,9 @@ const RecordingView = (() => {
     openLogin.classList.toggle('custom-login',personal);
     openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':'Google로 계속하기';
     byId('vault-account').hidden=!v.connected;
-    byId('study-panel').hidden=!v.connected;
+    byId('study-panel').hidden=!v.connected || v.busy;
+    byId('beta-shortcut').hidden=!v.connected || v.busy;
+    byId('beta-shortcut').textContent='익명 오류 통계 · '+(data.betaConsent?'켜짐':'꺼짐')+'  ›';
     byId('study-state').textContent=v.study?'참여 중':'꺼짐';
     byId('study-message').textContent=v.studyMessage||'';
     byId('study-toggle').textContent=v.study?'참여 해제 및 내 표본 삭제':'동의하고 참여하기';
@@ -55,29 +77,31 @@ const RecordingView = (() => {
     byId('vault-open').disabled=v.busy;
     googleLogin.disabled=!agree.checked||v.busy;
     vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||'');
-    if(v.connected && vaultDialog.open)vaultDialog.close();
+    if(v.connected && !v.busy && vaultDialog.open)vaultDialog.close();
   }
   quickGoogle.onclick=async()=>{
     if(loginPending || quick.hidden || !currentState?.vault?.quickStart || currentState.vault.busy)return;
     quickGoogle.disabled=loginPending=true;
     try{
       await account('login',{terms:'vault-v1',agree:true,remember:true,quickStart:'personal-v1',
-        autoLaunch:typeof currentState.tftStartup==='boolean'});
+        autoLaunch:typeof currentState.tftStartup==='boolean',optIns:quickChoices.selected()});
     }finally{quickGoogle.disabled=loginPending=false;}
   };
   byId('vault-cancel').onclick=()=>account('cancel');
   byId('vault-open').onclick=()=>{
+    quickChoices.reset();
+    customChoices.reset();
     agree.checked=byId('vault-remember').checked=false;
     googleLogin.disabled=true;
     vaultDialog.showModal();
   };
   agree.onchange=()=>{googleLogin.disabled=!agree.checked||currentState?.vault?.busy;};
   byId('vault-close').onclick=()=>vaultDialog.close();
-  vaultDialog.onclose=()=>{if(currentState?.vault?.busy)account('cancel');};
+  vaultDialog.onclose=()=>{customChoices.reset();if(currentState?.vault?.busy)account('cancel');};
   googleLogin.onclick=()=>{
     if(!agree.checked || loginPending)return;
     googleLogin.disabled=true;
-    account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked});
+    account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked,optIns:customChoices.selected()});
   };
   byId('vault-sync').onclick=()=>account('refresh');
   byId('vault-out').onclick=()=>account('logout');
@@ -214,29 +238,37 @@ const RecordingView = (() => {
     copied.textContent='';
   }
   const opt=byId('beta-auto'), optStatus=byId('beta-send-state');
-  let optRevision=0;
+  let optRevision=0,optSaving=false;
   function optState(){
     opt.checked=Boolean(currentState?.betaConsent);
+    opt.disabled=!!currentState?.vault && (!currentState.vault.connected || currentState.vault.busy);
+    if(opt.disabled){
+      optStatus.textContent='로그인할 때 익명 오류 통계 전송을 선택할 수 있어요.';
+      return;
+    }
     optStatus.textContent=opt.checked ? currentState.betaNotice || '동의 후 시작하는 경기부터 전송합니다.' : '자동 전송 꺼짐';
   }
   opt.onchange=async()=>{
     const wanted=opt.checked;
-    opt.disabled=true;
+    optSaving=opt.disabled=true;
     optRevision++;
     try{
       const response=await fetch('/api/beta-consent',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({betaV1:wanted})});
-      if(!response.ok || (await response.json()).betaConsent!==wanted)throw Error();
+      const reply=await response.json();
+      if(!response.ok || reply.betaConsent!==wanted)throw Error(reply.error||'설정을 확인하지 못했어요.');
       currentState.betaConsent=wanted;
       currentState.betaNotice='';
       optState();
-    }catch{
+      byId('beta-shortcut').textContent='익명 오류 통계 · '+(wanted?'켜짐':'꺼짐')+'  ›';
+    }catch(e){
       opt.checked=Boolean(currentState?.betaConsent);
-      optStatus.textContent='설정을 확인하지 못했어요. 잠시 후 다시 확인하세요.';
-    }finally{optRevision++;opt.disabled=false;}
+      optStatus.textContent=e.message || '설정을 확인하지 못했어요. 잠시 후 다시 확인하세요.';
+    }finally{optRevision++;optSaving=opt.disabled=false;}
   };
+  byId('beta-shortcut').onclick=()=>byId('beta-open').click();
   byId('beta-open').onclick=()=>{
-    if(!opt.disabled)optState();
+    if(!optSaving)optState();
     topic.value=match?.status==='complete'?'복기 결과':'첫 실행';
     inspect();
     beta.showModal();
@@ -311,7 +343,7 @@ const RecordingView = (() => {
       if(currentState?.vault?.connected && !data.vault?.connected){location.reload();return;}
       currentState = data;
       showAccount(data);
-      if(beta.open && !opt.disabled)optState();
+      if(beta.open && !optSaving)optState();
       byId('beta-open').hidden=false;
       connected=true;
       byId('archive-alert').textContent=data.archiveNotice||'';

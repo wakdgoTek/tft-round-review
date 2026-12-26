@@ -17,6 +17,7 @@ from review_archive import clean, fields, record_for_storage, dictionary
 HOST = 'hexnote-vault.hexnote.workers.dev'
 TERMS = 'vault-v1'
 STUDY = 'pose-v1'
+BETA = 'beta-1'
 LIMIT = 512 * 1024
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
@@ -139,6 +140,7 @@ class CloudArchive:
                     setupNotice=self.setup_notice)
 
     def reset(self):
+        self.rec.beta.reset(0)
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
         self.setup_notice=''
@@ -160,7 +162,22 @@ class CloudArchive:
             with contextlib.suppress(OSError):
                 self.credentials.remove()
 
-    def connect(self,token):
+    def beta_consent(self, enabled):
+        with self.mutex:
+            if not self.token or self.busy or type(enabled) is not bool:
+                raise StorageError('로그인 후 통계 설정을 변경해 주세요.')
+            if not enabled:
+                self.rec.beta.reset(0)
+            try:
+                reply=self.transport('/participation',self.token,dict(terms=BETA,enable=enabled))
+                if not isinstance(reply,dict) or reply.get('beta') is not enabled:
+                    raise StorageError(OFFLINE)
+            except NETWORK as exc:
+                raise StorageError('서버에서 통계 설정을 확인하지 못했어요. 다시 연결 후 확인하세요.') from exc
+            self.rec.beta.reset((self.rec.beta.since or time.time()) if enabled else 0)
+            return {'betaConsent':enabled}
+
+    def connect(self,token,opt_ins=()):
         if not re.fullmatch('[a-f0-9]{64}',token):
             raise StorageError(NO_AUTH)
         data=self.transport('/list',token)
@@ -169,10 +186,25 @@ class CloudArchive:
             info=json.loads(base64.b64decode(r['info'],validate=True))
             if re.fullmatch('[a-f0-9]{32}',info['id']):
                 rows[info['id']]=dict(info,expires=r['created']/1000+7*86400)
+        if opt_ins and (self.cancel.is_set() or self.rec.shutdown.is_set()):
+            raise StorageError('로그인이 취소됐어요.')
         if self.token!=token:
             self.reset()
         self.rows=rows
         self.study=data.get('study') is True and data.get('studyTerms')==STUDY
+        beta=data.get('beta') is True and data.get('betaTerms')==BETA
+        # Apply only explicit, new choices after Google authentication and account validation.
+        grants=[t for t in opt_ins if (t==STUDY and not self.study) or (t==BETA and not beta)]
+        if grants:
+            try:
+                ack=self.transport('/participation',token,dict(accept=grants))
+                if not isinstance(ack,dict) or ack.get('accepted')!=grants:
+                    raise StorageError(OFFLINE)
+                self.study=self.study or STUDY in grants
+                beta=beta or BETA in grants
+            except NETWORK:
+                self.setup_notice='선택 동의 저장을 확인하지 못했어요. 계정 관리에서 다시 연결해 확인하세요.'
+        self.rec.beta.reset((self.rec.beta.since or time.time()) if beta else 0)
         self.study_message=''
         self.token=token
         self.available=bool(data['available'])
@@ -189,7 +221,7 @@ class CloudArchive:
         except NETWORK as exc:
             self.fail(exc)
 
-    def login(self,remember,launch=None):
+    def login(self,remember,launch=None,opt_ins=()):
         try:
             challenge=self.transport('/challenge')
             def complete(data):
@@ -199,20 +231,20 @@ class CloudArchive:
                     token=self.transport('/login',payload=data)['token']
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
-                    self.connect(token)
+                    self.connect(token,opt_ins)
                     try:
                         self.credentials.remove()
                         if remember:
                             self.credentials.save(token)
                     except OSError:
-                        self.setup_notice='로그인 유지에 실패했어요. 이번 실행 동안만 연결됩니다.'
+                        self.setup_notice+=' 로그인 유지에 실패했어요. 이번 실행 동안만 연결됩니다.'
                         return
                     if launch and remember and not self.cancel.is_set() and not self.rec.shutdown.is_set():
                         try:
                             if not launch.status():
                                 launch.configure(True)
                         except (OSError, ValueError):
-                            self.setup_notice='자동 실행을 켜지 못했어요. 게임 전에 헥스노트를 직접 열어 주세요.'
+                            self.setup_notice+=' 자동 실행을 켜지 못했어요. 게임 전에 헥스노트를 직접 열어 주세요.'
             google_login.authenticate(challenge,complete,self.cancel)
             if not self.token:
                 self.problem='로그인이 취소되었거나 시간이 지났어요. 다시 시도하세요.'
@@ -230,6 +262,10 @@ class CloudArchive:
             if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
                 raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
             if op=='login' and not self.token and payload.get('terms')==TERMS and payload.get('agree') is True:
+                opt_ins=payload.get('optIns',[])
+                if (not isinstance(opt_ins,list) or len(opt_ins)>2 or any(t not in (STUDY,BETA) for t in opt_ins)
+                        or len(set(opt_ins))!=len(opt_ins)):
+                    raise ValueError('선택 동의 항목을 확인하세요.')
                 remember=payload.get('remember') is True
                 launch=None
                 if 'quickStart' in payload or 'autoLaunch' in payload:
@@ -243,7 +279,7 @@ class CloudArchive:
                 self.problem=self.setup_notice=''
                 self.cancel.clear()
                 self.busy=True
-                threading.Thread(target=self.login,args=(remember,launch),daemon=True).start()
+                threading.Thread(target=self.login,args=(remember,launch,tuple(opt_ins)),daemon=True).start()
             elif op in ('logout','delete') and self.token:
                 if op=='delete' and payload.get('confirm')!='DELETE':
                     raise ValueError('삭제 확인이 필요합니다.')
@@ -270,6 +306,7 @@ class CloudArchive:
             elif op=='refresh' and self.token:
                 try:
                     self.connect(self.token)
+                    self.setup_notice=''
                 except NETWORK as exc:
                     self.fail(exc)
             else:

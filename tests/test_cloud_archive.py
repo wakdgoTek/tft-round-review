@@ -121,6 +121,59 @@ class ArchiveTests(unittest.TestCase):
         self.creds.save.assert_not_called()
         start.configure.assert_not_called()
 
+    def test_scoped_opt_ins_survive_same_account_only(self):
+        self.rec.beta_path.write_text('{"betaV1":1}')
+        rec=self.restart()
+        v=rec.vault
+        self.assertFalse(rec.beta.since)
+        primary='a'*64
+        opted=set()
+        def send(path,token,payload=None,headers=None):
+            if path=='/list':
+                return dict(rows=[],available=True,study=token==primary and ca.STUDY in opted,
+                            studyTerms=ca.STUDY,beta=token==primary and ca.BETA in opted,betaTerms=ca.BETA)
+            self.assertEqual(path,'/participation')
+            self.assertEqual(token,primary)
+            if 'accept' in payload:
+                opted.update(payload['accept'])
+                return dict(accepted=payload['accept'])
+            self.assertEqual(payload,dict(enable=False,terms=ca.BETA))
+            opted.discard(ca.BETA)
+            return dict(beta=False)
+        v.transport=send
+        v.connect(primary,[ca.STUDY,ca.BETA])
+        self.assertTrue(v.study and rec.beta.since)
+        v.reset()
+        self.assertFalse(rec.beta.since)
+        v.connect('b'*64)
+        self.assertFalse(v.study or rec.beta.since)
+        v.connect(primary)
+        self.assertTrue(v.study and rec.beta.since)
+        rec.beta_consent(False)
+        v.connect(primary)
+        self.assertTrue(v.study)
+        self.assertFalse(rec.beta.since)
+
+    def test_opt_in_failure_keeps_review_and_rejects_ambiguous_inputs(self):
+        v=self.v
+        for invalid in ('all',True,None,['old'],[ca.STUDY,ca.STUDY],[ca.BETA,{}]):
+            with self.assertRaises(ValueError):
+                v.action(dict(action='login',agree=True,terms=ca.TERMS,optIns=invalid))
+        def send(path,token,payload=None,headers=None):
+            if path=='/list':
+                return dict(rows=[],available=True,study=True,studyTerms='old',beta=True,betaTerms='old')
+            raise OSError()
+        v.transport=send
+        v.connect('a'*64,[ca.STUDY,ca.BETA])
+        self.assertTrue(v.available)
+        self.assertFalse(v.study or self.rec.beta.since)
+        self.assertIn('선택 동의',v.setup_notice)
+        v.reset()
+        v.cancel.set()
+        with self.assertRaises(ca.StorageError):
+            v.connect('b'*64,[ca.BETA])
+        self.assertFalse(v.token or self.rec.beta.since)
+
     def test_login_failure_never_registers_startup_or_sends_study(self):
         start=Mock()
         start.status.return_value=False

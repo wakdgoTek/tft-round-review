@@ -237,6 +237,12 @@ def check_account(browser,folder):
         assert loc('#vault-dialog > img').evaluate('(img)=>img.naturalWidth>0')
         expect(loc('#vault-google')).to_be_disabled()
         expect(loc('#vault-remember')).not_to_be_checked()
+        expect(loc('#custom-consents .accept-all')).not_to_be_checked()
+        loc('#custom-consents .accept-all').check()
+        loc('#custom-consents [value="pose-v1"]').uncheck()
+        assert loc('#custom-consents .accept-all').evaluate("el=>el.indeterminate")
+        loc('#custom-consents [value="beta-1"]').uncheck()
+        expect(loc('#custom-consents .accept-all')).not_to_be_checked()
         loc('#vault-agree').check()
         expect(loc('#vault-google')).to_be_enabled()
         loc('#vault-google').click()
@@ -247,6 +253,57 @@ def check_account(browser,folder):
         loc('#vault-out').click()
         expect(loc('#vault-state')).to_have_text('로그인 후 자동 기록',timeout=12000)
         assert not errors,errors
+
+
+def check_login_choices(browser, folder):
+    from recordings import Recorder
+    from unittest.mock import Mock
+    import cloud_archive
+    for mode,choices in [('quick',['pose-v1','beta-1']),('custom',['beta-1']),('quick',['pose-v1'])]:
+        rec=Recorder(folder,lambda:'19.2',None,vault_credentials=Mock())
+        granted=[]
+        def transport(path,token='',payload=None,headers=None):
+            if path=='/participation':
+                assert token=='a'*64
+                if 'accept' in payload:
+                    granted.extend(payload['accept'])
+                    return {'accepted':list(granted)}
+                assert payload=={'terms':'beta-1','enable':False}
+                return {'beta':False}
+            return {'/challenge':{},'/login':{'token':'a'*64},'/list':{'rows':[],'available':True}}[path]
+        rec.vault.transport=transport
+        def authenticate(challenge,done,cancel):
+            assert not granted
+            done({'credential':'offline-test'})
+        errors=[]
+        with session(browser,folder,errors,rec) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
+            loc=page.locator
+            if mode=='custom':
+                loc('#quick-consents .accept-all').check()
+                loc('#vault-open').click()
+                loc('#vault-agree').check()
+            root=loc('#'+mode+'-consents')
+            expect(root.locator('.accept-all')).not_to_be_checked()
+            if len(choices)==2:
+                root.locator('.accept-all').check()
+                for code in choices:
+                    expect(root.locator(f'[value="{code}"]')).to_be_checked()
+            else:
+                root.locator(f'[value="{choices[0]}"]').check()
+            assert not rec.beta.since and not rec.vault.study
+            loc('#quick-google' if mode=='quick' else '#vault-google').click()
+            expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
+            assert granted==choices
+            assert bool(rec.beta.since)==('beta-1' in choices)
+            assert rec.vault.study==('pose-v1' in choices)
+            expect(loc('#study-state')).to_have_text('참여 중' if rec.vault.study else '꺼짐')
+            if rec.beta.since:
+                loc('#beta-shortcut').click()
+                expect(loc('#beta-auto')).to_be_checked()
+                loc('#beta-auto').uncheck()
+                expect(loc('#beta-send-state')).to_have_text('자동 전송 꺼짐')
+                assert not rec.beta.since
+            assert not errors,errors
 
 
 def check_quick_start(browser, folder):
@@ -1157,6 +1214,7 @@ if __name__ == '__main__':
             check_first_run(browser, folder / 'first')
             check_account(browser, folder / 'account')
             check_quick_start(browser, folder / 'quick')
+            check_login_choices(browser, folder / 'choices')
             check_history(browser, folder / 'archive')
             check_builtin_recovery(browser, folder / 'recovery')
             check(browser, folder)
