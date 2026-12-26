@@ -20,14 +20,17 @@ def head(x,targets,penalty):
     z = bank.normalize(x-mean)
     gram = z@z.T + penalty*np.eye(len(x),dtype='f')
     weights = np.linalg.solve(gram,targets).T@z
+    return encode(mean,weights)
+
+
+def encode(mean,weights):
     scales = np.maximum(1e-7,np.max(abs(weights),axis=1,keepdims=True)/127)
     w = np.clip(np.rint(weights/scales),-127,127).astype('i1')
     return dict(mean=pack(mean.astype('<f4')),scale=pack(scales.astype('<f4')),w=pack(w))
 
 
-def fit(ds,data,exclude=None):
-    doc = dict(schema=1,season=data['set'],version=data['dataVersion'])
-    if (ds['season'].item(),ds['version'].item())!=(doc['season'],doc['version']):
+def validate(ds,data):
+    if (ds['season'].item(),ds['version'].item())!=(data['set'],data['dataVersion']):
         raise ValueError('Incompatible season')
     keys = ('uid','game','side')
     n = len(ds['game'])
@@ -36,10 +39,54 @@ def fit(ds,data,exclude=None):
             or not set(ds['uid'])<={u['id'] for u in data['units']}):
         raise ValueError('Check roster or match groups')
     for key,width in zip(('shape','colour'),bank.WIDTHS):
-        if ds[key].shape!=(n,width):
+        if ds[key].shape!=(n,width) or not np.isfinite(ds[key]).all():
             raise ValueError('Check feature dimensions')
     if len(set(v.tobytes() for v in ds['shape']))!=n:
         raise ValueError('Duplicate observation')
+
+
+def refine(previous,ds,data,exclude=None):
+    """Fit a small residual on reviewed examples, preserving earlier predictions
+    on replay data. For validation, previous must also exclude the test match.
+    """
+    validate(ds,data)
+    banks = bank.decode(previous,data['set'],data['dataVersion'])
+    if not banks or any(not set(ids)<={u['id'] for u in data['units']} for ids,_ in banks):
+        raise ValueError('Incompatible starting model')
+    reviewed = ds['reviewed']
+    if reviewed.dtype.kind!='b' or reviewed.shape!=ds['game'].shape:
+        raise ValueError('Expected one reviewed flag per observation')
+    doc = previous.copy()
+    for team,key in enumerate(('own','enemy')):
+        mask = ds['side']==team
+        if exclude is not None:
+            mask &= ds['game']!=exclude
+        fresh = reviewed[mask]
+        if not fresh.any():
+            continue
+        if fresh.all():
+            raise ValueError('Missing replay examples for this side')
+        ids,params = banks[team]
+        labels = ds['uid'][mask]
+        names = ids+sorted(set(labels[fresh].tolist())-set(ids))
+        if len(names)>100:
+            raise ValueError('Too many classes')
+        target = (labels[fresh,None]==np.array(names)).astype('f')
+        heads = []
+        for (mean,w),feature,penalty in zip(params,('shape','colour'),(.23,2.),strict=True):
+            z = bank.normalize(ds[feature][mask].astype('f')-mean)
+            w = np.pad(w,((0,len(names)-len(ids)),(0,0)))
+            residual = np.zeros((len(z),len(names)),dtype='f')
+            residual[fresh] = target-z[fresh]@w.T
+            gram = z@z.T + penalty*np.eye(len(z),dtype='f')
+            heads.append(encode(mean,w+np.linalg.solve(gram,residual).T@z))
+        doc[key] = dict(ids=names,heads=heads)
+    return doc
+
+
+def fit(ds,data,exclude=None):
+    validate(ds,data)
+    doc = dict(schema=1,season=data['set'],version=data['dataVersion'])
     for team,key in enumerate(('own','enemy')):
         mask = ds['side']==team
         if exclude is not None:
@@ -57,11 +104,13 @@ def fit(ds,data,exclude=None):
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset',type=Path)
+    parser.add_argument('--refine',type=Path,help='Existing weights to update with newly reviewed examples')
     parser.add_argument('--export',type=Path,required=True)
     args = parser.parse_args()
     data = json.loads(bank.MODEL.with_name('catalog.json').read_bytes())
     with np.load(args.dataset,allow_pickle=False) as source:
-        trained = fit(dict(source),data)
+        trained = (refine(json.loads(args.refine.read_bytes()),dict(source),data)
+                   if args.refine else fit(dict(source),data))
     blob = json.dumps(trained,separators=(',',':'))+'\n'
     if len(blob)>800000 or not bank.decode(trained,data['set'],data['dataVersion']):
         raise ValueError('Invalid export')

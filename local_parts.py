@@ -107,11 +107,20 @@ def compare(query, vectors, colours):
     return totals
 
 
-def collect(row,image,bars):
+def collect(row,image,bars,covered=False):
     if not row.get('_scene'):
         return
+    # Equipped slots also require mana, casts or a repeat in choose().
+    # An empty, banner-covered slot has no such safeguard.
+    racks = [h for h in row.get('gear',{}).get('holders',())
+             if h['team']==1 and not h.get('frame') and h.get('items')]
+    def obscured(x,y):
+        return (covered and abs(x-image.width/2)<=.196*image.height and y<.18*image.height
+                and not any(abs(h['x']*image.width-x)<.006*image.height and
+                            abs(h['y']*image.height-y)<.006*image.height for h in racks))
     row['_parts'] = [(x/image.width, y/image.height, crop(image,x,y)) for x,y in bars[1][:14]
-                     if .06 <= y/image.height <= .305 and abs(x-image.width/2)<.39*image.height]
+                     if .06 <= y/image.height <= .305 and abs(x-image.width/2)<.39*image.height
+                     and not obscured(x,y)]
 
 
 def landmarks(row, x, y, side=1):

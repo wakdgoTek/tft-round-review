@@ -12,6 +12,67 @@ from tests.test_lineup_review import fixture
 
 
 class AppearanceTests(unittest.TestCase):
+    def test_duplicate_requires_distinct_positions_and_independent_support(self):
+        _,_,roster=fixture()
+        target=dict(team=1,x=.45,y=.11)
+        other=dict(team=1,x=.40,y=.11)
+        vote=('A',.33,.21,.27,True)
+        def valid(anchor=vote,point=other,pred=vote,context=None):
+            return bank.second_copy(pred,None,target,(point,anchor),roster,context,2)
+        self.assertTrue(valid())
+        self.assertFalse(valid(point=target))
+        self.assertFalse(valid(anchor=('B',*vote[1:])))
+        self.assertFalse(valid(context={'B'}))
+        low=('A',.25,.17,.13,True)
+        self.assertFalse(valid(pred=low))
+        self.assertTrue(valid(pred=low,context={'A'}))
+        target['suggestions']=[dict(id='B')]
+        self.assertFalse(valid())
+
+    def test_banner_excludes_obscured_gallery_features(self):
+        import local_parts
+        row=dict(_scene=True)
+        im=SimpleNamespace(width=1600,height=800)
+        with patch.object(local_parts,'crop',return_value=None):
+            local_parts.collect(row,im,[[],[(800,90),(570,80),(800,175)]],True)
+        self.assertEqual([(x,y) for x,y,_ in row['_parts']],[(570/1600,.1),(.5,175/800)])
+        row['gear']=dict(holders=[dict(x=.5,y=90/800,team=1,items=[dict(id='item')])])
+        with patch.object(local_parts,'crop',return_value=None):
+            local_parts.collect(row,im,[[],[(800,90)]],True)
+        self.assertEqual(len(row['_parts']),1)
+
+    def test_soft_hint_only_yields_to_strong_consensus(self):
+        _,_,roster=fixture()
+        target=dict(team=1,x=.45,y=.11,suggestions=[dict(id='B',basis='마나·외형')])
+        def decide(known=frozenset(),ctx=None):
+            return bank.decide(('A',.5,.16,.42,True),None,target,known,roster,ctx,equipped=True)
+        self.assertEqual(decide()[0],'A')
+        self.assertIsNone(decide({'B'}))
+        self.assertIsNone(decide(ctx={'B'}))
+        target['suggestions'][0]['basis']='명단·마나'
+        self.assertIsNone(decide())
+
+    def test_incremental_labels_preserve_other_side_and_held_out_match(self):
+        rng = np.random.default_rng(18)
+        ds = dict(shape=rng.normal(size=(12,2304)),colour=rng.normal(size=(12,300)),
+                  side=np.array([0,0,1,1]*3),game=np.repeat([1,2,3],4),
+                  uid=np.array(list('ABCDABCDABEE')),season=np.array(19),version=np.array('1'),
+                  reviewed=np.arange(12)>=10)
+        data = dict(units=[dict(id=u) for u in 'ABCDE'],set=19,dataVersion='1')
+        base = train_appearance.fit(ds,data,exclude=3)
+        self.assertEqual(train_appearance.refine(base,ds,data,exclude=3),base)
+        updated = train_appearance.refine(base,ds,data)
+        self.assertEqual(base['own'],updated['own'])
+        self.assertNotIn('E',base['enemy']['ids'])
+        model = bank.decode(updated,19,'1')[1]
+        self.assertEqual(next(bank.classify(model,[(ds['shape'][-1].astype('f'),
+                                                    ds['colour'][-1].astype('f'))]))[0],'E')
+        for flags in (np.ones(12,dtype=bool),np.zeros(12),np.ones(10,dtype=bool)):
+            with self.assertRaises(ValueError):
+                train_appearance.refine(base,dict(ds,reviewed=flags),data)
+        with self.assertRaises(ValueError):
+            train_appearance.refine(dict(base,version='2'),ds,data)
+
     def test_tinted_wearer_requires_clear_shape_and_agreement(self):
         _,_,roster = fixture()
         p = dict(team=1,x=.4,y=.1)

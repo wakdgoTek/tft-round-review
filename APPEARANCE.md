@@ -30,6 +30,22 @@ study has a different feature format. Its rows cannot be used as these labels.
    and `python -m unittest tests.test_appearance_bank`. Ship the weights
    only for the catalog season and version used in training.
 
+## Adding reviewed examples
+
+Use `python train_appearance.py private.npz --refine appearance-weights.json --export candidate.json`
+to add newly reviewed views without requiring every previous screenshot.
+Include a Boolean `reviewed` array of length N. Mark only new, unambiguous
+observations as true. Use false for replay examples from earlier training.
+Leave unknowns out entirely. Do not feed guesses back as confirmed names.
+
+The offline update fits the difference between the old scores and the new
+labels while penalizing changes on replay examples. It keeps the previous
+feature means and leaves unchanged camera models untouched. Each batch must
+be applied only once. Keep the previous model until comparison is complete.
+For cross-validation, start with a fresh base excluding the evaluation game,
+then exclude that same game in `refine`. Never use a published model trained
+on the evaluation game as a held-out baseline.
+
 ## Initial dataset
 
 Five historical matches supplied 767 filtered primary examples, 186 further

@@ -126,19 +126,44 @@ def decide(prediction,peer,point,known,roster,context=None,*,equipped=False):
                 (name==uid and shape>=.18 and gap>=.10)):
             return name,'다른 교전의 윤곽·색상 대조 추정'
     if hints and uid not in hints:
+        # A soft visual suggestion is weaker than an observed roster or cast.
+        if (equipped and not peer and not context and agree and shape>=.45 and
+                colour>=.15 and gap>=.40 and fits(uid,lane(point),roster)
+                and not hints.intersection(known) and all(
+                    s.get('basis')=='마나·외형' for s in point['suggestions'])):
+            return uid,'착용자 윤곽·색상 일치 추정'
         return
     # Item effects can tint a body. Both heads must still rank it first,
     # with a clear silhouette, compatible lane and no competing witness.
     if (equipped and agree and shape>=.40 and colour>=.08 and gap>=.35
             and not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
         return uid,'장비 착용 기물 윤곽·색상 추정'
-    if (context and agree and shape>=.23 and colour>=.12 and gap>=.15
+    if (not equipped and agree and shape>=.50 and colour>=.10 and gap>=.42 and
+            not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
+        return uid,'기물 윤곽·색상 일치 추정'
+    if (context and agree and shape>=.23 and (colour>=.12 or (shape>=.30 and colour>=.10)) and gap>=.15
             and uid in context and fits(uid,lane(point),roster)):
         return uid,'복수 외형 모델·교전 대조 추정'
     if (strong and fits(uid,lane(point),roster) or
             (uid in supported and agree and shape>=.20 and colour>=.10 and gap>=.16) or
             (uid in known and hints=={uid} and shape>=.18 and gap>=.10)):
         return uid,'기물 윤곽·색상 모델 추정'
+
+
+def second_copy(pred,peer,p,reference,roster,evidence,aspect):
+    """Two separate bars in the same opening, scored independently."""
+    from lineup_review import fits,lane
+    uid,shape,colour,gap,agree = pred
+    if (not agree or not reference or (peer and peer[0]!=uid)
+            or (evidence and uid not in evidence) or not fits(uid,lane(p),roster)
+            or any(s['id']!=uid for s in p.get('suggestions',()))):
+        return False
+    other,anchor = reference
+    if (anchor[0]!=uid or lane(other)!=lane(p) or
+            (abs(p['x']-other['x'])*aspect<.05 and abs(p['y']-other['y'])<.035)):
+        return False
+    return bool((shape>=.30 and colour>=.20 and gap>=.20) or
+                (evidence and uid in evidence and anchor[4] and shape>=.23 and colour>=.16 and gap>=.12))
 
 
 def _proposals(groups,textures,roster,banks,paused,context):
@@ -171,7 +196,7 @@ def _proposals(groups,textures,roster,banks,paused,context):
                 if names:
                     name = next(iter(names))
                     if name in roster:
-                        refs.append((key,name,pixels))
+                        refs.append((key,name,pixels,p))
                 elif not rack or not any(m.get('recovered') or m['id'] in GLOVES for m in rack['items']):
                     targets.append((key,p,rack,known,used,mid,pixels))
         if not targets:
@@ -184,21 +209,34 @@ def _proposals(groups,textures,roster,banks,paused,context):
             if paused():
                 return {}
             queries.append((key,p,rack,known,used,features(pixels)))
-        for key,name,pixels in refs[:144]:
+        for key,name,pixels,p in refs[:144]:
             if paused():
                 return {}
             anchors.append((key,name,features(pixels)))
         peers = compare(bank,queries,anchors)
-        votes = classify(bank,[q[-1] for q in queries])
+        votes = list(classify(bank,[q[-1] for q in queries]))
+        wanted = {(q[0],v[0]) for q,v in zip(queries,votes) if v[0] in q[4]}
+        # Reuse descriptors. Never let a new proposal certify another one.
+        candidates = [(k,u,ref[3],feat) for (k,u,feat),ref in zip(anchors,refs) if (k,u) in wanted]
+        witnesses = defaultdict(list)
+        if candidates:
+            for (k,u,point,_),v in zip(candidates,classify(bank,[a[-1] for a in candidates])):
+                witnesses[k,u].append((point,v))
         for (key,p,rack,known,used,_),pred,peer in zip(queries,votes,peers):
             if paused():
                 return {}
             evidence = context.get(key,{}).get((side,p['x'],p['y']))
+            row = groups[key]
+            if pred[0] in used:
+                refs_here = witnesses[key,pred[0]]
+                if (len(refs_here)==1 and side not in row.get('confirmed',())
+                        and second_copy(pred,peer,p,refs_here[0],roster,evidence,row['gear']['aspect'])):
+                    pending[key,side,pred[0]].append((p,rack,'두 기물의 개별 외형·위치 대조 추정'))
+                    continue
             vote = decide(pred,peer,p,known,roster,evidence,equipped=bool(rack))
             if not vote:
                 continue
             uid,reason = vote
-            row = groups[key]
             if (uid in used or uid not in roster or
                     (side in row.get('confirmed',()) and uid not in known) or
                     sum(u['id']==uid for u in row['teams'][side])>1):

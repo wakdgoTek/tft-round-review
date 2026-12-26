@@ -451,7 +451,7 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         import opening_tracks
         row['_scene'] = opening_tracks.remember(group, slot, image, bars, row['_strip'], gear)
         import local_parts
-        local_parts.collect(row, image, bars)
+        local_parts.collect(row, image, bars, covered)
         if verified_opening(group, slot):
             import formation_evidence
             row['_formation'] = formation_evidence.observe(image,bars)
@@ -845,7 +845,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 28
+CACHE_REVISION = 29
 
 
 def stable_items(items):
