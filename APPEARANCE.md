@@ -62,6 +62,20 @@ marked wearers, not the correctness of every item slot.
 Keep the evaluation data local. Unit tests use synthetic markers.
 The player does not run this comparison or load a second model.
 
+`appearance_gate.diagnose` separates unknown and incorrect names. Supply the
+same frozen labels and predictions, training observations as triples of local
+game number, side and unit ID, and each failed marker's standalone rank for
+the true class. Use `None` for an unavailable rank. Use identical IDs in all
+inputs. Fit each model with its evaluation game fully excluded before calling
+this helper. The helper excludes all exposures of the held-out game from the
+support counts, even for units tracked through multiple fights. A champion
+seen only from the opposite side has no same-side support.
+
+Use the `totals` counts for denominators, including correct names recognized
+through other evidence. `breakdown` and `by_unit` count failures only.
+Unseen, unscored, top-three and lower ranks describe gaps to investigate.
+They do not establish causality. The wearer and middle-stage slices overlap.
+
 ## Initial dataset
 
 Five historical matches supplied 767 filtered primary examples, 186 further
