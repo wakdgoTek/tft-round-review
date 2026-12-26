@@ -85,6 +85,29 @@ class TestFormation(unittest.TestCase):
         self.assertIsNone(evidence.returning_owner(target,0,groups,[1],{'a'}))
         self.assertEqual(evidence.returning_owner(target,0,groups,[1,2],set()),'a')
 
+    def test_enemy_pose_requires_distinct_full_opening_evidence(self):
+        roster = {k:dict(stats=dict(startMana=mana,maxMana=100,range=1))
+                  for k,mana in [('tank',50),('other',20)]}
+        slot = evidence.Slot(dict(x=.4,y=.24),None,None,.5,frozenset(),
+                             scores={'tank':.58,'other':.55})
+        def choose(side=1):
+            return evidence.choose(slot,0,[{'gear':{'aspect':2}}],[[slot]],[],side,
+                                   set(),roster,set())
+        self.assertEqual(choose()[0],'tank')
+        self.assertIsNone(choose(0))
+        self.assertIsNone(evidence.distinctive_mana(slot,[slot,evidence.Slot(dict(y=.22),None,None,.5,frozenset())],roster))
+        roster['other']['stats']['startMana']=50
+        self.assertIsNone(choose())
+        roster['other']['stats']['startMana']=20
+        slot.rack=dict(items=[dict(id='DA_ThiefsGloves')])
+        self.assertIsNone(choose())
+        slot.rack=None
+        slot.point['suggestions']=[dict(id='other')]
+        self.assertIsNone(choose())
+        slot.point.pop('suggestions')
+        slot.fill=0
+        self.assertIsNone(choose())
+
     def test_cancel_before_accessing_features(self):
         groups={'1':{'_formation':None}}
         evidence.complete(groups,{}, {},lambda:True)

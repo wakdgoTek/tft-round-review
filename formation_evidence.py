@@ -197,6 +197,40 @@ def appearance(slot,known,roster,side,nearby):
         return uid
 
 
+def distinctive_mana(slot, slots, roster):
+    """Only rescue a clear nonzero gauge with a unique, compatible visual lead."""
+    scores = slot.scores
+    if not scores or len(scores)<2 or slot.fill is None or slot.fill<.20:
+        return
+    lane = opening_mana.lane(slot.point['y'])
+    if not lane or any(s is not slot and s.fill is not None and abs(s.fill-slot.fill)<.04
+                       and opening_mana.lane(s.point['y'])==lane for s in slots):
+        return
+    if slot.rack and any(m.get('recovered') or m['id'] in gear_evidence.GLOVES
+                         for m in slot.rack['items']):
+        return
+    uid = max(scores,key=scores.get)
+    if scores[uid]<.50:
+        return
+    # Check the runner-up even if the modal pose has a high score. A similar
+    # champion with matching starting mana makes the square ambiguous.
+    for name,score in scores.items():
+        if scores[uid]-score>=.09:
+            continue
+        stats = roster.get(name,{}).get('stats',{})
+        ratio = opening_mana.expected(stats)
+        reach = stats.get('range')
+        if ratio is None or not reach:
+            return
+        fits = reach>=4 if lane=='rear' else reach<=2
+        if name==uid:
+            if not fits or abs(ratio-slot.fill)>.025:
+                return
+        elif fits and abs(ratio-slot.fill)<.075:
+            return
+    return uid
+
+
 def complete_set(slot, *, allow_recovered=False):
     items = (slot.rack or {}).get('items',())
     if len(items)!=3 or any((m.get('recovered') and not allow_recovered)
@@ -304,6 +338,10 @@ def choose(slot, i, rows, snapshots, neighbors, side, known, roster, nearby):
                 or any(n and same and (match or uid in hints) for _,n,match,same in refs)
                 or (not side and before and after and len(support)==1)):
             candidates.add(uid)
+    if not candidates and side and not hints:
+        distinct = distinctive_mana(slot,snapshots[i],roster)
+        if distinct:
+            return distinct, '개전 마나·사거리·외형 추정'
     if len(candidates)!=1:
         return None
     uid = candidates.pop()

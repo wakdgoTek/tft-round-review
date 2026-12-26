@@ -6,6 +6,8 @@ import re
 
 from gear_evidence import GLOVES
 
+REVISION = 2
+
 
 @dataclass
 class Marker:
@@ -249,12 +251,213 @@ def emblem_owner(slot, row, boards):
         return piece['id']
 
 
+def allied_track(slot, i, rows, snapshots, roster, final):
+    """A still square alone isn't identity. Look for independent roster or item evidence."""
+    row = rows[i]
+    aspect = row['gear']['aspect']
+    known = {u['id'] for u in row['teams'][0]}
+    traits = row.get('traits') or {}
+
+    def supported(uid):
+        keys = roster.get(uid, {}).get('traits', ())
+        return uid in known or (len(keys)>=2 and all(traits.get(k,0)>0 for k in keys))
+
+    # Compare only immediate PvP neighbours. A missed scouting check, ambiguous
+    # square, moved item, or different occupant must not be bridged.
+    refs = []
+    for j in (i-1,i+1):
+        if not 0<=j<len(rows) or order(rows[j])-order(row)!=j-i:
+            continue
+        near = [s for s in snapshots[j] if slot.near(s,aspect)]
+        if len(near)==1:
+            refs.append((j,near[0]))
+    if slot.holder and not slot.items:
+        return
+    # Only resolve a roster's last unplaced member with a separate portrait
+    # or a unique active trait and compatible range. Never by elimination alone.
+    cells = snapshots[i]
+    placed = {s.name for s in cells if s.name}
+    missing = known-placed
+    if (len(cells)==len(known)==len(row['teams'][0])==row['bars'][0]
+            and len(placed)==len(cells)-1 and len(missing)==1):
+        uid = next(iter(missing))
+        if 0 in row.get('confirmed',()) and slot.hints=={uid}:
+            return uid,'최종 명단·외형 대조 추정'
+        unique = any(traits.get(k)==1 and
+                     sum(k in v.get('traits',()) for v in roster.values())==1
+                     for k in roster.get(uid,{}).get('traits',()))
+        if (unique and fits(uid,lane(slot.point),roster) and
+                (not slot.hints or slot.hints=={uid})):
+            return uid,'고유 특성·명단·사거리 추정'
+    if slot.items:
+        # A unique item pair can move with a unit. Require a second signal
+        # from this fight, and reject a sale or transfer to another known unit.
+        if len(set(slot.items))>=2:
+            owners = {s.name for j in (i-1,i+1) if 0<=j<len(rows) and order(rows[j])-order(row)==j-i
+                      for s in snapshots[j] if s.name and s.items==slot.items}
+            if len(owners)==1:
+                uid = next(iter(owners))
+                if (uid in known and slot.hints=={uid} and
+                        sum(s.items==slot.items for s in snapshots[i])==1):
+                    return uid,'전후 장비·명단·외형 추정'
+        # Near the finish a complete, repeated inventory can identify a
+        # tank even when spell evidence missed it. Never project past a swap.
+        if (i>=len(rows)-2 and len(set(slot.items))==3 and refs and
+                not any('Component_' in k for k in slot.items)):
+            board = final.get('own',())
+            end = [u for u in board if tuple(sorted(u['items']))==slot.items]
+            if len(end)==1:
+                uid = end[0]['id']
+                partner = any(s.name==u['id'] and s.name!=uid and len(s.items)>=2
+                              and not Counter(s.items)-Counter(u['items'])
+                              for s in snapshots[i] for u in board)
+                if (partner and supported(uid) and fits(uid,lane(slot.point),roster)
+                        and any(j>=len(rows)-2 and s.items==slot.items and s.name in (None,uid)
+                                for j,s in refs)):
+                    return uid,'최종 장비 3개·연속 배치 추정'
+    names = {s.name for _,s in refs if s.name}
+    if len(names)!=1:
+        return
+    uid = next(iter(names))
+    if not supported(uid) or (slot.hints and uid not in slot.hints):
+        return
+    if any(s.name==uid and slot.rank and s.rank and (s.rank-slot.rank)*(j-i)<0
+           for j,s in refs):
+        return
+    witnesses = [s for _,s in refs if s.name==uid and s.items==slot.items
+                 and bool(s.holder)==bool(slot.holder)]
+    if not witnesses:
+        return
+    compatible = fits(uid,lane(slot.point),roster)
+    nearby_roster = any(u['id']==uid for j,_ in refs for u in rows[j]['teams'][0])
+    if (len(witnesses)==2 and (compatible or uid in known)
+            and (uid in known or slot.items or nearby_roster or
+                 all(abs(s.point['x']-slot.point['x'])*aspect<.01 and
+                     abs(s.point['y']-slot.point['y'])<.015 for s in witnesses))):
+        return uid,'앞뒤 교전·특성 대조 추정'
+    if uid in known and (slot.hints=={uid} or
+            (slot.rank and any(s.rank==slot.rank for s in witnesses)
+             and any(u['id']==uid and u.get('stars')==slot.rank for u in row['teams'][0]))):
+        return uid,'인접 배치·보유 기록 추정'
+    if slot.items and compatible and len(witnesses)==1 and all(s.items==slot.items for _,s in refs):
+        j = next(j for j,s in refs if s is witnesses[0])
+        k = j+(j-i)
+        if 0<=k<len(rows) and order(rows[k])-order(row)==k-i:
+            farther = [s for s in snapshots[k] if slot.near(s,aspect)]
+            if len(farther)==1 and farther[0].name==uid and farther[0].items==slot.items:
+                return uid,'연속 장비·특성 대조 추정'
+
+
+def rival_track(slot, i, rows, snapshots, roster, casts):
+    """Two shared casters corroborate a rematch. One item or lane never suffices."""
+    row = rows[i]
+    if len(slot.items)<2 or len(casts[i])<2 or any('Component_' in k for k in slot.items):
+        return
+    choices = set()
+    for j,cells in enumerate(snapshots):
+        if i==j or len(casts[i]&casts[j])<2:
+            continue
+        for ref in cells:
+            if (not ref.name or ref.name not in casts[j] or not slot.near(ref,row['gear']['aspect'])
+                    or (slot.hints and ref.name not in slot.hints)
+                    or not fits(ref.name,lane(slot.point),roster)):
+                continue
+            before,after = (slot,ref) if i<j else (ref,slot)
+            if (len(set(before.items))>=2 and not Counter(before.items)-Counter(after.items)
+                    and not (before.rank and after.rank and before.rank>after.rank)):
+                choices.add(ref.name)
+    if len(choices)==1:
+        return choices.pop(),'재대결 스킬·장비·배치 추정'
+
+
+def stationary_rack(slot, row, group, roster):
+    """A delayed portrait can confirm a stationary carry on a verified opening."""
+    from recordings import combat_slot
+    if (not slot.items or lane(slot.point)!='rear' or group.get('viewBreaks')
+            or group.get('compactShopFrames') or group.get('captureGaps')):
+        return
+    start = combat_slot(group,row['gear']['capture'])
+    times = group['frameTimes']
+    aspect = row['gear']['aspect']
+    if not start or abs(slot.point['x']-.5)*aspect<=.21:
+        return
+    refs = [m for m in row.get('bodyMatches',()) if m['team']==1 and m.get('frame')=='opening'
+            and abs(m['x']-slot.point['x'])*aspect<.004 and abs(m['y']-slot.point['y'])<.005]
+    if len(refs)!=1 or 'opening' not in group['frames'] or not 0<times['opening']-times[start]<=3.5:
+        return
+    mark = refs[0]
+    uid = mark['id']
+    if (mark.get('behindBanner') or mark.get('similarity',0)<.70 or not fits(uid,'rear',roster)
+            or (slot.hints and uid not in slot.hints)):
+        return
+    # The opening can lie between review frames. Require an uninterrupted
+    # combat view through the following verified frame.
+    end = next((times[n] for n in group['reviewFrames'] if times[n]>=times['opening']),None)
+    if end is None or end-times['opening']>3.5 or any(
+            times[start]<=times[n]<=end and combat_slot(group,i)!=n
+            for i,n in enumerate(group['reviewFrames'],1)):
+        return
+    allies = {h['unitId'] for h in row['gear']['holders'] if h['team']==1 and not h.get('frame') and h.get('unitId')
+              and h.get('unitSource') in ('결과 장비 대조','교전 장비·결과 대조') and len(items_of(h))>=2}
+    if len(allies)>=2 and uid not in allies and sum(m['team']==1 and m['id']==uid
+            for m in row.get('bodyMatches',()))==1:
+        return uid,'개전 직후 고정 위치·동료 장비 추정'
+
+
+def corroborate(rows, roster, final, captures, paused):
+    # Read a frozen snapshot. These proposals never train the appearance model
+    # or support each other, including when an old archive is opened twice.
+    casts = [{u['id'] for u in r['teams'][1] if '스킬' in u.get('source','')} for r in rows]
+    for side in (0,1):
+        snapshots = [markers(r,side) for r in rows]
+        for i,(row,cells) in enumerate(zip(rows,snapshots)):
+            if paused():
+                return False
+            used = {s.name for s in cells}
+            used.update(h.get('unitId') for h in row['gear']['holders'] if h['team']==side)
+            delayed = {m['id'] for k in ('bodyMatches','positionMatches')
+                       for m in row.get(k,()) if m['team']==side and m.get('frame')}
+            used.update(m['id'] for k in ('bodyMatches','positionMatches')
+                        for m in row.get(k,()) if m['team']==side and not m.get('frame'))
+            known = [u['id'] for u in row['teams'][side]]
+            pending = defaultdict(list)
+            for slot in cells:
+                if slot.name:
+                    continue
+                vote = (rival_track(slot,i,rows,snapshots,roster,casts) if side else
+                        allied_track(slot,i,rows,snapshots,roster,final))
+                if vote and vote[0] in delayed:
+                    continue
+                if not vote and side and slot.holder:
+                    vote = stationary_rack(slot,row,captures[row['index']],roster)
+                if not vote:
+                    continue
+                uid,reason = vote
+                if (uid in used or uid not in roster or known.count(uid)>1 or
+                        (side in row.get('confirmed',()) and uid not in known)):
+                    continue
+                pending[uid].append((slot,reason))
+            for uid,hits in pending.items():
+                if len(hits)!=1:
+                    continue
+                slot,reason = hits[0]
+                if slot.holder:
+                    slot.holder.update(unitId=uid,unitSource=reason)
+                    if uid in delayed:
+                        for m in row['bodyMatches']:
+                            if m['team']==side and m['id']==uid and m.get('frame'):
+                                m['equipped'] = True
+                row.setdefault('bodyMatches',[]).append(dict(team=side,id=uid,x=slot.point['x'],
+                    y=slot.point['y'],source=reason,equipped=bool(slot.holder)))
+    return True
+
+
 def _enrich(match, result, roster, paused=lambda:False, boards=()):
     """Decorate a copy, never use new suggestions to support another guess."""
     from recordings import combat_slot
     from unit_evidence import verified_opening
     if (not result or not result.get('groups') or match.get('recoveredEnd') or not match.get('ended')
-            or result.get('lineupRevision') or match.get('status','complete')!='complete'):
+            or result.get('lineupRevision',0) not in (0,1) or match.get('status','complete')!='complete'):
         return result
     groups = result['groups']
     rows = []
@@ -271,9 +474,9 @@ def _enrich(match, result, roster, paused=lambda:False, boards=()):
             rows.append(deepcopy(row))
     if not rows or paused():
         return result
-    if len({r['stage'] for r in rows})!=len(rows):
+    if any(order(left)>=order(right) for left,right in zip(rows,rows[1:])):
         return result
-    for side in (0,1):
+    for side in (() if result.get('lineupRevision') else (0,1)):
         snapshots = [markers(r,side) for r in rows]
         for i,row in enumerate(rows):
             if paused():
@@ -317,7 +520,16 @@ def _enrich(match, result, roster, paused=lambda:False, boards=()):
                     source=reason,equipped=bool(s.holder)))
             if row['index']==match['groups'][-1]['index']:
                 finish_items(row,side,result.get('final') or {})
-    return dict(result,lineupRevision=1,groups={**groups,**{str(r['index']):r for r in rows}})
+    # A short trailing capture may just be the results screen, but never
+    # reach past another combat or a gap to borrow a final inventory.
+    tail = match['groups'][match['groups'].index(captures[rows[-1]['index']])+1:]
+    at_end = not tail or (len(tail)==1 and not tail[0].get('captureGaps') and
+                          set(tail[0].get('frames',()))=={'first','last'} and
+                          tail[0].get('frameTimes',{}).get('last',99)<10)
+    final = (result.get('final') or {}) if at_end else {}
+    if not corroborate(rows,roster,final,captures,paused):
+        return result
+    return dict(result,lineupRevision=REVISION,groups={**groups,**{str(r['index']):r for r in rows}})
 
 
 def enrich(match, result, roster, paused=lambda:False, boards=()):

@@ -1267,8 +1267,8 @@ class Recorder:
             if self.archive and identifier!=self.root.active:
                 stored = self._stored(identifier,boards=True)
                 if stored is not None:
-                    if stored.get('groups') and not stored.get('lineupRevision'):
-                        import lineup_review
+                    import lineup_review
+                    if stored.get('groups') and stored.get('lineupRevision') != lineup_review.REVISION:
                         return lineup_review.archived(self.match(identifier), stored)
                     return stored
             import catalog

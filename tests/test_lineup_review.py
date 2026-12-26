@@ -28,6 +28,90 @@ def fixture():
 
 
 class Lineups(unittest.TestCase):
+    def test_upgrade_old_archive_once_and_respect_camera_cuts(self):
+        m,b,r=fixture()
+        b.update(lineupRevision=1,dictionary=dict(roster=dict(
+            units=list(r.values()),patchAtSync='19.2',dataVersion='1.2.3')))
+        b['groups']['2']['teams'][0]=[]
+        r['A']['traits']=['one','two']
+        row=b['groups']['2']
+        row['traits']={'one':1,'two':1}
+        original=deepcopy(b)
+        res=lr.archived(m,b)
+        self.assertEqual(res['lineupRevision'],lr.REVISION)
+        self.assertEqual(res['groups']['2']['bodyMatches'][0]['id'],'A')
+        self.assertEqual(original,b)
+        self.assertIs(lr.archived(m,res),res)
+        m['groups'][0]['review']['viewBlocked']=True
+        self.assertFalse(lr.archived(m,b)['groups']['2']['bodyMatches'])
+        m['groups'][0]['review']['viewBlocked']=False
+        row['traits'].pop('two')
+        self.assertFalse(lr.archived(m,b)['groups']['2']['bodyMatches'])
+
+    def test_rival_requires_shared_spells_unique_gear_and_location(self):
+        m,b,r=fixture()
+        b['lineupRevision']=1
+        for row in b['groups'].values():
+            row['teams'][1]=[dict(id=u,source='교전 스킬 추정') for u in 'ABC']
+        ref=b['groups']['3']['gear']['holders'][0]
+        ref.update(unitId='B')
+        ref['items'].append(dict(id='c',similarity=.91))
+        target=b['groups']['1']['gear']['holders'][0]
+        def identify():
+            return lr.enrich(m,b,r)['groups']['1']['gear']['holders'][0].get('unitId')
+        self.assertEqual(identify(),'B')
+        self.assertNotIn('unitId',target)
+        target['items'][0]['recovered']=True
+        self.assertIsNone(identify())
+        target['items'][0].pop('recovered')
+        ref['items'][1]['id']='d'
+        self.assertIsNone(identify())
+        ref['items'][1]['id']='b'
+        b['groups']['1']['teams'][1]=[dict(id='C',source='교전 스킬 추정')]
+        self.assertIsNone(identify())
+
+    def test_delayed_owner_requires_two_anchors_and_no_scouting(self):
+        m,b,r=fixture()
+        b['lineupRevision']=1
+        row=b['groups']['2']
+        gear=row['gear']
+        gear['holders'][0]['x']=gear['points'][1]['x']=.33
+        row['bodyMatches']=[dict(team=1,id='B',x=.33,y=.11,frame='opening',similarity=.80)]
+        def resolved():
+            return lr.enrich(m,b,r)['groups']['2']
+        for name,x in [('A',.55),('C',.65)]:
+            p=dict(team=1,x=x,y=.2)
+            gear['points'].append(p)
+            gear['holders'].append(dict(p,unitId=name,unitSource='결과 장비 대조',
+                items=[dict(id=name+k,similarity=.9) for k in '12']))
+            row['bars'][1]+=1
+            if name=='A':
+                self.assertNotIn('unitId',resolved()['gear']['holders'][0])
+        result=resolved()
+        self.assertEqual(result['gear']['holders'][0]['unitId'],'B')
+        self.assertTrue(result['bodyMatches'][0]['equipped'])
+        m['groups'][1]['viewBreaks']=[2]
+        self.assertNotIn('unitId',resolved()['gear']['holders'][0])
+
+    def test_last_owner_requires_continuity_and_a_second_wearer(self):
+        m,b,r=fixture()
+        b['lineupRevision']=1
+        b['final']=dict(own=[dict(id='A',items=list('abc')),dict(id='C',items=list('de'))])
+        for row in list(b['groups'].values())[1:]:
+            row['bodyMatches']=[]
+            p=dict(team=0,x=.55,y=.50)
+            row['gear']['points'].append(p)
+            row['bars'][0]=2
+            for mark,items in [(row['gear']['points'][0],'abc'),(p,'de')]:
+                row['gear']['holders'].append(dict(mark,items=[dict(id=x,similarity=.9) for x in items]))
+        def owner():
+            return lr.enrich(m,b,r)['groups']['3']['gear']['holders'][1].get('unitId')
+        self.assertIsNone(owner())
+        b['groups']['3']['gear']['holders'][2]['unitId']='C'
+        self.assertEqual(owner(),'A')
+        b['groups']['2']['gear']['holders'][1]['items'][0]['id']='x'
+        self.assertIsNone(owner())
+
     def test_immutable_archive_replay_and_camera_guard(self):
         m,b,r=fixture()
         b['dictionary']=dict(roster=dict(units=list(r.values()),patchAtSync='19.2',dataVersion='1.2.3'))
