@@ -162,9 +162,62 @@ def _extra_markers(rgb):
     return [(int(x+w//2), int(y+h//2)) for x, y, w, h, _ in regions[1:] if 3 <= w <= 31 and h <= 5]
 
 
+def complete_rack(img, x, y, existing, keys, matrix, catalog):
+    """Use a known icon to locate a missing slot. Never reorder an edit index."""
+    if (len(existing) not in (1, 2) or min(m.get('similarity', 0) for m in existing) < .76
+            or x < 40 or x+33 > img.shape[1] or y < 0 or y+28 > img.shape[0]):
+        return []
+    # Constrain the search to the three slot centres relative to this bar.
+    # A displaced whole rack cannot be extrapolated from an arbitrary icon.
+    block = img[y+6:y+28, x-33:x+29]
+    windows = np.lib.stride_tricks.sliding_window_view(block, (16,16), axis=(0,1))
+    cells = np.stack([windows[:,col-2:col+3] for col in (3,22,41)])
+    rgb = cells.transpose(0,1,2,4,5,3)[:,:,:,1::2,1::2].reshape(-1,8,8,3)
+    scores = cv2.gemm(_features(rgb), matrix, 1, None, 0).reshape(3,35,-1)
+    peaks = scores.max(1)
+    occupied, heights = set(), []
+    for m in existing:
+        if m['id'] not in keys:
+            return []
+        index = keys.index(m['id'])
+        options = [i for i in range(3) if i not in occupied and peaks[i].argmax()==index]
+        if not options:
+            return []
+        slot = max(options, key=lambda i:peaks[i,index])
+        if peaks[slot,index] < .76:
+            return []
+        occupied.add(slot)
+        heights.append(int(scores[slot,:,index].argmax())//5)
+    if max(heights)-min(heights)>1:
+        return []
+    for slot in range(3):
+        if slot in occupied:
+            continue
+        first, second = np.argsort(-peaks[slot])[:2]
+        value = peaks[slot,first]
+        if (value < .66 or value-peaks[slot,second] < .045
+                or catalog.get(keys[first],{}).get('kind') != 'normal'):
+            continue
+        loc = int(scores[slot,:,first].argmax())
+        if any(abs(loc//5-h)>1 for h in heights):
+            continue
+        # Counters and badges obscure the border. The central pattern must
+        # independently favour this same item, including over radiant variants.
+        window = rgb[slot*35:(slot+1)*35].reshape(7,5,8,8,3)
+        row,col = divmod(loc,5)
+        middle = window[max(0,row-1):row+2,max(0,col-1):col+2,1:-1,1:-1]
+        inner = _features(middle.reshape(-1,6,6,3), minimum=1)
+        refs = _features(matrix.T.reshape(-1,8,8,3)[:,1:-1,1:-1], minimum=1e-6)
+        core = cv2.gemm(inner, refs.T, 1, None, 0).max(0)
+        gap = value-peaks[slot,second] + core[first]-np.partition(core,-2)[-2]
+        if core[first] >= .74 and core.argmax()==first and gap >= .07:
+            return [dict(id=keys[first], similarity=round(float(value),2), recovered=True)]
+    return []
+
+
 def recover_opponents(image, gear, markers):
     """Append only. Old saved edits address a holder and slot by index."""
-    season, version, keys, matrix, _ = _index()
+    season, version, keys, matrix, catalog = _index()
     if version != gear['version'] or image.width < image.height:
         return
     scale = image.height/804
@@ -197,3 +250,9 @@ def recover_opponents(image, gear, markers):
                 h['items'] = h['items'] + [expanded[2]]
             elif [expanded[i]['id'] for i in (0, 2)] == existing:
                 h['items'] = h['items'] + [expanded[1]]
+    for h in gear['holders']:
+        if len(h['items']) in (1, 2) and not h.get('frame'):
+            extra = complete_rack(bgr, round(h['x']*width), round(h['y']*804),
+                                  h['items'], keys, matrix, catalog)
+            if extra:
+                h['items'] = h['items'] + extra

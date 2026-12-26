@@ -315,6 +315,225 @@ def visual_hint(scores, known, used, confirmed, side, equipped):
     return None
 
 
+def texture_samples(groups, roster, paused):
+    samples = [[], []]
+    for k, row in groups.items():
+        for side, x, y, pixels in row.get('_textures', ()):
+            if paused():
+                return [[], []]
+            names, racks, points, invalid = landmarks(row, x, y, side)
+            if invalid or len(names)>1 or not points or len(samples[side])>=240:
+                continue
+            uid = next(iter(names), None)
+            if uid and uid not in roster:
+                continue
+            samples[side].append((k, uid, points[0], racks, pixels))
+    return samples
+
+
+def texture(pixels):
+    # Match the body below the equipment strip, suppress broad arena colours.
+    z = cv2.resize(pixels[18:78,2:74], (24,20), interpolation=cv2.INTER_AREA).astype(np.float32)
+    return z-cv2.GaussianBlur(z,(9,9),1.6) + .32*(z-z.mean(2,keepdims=True))
+
+
+def texture_scores(queries, refs, paused):
+    def normal(x):
+        v = (x-x.mean((1,2),keepdims=True)).reshape(len(x),-1)
+        return v / np.maximum(1, np.linalg.norm(v,axis=1,keepdims=True))
+    query = normal(np.stack([texture(a) for a in queries])[:,2:17,4:20])
+    result = np.zeros((len(query),len(refs)), np.float32)
+    for start in range(0,len(refs),24):
+        if paused():
+            return None
+        x = np.stack([texture(a) for a in refs[start:start+24]])
+        shifted = np.concatenate([x[:,y:y+15,j:j+16] for y in range(6) for j in range(1,8)])
+        score = cv2.gemm(query,normal(shifted),1,None,0,flags=cv2.GEMM_2_T)
+        result[:,start:start+len(x)] = score.reshape(len(query),-1,len(x)).max(1)
+    return result
+
+
+def texture_choice(scores, known, used, confirmed, side, hints):
+    if not scores:
+        return None
+    uid = max(scores,key=lambda u:scores[u][0])
+    peak, second = scores[uid]
+    rival = max((v[0] for u,v in scores.items() if u!=uid),default=0.)
+    if uid in used or (confirmed and uid not in known) or peak-rival < .14:
+        return None
+    if peak >= .75 or (not side and peak >= .56 and second >= .48):
+        return uid
+    if hints == {uid} and peak >= .42 and peak >= 2*rival:
+        return uid
+    if uid in known and peak >= .53 and second >= .32 and peak >= 1.65*rival:
+        return uid
+
+
+def distinctive_points(image, detector):
+    """Small, rotation-tolerant features. Keep the item row out of the vote."""
+    points, desc = detector.detectAndCompute(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), None)
+    valid = [j for j,p in enumerate(points) if 9<p.pt[0]<67 and 20<p.pt[1]<71 and p.size<12][:48]
+    if len(valid)<4:
+        return None
+    xy = np.array([points[j].pt for j in valid],np.float32)
+    vectors = desc[valid]
+    return xy, np.sqrt(vectors/np.maximum(vectors.sum(1,keepdims=True),1))
+
+
+def distinctive_vote(query, bank, allowed):
+    xy, features = query
+    names, coords, owners, descriptors = bank
+    sim = cv2.gemm(features,descriptors,1,None,0,flags=cv2.GEMM_2_T)
+    a,b = np.nonzero(sim>.85)
+    if len(a)<4 or len(a)>4096:
+        return None
+    shifts = xy[a]-coords[b]
+    offsets = np.rint(shifts/4).astype(int)
+    ok = (np.max(np.abs(offsets),1)<=4) & allowed[owners[b]]
+    bins = np.zeros((len(names),11,11),np.float32)
+    np.add.at(bins,(owners[b[ok]],5+offsets[ok,0],5+offsets[ok,1]),(sim[a[ok],b[ok]]-.85)**2*100)
+    score = (bins[:,1:-1,1:-1]+.6*(bins[:,:-2,1:-1]+bins[:,2:,1:-1]+
+                                     bins[:,1:-1,:-2]+bins[:,1:-1,2:])).max((1,2))
+    win = int(score.argmax())
+    best = score[win]
+    rival = max((s for s,name in zip(score,names) if name!=names[win]),default=0.)
+    if best<2.5 or best<3*rival:
+        return None
+    # Count distinct points, not multiple orientations at a single highlight.
+    indexes = np.flatnonzero(ok & (owners[b]==win))
+    if not 4<=len(indexes)<=100:
+        return None
+    delta = shifts[indexes]
+    aligned = np.linalg.norm(delta[:,None]-delta,axis=2)<4.5
+    support = indexes[aligned[aligned.sum(1).argmax()]]
+    for n,pts in enumerate((xy[a[support]], coords[b[support]])):
+        unique = np.unique(np.rint(pts),axis=0)
+        # Two adjacent query points can converge on a single witness corner.
+        # Allow that only for a widely separated, unambiguous triangle.
+        minimum = 3 if n and best>=3 and best>=8*rival and np.ptp(unique,axis=0).min()>=7 else 4
+        if (len(unique)<minimum or np.ptp(unique,axis=0).max()<10
+                or np.count_nonzero(np.abs(unique[:,0]-38)<=14)<2):
+            return None
+    return win, best
+
+
+def verify_opponent_shapes(groups, pool, paused):
+    # A rematch can keep the equipment but change the wearer. Only revisit
+    # this weak positional inference, never a manual name or a verified roster.
+    weak = '재대결 장비·배치 추정'
+    if not pool or not hasattr(cv2,'SIFT_create'):
+        return
+    detector = cv2.SIFT_create(nfeatures=50, contrastThreshold=.03)
+    anchors, tasks = [], []
+    for k, uid, point, racks, pixels in pool:
+        if paused():
+            return
+        revise = racks and racks[0].get('unitSource')==weak
+        if uid and not revise:
+            if len(anchors)>=120:
+                continue
+            features = distinctive_points(pixels, detector)
+            if features:
+                anchors.append((k,uid,point,features))
+        elif len(tasks)<80:
+            tasks.append((k,uid,point,racks,pixels))
+    if len(anchors)<3 or not tasks:
+        return
+    coords = np.vstack([z[0] for *_,z in anchors])
+    descriptors = np.vstack([z[1] for *_,z in anchors])
+    owners = np.repeat(np.arange(len(anchors)),[len(z[0]) for *_,z in anchors])
+    bank = ([a[1] for a in anchors],coords,owners,descriptors)
+    candidates = {}
+    for k,old,p,racks,image in tasks:
+        if paused():
+            return
+        row = groups[k]
+        if 1 in row.get('confirmed',()):
+            continue
+        names = landmarks(row,p['x'],p['y'])[0]
+        if names != ({old} if old else set()):
+            continue
+        allowed = np.array([groups[other]['stage']!=row['stage'] for other,*_ in anchors])
+        if not allowed.any():
+            continue
+        query = distinctive_points(image, detector)
+        if not query:
+            continue
+        vote = distinctive_vote(query,bank,allowed)
+        if not vote:
+            continue
+        n,score = vote
+        other,uid,witness,_ = anchors[n]
+        marks = [m for f in ('positionMatches','bodyMatches') for m in row.get(f,()) if m['team']==1]
+        used = {m['id'] for m in marks} | {h.get('unitId') for h in row['gear']['holders'] if h['team']==1}
+        known = {u['id'] for u in row['teams'][1]}
+        if uid in used:
+            continue
+        if old:
+            if (not p.get('badge') or p['badge']!=witness.get('badge') or score<3
+                    or any(m['id']==old for m in marks)
+                    or not any(u['id']==old and u.get('source')==weak for u in row['teams'][1])):
+                continue
+        elif uid not in known and score<6:
+            continue
+        candidates.setdefault((k,uid),[]).append((p,racks,old))
+    for (k,uid),matches in candidates.items():
+        if len(matches)!=1:
+            continue
+        point,racks,old = matches[0]
+        row = groups[k]
+        source = '다른 교전의 외형 특징점 대조 추정'
+        if old:
+            row['teams'][1] = [u for u in row['teams'][1] if u['id']!=old or u.get('source')!=weak]
+            for field in ('witness','secondWitness','comparison','rearCheck'):
+                racks[0].pop(field,None)
+        if racks:
+            racks[0].update(unitId=uid,unitSource=source)
+        point.pop('suggestions',None)
+        row.setdefault('bodyMatches',[]).append(dict(team=1,id=uid,x=point['x'],y=point['y'],
+                                                     equipped=bool(racks),source=source))
+
+
+def match_textures(groups, samples, paused):
+    """Match spatial patterns across distinct stages, never cascade assignments."""
+    for side, pool in enumerate(samples):
+        anchors = [a for a in pool if a[1] and not (a[3] and a[3][0].get('unitSource')=='재대결 장비·배치 추정')][:160]
+        jobs = [a for a in pool if not a[1] and not landmarks(
+            groups[a[0]],a[2]['x'],a[2]['y'],side)[0]][:100]
+        if not jobs or not anchors or paused():
+            continue
+        sims = texture_scores([a[-1] for a in jobs],[a[-1] for a in anchors],paused)
+        if sims is None:
+            return
+        pending = {}
+        for (k,_,point,racks,_),values in zip(jobs,sims):
+            row = groups[k]
+            used = {m['id'] for f in ('positionMatches','bodyMatches') for m in row.get(f,()) if m['team']==side}
+            used.update(h.get('unitId') for h in row['gear']['holders'] if h['team']==side)
+            known = {u['id'] for u in row['teams'][side]}
+            by_round = {}
+            for (other,uid,*_),value in zip(anchors,values):
+                stage = groups[other]['stage']
+                if stage != row['stage']:
+                    rounds = by_round.setdefault(uid,{})
+                    rounds[stage] = max(rounds.get(stage,0.),float(value))
+            scores = {uid:sorted([0.,*hits.values()],reverse=True)[:2] for uid,hits in by_round.items()}
+            hints = {s['id'] for s in point.get('suggestions',())}
+            pick = texture_choice(scores,known,used,side in row.get('confirmed',()),side,hints)
+            if pick:
+                pending.setdefault((k,pick),[]).append((point,racks))
+        for (k,uid),matches in pending.items():
+            if len(matches)!=1:
+                continue
+            p,racks = matches[0]
+            source = '교전 간 윤곽·색상 대조 추정'
+            p.pop('suggestions',None)
+            if racks:
+                racks[0].update(unitId=uid,unitSource=source)
+            groups[k].setdefault('bodyMatches',[]).append(dict(team=side,id=uid,x=p['x'],
+                y=p['y'],equipped=bool(racks),source=source))
+
+
 def continuity(groups, data, roster, paused):
     """One frozen pass. Do not reuse the output as a reference in this match."""
     bank = load(data.get('set'),data.get('dataVersion'))

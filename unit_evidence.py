@@ -321,6 +321,40 @@ def exposure_time(group, slot, path):
     return path.stat().st_mtime
 
 
+def verified_opening(group, slot):
+    """Require two own-combat captures in the same uninterrupted window."""
+    if (slot not in enemy_vision.OPENINGS or group.get('captureGaps')
+            or group.get('captureUnavailable') or group.get('unreadableFrames')):
+        return False
+    times = group.get('frameTimes', {})
+    t = times.get(slot)
+    if not isinstance(t, (int,float)) or not math.isfinite(t):
+        return False
+    cuts = view_breaks(group)
+    for name in group.get('compactShopFrames', ()):
+        if not isinstance(times.get(name), (int,float)):
+            return False
+        cuts.append(times[name])
+    report = group.get('review') or {}
+    views = {v.get('number') for v in report.get('perspectives', ()) if isinstance(v,dict)
+             and v.get('view') == '내 실제 교전' and type(v.get('number')) is int}
+    slots = group.get('reviewFrames', ())
+    stamps = []
+    # A planning frame immediately before combat is normal. Explicit camera
+    # breaks still get the two-second guard above, including before combat.
+    interruptions = []
+    for n,name in enumerate(slots,1):
+        if n in views and combat_slot(group,n)==name:
+            stamps.append(times.get(name))
+        elif isinstance(times.get(name),(float,int)):
+            interruptions.append(times[name])
+        else:
+            return False
+    return t in stamps and any(isinstance(s,(int,float)) and math.isfinite(s) and s >= t+.5
+        and not any(t-2 <= b <= s for b in cuts)
+        and not any(t <= b <= s for b in interruptions) for s in stamps)
+
+
 def inspect_group(directory, group, roster, events, previous, data, bounds, *, retry=None):
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
@@ -418,6 +452,10 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         row['_scene'] = opening_tracks.remember(group, slot, image, bars, row['_strip'], gear)
         import local_parts
         local_parts.collect(row, image, bars)
+        if verified_opening(group, slot):
+            row['_textures'] = [(team,x/image.width,y/image.height,local_parts.crop(image,x,y))
+                for team,markers in enumerate(bars) for x,y in markers[:14]
+                if not (covered and abs(x-image.width/2)<=.196*image.height and y<.18*image.height)]
         if (not group.get('compactShopFrames') and not view_breaks(group)
                 and not group.get('captureGaps') and not group.get('unreadableFrames')
                 and (slot in enemy_vision.OPENINGS or slot == 'planning')):
@@ -674,12 +712,16 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     for row in groups.values():
         if '_legacyPoints' in row:
             row['gear']['points'] = row.pop('_legacyPoints')
+    # Freeze witnesses before any last-pass inferences can feed each other.
+    witnesses = local_parts.texture_samples(groups, roster, paused)
     local_parts.continuity(groups, data, roster, paused)
+    local_parts.match_textures(groups, witnesses, paused)
+    local_parts.verify_opponent_shapes(groups, witnesses[1], paused)
     if paused():
         return {}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
-                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity'):
+                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures'):
             row.pop(field, None)
     if paused():
         return {}
@@ -781,7 +823,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 22
+CACHE_REVISION = 23
 
 
 def stable_items(items):

@@ -241,6 +241,35 @@ const ReviewBoard = (() => {
         tile.click();
       }
     }
+    function inspectTarget(team,piece){
+      jumpTo(team,piece);
+      detail.scrollIntoView({block:'nearest'});
+    }
+    function coachTargets(plan){
+      const links=element('div','','coach-targets');
+      for(const index of plan.focus.slice(0,3)){
+        const h=context.holders[index];
+        if(!h?.unit)continue;
+        const piece=teams[h.team].units.find(p=>p.entry===index && p.unitId===h.unit.id);
+        if(!piece)continue;
+        const action=button('',()=>inspectTarget(h.team,piece),'coach-target');
+        action.dataset.side=h.team;
+        action.title=titles[h.team]+' · '+describe(piece);
+        const portrait=face(h.unit);
+        if(portrait)action.append(portrait);
+        action.append(element('span',(h.team?'상대 ':'내 ')+h.unit.name));
+        for(const item of h.items.slice(0,3)){
+          if(!item.icon)continue;
+          const icon=element('img','','coach-item');
+          icon.alt=item.name;
+          icon.src=item.icon;
+          icon.onerror=()=>icon.remove();
+          action.append(icon);
+        }
+        links.append(action);
+      }
+      return links;
+    }
     function applyName(team,u,edit,id,undo=false) {
       const saved=edit.apply(id);
       jumpTo(team,u);
@@ -820,7 +849,20 @@ const ReviewBoard = (() => {
       if(source?.unitNotice)source.unitNotice.boardCounts=waiting || review.viewBlocked || !teams.some(t=>t.units.length) ? null : BetaCheck.coverage(teams);
       const note=compact && !review.viewBlocked && !waiting ? practice(teams) : '';
       drill.hidden=!note;
-      if(note)drill.replaceChildren(element('h3','이번 교전에서 확인할 것'),element('p',note));
+      drill.replaceChildren();
+      if(note){
+        const todo=teams.flatMap((side,team)=>side.units.map(piece=>({team,piece})))
+          .filter(({piece})=>!piece.unitId && piece.items?.length)
+          .sort((a,b)=>b.piece.items.length-a.piece.items.length)[0];
+        if(todo && inferred){
+          const {team,piece}=todo;
+          const check=button('',()=>inspectTarget(team,piece),'coach-check');
+          check.append(element('span',titles[team]+' '+piece.row+'열 '+piece.column+'칸 · 장비 '+piece.items.length+'개'),
+            element('strong','착용자 확인 ›'));
+          check.title=note;
+          drill.append(check);
+        }else drill.append(element('h3','이번 교전에서 확인할 것'),element('p',note));
+      }
       const counts=teams.map(t=>t.units.filter(u=>u.unitId).length);
       const total=teams.reduce((n,t)=>n+t.units.length,0);
       const pending=teams.reduce((n,t)=>n+t.unplaced.length,0);
@@ -837,7 +879,7 @@ const ReviewBoard = (() => {
         links[team]=link;
         const half=element('div','','arena-side '+(team?'enemy':'ally'));
         const tag=element('header','','arena-team');
-        tag.append(element('strong',titles[team]),element('span',counts[team]+'명 식별'));
+        tag.append(element('strong',titles[team]),element('span',counts[team]+'/'+side.units.length+'명 식별'));
         function cycle(pieces,label,title,cls){
           if(!pieces.length)return;
           const next=button(label+' '+pieces.length+' ›',()=>{
@@ -1003,8 +1045,13 @@ const ReviewBoard = (() => {
         if(!root.contains(shell)||original.every(b=>b.coverage!=='미확인' && b.units.length))return;
         if(source?.patch && ![packet.roster.patchAtSync,packet.roster.dataVersion].includes(source.patch))return;
         if(review.catalogRevision && review.catalogRevision!==packet.roster.dataRevision)return;
+        context=packet;
+        source?.onCapture?.(packet.observed.capture);
+        inferred=true;
+        waiting=false;
+        teams=infer(packet).map((candidate,i)=>original[i].coverage!=='미확인' && original[i].units.length ? teams[i] : candidate);
         const plan=GearAdvice.roundPlan(packet,review);
-        if(plan && (review.adjustments?.length || plan.augments.length || packet.row.followup?.length)) {
+        if(plan) {
           let box=info.querySelector('[data-round-advice]');
           if(!box){
             box=element('div','','analysis-notice');
@@ -1013,9 +1060,20 @@ const ReviewBoard = (() => {
           }
           const page=root.querySelector('[data-round-actions]');
           const render=target=>{
-            target.replaceChildren(element('strong','교전 복기 · '+plan.title),element('p',plan.proof));
-            if(plan.augments.length)target.append(element('small','내 증강 추정　'+plan.augments.join(' · '),'round-augments'));
-            for(const line of plan.economics)target.append(element('p',line,'round-economy'));
+            const expanded=target.querySelector('.coach-more')?.open;
+            target.replaceChildren(element('strong','교전 복기 · '+plan.title));
+            let body=target;
+            if(target===box){
+              const links=coachTargets(plan);
+              if(links.childElementCount)target.append(links);
+              body=element('details','','coach-more');
+              body.open=!!expanded;
+              body.append(element('summary',plan.augments.length?'분석 근거와 증강 효과':'분석 근거 보기'));
+            }
+            if(plan.test)target.append(element('p',plan.test,'coach-test'));
+            (plan.test?body:target).append(element('p',plan.proof));
+            if(plan.augments.length)body.append(element('small','내 증강 추정　'+plan.augments.join(' · '),'round-augments'));
+            for(const line of plan.economics)body.append(element('p',line,'round-economy'));
             for(const extra of packet.row.followup||[]){
               const url=source?.image?.(packet.observed.capture,null,extra.frame);
               const unit=packet.units.get(extra.id);
@@ -1024,7 +1082,8 @@ const ReviewBoard = (() => {
               a.href=url;a.target='_blank';a.rel='noopener';
               target.append(a);
             }
-            target.append(element('small','교전·장비 추정과 패치 규칙으로 보완한 연습안 · 이동 전 위치와 승패 원인은 미확정','fine'));
+            body.append(element('small','교전·장비 추정과 패치 규칙으로 보완한 연습안 · 이동 전 위치와 승패 원인은 미확정','fine'));
+            if(target!==body)target.append(body);
           };
           render(box);
           if(page){
@@ -1032,12 +1091,10 @@ const ReviewBoard = (() => {
             if(!extra){extra=element('article','','tile round-synthesis');page.querySelector('h2,h3')?.after(extra);}
             render(extra);
           }
+        }else{
+          info.querySelector('[data-round-advice]')?.remove();
+          root.querySelector('[data-round-actions] .round-synthesis')?.remove();
         }
-        context=packet;
-        source?.onCapture?.(packet.observed.capture);
-        inferred=true;
-        waiting=false;
-        teams=infer(packet).map((candidate,i)=>original[i].coverage!=='미확인' && original[i].units.length ? teams[i] : candidate);
         draw();
       };
       GearAdvice.review(gearPanel,review,{...source,onFormation}).finally(()=>{

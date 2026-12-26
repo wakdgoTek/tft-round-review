@@ -323,3 +323,32 @@ test('round synthesis separates conditional income, confirmed results and random
   assert.equal(coach.roundPlan(packet,{...r,verdict:'판단 보류'}).economics.length,1);
   assert.equal(coach.roundPlan(packet,{...r,viewBlocked:true}),null);
 });
+
+test('defense comparison uses fixed stats and respects slots, components and mixed damage',()=>{
+  const foe={...wearer('DA_Draven19','Deathblade','InfinityEdge'),team:1,index:1};
+  const tank={...wearer('DA_Lillia19','WarmogsArmor'),team:0,index:0};
+  const plan=(extra=[])=>coach.roundPlan({row:{},items,holders:[tank,...extra,foe],
+    observed:{priority:'R'}},{factors:[{}],verdict:'패배'});
+  assert.deepEqual(plan().focus,[0,1]);
+  assert.match(plan().proof,/40 → 90.*714 → 526/);
+  const mage={...wearer('DA_Aurora19','RabadonsDeathcap','JeweledGauntlet'),team:1,index:2};
+  assert.match(plan([mage]).proof,/피해 유형을 좁히기 어렵/);
+  assert.doesNotMatch(plan([mage]).proof,/1,000/);
+  mage.items=[items.get('DA_Component_NeedlesslyLargeRod'),items.get('DA_Component_TearOfTheGoddess')];
+  assert.match(plan([mage]).title,/드레이븐/);
+  tank.items.push(items.get('DA_BrambleVest'));
+  assert.match(plan().proof,/장비를 유지/);
+  tank.items=wearer('DA_Lillia19','WarmogsArmor','GargoyleStoneplate','DragonsClaw').items;
+  assert.doesNotMatch(plan().proof,/1,000|덤불/);
+});
+
+test('an appended recovered icon preserves prior manual edits at an unambiguous anchor',()=>{
+  const original=rack(1,.4,'DA_Deathblade');
+  const binding=coach.bindEdits([original],null,names,items);
+  binding.changes[0]='DA_Lillia19';
+  const saved=binding.snapshot().data;
+  const updated={...original,items:[...original.items,{id:'DA_InfinityEdge',recovered:true}]};
+  assert.equal(coach.bindEdits([updated],saved,names,items).changes[0],'DA_Lillia19');
+  assert.deepEqual(coach.bindEdits([updated,original],saved,names,items).changes,{});
+  assert.deepEqual(coach.bindEdits([{...updated,x:.6}],saved,names,items).changes,{});
+});

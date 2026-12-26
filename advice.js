@@ -109,7 +109,7 @@ const GearAdvice = (() => {
     for (const {item,h} of pairs) {
       const fit = assess(item,h);
       if (!fit || fit.value >= 1) continue;
-      const other = ours.filter(b => b !== h && b.items.length < 3)
+      const other = ours.filter(b => b !== h && validEquipment([...b.items.map(i=>i.id),item.id],catalog))
         .map(b => ({b, fit:assess(item,b)})).filter(x=>x.fit && x.fit.value>=2)
         .sort((a,b)=>b.fit.value-a.fit.value || (b.b.stars||0)-(a.b.stars||0))[0];
       const move = other ? holderTitle(other.b) + '에 넘기는 안을 비교하세요. ' + other.fit.why :
@@ -130,6 +130,12 @@ const GearAdvice = (() => {
     for (const tag of ['파열','파쇄','상처']) {
       const sources = pairs.filter(p => purpose(p.item) === tag);
       if (sources.length < 2) continue;
+      if(new Set(sources.map(s=>s.h)).size===1){
+        add('D',holderTitle(sources[0].h)+' · '+tag+' 중복 확인',sources.map(p=>p.item.name).join(' / '),
+          '한 기물에 두 효과가 보입니다. 같은 대상에게 겹친다면 제작 시점에 한 자리를 생존 또는 피해 장비로 바꿔 비교하세요.',
+          '효과 범위와 발동 조건이 다르면 첫 대상과 주변 적에게 적용되는 시간을 따로 확인하세요.');
+        continue;
+      }
       add('D',tag + ' 적용 대상 비교', sources.map(p=>holderTitle(p.h)+' · '+p.item.name).join(' / '),
         '같은 적을 계속 맞힌다면 효과 범위가 겹칠 수 있습니다. 한쪽을 다른 대상에 닿도록 배치하거나 다른 장비와 비교하세요.',
         '서로 다른 적에게 적용한다면 두 장비를 모두 유지할 이유가 있습니다.');
@@ -213,9 +219,27 @@ const GearAdvice = (() => {
   }
   // Keep the model's positional drill as an alternative. Match the saved
   // evidence again on every edit, without a second network request.
+  function defenseCheck(tank,phys,items){
+    const stat=phys?'방어력':'마법 저항력';
+    const key=phys?'armor':'magicResist';
+    const answer=items.get(phys?'DA_BrambleVest':'DA_DragonsClaw');
+    const ids=tank.items.map(i=>i.id);
+    const fallback='장비를 유지하고 '+holderTitle(tank)+'를 옆으로 한 칸 옮겨 집중 공격을 분산해 보세요.';
+    if(!answer || ids.includes(answer.id) || !validEquipment([...ids,answer.id],items))
+      return (ids.includes(answer?.id)?answer.name+' 장착 추정. ':'')+fallback;
+    const base=tank.unit.stats?.[phys?'armor':'mr'];
+    const bonus=answer.stats?.[key];
+    const current=tank.items.reduce((n,item)=>n+(item.stats?.[key]||0),base);
+    if(![base,current,bonus].every(Number.isFinite) || current<0 || bonus<=0)return fallback;
+    const damage=n=>Math.round(100000/(100+n));
+    return '빈칸과 재료가 있다면 '+answer.name+' 추가 시 '+stat+' '+current+' → '+(current+bonus)+
+      ', 피해 1,000 기준 받는 양은 약 '+damage(current)+' → '+damage(current+bonus)+
+      '입니다. 기본 능력치와 장비 고정 수치만 계산했습니다. 관통·특성·추가 효과는 제외했습니다.';
+  }
+
   function roundPlan({row,holders,items,observed},review) {
     if(!row || review.viewBlocked || !review.factors?.length)return null;
-    const stable=holders.filter(h=>!hasGloves(h) && h.items.length);
+    const stable=holders.filter(h=>!hasGloves(h) && !h.unknownEquipment && h.items.length);
     const ours=stable.filter(h=>!h.team);
     const foes=stable.filter(h=>h.team);
     const priority=holders.some(h=>h.manualGear || h.manualName) ? null : observed.priority;
@@ -226,8 +250,13 @@ const GearAdvice = (() => {
     const durable=foes.find(h=>h.unit && classOf(h.profile).includes('Tank') && h.items.length>=2);
     const heal=foes.find(h=>h.unit && h.items.some(i=>purpose(i)==='회복'));
     const wounds=ours.find(h=>h.items.some(i=>purpose(i)==='상처'));
-    const byGear=(a,b)=>b.items.length-a.items.length;
-    const threat=foes.filter(h=>h.unit && !classOf(h.profile).includes('Tank')).sort(byGear)[0];
+    const finished=h=>h.items.filter(i=>i.kind==='normal' || i.kind==='radiant');
+    const byGear=(a,b)=>finished(b).length-finished(a).length || b.items.length-a.items.length;
+    const offense=h=>finished(h).filter(i=>!i.classes?.includes('Tank') ||
+      i.classes.some(c=>classOf(h.profile).startsWith(c))).length;
+    const threats=foes.filter(h=>h.unit && /^(Attack|Magic)/.test(classOf(h.profile)) &&
+      !classOf(h.profile).includes('Tank')).sort((a,b)=>offense(b)-offense(a)||byGear(a,b));
+    const threat=threats[0];
     const tank=ours.filter(h=>h.unit && classOf(h.profile).includes('Tank')).sort(byGear)[0];
     const carry=ours.filter(h=>h.unit && !classOf(h.profile).includes('Tank')).sort(byGear)[0];
     const kit=h=>h.items.map(x=>x.name).join(' · ');
@@ -242,33 +271,47 @@ const GearAdvice = (() => {
     if(has('DA_CallToChaos') && row.augments.some(a=>a.id==='DA_CallToChaos' && a.since===row.stage))
       economics.push('혼돈의 부름은 실제 보상을 확인한 뒤 반영하세요. 무작위 보상은 합산하지 않았습니다.');
     const first=review.adjustments?.[0];
-    let title=first?.action, proof=first?.condition || first?.reason;
+    let title=first?.action, proof=first?.condition || first?.reason, test='', targets=[];
     const role=classOf(threat?.profile);
     const phys=role.startsWith('Attack'),magic=role.startsWith('Magic');
-    const danger=threat && (phys || magic) && threat.items.length>=2;
+    const danger=threat && (phys || magic) && offense(threat)>=2;
+    const mixed=danger && threats.some(h=>offense(h)===offense(threat) &&
+      classOf(h.profile).startsWith(phys?'Magic':'Attack'));
+    const usePlan=()=>{
+      title=plan.title; proof=plan.proof+' '+plan.advice; test=plan.test;
+      targets=ours.filter(h=>h.unit && (plan.title.includes(holderTitle(h)) || plan.proof.includes(holderTitle(h))));
+    };
     if(plan && ['M','D'].includes(plan.key)){
-      title=plan.title;
-      proof=plan.proof+' '+plan.advice;
+      usePlan();
     } else if(heal && wounds && review.verdict==='패배'){
+      targets=[wounds,heal];
       title=holderTitle(heal)+' 회복 억제 · 상처 적용 시점';
       proof=kit(heal)+' 확인. '+holderTitle(wounds)+'의 '+wounds.items.find(i=>purpose(i)==='상처').name+' 효과가 적의 첫 회복보다 빨리 적용되는지 확인하세요. 닿지 않으면 같은 측면으로 옮겨 첫 회복 전후의 체력을 비교하세요.';
     } else if(durable && pierce && review.verdict!=='패배'){
+      targets=[durable];
       title=holderTitle(durable)+' 돌파 · '+pierce.title;
       proof='상대 장비 추정 '+kit(durable)+'. '+pierce.advice+' '+pierce.test;
     } else if(danger && tank && (priority==='R' || review.verdict!=='승리' || !carry)){
-      const resist=phys?'방어력':'마법 저항력';
-      const answer=items.get(phys?'DA_BrambleVest':'DA_DragonsClaw');
+      targets=[tank,threat];
       title=holderTitle(threat)+' 상대 · '+holderTitle(tank)+'의 첫 시전 확인';
-      proof='상대 '+spell(threat)+' · '+kit(threat)+'. 실제 주력 피해가 '+(phys?'물리':'마법')+'라면 '+holderTitle(tank)+'의 '+resist+' 보강안('+(answer?.name||resist)+')과 현재 장비를 비교하세요. '+spell(tank)+' 시전 전에 쓰러지는지 확인하세요.';
+      proof='상대 '+spell(threat)+' · '+kit(threat)+' 추정. ';
+      if(mixed){
+        const second=threats.find(h=>classOf(h.profile).startsWith(phys?'Magic':'Attack'));
+        targets.push(second);
+        proof+=holderTitle(second)+'도 공격 장비 수가 같아 피해 유형을 좁히기 어렵습니다. 장비를 유지하고 전열 한 칸만 바꿔 보세요.';
+      } else proof+='주로 '+(phys?'물리':'마법')+' 피해를 받았다면 '+defenseCheck(tank,phys,items);
+      test=spell(tank)+' 전에 쓰러졌다면 전열 한 칸만 바꿔 첫 시전 여부를 비교하세요. 이미 버텼다면 후열이 먼저 노출되는지 보세요.';
     } else if(plan && (priority==='C' || priority==='R') && plan.key===priority){
-      title=plan.title; proof=plan.proof+' '+plan.advice;
+      usePlan();
     } else if(carry && tank && carry.unit?.stats?.maxMana>0){
+      targets=[carry,tank,threat];
       const gap=Math.max(0,carry.unit.stats.maxMana-(carry.unit.stats.startMana||0));
       title=holderTitle(carry)+' · '+spell(carry)+' 시전 기회'+(threat?' / 상대 '+holderTitle(threat):'');
       proof=kit(carry)+' 장착 추정. 기본 마나 기준 첫 시전까지 '+gap+'이 필요합니다. 장비·특성 보정 전 수치예요. '+holderTitle(tank)+' 위치만 한 칸 바꿔 후열이 공격받기 전 시전 횟수를 비교하세요.';
     } else if(plan){
-      title=plan.title; proof=plan.proof+' '+plan.advice;
+      usePlan();
     } else if(threat){
+      targets=[threat];
       title=holderTitle(threat)+' · '+spell(threat)+' 대응';
       proof=kit(threat)+' 확인. 상대 첫 시전 때 주 딜러가 맞는다면 후열만 반대편으로 옮겨 피해 대상이 달라지는지 비교하세요.';
     } else if(row.bars?.every(n=>n>0)){
@@ -280,7 +323,8 @@ const GearAdvice = (() => {
       title=Number.isFinite(delta) && Math.abs(delta)>.1?'전열 중심을 '+(delta>0?'오른쪽':'왼쪽')+'으로 한 칸 이동':'전열 간격과 첫 타깃 비교';
       proof='아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개 체력바 기준입니다. '+(first?.condition||'전열이 쓰러지기 전 후열의 시전 횟수를 확인하세요.');
     }
-    return title?{title,proof,augments,economics}:null;
+    const focus=targets.filter(h=>h?.unit && Number.isInteger(h.index)).map(h=>h.index);
+    return title?{title,proof,test,focus,augments,economics}:null;
   }
 
   function picks(h, catalog) {
@@ -718,7 +762,9 @@ const GearAdvice = (() => {
       const stars=manualStars ? load.stars : named.length===1 ? named[0].stars : undefined;
       const back=h.back ?? (h.team===0 && h.y>.41);
       const location=(h.team?'상대':back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
-      const reason=changes[i]?'직접 선택':manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대';
+      const recovered=manualGear?[]:h.items.filter((m,j)=>m.recovered && !changes[i+'-'+j]).map(m=>items.get(m.id)?.name).filter(Boolean);
+      const reason=(changes[i]?'직접 선택':manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
+        (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'');
       const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,manualName:!!changes[i],
         manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
@@ -732,19 +778,27 @@ const GearAdvice = (() => {
       const ids=h.items.map(m=>m.id);
       if (![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
           ids.some(id=>typeof id!=='string'||!id)) return null;
-      const anchor=JSON.stringify([h.team,h.x,h.y,[...ids].sort()]);
+      const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort()]);
+      const anchor=key(ids);
+      const base=h.items.filter(m=>!m.recovered).map(m=>m.id);
+      const prior=base.length && base.length!==ids.length ? key(base) : null;
       const slots=ids.map((id,j)=>JSON.stringify([id,ids.slice(0,j).filter(n=>n===id).length]));
-      return {anchor,slots};
+      return {anchor,prior,slots};
     });
     const counts=new Map();
-    for(const r of racks)if(r)counts.set(r.anchor,(counts.get(r.anchor)||0)+1);
+    for(const r of racks)if(r)for(const key of [r.anchor,r.prior]){
+      if(key)counts.set(key,(counts.get(key)||0)+1);
+    }
     const unique=r=>r && counts.get(r.anchor)===1;
     const changes={};
     const records=saved?.format===2&&Array.isArray(saved.records)?saved.records:[];
     const unmatched=records.slice();
     racks.forEach((r,i)=>{
       if(!unique(r))return;
-      const matches=records.filter(e=>e?.anchor===r.anchor);
+      // Migrate only when the original rack at this exact point still exists
+      // and the extra icon was appended by the recovery pass.
+      const matches=records.filter(e=>e?.anchor===r.anchor ||
+        (r.prior && counts.get(r.prior)===1 && e?.anchor===r.prior));
       if(matches.length!==1)return;
       const edit=matches[0];
       if(edit.unit!==null && edit.unit!=='?' && !units.has(edit.unit))return;

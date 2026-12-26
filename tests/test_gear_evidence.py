@@ -24,6 +24,18 @@ class GearTest(unittest.TestCase):
         self.assertEqual([m['id'] for m in found], names)
         self.assertEqual(gear._icons(img, 100, 90, keys, matrix), [])
 
+        catalog = gear._index()[-1]
+        def recover(known):
+            return gear.complete_rack(img, 100, 50, known, keys, matrix, catalog)
+        added = recover(found[:1])
+        self.assertEqual([m['id'] for m in added], names[1:])
+        self.assertTrue(added[0]['recovered'])
+        self.assertEqual(recover(found), [])
+        self.assertEqual(recover([dict(found[0], similarity=.61)]), [])
+        self.assertEqual(recover([dict(found[0], id='not-in-set')]), [])
+        img[58:74, 89:105] = 0
+        self.assertEqual(recover(found[:1]), [])
+
     def test_withhold_mismatched_version(self):
         image = Image.new('RGB', (1200, 804))
         season, version, keys, _, items = gear._index()

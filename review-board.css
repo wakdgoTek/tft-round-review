@@ -375,3 +375,21 @@
 .round-economy{font-size:13px}
 .review-top [data-round-advice]{flex:1 1 380px;min-width:0;overflow-wrap:anywhere}
 .review-top [data-round-advice] .fine{display:block;font-size:11px;margin-top:4px}
+@media (min-height:850px) {
+  .arena-insights:has([data-round-advice]):not(:has(.link-choices,.piece-editor)) .arena-reserve {order:0}
+}
+.arena-insights .arena-drill:has(.coach-check) {padding:0;background:none;border:0}
+.coach-targets {display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+.coach-targets .coach-target,.arena-drill .coach-check {
+  display:flex;align-items:center;gap:4px;padding:5px 8px 5px 5px;min-height:34px;
+  font-size:12px;color:#e0fff9;border:1px solid #35676d;border-radius:10px;background:#152d39;
+}
+.coach-targets [data-side="1"] {color:#ffdeeb;background:#382235;border-color:#734359}
+.coach-targets .board-portrait {position:static;display:block;z-index:auto;opacity:1;width:26px;height:26px;border-radius:6px;object-fit:cover}
+.coach-target span:not(.board-portrait) {margin:0 3px}
+.coach-target .coach-item {width:17px;height:17px;border-radius:3px}
+.arena-drill .coach-check {width:100%;justify-content:space-between;flex-wrap:wrap;padding:10px 13px;color:#ffdeab;background:#30263a;border-color:#655066}
+.coach-targets .coach-target:hover,.arena-drill .coach-check:hover {border-color:#d4caff;filter:brightness(1.2)}
+.round-brief .coach-more summary {color:#cdc2ff;cursor:pointer}
+.round-brief .coach-more p,.round-brief .coach-test {line-height:1.55;margin:6px 0}
+.coach-test {color:#f4f3ff}
