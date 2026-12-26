@@ -36,6 +36,7 @@ window.Studio = (()=>{
     get('recorder-enabled').focus();
   };
   function update(r){
+    version.dataset.installed=r.version;
     version.hidden=false;
     version.textContent=r.phase==='available'?'새 버전 설치':r.phase==='error'?'업데이트 확인':'v'+r.version+'  ▾';
     version.classList.toggle('available',r.phase==='available');

@@ -91,6 +91,7 @@ ASSETS = {
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
     '/match-summary.js': ('match-summary.js', 'text/javascript; charset=utf-8'),
     '/studio.css': ('studio.css', 'text/css; charset=utf-8'),
+    '/beta-check.js': ('beta-check.js', 'text/javascript; charset=utf-8'),
     '/studio.js': ('studio.js', 'text/javascript; charset=utf-8'),
     '/review-board.js': ('review-board.js', 'text/javascript; charset=utf-8'),
     '/review-board.css': ('review-board.css', 'text/css; charset=utf-8'),

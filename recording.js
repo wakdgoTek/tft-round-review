@@ -103,7 +103,52 @@ const RecordingView = (() => {
     }
     return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary};
   }
-  let currentState;
+  let currentState, connected=false;
+  const beta=byId('beta-check'), topic=byId('beta-topic'), preview=byId('beta-preview');
+  const copied=byId('beta-result'), jump=byId('beta-jump');
+  for(const label of BetaCheck.topics)topic.add(new Option(label,label));
+  function inspect(){
+    const record=connected && !currentState.historyUnavailable && match?.id===matchSelect.value &&
+      currentState.matches.some(m=>m.id===match.id) ? match:null;
+    const notice=report.querySelector('.unit-notice');
+    const board=record && notice?.roundKey===record.id+'.'+activeIndex ? notice.boardCounts:null;
+    const index=record && (board || report.querySelector('.round-navigation')) ? activeIndex:null;
+    const summary=BetaCheck.describe(connected?currentState:null,record,index,board,
+      byId('check-version').dataset.installed,topic.value);
+    byId('beta-health').replaceChildren(...summary.checks.map(c=>element('span',c.label,c.ok?'ok':'warn')));
+    byId('beta-tip').textContent=summary.checks.find(c=>!c.ok)?.tip ||
+      (currentState?.active?summary.checks[0].tip:workLabel(record?.id)?summary.checks.at(-1).tip:
+      record?.status==='complete'?'라운드를 선택하고 양쪽 배치와 아이템을 확인하세요.':summary.checks[0].tip);
+    jump.hidden=!summary.jump || record?.status!=='complete' || !!currentState?.active;
+    jump.onclick=()=>{
+      const g=match?.groups.find(r=>r.index===summary.jump?.index);
+      if(!g || record?.id!==match.id || currentState?.active || !connected){inspect();return;}
+      beta.close();
+      filterRounds('');
+      showRound(g);
+    };
+    preview.value=summary.text;
+    copied.textContent='';
+  }
+  byId('beta-open').onclick=()=>{
+    topic.value=match?.status==='complete'?'복기 결과':'첫 실행';
+    inspect();
+    beta.showModal();
+  };
+  topic.onchange=inspect;
+  byId('beta-close').onclick=()=>beta.close();
+  byId('beta-copy').onclick=async()=>{
+    const text=preview.value;
+    try{
+      await navigator.clipboard.writeText(text);
+      if(beta.open && text===preview.value)copied.textContent='복사했어요';
+    }catch{
+      if(!beta.open || text!==preview.value)return;
+      preview.focus();
+      preview.select();
+      copied.textContent='Ctrl+C로 복사하세요';
+    }
+  };
   let displayVersion = '';
   let listVersion = '';
   let previousRows = '';
@@ -154,6 +199,8 @@ const RecordingView = (() => {
         data.unreadable ? '읽지 못한 경기 ' + data.unreadable + '개가 있습니다. 원본은 그대로 보관합니다.' : '';
       if (data.historyUnavailable) data.matches = currentState?.matches || [];
       currentState = data;
+      byId('beta-open').hidden=false;
+      connected=true;
       byId('archive-alert').textContent=data.archiveNotice||'';
       byId('archive-alert').hidden=!data.archiveNotice;
       if (data.active || data.matches.some(m=>m.status==='recording'))
@@ -218,6 +265,7 @@ const RecordingView = (() => {
     } catch {
       if (!panel.hidden && request === refreshId) {
         status.textContent = '자동 기록 상태를 확인할 수 없습니다. 잠시 후 다시 확인합니다.';
+        connected=false;
         Studio.unavailable();
       }
     }
@@ -639,6 +687,7 @@ const RecordingView = (() => {
     if (round.review) {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
+      unitNotice.roundKey=selectedMatch.id+'.'+round.index;
       renderReport(round.review, null, false, {
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,

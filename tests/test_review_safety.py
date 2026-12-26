@@ -24,6 +24,16 @@ class ReviewSafety(unittest.TestCase):
         self.assertIsNone(decide(dict(anchor,b=(3.,2.,True)), {'a','b'}, set(), False, 0, False))
         self.assertEqual(decide({'a':(4.,2.,True)}, set(), set(), False, 0, True),'a')
 
+    def test_visual_hints_hold_on_ties_conflicts_and_missing_equipment_evidence(self):
+        suggest = local_parts.visual_hint
+        scores={'a':(.8,0,True)}
+        self.assertEqual(suggest(scores,set(),set(),False,1,True)['id'],'a')
+        self.assertIsNone(suggest(scores,set(),set(),True,1,True))
+        self.assertIsNone(suggest(scores,{'a'},{'a'},False,0,True))
+        self.assertIsNone(suggest(dict(scores,b=(.79,.1,False)),{'a'},set(),False,0,True))
+        self.assertIsNone(suggest({'a':(.8,0,False)},{'a'},set(),False,0,True))
+        self.assertIsNone(local_parts.repeated_name(scores,set(),set(),False,1,True))
+
     def test_game_clock_survives_delayed_jpeg(self):
         with tempfile.TemporaryDirectory() as folder:
             rec=recordings.Recorder(Path(folder),lambda:'test',None,volatile=True)

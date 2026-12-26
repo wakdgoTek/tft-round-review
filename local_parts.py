@@ -296,6 +296,25 @@ def repeated_name(scores, known, used, confirmed, side, equipped):
     return None
 
 
+def visual_hint(scores, known, used, confirmed, side, equipped):
+    """A possible name for manual review only, never a new training anchor."""
+    ranked = sorted(scores, key=lambda uid: (-scores[uid][0],uid))
+    if not ranked:
+        return None
+    uid = ranked[0]
+    peak, second, shared = scores[uid]
+    runner = scores[ranked[1]][0] if len(ranked)>1 else 0.
+    if uid in used or peak < 1.65*runner or (confirmed and uid not in known):
+        return None
+    if uid in known and peak >= .52 and (not equipped or shared or second >= .25 or peak >= .85):
+        return dict(id=uid, basis='외형·명단 후보')
+    if shared and peak >= .75:
+        return dict(id=uid, basis='외형·장비 후보')
+    if peak >= (1.6 if side else 1.3) and second >= .5:
+        return dict(id=uid, basis='반복 외형 후보')
+    return None
+
+
 def continuity(groups, data, roster, paused):
     """One frozen pass. Do not reuse the output as a reference in this match."""
     bank = load(data.get('set'),data.get('dataVersion'))
@@ -330,6 +349,7 @@ def continuity(groups, data, roster, paused):
         vectors = np.stack([a[-1][0] for a in anchors])
         colours = np.stack([a[-1][1] for a in anchors])
         pending = {}
+        hints = []
         for k,x,y,patch,known,used,racks,points,items in jobs:
             if paused():
                 return
@@ -370,6 +390,14 @@ def continuity(groups, data, roster, paused):
                     uid = pick
             if uid:
                 pending.setdefault((k,uid),[]).append((x,y,racks,points))
+            elif not points[0].get('suggestions'):
+                hint = visual_hint(scores,known,used,side in groups[k].get('confirmed',()),side,bool(racks))
+                if hint:
+                    hints.append((k,points[0],hint))
+        # Keep tentative names separate from recognized positions and items.
+        for k,point,hint in hints:
+            if (k,hint['id']) not in pending:
+                point['suggestions'] = [hint]
         for (k,uid),options in pending.items():
             if len(options)!=1:
                 continue

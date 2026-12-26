@@ -817,6 +817,7 @@ const ReviewBoard = (() => {
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();
+      if(source?.unitNotice)source.unitNotice.boardCounts=waiting || review.viewBlocked || !teams.some(t=>t.units.length) ? null : BetaCheck.coverage(teams);
       const note=compact && !review.viewBlocked && !waiting ? practice(teams) : '';
       drill.hidden=!note;
       if(note)drill.replaceChildren(element('h3','이번 교전에서 확인할 것'),element('p',note));

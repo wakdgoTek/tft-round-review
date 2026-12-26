@@ -15,6 +15,7 @@
   <script src="/advice.js" defer></script>
   <link rel="stylesheet" href="/review-board.css">
   <link rel="stylesheet" href="/studio.css">
+  <script src="/beta-check.js" defer></script>
   <script src="/studio.js" defer></script>
   <script src="/match-summary.js" defer></script>
   <script src="/review-board.js" defer></script>
@@ -74,12 +75,26 @@
     <p id="zoom-error" hidden role="status">이 장면을 불러오지 못했어요. 다른 장면을 선택해 주세요.</p>
     <img id="zoom-image" alt="">
   </dialog>
+  <dialog id="beta-check" aria-labelledby="beta-heading">
+    <header><div><b>HEXNOTE &nbsp; / &nbsp; BETA</b><h2 id="beta-heading">기록 점검</h2></div>
+      <button id="beta-close" class="secondary" type="button" autofocus>닫기</button></header>
+    <div id="beta-health"></div>
+    <p id="beta-tip"></p>
+    <button type="button" class="secondary" id="beta-jump" hidden>문제 구간 열기</button>
+    <label for="beta-topic">테스트 결과</label>
+    <select id="beta-topic"></select>
+    <textarea id="beta-preview" readonly rows="6" aria-label="복사할 점검 내용" spellcheck="false"></textarea>
+    <p class="fine">이름 표시는 화면에 보이는 칸 기준이며 직접 수정한 이름도 포함해요. 정확도를 뜻하지 않아요.</p>
+    <p class="fine">위 내용만 복사해 초대한 사람에게 전달하세요. 사진과 계정 정보는 포함되지 않으며 자동 전송되지 않아요.</p>
+    <footer><span id="beta-result" role="status"></span><button class="primary" type="button" id="beta-copy">점검 내용 복사</button></footer>
+  </dialog>
   <main id="review-view">
     <section class="intro review-intro">
       <div class="intro-copy">
         <h1>라운드 복기</h1>
         <p>전투 배치, 덱 전환, 골드 운용을 돌아보세요.</p>
         <button id="experiment-example" class="primary" type="button">60초 예시 실험</button>
+        <button id="beta-open" class="secondary" type="button" hidden>기록 점검</button>
         <button id="demo" class="secondary" type="button">예시 분석 보기</button>
       </div>
       <img class="review-mascot" src="/review-mascot.webp" width="768" height="576" alt="">

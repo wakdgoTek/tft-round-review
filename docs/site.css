@@ -159,3 +159,9 @@ a { color: var(--brand); text-underline-offset: .24em; }
   .download-options .button { width: auto; }
   .faq .section-intro { margin-bottom: 0; }
 }
+
+#beta{scroll-margin-top:16px}
+#beta .beta-label{display:block;color:var(--brand);font-size:.75rem;letter-spacing:.12em;margin-bottom:10px}
+#beta .download-options small{max-width:262px;font-size:.81rem;color:#754036;word-break:keep-all;text-align:center}
+.beta-steps{margin-top:14px}
+.beta-steps>p{margin:14px 0;font-size:.91rem;color:var(--muted)}
