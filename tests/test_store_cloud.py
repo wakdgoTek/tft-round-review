@@ -12,7 +12,7 @@ class StoreSync(unittest.TestCase):
         self.published = dict(id='1', status='Published', pricing={'priceId':'Free'}, targetPublishMode='Immediate',
                               applicationPackages=[dict(version='1.0.0.0', fileStatus='Uploaded', architecture='X64')])
         self.draft = dict(self.published, id='2', status='PendingCommit', fileUploadUrl='https://test.blob.core.windows.net/x?test')
-        for p in [patch.dict(os.environ, STORE_IDENTITY='HexNote'),
+        for p in [patch.dict(os.environ, STORE_IDENTITY='HexNote'), patch('builtins.print'),
                   patch.object(cloud, 'prepare', return_value={'package':'HexNote-1.66.0.0-x64.msix'}),
                   patch.object(cloud, 'api', return_value=self.release), patch.object(cloud, 'upload')]:
             p.start()
@@ -50,6 +50,8 @@ class StoreSync(unittest.TestCase):
         cloud.prepare.assert_not_called()
 
     def test_unverified_pricing_stops_before_draft(self):
+        self.assertTrue(cloud.free_pricing({'pricing':{'priceId':'Free',
+            'marketSpecificPricings':{'KR':'Base','US':'Free','FR':'NotAvailable'}}}))
         for price in (None, {}, {'priceId':'Tier1'}, {'priceId':'Free','marketSpecificPricings':{'KR':'Tier2'}}):
             call = Mock(side_effect=[self.app,dict(self.published,pricing=price)])
             with self.assertRaisesRegex(ValueError,'free pricing'):
