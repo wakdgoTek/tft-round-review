@@ -1,0 +1,58 @@
+name: Microsoft Store sync
+on:
+  workflow_run:
+    workflows: ['Windows build and release']
+    types: [completed]
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify build or check Store access without submitting
+        type: choice
+        options: [verify, check]
+        default: verify
+        required: true
+
+permissions: {}
+concurrency:
+  group: hexnote-store-production
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'wakdgoTek/tft-round-review' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (vars.STORE_AUTO_SUBMIT == '1' &&
+      (github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      # Never check out or execute files from the triggering run or an uploaded MSIX.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: |
+            store
+            tests
+      - name: Check safeguards
+        run: python3 -m unittest discover -s tests -p 'test_store_*.py'
+      - name: Compare versions and process verified MSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STORE_MODE: ${{ github.event_name != 'workflow_dispatch' && 'publish' || inputs.operation }}
+          STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}
+          STORE_IDENTITY: ${{ vars.STORE_IDENTITY }}
+          STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
+        run: python3 -m store.cloud

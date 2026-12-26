@@ -1,0 +1,169 @@
+"""GitHub-hosted MSIX sync. No permanent Microsoft credential or interactive login."""
+from copy import deepcopy
+from http.client import HTTPSConnection
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from urllib.parse import urlencode, urlsplit
+from uuid import UUID
+from zipfile import ZipFile
+
+from .prepare import PRODUCT, REPO, api, plan, prepare, require
+
+RESOURCE = 'https://manage.devcenter.microsoft.com'
+ROOT = RESOURCE + '/v1.0/my/applications/' + PRODUCT
+AUDIENCE = 'api://AzureADTokenExchange'
+BUSY = {'CommitStarted', 'PreProcessing', 'Certification', 'Publishing', 'PendingPublication', 'Release'}
+
+
+def request(url, method='GET', data=None, headers=None):
+    # No redirects. Never include tokens, SAS URLs, API responses or raw errors in job logs.
+    parts = urlsplit(url)
+    require(parts.scheme == 'https' and not parts.username and parts.port in (None, 443), 'Invalid URL')
+    conn = HTTPSConnection(parts.hostname, timeout=180)
+    try:
+        conn.request(method, parts.path + ('?' + parts.query if parts.query else ''), data, headers or {})
+        response = conn.getresponse()
+        if not 200 <= response.status < 300:
+            raise RuntimeError(f'HTTP {response.status} during {method}')
+        if hasattr(data, 'read'):
+            return None
+        return json.loads(response.read() or b'{}')
+    finally:
+        conn.close()
+
+
+def access_token():
+    require(os.environ['GITHUB_REPOSITORY'] == REPO and os.environ['GITHUB_REF'] == 'refs/heads/main',
+            'Unexpected runner identity')
+    tenant = UUID(os.environ['STORE_TENANT_ID'])
+    client = UUID(os.environ['STORE_CLIENT_ID'])
+    endpoint = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+    host = urlsplit(endpoint).hostname or ''
+    require(host.endswith('.actions.githubusercontent.com'), 'Unexpected OIDC provider')
+    url = endpoint + ('&' if '?' in endpoint else '?') + urlencode({'audience': AUDIENCE})
+    jwt = request(url, headers={'Authorization': 'Bearer ' + os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})['value']
+    body = urlencode(dict(grant_type='client_credentials', client_id=str(client), scope=RESOURCE + '/.default',
+                          client_assertion_type='urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+                          client_assertion=jwt))
+    return request(f'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token', 'POST', body,
+                   {'Content-Type':'application/x-www-form-urlencoded'})['access_token']
+
+
+def partner(token):
+    def call(path='', method='GET', data=None):
+        headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+        return request(ROOT + path, method, json.dumps(data).encode() if data is not None else None, headers)
+    return call
+
+
+def submission_id(row):
+    identifier = str(row['id'])
+    require(re.fullmatch('[0-9]+', identifier), 'Invalid submission ID')
+    return identifier
+
+
+def previous_package(row):
+    items = row['applicationPackages']
+    require(len(items) == 1 and items[0]['architecture'].lower() == 'x64'
+            and items[0]['fileStatus'] == 'Uploaded', 'Expected a single uploaded x64 package')
+    return items[0]
+
+
+def replacement(draft, published, package_name):
+    require(draft['status'] == 'PendingCommit', 'Unexpected draft status')
+    copy = deepcopy(draft)
+    old = previous_package(copy)
+    require(old['version'] == previous_package(published)['version'], 'Published version changed')
+    for field in ('pricing', 'targetPublishMode', 'applicationCategory', 'visibility', 'allowTargetFutureDeviceFamilies'):
+        require(draft.get(field) == published.get(field), 'Inherited Store settings changed')
+    require(draft['targetPublishMode'] == 'Immediate', 'Manual or scheduled publishing requires review')
+    old['fileStatus'] = 'PendingDelete'
+    copy['applicationPackages'].append(dict(fileName=package_name, fileStatus='PendingUpload',
+        minimumDirectXVersion=old.get('minimumDirectXVersion') or 'None',
+        minimumSystemRam=old.get('minimumSystemRam') or 'None'))
+    return copy
+
+
+def upload(url, package):
+    parts = urlsplit(url)
+    require(parts.scheme == 'https' and re.fullmatch('[a-z0-9]+[.]blob[.]core[.]windows[.]net', parts.netloc)
+            and parts.query, 'Unexpected upload destination')
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'payload.zip'
+        with ZipFile(path, 'w') as archive:
+            archive.write(package, package.name)
+        with path.open('rb') as stream:
+            request(url, 'PUT', stream, {'x-ms-blob-type':'BlockBlob', 'x-ms-version':'2021-12-02',
+                                         'Content-Type':'application/zip','Content-Length':str(path.stat().st_size)})
+
+
+def sync(store, release, publish):
+    tag = release['tag_name']
+    app = store()
+    require(app['id'] == PRODUCT and app['packageIdentityName'] == os.environ['STORE_IDENTITY'],
+            'Partner Center ID mismatch')
+    pending = app.get('pendingApplicationSubmission')
+    if pending:
+        status = store('/submissions/' + submission_id(pending) + '/status')['status']
+        require(status in BUSY, 'Existing draft, rejection or failed submission. Inspect Partner Center.')
+        return 'Waiting for current submission: ' + status
+    live = app.get('lastPublishedApplicationSubmission')
+    if not live:
+        return 'Waiting for the first Store publication'
+    published = store('/submissions/' + submission_id(live))
+    require(published['status'] == 'Published', 'Unexpected publication status')
+    current = previous_package(published)['version']
+    state, target = plan(tag, current, False)
+    if state == 'current':
+        return 'Store is current: ' + current
+    require(published['targetPublishMode'] == 'Immediate', 'Review Store publishing settings')
+    package = Path(prepare(release, target)['package'])
+    if not publish:
+        return 'Read-only check passed for ' + target
+    latest = store()
+    require(not latest.get('pendingApplicationSubmission') and latest.get('lastPublishedApplicationSubmission') == live
+            and api('releases/latest')['id'] == release['id'], 'State changed before submission')
+    draft = store('/submissions', 'POST')
+    identifier = submission_id(draft)
+    if os.environ.get('STORE_MODE') == 'publish':
+        print('Created Store submission ' + identifier + ' for ' + target, flush=True)
+    path = '/submissions/' + identifier
+    payload = replacement(draft, published, package.name)
+    updated = store(path, 'PUT', payload)
+    require(submission_id(updated) == identifier and updated['status'] == 'PendingCommit'
+            and updated.get('pricing') == published.get('pricing') and updated['targetPublishMode'] == 'Immediate',
+            'Unexpected Store response after updating package')
+    upload(draft['fileUploadUrl'], package)
+    store(path + '/commit', 'POST')
+    status = store(path + '/status')['status']
+    require(status in BUSY | {'Published'}, 'Check the submission status before retrying')
+    return 'Store submission ' + identifier + ' for ' + target + ': ' + status
+
+
+def main():
+    mode = os.environ.get('STORE_MODE', '')
+    release = api('releases/latest')
+    require(not release['draft'] and not release['prerelease'], 'Expected a stable release')
+    if mode == 'verify':
+        _, target = plan(release['tag_name'], '0.0.0.0', False)
+        result = prepare(release, target)
+        print('MSIX verified against public EXE:', target, 'run', result['run'])
+        return
+    require(mode in ('check','publish'), 'Invalid operation')
+    if mode == 'publish':
+        require(os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_run'), 'Manual submit is disabled')
+    print(sync(partner(access_token()), release, mode == 'publish'))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        # Do not echo potentially sensitive URLs or service payloads on errors.
+        msg = str(exc) if type(exc) in (ValueError, RuntimeError) and re.fullmatch(r'[a-zA-Z0-9 .,()-]+', str(exc)) else type(exc).__name__
+        print('Store sync stopped:', msg, file=sys.stderr)
+        sys.exit(1)
