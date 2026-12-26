@@ -655,7 +655,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
                                         'costs': {unit['id']: unit['cost'] for unit in data['units']}})
         if self.path == '/api/app-update':
             updater = getattr(self.server, 'app_updater', None)
-            return self.send_json(200, updater.snapshot() if updater else {'phase': 'disabled'})
+            state = updater.snapshot() if updater else {'phase': 'disabled'}
+            if getattr(self.server, 'window_actions', None):
+                state = dict(state, windowActions=list(self.server.window_actions))
+            return self.send_json(200, state)
         if self.path in ('/api/recordings', '/api/recordings?history=all'):
             recorder = getattr(self.server, 'recorder', None)
             if not recorder:
@@ -791,6 +794,15 @@ class ReviewHandler(BaseHTTPRequestHandler):
                         recorder.beta.schedule(recorder,payload['match'],event='edit')
                 return self.send_json(200, {})
             if self.path == '/api/window':
+                if payload != {}:
+                    action = payload.get('action') if isinstance(payload, dict) else None
+                    if action not in ('overlay', 'browser') or len(payload) != 1:
+                        return self.send_json(400, {'error': '지원하지 않는 메뉴입니다.'})
+                    callback = getattr(self.server, 'window_actions', {}).get(action)
+                    if not callback:
+                        return self.send_json(409, {'error': '앱 창에서만 사용할 수 있어요.'})
+                    callback()
+                    return self.send_json(202, {'app': APP_ID})
                 focus = getattr(self.server, 'show_window', None)
                 if not focus:
                     return self.send_json(409, {'error': '앱 창을 열 수 없습니다.'})

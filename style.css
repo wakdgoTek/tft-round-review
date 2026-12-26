@@ -11,8 +11,13 @@
 #vault-quick p,#quick-policy{margin:8px 0;font-size:12px;line-height:1.55;color:#cfd3e7;word-break:keep-all}
 #vault-quick .quick-local{padding:8px 10px;border-radius:9px;background:#152d36;color:#99ecd8}
 #quick-policy summary{color:#cabfff;cursor:pointer}
-#quick-google{width:100%;border:0;border-radius:11px;padding:11px;background:#efeeff;color:#1f213a;font-weight:700}
-#quick-google:hover{background:#fff}
+#quick-all,#vault-all{width:100%;border:0;border-radius:11px;padding:11px;background:#efeeff;color:#1f213a;font-weight:700}
+#quick-all:enabled:hover,#vault-all:enabled:hover{background:#fff}
+#quick-google,#vault-google{width:100%;padding:10px;margin-top:6px;border:1px solid #686d90;border-radius:11px;background:#242b44;color:#f2f3ff;font-weight:600}
+#quick-google:enabled:hover,#vault-google:enabled:hover{background:#363e61}
+.login-consents .consent-summary{font-size:12px;line-height:1.55;color:#e6e6fb;word-break:keep-all}
+.login-consents .choose-options{margin-top:6px}
+#vault .one-step[hidden],#vault-dialog .one-step[hidden],#upgrade-options footer button[hidden]{display:none}
 #vault-open.custom-login{background:transparent;color:#d8d5f5;padding:8px 0 0;font-size:12px;text-decoration:underline}
 #setup-notice:not(:empty){display:block;margin-top:6px;color:#ffc887}
 #upgrade-options .login-consents,#vault .login-consents,#vault-dialog .login-consents{min-width:0;border:1px solid #454866;border-radius:12px;margin:10px 0 6px;padding:4px 10px 8px;color:#dee1f8;text-align:left;background:#1218298c;line-height:1.45}
@@ -22,7 +27,16 @@
 #upgrade-options .login-consents input,#vault .login-consents input,#vault-dialog .login-consents input{appearance:auto;flex:0 0 15px;width:15px;height:15px;margin:0;accent-color:#9882ff;cursor:pointer}
 .login-consents summary{margin:4px 0 0;font-size:12px;cursor:pointer;color:#c3bafa}
 #vault-dialog .login-consents p{font-size:12px;line-height:1.55;margin:7px 0}
-#vault #beta-shortcut{width:100%;font-size:12px;margin-top:8px;padding:6px}
+#study-panel>summary,.study-heading{font-size:13px;font-weight:600}
+#participation-state,#study-state{float:right;color:#88ecd4;font-size:12px}
+.study-heading,#account-diagnostics{margin-top:10px}
+#account-diagnostics .check{display:flex;gap:7px;align-items:center;cursor:pointer}
+#account-diagnostics #beta-send-state,#study-message{font-size:11px;color:#b9bed9}
+.participation-info,#meta-options{font-size:12px;line-height:1.55;margin-top:8px;color:#bfc6dd}
+#meta-options summary{cursor:pointer}
+#vault .participation-info p,#account-meta p{font-size:12px;line-height:1.55}
+#account-meta .check{font-size:13px}
+#meta-save{width:100%}
 #upgrade-options{position:fixed;inset:0;margin:auto;width:min(408px,94vw);max-height:92vh;overflow:auto;padding:24px;border:1px solid #55587f;border-radius:22px;background:radial-gradient(ellipse at 12% 0,#302950,transparent 55%),#181d2f;color:#f4f5fc;box-shadow:0 18px 60px #04061888;word-break:keep-all}
 #upgrade-options::backdrop{background:#050616bc;backdrop-filter:blur(4px)}
 #upgrade-options header{position:static;display:flex;gap:10px;align-items:center;font-size:13px;color:#cdc5ff;padding:0;background:none;border:0}
@@ -46,9 +60,9 @@
 #vault-close{position:absolute;right:14px;top:12px;background:none;color:#c8c1e4;font-size:22px;padding:5px;border:none}
 .vault-sheet{text-align:left;background:#101424a8;border:1px solid #383f59;border-radius:14px;padding:13px;margin:18px 0;font-size:13px}
 #vault-dialog .vault-sheet p{margin:7px 0;font-size:12px}
-#vault-open,#vault-google{width:100%;border:none;border-radius:12px;background:#f0edff;color:#21203a;padding:11px;font-weight:700}
-#vault-google:disabled{opacity:.45}
-#vault-open:hover,#vault-google:enabled:hover{background:white}
+#vault-open{width:100%;border:none;border-radius:12px;background:#f0edff;color:#21203a;padding:11px;font-weight:700}
+#vault-google:disabled,#vault-all:disabled{opacity:.45}
+#vault-open:hover{background:white}
 #vault-progress:empty{display:none}
 .vault-crop{width:40px;height:40px;border:1px solid #61578a;border-radius:8px}
 :root {

@@ -6,7 +6,7 @@ const RecordingView = (() => {
   const agree=byId('vault-agree'), googleLogin=byId('vault-google');
   const quick=byId('vault-quick'),quickGoogle=byId('quick-google'),openLogin=byId('vault-open');
   document.querySelectorAll('#vault-dialog details p').forEach(p=>byId('quick-policy').append(p.cloneNode(true)));
-  function consentOptions(container,already=[]){
+  function consentOptions(container,allButton,otherButton,already=[]){
     const slot=byId(container);
     slot.replaceChildren(byId('login-consents').content.cloneNode(true));
     for(const input of slot.querySelectorAll('input[value]')){
@@ -14,20 +14,36 @@ const RecordingView = (() => {
     }
     const all=slot.querySelector('.accept-all');
     const choices=[...slot.querySelectorAll('input[value]')];
-    all.closest('label').hidden=choices.length<2;
+    const picker=slot.querySelector('.choose-options');
+    const available=choices.map(c=>c.value);
+    const isUpgrade=container==='upgrade-consents';
+    picker.hidden=choices.length<2;
+    const labels={'pose-v1':'기물 인식 학습용 외형 특징값(7일)','beta-1':'익명 오류·인식 통계(14일)'};
+    slot.querySelector('.consent-summary').textContent='동의 시 다음 경기부터 자동 전송 · '+available.map(t=>labels[t]).join(' · ');
+    if(isUpgrade)allButton.textContent=choices.length===2?'모두 동의하고 참여':'동의하고 참여';
     const selected=()=>choices.filter(c=>c.checked).map(c=>c.value);
     const sync=()=>{
       const count=selected().length;
       all.checked=count===choices.length;
       all.indeterminate=count>0 && !all.checked;
+      const manual=picker.open || count>0;
+      allButton.hidden=manual;
+      if(isUpgrade)otherButton.hidden=!manual;
+      else otherButton.textContent=count?'선택한 항목에 동의하고 Google로 시작':'추가 동의 없이 Google로 시작';
     };
+    picker.ontoggle=sync;
     const set=on=>{choices.forEach(c=>c.checked=on);sync();};
     all.onchange=()=>set(all.checked);
     choices.forEach(c=>c.onchange=sync);
     set(false);
-    return {selected,reset:()=>set(false),lock:busy=>slot.querySelector('fieldset').disabled=busy};
+    return {selected,available,reset:()=>{
+      slot.querySelectorAll('details').forEach(d=>d.open=false);
+      set(false);
+    },lock:busy=>slot.querySelector('fieldset').disabled=busy};
   }
-  const quickChoices=consentOptions('quick-consents'),customChoices=consentOptions('custom-consents');
+  const quickAll=byId('quick-all'),customAll=byId('vault-all');
+  const quickChoices=consentOptions('quick-consents',quickAll,quickGoogle);
+  const customChoices=consentOptions('custom-consents',customAll,googleLogin);
   let loginPoll,loginPending=false;
   const editMemory=new Map();
   const editStore={getItem:key=>editMemory.get(key)??null,setItem:(key,value)=>editMemory.set(key,value)};
@@ -64,7 +80,9 @@ const RecordingView = (() => {
     const existing=byId('upgrade-existing'),problem=byId('upgrade-problem');
     existing.hidden=!enabled.length;
     existing.textContent=enabled.length?(v.study?'기물 인식 학습':'익명 오류 통계')+' 참여는 유지돼요.':'';
-    const options=consentOptions('upgrade-consents',enabled);
+    const acceptAll=byId('upgrade-all');
+    const options=consentOptions('upgrade-consents',acceptAll,saveOptions,enabled);
+    acceptAll.disabled=false;
     const update=()=>{saveOptions.disabled=savingOptions || !options.selected().length;};
     byId('upgrade-consents').onchange=update;
     problem.textContent='';
@@ -77,10 +95,11 @@ const RecordingView = (() => {
       return false;
     });
     let receipt=acknowledge();
-    saveOptions.onclick=async()=>{
-      const optIns=options.selected();
+    acceptAll.onclick=saveOptions.onclick=async event=>{
+      if(event.currentTarget.hidden)return;
+      const optIns=event.currentTarget===acceptAll?options.available:options.selected();
       if(!optIns.length || savingOptions)return;
-      savingOptions=true;
+      acceptAll.disabled=savingOptions=true;
       options.lock(true);
       byId('upgrade-close').disabled=byId('upgrade-skip').disabled=true;
       update();
@@ -93,7 +112,7 @@ const RecordingView = (() => {
       }catch(e){
         problem.textContent=e.message||'선택을 저장하지 못했어요. 다시 시도하세요.';
       }finally{
-        savingOptions=false;
+        acceptAll.disabled=savingOptions=false;
         byId('upgrade-close').disabled=byId('upgrade-skip').disabled=false;
         options.lock(false);
         update();
@@ -105,10 +124,25 @@ const RecordingView = (() => {
   window.addEventListener('focus',()=>{
     if(currentState?.vault?.optionNotice && !upgrade.open)refresh();
   });
+  function participationState(data){
+    if(!data.vault)return;
+    const count=Number(!!data.vault.study)+Number(!!data.betaConsent);
+    byId('participation-state').textContent=['꺼짐','1개 켜짐','모두 켜짐'][count];
+  }
   function showAccount(data){
     const v=data.vault;
     byId('vault').hidden=!v;
+    byId('developer-stats').hidden=!!v;
+    byId('meta-settings').hidden=false;
+    byId('beta-open').hidden=!!v;
     if(!v)return;
+    if(!byId('account-diagnostics').contains(opt)){
+      byId('account-diagnostics').append(opt.closest('section'));
+      byId('account-beta-info').append(byId('beta-policy'));
+      byId('account-meta').append(byId('meta-settings'));
+    }
+    participationState(data);
+    if(!optSaving)optState();
     clearTimeout(loginPoll);
     if(v.busy)loginPoll=setTimeout(refresh,850);
     if(v.connected || v.busy){quickChoices.reset();customChoices.reset();}
@@ -125,8 +159,6 @@ const RecordingView = (() => {
     openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':'Google로 계속하기';
     byId('vault-account').hidden=!v.connected;
     byId('study-panel').hidden=!v.connected || v.busy;
-    byId('beta-shortcut').hidden=!v.connected || v.busy;
-    byId('beta-shortcut').textContent='익명 오류 통계 · '+(data.betaConsent?'켜짐':'꺼짐')+'  ›';
     byId('study-state').textContent=v.study?'참여 중':'꺼짐';
     byId('study-message').textContent=v.studyMessage||'';
     byId('study-toggle').textContent=v.study?'참여 해제 및 내 표본 삭제':'동의하고 참여하기';
@@ -139,33 +171,41 @@ const RecordingView = (() => {
     byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.connected?
       (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
     byId('vault-open').disabled=v.busy;
-    googleLogin.disabled=!agree.checked||v.busy;
+    googleLogin.disabled=customAll.disabled=!agree.checked||v.busy||loginPending;
     vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||'');
     if(v.connected && !v.busy && vaultDialog.open)vaultDialog.close();
   }
-  quickGoogle.onclick=async()=>{
+  quickAll.onclick=quickGoogle.onclick=async event=>{
+    if(event.currentTarget.hidden)return;
+    const optIns=event.currentTarget===quickAll?quickChoices.available:quickChoices.selected();
     if(loginPending || quick.hidden || !currentState?.vault?.quickStart || currentState.vault.busy)return;
-    quickGoogle.disabled=loginPending=true;
+    quickAll.disabled=quickGoogle.disabled=loginPending=true;
     try{
       await account('login',{terms:'vault-v1',agree:true,remember:true,quickStart:'personal-v1',
-        autoLaunch:typeof currentState.tftStartup==='boolean',optIns:quickChoices.selected()});
-    }finally{quickGoogle.disabled=loginPending=false;}
+        autoLaunch:typeof currentState.tftStartup==='boolean',optIns});
+    }finally{quickAll.disabled=quickGoogle.disabled=loginPending=false;}
   };
   byId('vault-cancel').onclick=()=>account('cancel');
   byId('vault-open').onclick=()=>{
     quickChoices.reset();
     customChoices.reset();
     agree.checked=byId('vault-remember').checked=false;
-    googleLogin.disabled=true;
+    googleLogin.disabled=customAll.disabled=true;
     vaultDialog.showModal();
   };
-  agree.onchange=()=>{googleLogin.disabled=!agree.checked||currentState?.vault?.busy;};
+  agree.onchange=()=>{googleLogin.disabled=customAll.disabled=!agree.checked||currentState?.vault?.busy||loginPending;};
   byId('vault-close').onclick=()=>vaultDialog.close();
   vaultDialog.onclose=()=>{customChoices.reset();if(currentState?.vault?.busy)account('cancel');};
-  googleLogin.onclick=()=>{
-    if(!agree.checked || loginPending)return;
-    googleLogin.disabled=true;
-    account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked,optIns:customChoices.selected()});
+  customAll.onclick=googleLogin.onclick=async event=>{
+    if(event.currentTarget.hidden || !agree.checked || loginPending || !vaultDialog.open)return;
+    const optIns=event.currentTarget===customAll?customChoices.available:customChoices.selected();
+    googleLogin.disabled=customAll.disabled=loginPending=true;
+    try{
+      await account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked,optIns});
+    }finally{
+      loginPending=false;
+      agree.onchange();
+    }
   };
   byId('vault-sync').onclick=()=>account('refresh');
   byId('vault-out').onclick=()=>account('logout');
@@ -324,13 +364,12 @@ const RecordingView = (() => {
       currentState.betaConsent=wanted;
       currentState.betaNotice='';
       optState();
-      byId('beta-shortcut').textContent='익명 오류 통계 · '+(wanted?'켜짐':'꺼짐')+'  ›';
+      participationState(currentState);
     }catch(e){
       opt.checked=Boolean(currentState?.betaConsent);
       optStatus.textContent=e.message || '설정을 확인하지 못했어요. 잠시 후 다시 확인하세요.';
     }finally{optRevision++;optSaving=opt.disabled=false;}
   };
-  byId('beta-shortcut').onclick=()=>byId('beta-open').click();
   byId('beta-open').onclick=()=>{
     if(!optSaving)optState();
     topic.value=match?.status==='complete'?'복기 결과':'첫 실행';
@@ -355,7 +394,7 @@ const RecordingView = (() => {
   let listVersion = '';
   let previousRows = '';
   let saving = false;
-  let settingsDirty = false;
+  let settingsDirty = false, metaDirty = false;
   const provider = byId('ai-provider');
 
   function showProvider() {
@@ -408,7 +447,6 @@ const RecordingView = (() => {
       currentState = data;
       showAccount(data);
       if(beta.open && !optSaving)optState();
-      byId('beta-open').hidden=false;
       connected=true;
       byId('archive-alert').textContent=data.archiveNotice||'';
       byId('archive-alert').hidden=!data.archiveNotice;
@@ -420,7 +458,7 @@ const RecordingView = (() => {
       if (!settingsDirty) byId('recorder-auto').checked = data.autoAnalyze;
       if (!settingsDirty) byId('share-stats').checked = Boolean(data.shareStats);
       byId('memory-policy').hidden = !data.volatile;
-      if (!settingsDirty) byId('study-consent').checked = Boolean(data.studyConsent);
+      if (!metaDirty) byId('study-consent').checked = Boolean(data.studyConsent);
       byId('study-notice').textContent = data.studyNotice || '';
       if (!settingsDirty) provider.value = data.provider || 'openai';
       showProvider();
@@ -485,9 +523,10 @@ const RecordingView = (() => {
     }
   }
 
-  async function saveSettings({includeKey = false, forget = false, applyStats = false} = {}) {
+  async function saveSettings({includeKey = false, forget = false, applyStats = false, metaOnly = false} = {}) {
+    if(saving)return;
     saving = true;
-    const button = byId('recorder-save');
+    const button = byId(metaOnly?'meta-save':'recorder-save');
     button.disabled = true;
     let failed;
     try {
@@ -497,13 +536,14 @@ const RecordingView = (() => {
           provider: includeKey ? provider.value : currentState.provider,
           apiKey: includeKey && provider.value === 'openai' ? keyField.value.trim() : '',
           rememberKey: includeKey && provider.value === 'openai' && byId('recorder-remember-key').checked,
-          shareStats: applyStats ? byId('share-stats').checked : undefined,
-          studyConsentV1: applyStats ? byId('study-consent').checked : undefined,
+          shareStats: applyStats && !currentState.vault ? byId('share-stats').checked : undefined,
+          studyConsentV1: metaOnly || (applyStats && !currentState.vault) ? byId('study-consent').checked : undefined,
           forgetKey: forget,
         }),
       });
       if (!response.ok) throw new Error((await response.json()).error || '설정을 저장하지 못했습니다.');
-      settingsDirty = false;
+      if(metaOnly || (applyStats && !currentState.vault))metaDirty=false;
+      if(!metaOnly)settingsDirty=false;
       if (includeKey || forget) {
         keyField.value = '';
         byId('recorder-remember-key').checked = false;
@@ -513,8 +553,11 @@ const RecordingView = (() => {
     } finally {
       saving = false;
       button.disabled = false;
-      if (failed) status.textContent = failed;
-      else await refresh();
+      if (failed) (metaOnly ? byId('study-notice') : status).textContent = failed;
+      else {
+        await refresh();
+        if(metaOnly)byId('study-notice').textContent = '연구 설정을 저장했어요.';
+      }
     }
   }
 
@@ -1138,7 +1181,8 @@ const RecordingView = (() => {
   });
   byId('recorder-enabled').addEventListener('change', () => saveSettings());
   byId('share-stats').addEventListener('change', () => { settingsDirty = true; });
-  byId('study-consent').addEventListener('change', () => { settingsDirty = true; });
+  byId('study-consent').addEventListener('change', () => { metaDirty = true; });
+  byId('meta-save').onclick=()=>saveSettings({metaOnly:true});
   byId('recorder-auto').addEventListener('change', () => { settingsDirty = true; });
   byId('recorder-save').addEventListener('click', () => saveSettings({includeKey: true,applyStats: true}));
   byId('recorder-forget').addEventListener('click', () => saveSettings({forget: true}));

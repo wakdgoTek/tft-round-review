@@ -23,6 +23,16 @@ class ArchiveTests(unittest.TestCase):
         self.rec=self.restart()
         self.v=self.rec.vault
 
+    def test_legacy_device_counters_are_disabled_in_account_builds(self):
+        self.rec.settings.write_text('{"shareSince": 1234}', encoding='utf-8')
+        rec=self.restart()
+        self.assertFalse(rec.status()['shareStats'])
+        self.assertFalse(rec.status()['betaConsent'])
+        with self.assertRaises(ValueError):
+            rec.configure(True,True,'',share_stats=True)
+        rec.configure(True,True,'',provider='builtin')
+        self.assertFalse(self.restart().share_since)
+
     def restart(self):
         rec=Recorder(self.root,lambda:'19.2',lambda *_:None,vault_credentials=self.creds)
         rec.vault.transport=self.transport

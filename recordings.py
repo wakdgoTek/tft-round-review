@@ -746,7 +746,9 @@ class Recorder:
         if self.provider not in ('builtin', 'local', 'cloud', 'openai'):
             self.provider = 'builtin'
         self.auto_analyze = saved.get('autoAnalyze', fresh) is True
-        since = saved.get('shareSince')
+        # Account builds use beta-1 diagnostics exclusively. Never promote an
+        # old machine-wide opt-in to the account, or send a second counter.
+        since = None if self.vault else saved.get('shareSince')
         self.share_since = since if type(since) in (float, int) and 0 < since <= time.time() else 0
         study = saved.get('studyConsentV1')
         self.study_since = study if type(study) in (float,int) and 0<study<=time.time() else 0
@@ -912,6 +914,8 @@ class Recorder:
                 if type(study_consent) is not bool:
                     raise ValueError('메타 연구 참여 설정을 확인해 주세요.')
                 study = (study or time.time()) if study_consent else 0
+            if self.vault and share_stats is True:
+                raise ValueError('보관함의 앱 개선 참여에서 익명 통계를 설정해 주세요.')
             if share_stats is not None and type(share_stats) is not bool:
                 raise ValueError('통계 참여 설정을 확인해 주세요.')
             since = self.share_since

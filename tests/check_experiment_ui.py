@@ -14,11 +14,16 @@ from tft_stats import TftStats
 
 
 @contextmanager
-def session(browser, folder, errors, recorder=None, startup=None):
+def session(browser, folder, errors, recorder=None, startup=None, actions=None):
     with app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
         server.tft_stats = TftStats(folder)
         server.recorder = recorder
         server.startup = startup
+        if actions:
+            from unittest.mock import Mock
+            server.window_actions = actions
+            server.app_updater = Mock()
+            server.app_updater.snapshot.return_value = dict(phase='current',version='0.73.2',message='최신')
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         page = browser.new_page(viewport={'width': 1370, 'height': 980}, locale='ko-KR')
@@ -237,11 +242,15 @@ def check_account(browser,folder):
         assert loc('#vault-dialog > img').evaluate('(img)=>img.naturalWidth>0')
         expect(loc('#vault-google')).to_be_disabled()
         expect(loc('#vault-remember')).not_to_be_checked()
+        expect(loc('#vault-all')).to_be_disabled()
+        loc('#custom-consents .choose-options summary').click()
         expect(loc('#custom-consents .accept-all')).not_to_be_checked()
         loc('#custom-consents .accept-all').check()
         loc('#custom-consents [value="pose-v1"]').uncheck()
         assert loc('#custom-consents .accept-all').evaluate("el=>el.indeterminate")
         loc('#custom-consents [value="beta-1"]').uncheck()
+        expect(loc('#vault-all')).to_be_disabled()
+        loc('#custom-consents .choose-options summary').click()
         expect(loc('#custom-consents .accept-all')).not_to_be_checked()
         loc('#vault-agree').check()
         expect(loc('#vault-google')).to_be_enabled()
@@ -249,10 +258,24 @@ def check_account(browser,folder):
         expect(loc('#vault-dialog')).not_to_be_visible(timeout=12000)
         expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
         credentials.save.assert_not_called()
-        loc('#vault-account summary').click()
+        loc('#vault-account > summary').click()
         loc('#vault-out').click()
         expect(loc('#vault-state')).to_have_text('로그인 후 자동 기록',timeout=12000)
         assert not errors,errors
+
+
+def check_window_menu(browser, folder):
+    calls, errors = [], []
+    actions = {a: (lambda key=a: calls.append(key)) for a in ('browser','overlay')}
+    with session(browser,folder,errors,actions=actions) as page:
+        for name in actions:
+            page.locator('#check-version').click()
+            page.locator(f'[data-window-action="{name}"]').click()
+            expect(page.locator('#app-update')).not_to_be_visible()
+        assert calls==['browser','overlay']
+        assert page.evaluate('''async()=> (await fetch('/api/window',{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'browser',url:'https://example.org'})})).status''')==400
+        assert len(calls)==2 and not errors
 
 
 def check_upgrade_options(browser, folder):
@@ -288,13 +311,11 @@ def check_upgrade_options(browser, folder):
             elif mode=='escape':
                 page.keyboard.press('Escape')
             elif mode=='both':
-                box.locator('.accept-all').check()
-                loc('#upgrade-save').click()
+                loc('#upgrade-all').click()
             else:
                 expect(box.locator('[value="pose-v1"]')).to_have_count(0)
                 expect(box.locator('.accept-all')).not_to_be_visible()
-                box.locator('[value="beta-1"]').check()
-                loc('#upgrade-save').click()
+                loc('#upgrade-all').click()
             expect(box).not_to_be_visible()
             page.wait_for_function("()=>document.querySelector('#vault-state').textContent.includes('연결됨')")
             page.reload()
@@ -313,7 +334,7 @@ def check_login_choices(browser, folder):
     from recordings import Recorder
     from unittest.mock import Mock
     import cloud_archive
-    for mode,choices in [('quick',['pose-v1','beta-1']),('custom',['beta-1']),('quick',['pose-v1'])]:
+    for mode,choices in [('quick',['pose-v1','beta-1']),('custom',['beta-1']),('quick',['pose-v1']),('custom',['pose-v1','beta-1'])]:
         rec=Recorder(folder,lambda:'19.2',None,vault_credentials=Mock())
         granted=[]
         def transport(path,token='',payload=None,headers=None):
@@ -333,30 +354,40 @@ def check_login_choices(browser, folder):
         with session(browser,folder,errors,rec) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
             loc=page.locator
             if mode=='custom':
+                loc('#quick-consents .choose-options summary').click()
                 loc('#quick-consents .accept-all').check()
                 loc('#vault-open').click()
                 loc('#vault-agree').check()
             root=loc('#'+mode+'-consents')
             expect(root.locator('.accept-all')).not_to_be_checked()
+            prefix='#quick' if mode=='quick' else '#vault'
             if len(choices)==2:
-                root.locator('.accept-all').check()
-                for code in choices:
-                    expect(root.locator(f'[value="{code}"]')).to_be_checked()
+                expect(loc(prefix+'-all')).to_be_visible()
+                expect(root.locator('.consent-summary')).to_contain_text('익명')
             else:
+                root.locator('.choose-options summary').click()
                 root.locator(f'[value="{choices[0]}"]').check()
+                expect(loc(prefix+'-all')).not_to_be_visible()
             assert not rec.beta.since and not rec.vault.study
-            loc('#quick-google' if mode=='quick' else '#vault-google').click()
+            loc(prefix+('-all' if len(choices)==2 else '-google')).click()
             expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
             assert granted==choices
             assert bool(rec.beta.since)==('beta-1' in choices)
             assert rec.vault.study==('pose-v1' in choices)
             expect(loc('#study-state')).to_have_text('참여 중' if rec.vault.study else '꺼짐')
+            expect(loc('#participation-state')).to_have_text('모두 켜짐' if len(choices)==2 else '1개 켜짐')
+            expect(loc('#beta-open')).not_to_be_visible()
+            loc('#recorder-settings > summary').click()
+            expect(loc('#share-stats')).not_to_be_visible()
+            expect(loc('#study-consent')).not_to_be_visible()
+            loc('#study-panel > summary').click()
+            expect(loc('#beta-auto')).to_have_count(1)
             if rec.beta.since:
-                loc('#beta-shortcut').click()
                 expect(loc('#beta-auto')).to_be_checked()
                 loc('#beta-auto').uncheck()
                 expect(loc('#beta-send-state')).to_have_text('자동 전송 꺼짐')
                 assert not rec.beta.since
+                expect(loc('#participation-state')).to_have_text('1개 켜짐' if rec.vault.study else '꺼짐')
             assert not errors,errors
 
 
@@ -379,6 +410,7 @@ def check_quick_start(browser, folder):
     with session(browser,folder,errors,rec,startup) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
         loc=page.locator
         page.set_viewport_size({'width':1280,'height':720})
+        expect(loc('#quick-all')).to_be_in_viewport()
         expect(loc('#quick-google')).to_be_in_viewport()
         expect(loc('#quick-launch')).to_be_visible()
         expect(loc('#quick-policy')).to_contain_text('Cloudflare')
@@ -1262,6 +1294,7 @@ if __name__ == '__main__':
         folder = Path(temp)
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
+            check_window_menu(browser, folder / 'menu')
             check_capture_signal(browser, folder / 'signal')
             check_recognition_refresh(browser, folder / 'recognition')
             check_streak_comparison(browser, folder / 'streak')

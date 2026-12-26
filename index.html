@@ -43,7 +43,7 @@
     </nav>
     <div class="sys-tools">
       <button id="capture-state" hidden type="button" title="자동 기록 설정"></button>
-      <button id="check-version" hidden type="button" aria-controls="app-update" aria-expanded="false" title="업데이트 확인"></button>
+      <button id="check-version" hidden type="button" aria-controls="app-update" aria-expanded="false" title="업데이트 및 창 메뉴" aria-label="업데이트 및 창 메뉴"></button>
     </div>
   </header>
   <section id="app-update" class="app-update panel" aria-label="앱 업데이트" hidden>
@@ -53,6 +53,10 @@
       <p id="app-update-meta" class="fine"></p>
     </div>
     <button id="app-update-action" class="secondary" type="button">업데이트 확인</button>
+    <div id="window-actions" hidden>
+      <button type="button" class="secondary" data-window-action="overlay" hidden>미니 오버레이 켜기/끄기</button>
+      <button type="button" class="secondary" data-window-action="browser" hidden>브라우저에서 열기</button>
+    </div>
   </section>
   <dialog id="startup-update" class="panel startup-update" aria-labelledby="startup-update-title">
     <img class="mark" src="/app.ico" width="35" height="35" alt="">
@@ -82,7 +86,7 @@
     <p id="beta-tip"></p>
     <button type="button" class="secondary" id="beta-jump" hidden>문제 구간 열기</button>
     <section class="beta-auto">
-      <label class="check"><input id="beta-auto" type="checkbox" aria-describedby="beta-policy"> 베타 결과 자동 전송에 동의 (선택)</label>
+      <label class="check"><input id="beta-auto" type="checkbox" aria-describedby="beta-policy"> 익명 오류·인식 통계 전송</label>
       <p id="beta-policy" class="fine">체크 즉시 적용됩니다. 이후 경기의 앱 버전, 구간별 양쪽 기물·착용자 식별 수, 복기·오류·수정 횟수를 품질 개선용으로 Cloudflare에 보냅니다. 사진·ID·오류 원문은 제외해요. IP는 요청 제한에 쓰이며 일별 합계는 14일간 보관합니다. 해제하면 이후 전송이 중단돼요. 합산 후 개별 삭제는 어렵습니다.</p>
       <span id="beta-send-state" role="status"></span>
     </section>
@@ -118,34 +122,48 @@
               <p id="quick-manual" hidden>플레이 전에 헥스노트를 직접 열어 주세요.</p>
               <details id="quick-policy"><summary>이용 조건과 개인정보 처리 안내</summary></details>
               <div id="quick-consents"></div>
-              <p>아래 버튼으로 이용 조건과 서버 자동 보관에 동의합니다.</p>
-              <button type="button" id="quick-google">동의하고 Google로 시작</button>
+              <p>로그인 시 이용 조건과 서버 자동 보관에 동의합니다.</p>
+              <button type="button" id="quick-all" class="one-step">모두 동의하고 Google로 시작</button>
+              <button type="button" id="quick-google" class="secondary">추가 동의 없이 Google로 시작</button>
             </div>
             <button type="button" id="vault-open">Google로 계속하기</button>
             <button type="button" class="secondary" id="vault-cancel" hidden>로그인 취소</button>
             <small id="setup-notice" role="status"></small>
             <details id="vault-account" hidden><summary>계정 관리</summary>
               <p class="fine">로그아웃하면 현재 화면과 임시 사진이 지워져요.</p>
+              <details id="meta-options">
+                <summary>메타덱 연구 설정</summary>
+                <div id="account-meta"></div>
+                <button id="meta-save" class="secondary" type="button">연구 설정 저장</button>
+              </details>
               <button type="button" id="vault-sync" class="secondary">다시 연결</button>
               <button type="button" id="vault-out" class="secondary">로그아웃</button>
               <button type="button" id="vault-delete" class="remove">계정과 서버 복기 삭제</button>
             </details>
             <details id="study-panel" hidden>
-              <summary>기물 인식 개선 참여 · <span id="study-state">꺼짐</span></summary>
-              <p class="fine">선택 사항이에요. 다음 경기부터 장비로 대조한 기물의 외형 특징값, 추정 이름, 아군·상대 구분, 중반 여부와 시즌 정보를 Cloudflare에서 인식 모델 학습과 검증에 사용해요. 연구용 사진은 보내지 않아요.</p>
-              <p class="fine">한 판 최대 12개(24 KiB)를 변환된 계정과 경기 번호에 연결해 복기와 함께 7일 보관해요. 참여를 해제하면 내 연구 표본이 삭제돼요. 복기는 그대로 이용할 수 있어요.</p>
+              <summary>앱 개선 참여 <span id="participation-state"></span></summary>
+              <div class="study-heading">기물 인식 학습 <span id="study-state">꺼짐</span></div>
               <button type="button" class="secondary" id="study-toggle">동의하고 참여하기</button>
               <small id="study-message" role="status"></small>
+              <div id="account-diagnostics"></div>
+              <details class="participation-info"><summary>전송 항목과 보관 기간</summary>
+                <p>동의 후 시작한 경기부터 적용해요. 기물의 외형 특징값과 추정 이름, 진영, 중반 여부, 시즌 정보를 Cloudflare에서 학습과 검증에 사용해요. 연구용 사진은 보내지 않아요.</p>
+                <p>변환된 계정과 경기 번호에 연결해 한 판 최대 12개를 7일간 보관해요. 참여를 해제하면 연구 표본을 삭제해요.</p>
+                <div id="account-beta-info"></div>
+              </details>
             </details>
-            <button type="button" class="secondary" id="beta-shortcut" hidden>익명 오류 통계 설정</button>
             <small id="vault-message" role="alert"></small>
           </section>
           <template id="login-consents">
             <fieldset class="login-consents">
               <legend>앱 개선 참여 · 선택</legend>
-              <label><input type="checkbox" class="accept-all"> 두 항목 모두 동의</label>
-              <label><input type="checkbox" value="pose-v1"> 기물 인식 학습 참여</label>
-              <label><input type="checkbox" value="beta-1"> 익명 오류 통계 전송</label>
+              <div class="consent-summary"></div>
+              <details class="choose-options">
+                <summary>항목별로 선택</summary>
+                <label><input type="checkbox" class="accept-all"> 두 항목 모두 동의</label>
+                <label><input type="checkbox" value="pose-v1"> 기물 인식 학습 참여</label>
+                <label><input type="checkbox" value="beta-1"> 익명 오류 통계 전송</label>
+              </details>
               <details><summary>수집 항목과 보관 기간</summary>
                 <p>선택하지 않아도 복기할 수 있어요. 계정에 이미 동의한 항목은 유지되며 로그인 후 변경할 수 있어요.</p>
                 <p><b>기물 학습 · 7일</b> 기물 외형 특징값과 추정 이름, 진영, 중반 여부, 시즌을 인식 개선에 사용해요. 사진은 연구용으로 보내지 않아요. 변환한 계정 및 경기 식별값으로 한 판 최대 12개를 관리하며 해제하면 연구 표본을 삭제해요.</p>
@@ -158,14 +176,15 @@
             <button type="button" id="upgrade-close" aria-label="안내 닫기">×</button>
             <header><img src="/app.ico" width="40" height="40" alt="">헥스노트 업데이트</header>
             <h2 id="upgrade-title">앱 개선에 참여할까요?</h2>
-            <p id="upgrade-info">로그인은 유지됐어요. 원하는 항목만 선택하면 다음 경기부터 적용돼요.</p>
+            <p id="upgrade-info">로그인은 유지됐어요. 한 번 동의하면 다음 경기부터 자동으로 참여해요.</p>
             <p id="upgrade-existing" hidden></p>
             <div id="upgrade-consents"></div>
             <p class="upgrade-help">건너뛰어도 복기는 그대로 이용할 수 있어요. 나중에 내 복기 보관함에서 변경할 수 있어요.</p>
             <p id="upgrade-problem" role="alert"></p>
             <footer>
               <button type="button" id="upgrade-skip" class="secondary">건너뛰기</button>
-              <button type="button" id="upgrade-save" class="primary" disabled>선택한 항목에 동의</button>
+              <button type="button" id="upgrade-all" class="primary">모두 동의하고 참여</button>
+              <button type="button" id="upgrade-save" class="primary" disabled hidden>선택한 항목에 동의</button>
             </footer>
           </dialog>
           <dialog id="vault-dialog" aria-labelledby="vault-welcome">
@@ -186,7 +205,8 @@
             <div id="custom-consents"></div>
             <label class="check"><input type="checkbox" id="vault-remember">이 기기에서 30일간 로그인 유지 (선택)</label>
             <p class="fine">로그인 유지 시 Windows 자격 증명에 연결 정보만 저장해요.</p>
-            <button type="button" id="vault-google" disabled>Google로 계속하기</button>
+            <button type="button" id="vault-all" class="one-step" disabled>모두 동의하고 Google로 시작</button>
+            <button type="button" id="vault-google" class="secondary" disabled>추가 동의 없이 Google로 시작</button>
             <p id="vault-progress" role="status"></p>
           </dialog>
           <h2 id="recorder-title">자동 경기 기록</h2>
@@ -201,17 +221,17 @@
           </details>
           <div id="tft-startup-option" hidden>
             <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
-            <p id="tft-startup-info" class="fine" role="status">켜 두면 Windows 로그인 후 감지기가 대기하고 TFT를 열면 헥스노트가 최소화 상태로 시작돼요.</p>
+            <p id="tft-startup-info" class="fine" role="status">TFT를 열면 헥스노트가 최소화 상태로 시작돼요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
-          <p class="fine" id="memory-policy" hidden>원본은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 자동 복기와 서버 보관이 끝날 때까지 앱을 열어 두세요.</p>
+          <p class="fine" id="memory-policy" hidden>저장 완료까지 앱을 열어 두세요. 원본은 다음 경기나 종료 시 사라져요.</p>
           <p class="fine analysis-failed" id="archive-alert" role="alert" hidden></p>
           <p id="recorder-status" class="fine" role="status"></p>
           <div id="cloud-offer" class="cloud-offer" hidden>
             <button type="button" class="secondary" id="enable-cloud">공용 AI로 전환</button>
             <p class="fine">전환하면 자동 기록과 분석이 켜지고, 위치·연승·장비 개수 등을 공용 AI로 보냅니다.</p>
           </div>
-          <details id="recorder-settings" class="context"><summary>분석 및 통계 설정</summary>
+          <details id="recorder-settings" class="context"><summary>복기 설정</summary>
             <label>분석 방식<select id="ai-provider">
               <option value="builtin">기본 복기 · 설치 없이 이 PC에서</option>
               <option value="cloud">공용 AI · 무료 · 설치 불필요</option>
@@ -219,15 +239,18 @@
               <option value="openai">OpenAI · API 사용료 별도</option>
             </select></label>
             <p id="builtin-help" class="fine" hidden>별도 설치나 키 없이 체력 막대와 장비, 기물 외형을 대조하고 배치 규칙으로 연습을 추천합니다.</p>
-            <p id="cloud-ai-help" class="fine" hidden>Cloudflare에 라운드·연승·승패·체력 막대 위치·장비 유형별 개수 등 숫자만 보내 배치 연습과 장비 점검 항목을 고릅니다. 원본 이미지·닉네임·메모는 보내지 않습니다. 하루 무료 한도가 끝나면 기록은 보존되고 나중에 다시 시도할 수 있습니다.</p>
+            <p id="cloud-ai-help" class="fine" hidden>사진과 닉네임 없이 경기 수치만 서버에 보내요. 무료 한도에 도달하면 나중에 다시 시도할 수 있어요.</p>
             <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
-            <p class="fine">경기 종료 후 이 PC에서 TFT 결과와 교전 이벤트를 녹화 화면에 대조해 기물 이름을 추정합니다.</p>
             <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
+            <div id="developer-stats" hidden>
             <label class="check"><input id="share-stats" type="checkbox"> 인식 개선 통계 공유 (선택)</label>
             <p class="fine">저장 후 시작한 경기부터 구간별 교전·상대 체력 막대·식별 기물·장비 착용자 수와 직접 수정한 경기 수만 Cloudflare로 전송합니다. 원본·이름·ID는 제외됩니다. 해제 후 저장하면 전송이 중지됩니다. 이미 합산된 통계는 개별 삭제할 수 없습니다.</p>
+            </div>
+            <div id="meta-settings" hidden>
             <label class="check"><input id="study-consent" type="checkbox"> 메타덱 연구 참여 (선택)</label>
             <p class="fine">저장 이후 시작한 일반·랭크 경기의 8인 결과에서 핵심 기물 3인 조합과 기물별 장비의 등장·순방·1위 횟수만 Cloudflare에 보냅니다. 사진, 닉네임, 경기 ID는 제외해요. 요청 제한에는 IP를 씁니다. 합계는 최대 90일 보관하며 개인별 삭제는 불가능합니다. 해제 후 저장하면 중지됩니다. 자동 기록을 꺼도 연구에 참여할 수 있어요.</p>
             <p class="fine" id="study-notice" role="status"></p>
+            </div>
             <div id="openai-settings">
             <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
             <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>

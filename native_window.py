@@ -36,9 +36,26 @@ def is_installed(target):
         return False
 
 
+def style_title_bar(hwnd):
+    # Native caption, hit testing, snap and system buttons remain Windows-owned.
+    try:
+        set_attr = ctypes.WinDLL('dwmapi').DwmSetWindowAttribute
+        set_attr.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        set_attr.restype = ctypes.c_long
+        def apply(attribute, number):
+            value = wintypes.DWORD(number)
+            return set_attr(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
+        if apply(20, 1) != 0:
+            apply(19, 1)  # earlier Windows 10 builds
+        # Windows 11 caption and text colors are COLORREF (BGR).
+        apply(35, 0x241311)
+        apply(36, 0xFFF6F4)
+    except (AttributeError, OSError):
+        pass  # Unsupported systems retain their native caption.
+
+
 def show_native_window(server, url, updater, recorder, data_dir, icon):
     import webview
-    from webview.menu import Menu, MenuAction
 
     focused = threading.Event()
     stopped = threading.Event()
@@ -119,6 +136,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
         form.webview.NavigationStarting += navigation_start
         form.webview.CoreWebView2InitializationCompleted += initialize_control
         hwnd = form.Handle.ToInt64()
+        style_title_bar(hwnd)
 
     def supported_renderer(renderer):
         if renderer == 'edgechromium':
@@ -139,16 +157,16 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
             control.Dispose()
         return True
 
-    menu = [MenuAction('브라우저에서 열기', lambda: webbrowser.open(url))]
+    server.window_actions = {'browser': lambda: threading.Thread(
+        target=webbrowser.open, args=(url,), daemon=True).start()}
     if recorder:
-        menu.append(MenuAction('미니 덱 오버레이 켜기/끄기', toggle_overlay.set))
+        server.window_actions['overlay'] = toggle_overlay.set
     webview.settings['ALLOW_FILE_URLS'] = False
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = False
     quiet = getattr(server, 'game_launch', False)
     window = webview.create_window(APP_NAME, url, width=1240, height=840,
                                    min_size=(640, 480), maximized=not quiet, minimized=quiet,
-                                   background_color='#151820',
-                                   text_select=True, menu=[Menu('앱', menu)])
+                                   background_color='#111324', text_select=True)
     window.events.initialized += supported_renderer
     window.events.before_show += configure_window
     window.events.closing += close_control
@@ -159,6 +177,7 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
     finally:
         stopped.set()
         server.show_window = None
+        server.window_actions = {}
         if overlay_thread:
             overlay_thread.join(timeout=3)
     return not unsuccessful.is_set()

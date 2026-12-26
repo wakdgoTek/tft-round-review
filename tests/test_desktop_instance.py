@@ -71,6 +71,20 @@ class InstanceTests(unittest.TestCase):
                     pass
 
 
+class CaptionTests(unittest.TestCase):
+    def test_native_dark_caption_keeps_system_controls_and_handles_unsupported_windows(self):
+        import ctypes
+        import native_window
+        dwm = Mock()
+        dwm.DwmSetWindowAttribute.side_effect = [-1, 0, 0, 0]
+        with patch.object(ctypes, 'WinDLL', return_value=dwm, create=True):
+            native_window.style_title_bar(42)
+        calls = dwm.DwmSetWindowAttribute.call_args_list
+        self.assertEqual([call.args[1] for call in calls], [20, 19, 35, 36])
+        with patch.object(ctypes, 'WinDLL', side_effect=OSError, create=True):
+            native_window.style_title_bar(42)
+
+
 class UpdateSafetyTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

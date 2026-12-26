@@ -9,6 +9,21 @@
   const startupStatus = document.getElementById('startup-update-status');
   const progress = document.getElementById('startup-update-progress');
   startup.addEventListener('cancel', (event) => event.preventDefault());
+  const actions = document.getElementById('window-actions');
+  const controls = [...actions.querySelectorAll('[data-window-action]')];
+  for (const control of controls) control.onclick = async () => {
+    control.disabled = true;
+    try {
+      const response = await fetch('/api/window', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({action: control.dataset.windowAction}), signal: AbortSignal.timeout(4000),
+      });
+      if (!response.ok) throw Error();
+      if (panel.classList.contains('expanded')) document.getElementById('check-version').click();
+    } catch {
+      status.textContent = '앱 창에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.';
+    } finally { control.disabled = false; }
+  };
   let state;
   let timer;
   let installFrom;
@@ -21,6 +36,10 @@
     state = result;
     if (result.phase === 'disabled') return;
     panel.hidden = false;
+    if (result.windowActions) {
+      for (const control of controls) control.hidden = !result.windowActions.includes(control.dataset.windowAction);
+      actions.hidden = controls.every(control => control.hidden);
+    }
     window.Studio?.update(result);
     const available = result.phase === 'available';
     const busy = ['checking', 'downloading', 'restarting'].includes(result.phase);

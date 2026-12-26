@@ -23,6 +23,8 @@ body .bar {position:relative;inset:auto;display:flex;flex-direction:row;width:10
 #capture-state[data-mode=warning],#capture-state[data-mode=off] {color:#f9c369;background:#392f28;border-color:#604634}
 #capture-state[data-mode=live],#check-version.available {color:white;background:#983956}
 #app-update {display:none}
+#window-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;width:100%;padding-top:10px;border-top:1px solid #383958}
+#window-actions button{flex:1 1 auto;font-size:12px;padding:8px 10px}
 #app-update.expanded {display:flex;position:absolute;z-index:60;top:53px;right:14px;width:min(400px,95vw);margin:0;box-shadow:0 16px 50px #030518d9;border-color:#6c63b8}
 body main {max-width:1750px}
 .primary,button.secondary,input,select,textarea {border-radius:9px}
