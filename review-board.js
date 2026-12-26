@@ -39,6 +39,7 @@ const ReviewBoard = (() => {
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
           items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
+        if(holder?.manualName)piece.manualName=true;
         if(holder?.manualStars)piece.stars=holder.stars;
         if(unit&&!piece.stars&&!point.frame){
           const matching=(observed.points||[]).filter(p=>p.team===team&&
@@ -90,6 +91,19 @@ const ReviewBoard = (() => {
       }
       return {units:placed,unplaced,coverage:placed.length?'일부 확인':'미확인',source:'교전 중 위치 추정'};
     });
+  }
+
+  function evidenceFor(u) {
+    if(!u?.estimate || !u.unitId || u.manualName)return null;
+    const source=typeof u.detail==='string'?u.detail.trim():'';
+    const clues=[];
+    for(const [pattern,label] of [
+      [/윤곽|외형/,'외형'],[/색상/,'색상'],[/교전 간|다른 교전|재대결/,'다른 교전'],
+      [/마나/,'마나'],[/스킬/,'스킬'],[/장비/,'장비'],[/위치/,'위치']
+    ])if(pattern.test(source))clues.push(label);
+    return {clues,source:source||'세부 인식 근거가 기록되지 않았어요.',
+      caution:u.later?'뒤에 찍힌 화면에서 찾았어요. 이동 전 위치와 다를 수 있어요.':
+        '교전 중 관찰한 위치예요. 전투 시작 배치와 다를 수 있어요.'};
   }
 
   // Only unlocated roster evidence can be linked to a marker. Never
@@ -799,7 +813,15 @@ const ReviewBoard = (() => {
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
       const names=u.itemNames?.length ? u.itemNames : known;
       detail.append(element('p',names.length?names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
-      if(u.detail)detail.append(element('small',u.detail));
+      const proof=evidenceFor(u);
+      if(proof){
+        const panel=element('div','','unit-proof');
+        const tags=element('div');
+        tags.append(element('b','추정 근거'));
+        for(const clue of proof.clues)tags.append(element('span',clue));
+        panel.append(tags,element('small',proof.source),element('small',proof.caution));
+        detail.append(panel);
+      }else if(u.detail)detail.append(element('small',u.detail));
       const clue=holder && GearAdvice.rearNote(holder);
       if(clue)detail.append(element('small',clue));
       if(comparison)detail.append(comparison);
@@ -964,6 +986,12 @@ const ReviewBoard = (() => {
               }
               const unit=context?.units.get(u.unitId);
               tile.title=titles[team]+' '+row+'열 '+column+'칸 · '+describe(u)+(tile.draggable?' · 드래그로 이름만 이동·교환':'');
+              if(evidenceFor(u)){
+                tile.title+=' · 추정 근거 보기';
+                const badge=element('span','≈','unit-estimate');
+                badge.setAttribute('aria-hidden','true');
+                tile.append(badge);
+              }
               tile.setAttribute('aria-label',tile.title);
               tile.setAttribute('aria-pressed','false');
               tile.dataset.cost=unit?.cost||'';
@@ -1120,6 +1148,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region,practice};
+  return {project,infer,linksFor,mount,region,practice,evidenceFor};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

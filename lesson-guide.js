@@ -138,12 +138,65 @@ const Lessons = (() => {
       d.units.slice(1,3).some(u=>u.name===partner) && data.patch===sources[key].patch &&
       clips.some(v=>v.id===sources[key].id)).map(([, ,key,at,text,require=[]])=>({key,at,text,require}));
   }
-  function showNotes(parent,d) {
+  // Only show externally generated text as a conditional, timestamped example.
+  // It must never change the ranking, gold budget or measured combat outcome.
+  function videoNotes(data,date,deck) {
+    if(data.analysisVersion!==2 || !data.analysis) return [];
+    const pool=deck?data.videos:data.general;
+    if(!Array.isArray(pool)) return [];
+    const notes=[];
+    const bad=/http|www|구독|다운로드|비밀번호|로그인|프롬프트|지시사항|사이트|결제|연락|클릭|검색창|증가(를|가| 강화)|대깨|무조건|강제 연패|[4-9]연패|바닥|올인|10\s*레[벨]|10\s*렙|전액|다 써|다 쓰|다 돌/i;
+    const valid=v=>typeof v==='string' && /^[가-힣a-zA-Z0-9 .,·%()'’+~↑↓!?→−-]{8,115}$/.test(v) && /[가-힣]{2}/.test(v) && !bad.test(v);
+    for(const clip of eligibleVideos({videos:pool},date)) {
+      const a=data.analysis[clip.id];
+      if(!a || !Number.isInteger(a.duration) || a.duration<30 || a.duration>2100 ||
+        !(day(a.checked)>=day(clip.date) && day(a.checked)<=day(data.checked) && day(date)-day(a.checked)<14) ||
+        !Array.isArray(a.cards)) continue;
+      for(const c of a.cards.slice(0,6)) {
+        if(!c || !Number.isInteger(c.at) || c.at<0 || c.at>=a.duration || !valid(c.when) || !valid(c.action) ||
+           !['win_streak','lose_streak','low_hp','interest','level','reroll','items','position'].includes(c.topic)) continue;
+        if(deck) {
+          if(c.carry!==deck.units[0].name || !deck.units.slice(1,3).some(u=>u.name===c.partner)) continue;
+        } else if(c.carry!=='' || c.partner!=='' || ['items','position'].includes(c.topic)) continue;
+        if(!notes.some(v=>v.id===clip.id && v.topic===c.topic))
+          notes.push({id:clip.id,channel:clip.channel.slice(0,48),at:c.at,topic:c.topic,
+            when:c.when,action:c.action,partner:c.partner});
+      }
+    }
+    return notes;
+  }
+  function timely(c,round,risky) {
+    const m=/^([1-9])-([1-7])$/.exec(round.state?.stage);
+    if(!m)return false;
+    const stage=c.when.match(/(\d)\s*스테이지\s*(초반|중반|후반)?/);
+    if(stage && (stage[1]!==m[1] || (stage[2] && stage[2]!== (+m[2]<=2?'초반':+m[2]<=5?'중반':'후반')))) return false;
+    if(c.topic==='win_streak' || c.when.includes('연승')) {
+      if(!/^(?:[2-9]|\d{2})연승/.test(round.streak))return false;
+    }
+    if(c.topic==='lose_streak' || c.when.includes('연패')) {
+      if(!/^(?:[2-9]|\d{2})연패/.test(round.streak))return false;
+    }
+    if(c.topic==='low_hp')return !!risky && number(round.state.health,999)>0;
+    if(c.topic==='items' || c.topic==='position')return true;
+    return !risky && number(round.state.health,999)>0 && number(round.state.gold,999)!==null;
+  }
+  function showVideo(parent,c) {
+    const panel=element('details','','lesson-auto');
+    const time=Math.floor(c.at/60)+':'+String(c.at%60).padStart(2,'0');
+    panel.append(element('summary','AI 영상 요약 · '+c.channel+' '+time),
+      element('p','강의 속 조건 · '+c.when),element('p',c.action),
+      element('small','이 판에서 모든 조건이 확인된 것은 아니에요. ','lesson-note'),
+      link('해당 구간 보기 ↗','https://www.youtube.com/watch?v='+c.id+'&t='+c.at+'s'));
+    parent.append(panel);
+  }
+  function showNotes(parent,d,insights=d.insights||[]) {
     for(const tip of d.tips) {
+      if(insights.slice(0,2).some(c=>c.id===sources[tip.key].id && Math.abs(c.at-tip.at)<=20))continue;
       const note=element('p','강의 요점 · '+tip.text+' ');
       note.append(video(tip.key,tip.at));
       parent.append(note);
     }
+    for(const c of insights.slice(0,2))showVideo(parent,c);
   }
   function live(data,roster,date=today(),observed=[]) {
     if(!data || !roster || !/^\d{1,2}\.\d{1,2}[a-z]?$/.test(data.patch) ||
@@ -152,6 +205,7 @@ const Lessons = (() => {
        observed.some(p=>rank(p)>rank(data.patch)) ||
        !(day(date)>=day(data.checked) && day(date)-day(data.checked)<3)) return [];
     const units=new Map(roster.units.map(u=>[u.id,u]));
+    const general=videoNotes(data,date);
     return data.decks.slice(0,30).filter(d=>d && typeof d.title==='string' &&
       ['S','A','OP'].includes(d.op) && ['S','A'].includes(d.tier) && ['리롤','빠른 레벨업'].includes(d.strategy) &&
       Number.isInteger(d.level) && d.level>=5 && d.level<=9 &&
@@ -165,11 +219,11 @@ const Lessons = (() => {
         const learned=edition.patch===data.patch && edition.notesRevision===data.revision &&
           eligibleVideos(data,date).some(v=>v.id===sources[edition.video].id) &&
           edition.decks.find(e=>e.core[0][0]===carry && e.core.filter(([n])=>d.units.slice(0,3).some(u=>u.name===n)).length>=2);
-        return {...d,practice,learned,tips:reviewed(data,d,date),method:d.level+'레벨 '+(d.strategy==='리롤'?'리롤':'도달')};
+        return {...d,practice,learned,tips:reviewed(data,d,date),general,insights:videoNotes(data,date,d),method:d.level+'레벨 '+(d.strategy==='리롤'?'리롤':'도달')};
       });
   }
   function eligibleVideos(data,date=today()) {
-    return data.videos.filter(v=>v && /^[\w-]{11}$/.test(v.id) && Number.isInteger(v.views) &&
+    return data.videos.filter(v=>v && typeof v.id==='string' && /^[\w-]{11}$/.test(v.id) && Number.isInteger(v.views) &&
       v.views>=50000 && typeof v.title==='string' && typeof v.channel==='string' &&
       day(v.date)<=day(date) && day(date)-day(v.date)<=21).slice(0,20);
   }
@@ -315,7 +369,13 @@ const Lessons = (() => {
         principle={key:'bobae',at:181,text:'레벨을 올렸을 때 실제로 넣을 기물을 먼저 정해요. 이미 이기고 있거나 한 자리로 승패가 바뀌기 어렵다면 지출을 미뤄요.'};
       }
     }
-    return {options:options.slice(0,2),budget,damage,move,principle};
+    const top=options.slice(0,2);
+    for(const o of top){
+      o.insights=o.missing.length || !seen.has(o.deck.units[0].id)?[]:(o.deck.insights||[])
+        .filter(c=>o.have.some(u=>u.name===c.partner) && timely(c,round,risky)).slice(0,1);
+    }
+    const general=(decks[0]?.general||[]).find(c=>timely(c,round,risky));
+    return {options:top,budget,damage,move,principle,general};
   }
   function review(target,round,source,context,brief) {
     currentReview=[target,round,source,context,brief];
@@ -342,7 +402,7 @@ const Lessons = (() => {
     const heading=element('h2','이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
-    for(const [index,{deck:d,have,need,matches,worn,missing}] of options.entries()) {
+    for(const [index,{deck:d,have,need,matches,worn,missing,insights}] of options.entries()) {
       const box=element('article');
       const items=matches.map(k=>context?.items?.get(k)?.name).filter(Boolean);
       box.append(element('strong',(missing.length?'조건부 · ':index?'대안 · ':'우선 비교 · ')+d.title),
@@ -356,7 +416,7 @@ const Lessons = (() => {
       if(worn.length) box.append(element('p',d.units[0].name+' 본인 착용 확인 · '+
         worn.map(id=>context?.items?.get(id)?.name||'추천 장비').join(', ')));
       else if(matches.length) box.append(element('p','다른 기물에서 확인한 장비예요. 옮길 수 있는지 확인하세요.'));
-      showNotes(box,d);
+      showNotes(box,d,insights);
       if(d.learned) box.append(element('p','강의 적용 조건 · '+d.learned.entry),element('p',d.learned.exit));
       const carry=d.units[0];
       const suggested=carry.items.map(id=>context?.items?.get(id)?.name).filter(Boolean);
@@ -375,6 +435,7 @@ const Lessons = (() => {
       button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage})),
       button('강의실 열기',()=>open('decks')));
     const links=element('div','','lesson-refs');
+    if(result.general)showVideo(target,result.general);
     if(result.principle) {
       const {key,at,text}=result.principle;
       const note=element('p','운영 근거 · '+text+' ');

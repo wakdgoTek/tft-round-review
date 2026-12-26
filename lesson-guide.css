@@ -70,6 +70,10 @@
   .lesson-cards p {line-height:1.45}
   .lesson-cards footer {padding-top:2px}
 }
+details.lesson-auto {border:1px solid #475778;border-radius:10px;background:#17253a;padding:8px 11px;overflow-wrap:anywhere}
+.lesson-auto summary {cursor:pointer;color:#9ae3e1;font-size:13px;font-weight:650}
+.lesson-auto[open] summary {margin-bottom:8px}
+.lesson-auto a {color:#b8cdfb;font-size:13px}
 @media (max-width:650px) {
   .lesson-bar,.lesson-tabs,.lesson-content {padding-left:12px;padding-right:12px}
   #lesson-guide button {padding:6px 9px;font-size:12px}

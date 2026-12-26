@@ -4,6 +4,39 @@ const coach = require('../advice.js');
 const armory = require('../armory.json');
 const roster = require('../catalog.json');
 const lessons = require('../lesson-guide.js');
+test('video analysis is conditional on fresh validated sources, matching board and stage',()=>{
+  const date='2026-12-27',id='video_x1234';
+  const units=['키아나','이블린','그라가스'].map(name=>({name,id:roster.units.find(u=>u.name===name).id,items:[]}));
+  const card={at:155,when:'4스테이지 중반에 앞줄이 강할 때',action:'같은 탱커를 먼저 공격하세요.',topic:'position',carry:'키아나',partner:'이블린'};
+  const entry={duration:810,checked:date,cards:[card]};
+  const clip={id,date,views:50000,channel:'강의',title:'예시'};
+  const data={patch:'19.2b',revision:roster.notes.revision,checked:date,analysisVersion:2,analysis:{[id]:entry},videos:[clip],
+    decks:[{title:'키아나',strategy:'리롤',level:6,top:52,avg:4.34,games:20000,op:'A',tier:'S',units}]};
+  const own=units.map(u=>({unitId:u.id,items:[]}));
+  const round={state:{stage:'4-5',health:62,gold:56,level:6},boards:{own:{units:own}}};
+  const get=(r=round,extra={})=>lessons.advice(r,lessons.live({...data,...extra},roster,date));
+  assert.equal(get().options[0].insights[0].at,155);
+  const move=get().move;
+  const hidden=()=>assert.deepEqual(get().options[0].insights,[]);
+  own[1].later='banner';hidden();delete own[1].later;
+  for(const stage of ['3-5','4-1','5-1','']){round.state.stage=stage;hidden()}
+  round.state.stage='4-5';
+  for(const patch of [{at:810},{at:-1},{topic:'other'},{partner:'모르는 기물'},{action:'<script>alert(1)</script>'},
+      {action:'바닥을 긁고 10렙을 가세요.'},{when:'3연패 중일 때 판단하세요.'}]){
+    entry.cards=[{...card,...patch}];hidden();
+  }
+  entry.cards=[card];
+  clip.views=49999;hidden();clip.views=50000;
+  entry.checked='2026-12-28';hidden();entry.checked=date;
+  const unsupported=get(round,{analysisVersion:1});
+  assert.equal(unsupported.move,move);
+  assert.deepEqual(unsupported.options[0].insights,[]);
+  entry.cards=[{...card,carry:'',partner:'',topic:'win_streak'}];
+  data.general=[clip];data.videos=[];
+  assert.equal(get().general,undefined);
+  assert.equal(get({...round,streak:'2연승'}).general.at,155);
+  assert.equal(get({...round,viewBlocked:true}),null);
+});
 test('reviewed clips require an exact patch, partners, views and visible equipment',()=>{
   const date='2026-12-27';
   const clip={id:'m9uFmPpDUww',title:'19.2b',date,views:50000,channel:'노우리'};

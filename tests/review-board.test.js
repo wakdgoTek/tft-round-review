@@ -2,6 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {project,infer} = require('../review-board.js');
 const units = new Map(['a','b'].map(id=>[id,{id,label:id}]));
+test('evidence comes from recorded observations, not assigned items or user corrections',()=>{
+  const {evidenceFor}=require('../review-board.js');
+  const p={unitId:'a',estimate:true,detail:'다른 교전의 윤곽·색상 대조 추정',items:['x']};
+  assert.deepEqual(evidenceFor(p).clues,['외형','색상','다른 교전']);
+  assert.equal(evidenceFor({...p,manualName:true}),null);
+  assert.equal(evidenceFor({...p,estimate:false}),null);
+  assert.equal(evidenceFor({...p,unitId:''}),null);
+  assert.match(evidenceFor({...p,later:'opening-alt'}).caution,/뒤에/);
+  assert.match(evidenceFor({...p,detail:null}).source,/기록되지/);
+  assert.deepEqual(evidenceFor({...p,detail:'시작 마나 42%'}).clues,['마나']);
+});
 test('badge evidence is frame-local and cannot override an identified rank or a correction',()=>{
   const p={team:1,x:.5,y:.239,badge:2};
   const read=(holder={},points=[p],stars=0)=>infer({units,observed:{aspect:2,points},

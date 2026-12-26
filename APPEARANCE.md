@@ -46,6 +46,22 @@ For cross-validation, start with a fresh base excluding the evaluation game,
 then exclude that same game in `refine`. Never use a published model trained
 on the evaluation game as a held-out baseline.
 
+## Comparing a candidate offline
+
+Use `appearance_gate.check` on final board predictions from the same set of
+held-out matches. Build the labels from verified markers before running the
+candidate. Keys are `Marker(local_game, round_key, side, x, y)` from the original
+bars. Each label is a tuple of unit ID, middle-stage flag and wearer flag.
+Pass separate maps from these keys to baseline and candidate IDs and the
+complete list of expected local game numbers as `games`. A missing candidate
+is a miss even if the entire round disappears. Reject a change if `passes` is
+false. Check `improved` separately before reporting any gain. Recheck wearer
+assignments and unlabelled cases by hand. The wearer group measures names at
+marked wearers, not the correctness of every item slot.
+
+Keep the evaluation data local. Unit tests use synthetic markers.
+The player does not run this comparison or load a second model.
+
 ## Initial dataset
 
 Five historical matches supplied 767 filtered primary examples, 186 further
