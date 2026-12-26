@@ -12,6 +12,19 @@ from tests.test_lineup_review import fixture
 
 
 class AppearanceTests(unittest.TestCase):
+    def test_tinted_wearer_requires_clear_shape_and_agreement(self):
+        _,_,roster = fixture()
+        p = dict(team=1,x=.4,y=.1)
+        def identify(vote=('A',.48,.10,.40,True),**kw):
+            return bank.decide(vote,None,p,set(),roster,**kw)
+        self.assertEqual(identify(equipped=True)[0],'A')
+        self.assertIsNone(identify())
+        self.assertIsNone(identify(equipped=True,context={'B'}))
+        for v in [(.39,.10,.40,True),(.48,.07,.4,True),(.48,.10,.34,True),(.48,.10,.40,False)]:
+            self.assertIsNone(identify(('A',*v),equipped=True))
+        p['suggestions']=[dict(id='B')]
+        self.assertIsNone(identify(equipped=True))
+
     def test_season_model_and_strip_mask(self):
         catalog = json.loads(bank.MODEL.with_name('catalog.json').read_bytes())
         self.assertLess(bank.MODEL.stat().st_size,800000)

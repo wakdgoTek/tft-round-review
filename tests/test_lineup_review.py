@@ -28,6 +28,42 @@ def fixture():
 
 
 class Lineups(unittest.TestCase):
+    def test_rematch_requires_two_other_fights_and_independent_owner(self):
+        m,b,r=fixture()
+        b['lineupRevision']=2
+        for i,row in b['groups'].items():
+            gear=row['gear']
+            p=dict(team=1,x=.61,y=.12)
+            gear['points'].append(p)
+            gear['holders'].append(dict(p,unitId='C',items=[
+                dict(id=k,similarity=.91) for k in 'xyz']))
+            row['bars'][1]=2
+            if i!='1':
+                gear['holders'][0].update(unitId='B',unitSource='기물 외형 추정')
+                gear['holders'][0]['items'].append(dict(id='c',similarity=.9))
+        def resolve():
+            return lr.enrich(m,b,r)['groups']['1']['gear']['holders'][0].get('unitId')
+        self.assertIsNone(resolve())
+        third=b['groups']['3']['gear']['holders']
+        third[0]['unitSource']='교전 장비·결과 대조'
+        self.assertEqual(resolve(),'B')
+        self.assertNotIn('unitId',b['groups']['1']['gear']['holders'][0])
+        third[0]['unitId']='A'
+        self.assertIsNone(resolve())
+        third[0]['unitId']='B'
+        third[1]['items'][0]['recovered']=True
+        self.assertIsNone(resolve())
+        third[1]['items'][0].pop('recovered')
+        m['groups'][1]['review']['perspectives'][0]['view']='정찰'
+        self.assertIsNone(resolve())
+        m['groups'][1]['review']['perspectives'][0]['view']='내 실제 교전'
+        for row in b['groups'].values():
+            row['gear']['holders'][0]['items']=[dict(id='token_Emblem',similarity=.9)]
+            row['gear']['points'][1]['badge']=2
+        self.assertEqual(resolve(),'B')
+        b['groups']['2']['gear']['points'][1]['badge']=1
+        self.assertIsNone(resolve())
+
     def test_upgrade_old_archive_once_and_respect_camera_cuts(self):
         m,b,r=fixture()
         b.update(lineupRevision=1,dictionary=dict(roster=dict(

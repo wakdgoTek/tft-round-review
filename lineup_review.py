@@ -6,7 +6,7 @@ import re
 
 from gear_evidence import GLOVES
 
-REVISION = 2
+REVISION = 3
 
 
 @dataclass
@@ -452,12 +452,90 @@ def corroborate(rows, roster, final, captures, paused):
     return True
 
 
+def rematch_holders(rows, roster, paused):
+    """Check a second wearer's inventory across at least three verified fights."""
+    from formation_evidence import used_names
+    direct = {'교전 장비·결과 대조', '결과 장비 대조', '교전 스킬·장비 추정'}
+    decks = []
+    anchors = defaultdict(list)
+    for i,row in enumerate(rows):
+        if paused():
+            return False
+        cells = [s for s in markers(row,1) if s.items and
+                 not any('Component_' in item for item in s.items) and
+                 not any(item.get('fromResult') for item in s.holder['items'])]
+        decks.append(cells)
+        for s in cells:
+            if (s.name and len(s.items)==len(set(s.items))==3 and
+                    sum(v.items==s.items for v in cells)==1):
+                anchors[s.name,s.items].append(i)
+    proposals = defaultdict(set)
+    for (carry,items),fights in anchors.items():
+        if len(fights)<3 or carry not in roster:
+            continue
+        for i in fights:
+            if paused():
+                return False
+            row = rows[i]
+            aspect = row['gear']['aspect']
+            known = [u['id'] for u in row['teams'][1]]
+            used = used_names(row,1)
+            for k,s in enumerate(decks[i]):
+                emblem = len(s.items)==1 and s.items[0].endswith('_Emblem') and s.rank
+                if s.name or (not emblem and len(set(s.items))<2):
+                    continue
+                # Require unique ownership of this exact pair or emblem. A
+                # later additional item is allowed, loss or transfer is not.
+                need = Counter(s.items)
+                refs = []
+                for j in fights:
+                    hits = [v for v in decks[j] if not need-Counter(v.items)]
+                    if len(hits)>1:
+                        break
+                    if j!=i and hits and hits[0].name:
+                        refs.append((j,hits[0]))
+                else:
+                    names = {v.name for _,v in refs}
+                    if len(refs)<2 or len(names)!=1:
+                        continue
+                    uid = next(iter(names))
+                    if (uid in used or uid==carry or known.count(uid)>1 or
+                            (1 in row.get('confirmed',()) and uid not in known) or
+                            (s.hints and uid not in s.hints) or not fits(uid,lane(s.point),roster) or
+                            not any(v.holder.get('unitSource') in direct for _,v in refs) or
+                            not any(v.near(s,aspect) for _,v in refs)):
+                        continue
+                    if emblem and any(v.rank!=s.rank or not v.near(s,aspect) for _,v in refs):
+                        continue
+                    chain = [v for _,v in sorted(refs+[(i,s)])]
+                    ranks = [v.rank for v in chain if v.rank]
+                    if ranks!=sorted(ranks) or any(Counter(a.items)-Counter(b.items)
+                                                   for a,b in zip(chain,chain[1:])):
+                        continue
+                    proposals[i,k].add(uid)
+    # Do not propagate these estimates, even within this pass.
+    counts = Counter((i,u) for (i,_),names in proposals.items() for u in names)
+    reason = '재대결 동료 장비·착용 위치 추정'
+    for (i,k),names in proposals.items():
+        if len(names)!=1:
+            continue
+        uid = next(iter(names))
+        if counts[i,uid]!=1:
+            continue
+        s = decks[i][k]
+        s.holder.update(unitId=uid,unitSource=reason)
+        s.point.pop('suggestions',None)
+        rows[i].setdefault('bodyMatches',[]).append(dict(team=1,id=uid,x=s.point['x'],
+            y=s.point['y'],source=reason,equipped=True))
+    return True
+
+
 def _enrich(match, result, roster, paused=lambda:False, boards=()):
     """Decorate a copy, never use new suggestions to support another guess."""
     from recordings import combat_slot
     from unit_evidence import verified_opening
     if (not result or not result.get('groups') or match.get('recoveredEnd') or not match.get('ended')
-            or result.get('lineupRevision',0) not in (0,1) or match.get('status','complete')!='complete'):
+            or result.get('lineupRevision',0) not in (0,1,2) or match.get('status','complete')!='complete'):
         return result
     groups = result['groups']
     rows = []
@@ -527,7 +605,9 @@ def _enrich(match, result, roster, paused=lambda:False, boards=()):
                           set(tail[0].get('frames',()))=={'first','last'} and
                           tail[0].get('frameTimes',{}).get('last',99)<10)
     final = (result.get('final') or {}) if at_end else {}
-    if not corroborate(rows,roster,final,captures,paused):
+    if result.get('lineupRevision',0)<2 and not corroborate(rows,roster,final,captures,paused):
+        return result
+    if not rematch_holders(rows,roster,paused):
         return result
     return dict(result,lineupRevision=REVISION,groups={**groups,**{str(r['index']):r for r in rows}})
 

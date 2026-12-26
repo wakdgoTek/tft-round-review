@@ -111,7 +111,7 @@ def compare(bank,queries,anchors):
     return out
 
 
-def decide(prediction,peer,point,known,roster,context=None):
+def decide(prediction,peer,point,known,roster,context=None,*,equipped=False):
     from lineup_review import fits,lane
     uid,shape,colour,gap,agree = prediction
     hints = {s['id'] for s in point.get('suggestions',())}
@@ -127,6 +127,11 @@ def decide(prediction,peer,point,known,roster,context=None):
             return name,'다른 교전의 윤곽·색상 대조 추정'
     if hints and uid not in hints:
         return
+    # Item effects can tint a body. Both heads must still rank it first,
+    # with a clear silhouette, compatible lane and no competing witness.
+    if (equipped and agree and shape>=.40 and colour>=.08 and gap>=.35
+            and not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
+        return uid,'장비 착용 기물 윤곽·색상 추정'
     if (context and agree and shape>=.23 and colour>=.12 and gap>=.15
             and uid in context and fits(uid,lane(point),roster)):
         return uid,'복수 외형 모델·교전 대조 추정'
@@ -189,7 +194,7 @@ def _proposals(groups,textures,roster,banks,paused,context):
             if paused():
                 return {}
             evidence = context.get(key,{}).get((side,p['x'],p['y']))
-            vote = decide(pred,peer,p,known,roster,evidence)
+            vote = decide(pred,peer,p,known,roster,evidence,equipped=bool(rack))
             if not vote:
                 continue
             uid,reason = vote
