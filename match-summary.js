@@ -141,44 +141,112 @@ const MatchSummary = (() => {
     choose([...rounds].reverse().find(g=>['승리','패배'].includes(result(g))),'마지막 승패 기록');
     return {rounds,segments,key,...count(rounds)};
   }
-  function progress(matches,id){
+  const middleStages=[3,4].flatMap(stage=>pvpSlots.map(n=>stage+'-'+n));
+  function usableSummary(m){
+    return m?.status==='complete' && !m.autoPending && typeof m.midgame==='string' &&
+      /^[WL-]{10}$/.test(m.midgame) && m.midgame.replaceAll('-','').length>=3;
+  }
+  function currentRound(groups,stage,outcome){
+    const rows=groups.filter(g=>g.stage===stage);
+    if(rows.length!==1 || outcome==='-')return null;
+    const g=rows[0], review=g.review;
+    if(!review || review.viewBlocked || g.captureGaps?.length || g.captureUnavailable ||
+       g.streakEstimate || review.verdict!==(outcome==='W'?'승리':'패배'))return null;
+    const capture=review.factors?.[0]?.captureNumber;
+    if(capture && (['local','cloud'].includes(review.analysisProvider)?
+        !evidenceFrame(g,capture):frameWarnings(g).has(g.reviewFrames?.[capture-1])))return null;
+    return g;
+  }
+  function progress(matches,id,groups){
+    // History is newest first. Never reach forward from a selected older game.
     const at=matches.findIndex(m=>m.id===id);
-    if(at<0 || !matches[at].patch)return null;
-    const patch=matches[at].patch;
-    const sample=matches.slice(at).filter(m=>m.patch===patch && m.status==='complete' &&
-      !m.autoPending && typeof m.midgame==='string' && /^[WL-]{10}$/.test(m.midgame) &&
-      m.midgame.replaceAll('-','').length>=3).slice(0,6);
-    if(sample.length<2 || sample[0].id!==id)return null;
-    const stages=['3-1','3-2','3-3','3-5','3-6','4-1','4-2','4-3','4-5','4-6'];
-    const losses=stages.map((stage,i)=>({stage,n:sample.filter(m=>m.midgame[i]==='L').length,
-      seen:sample.filter(m=>m.midgame[i]!=='-').length})).filter(r=>r.n>=2 && r.n*2>r.seen);
-    losses.sort((a,b)=>b.n-a.n || a.seen-b.seen);
-    const series=sample.reverse().map(m=>({wins:m.midgame.split('W').length-1,
-      total:m.midgame.replaceAll('-','').length}));
-    return {series,focus:losses[0]};
+    const selected=matches[at];
+    if(!usableSummary(selected) || !selected.patch)return null;
+    const prior=[], ids=new Set([id]);
+    const start=Date.parse(selected.started);
+    for(let i=at+1;i<matches.length;i++){
+      const m=matches[i];
+      if(!usableSummary(m) || m.patch!==selected.patch || m.id==null || ids.has(m.id))continue;
+      if(Number.isFinite(start) && !(Date.parse(m.started)<start))continue;
+      prior.push(m.midgame);
+      ids.add(m.id);
+      if(prior.length===5)break;
+    }
+    if(!prior.length)return null;
+    const rounds=middleStages.map((stage,i)=>{
+      const losses=prior.filter(line=>line[i]==='L').length;
+      const wins=prior.filter(line=>line[i]==='W').length;
+      const seen=losses+wins;
+      const value=selected.midgame[i];
+      const now=groups && !currentRound(groups,stage,value)?'-':value;
+      let trend='';
+      if(now!=='-' && losses>=2 && losses>wins)trend=now==='L'?'반복 패배':'이번엔 승리';
+      else if(now==='L' && wins>=2 && wins>losses)trend='이번엔 패배';
+      return {stage,seen,losses,now,trend};
+    });
+    const focus=rounds.filter(r=>r.trend==='반복 패배')
+      .sort((a,b)=>b.losses-a.losses || a.seen-b.seen)[0];
+    const current=rounds.map(r=>r.now).join('');
+    const series=[...prior.reverse(),current].map(line=>({wins:line.split('W').length-1,
+      total:line.replaceAll('-','').length}));
+    return {series,rounds,focus};
   }
 
-  function growthCard(history){
+  function growthCard(history,groups,jump){
     const box=element('section','','growth-card');
-    box.append(element('h3','중반 교전 · 같은 패치 '+history.series.length+'판'));
+    const head=element('div','','growth-heading');
+    head.append(element('h3','중반 교전 비교'),element('small','같은 패치 · 이전 기록 '+(history.series.length-1)+'판과 비교'));
+    box.append(head);
+    const f=history.focus;
+    if(f){
+      box.append(element('p',f.stage+' 반복 패배 · '+(f.stage[0]==='3'?
+        '전열이 1성이었는지, 조합할 부품이 남았는지 확인하세요. 전열 보강과 아이템 완성 중 하나만 바꿔 비교해 보세요.':
+        '상대 화력이 몰린 쪽과 내 주력 딜러가 겹쳤는지 확인하세요. 같은 장비로 딜러 위치만 바꿔 비교해 보세요.')));
+    }
+    function roundCell(r){
+      const g=currentRound(groups,r.stage,r.now);
+      const cell=g?jump(g,'','growth-cell'):element('div','','growth-cell');
+      const label=r.now==='W'?'승리':r.now==='L'?'패배':'미확인';
+      const wins=r.seen-r.losses;
+      const old=r.seen?'이전 '+r.seen+'판 중 '+(wins>r.losses?wins+'승':r.losses+'패'):'이전 기록 없음';
+      const note=r.seen<2?'비교 기록 부족':'';
+      const title=element('span','','growth-stage');
+      title.append(element('strong',r.stage));
+      if(g)title.append(element('small','복기 ›'));
+      const now=element('strong',r.trend||'이번 '+label,'growth-result');
+      if(r.trend)cell.classList.add('growth-trend');
+      const mark=element('span',r.now==='W'?'✓':r.now==='L'?'×':'–');
+      mark.setAttribute('aria-hidden','true');
+      now.prepend(mark);
+      cell.append(title,element('small',old,'growth-old'),now);
+      if(note)cell.append(element('span',note,'growth-thin'));
+      if(g)cell.setAttribute('aria-label',[r.stage+' 복기 열기',old,r.trend||'이번 '+label,note].filter(Boolean).join(' · '));
+      return cell;
+    }
+    for(const stage of ['3','4']){
+      const rows=history.rounds.filter(r=>r.stage[0]===stage);
+      if(rows.every(r=>!r.seen && r.now==='-')){
+        box.append(element('small',stage+'단계 미확인 · 비교 기록 부족','growth-empty'));
+        continue;
+      }
+      const grid=element('div','','growth-rounds');
+      grid.append(...rows.map(roundCell));
+      box.append(grid);
+    }
+    const totals=element('details','','growth-totals');
+    totals.append(element('summary','경기별 승수와 비교 기준'));
     const graph=element('div','','growth-bars');
     history.series.forEach(({wins,total},i)=>{
       const col=element('div');
       const bar=element('meter');
-      bar.min=0;bar.max=total;bar.value=wins;
+      bar.min=0;bar.max=total||1;bar.value=wins;
       bar.setAttribute('aria-label',wins+'승 / '+total+'회');
-      col.append(element('small',i===history.series.length-1?'선택한 판':(history.series.length-1-i)+'판 전'),
-        bar,element('strong',wins+'승 / '+total+'회'));
+      col.append(element('small',i===history.series.length-1?'선택한 판':'이전 기록 '+(i+1)),
+        bar,element('strong',total?wins+'승 / '+total+'회':'미확인'));
       graph.append(col);
     });
-    box.append(graph);
-    const f=history.focus;
-    if(f){
-      box.append(element('p',f.stage+'에서 판정된 '+f.seen+'판 중 '+f.n+'판 패배 · '+
-        (f.stage[0]==='3'?'이 구간 직전의 1성 전열과 남은 부품을 확인하세요. 리롤과 조립 중 하나만 바꿔 비교해 보세요.':
-        '상대 화력이 몰린 쪽과 내 주력 딜러가 겹쳤는지 확인하세요. 같은 장비로 딜러 위치만 바꿔 비교해 보세요.')));
-    }
-    box.append(element('small','3~4단계 승패 판정이 3개 이상인 경기만 표시 · 시점 보류, 수신 공백, 중복 번호와 연승 기반 추정은 제외합니다.'));
+    totals.append(graph,element('small','오래된 기록부터 표시해요. 중반 승패가 3회 이상 확인된 이전 경기 중 최대 5판에서 같은 라운드만 비교해요. 미확인은 제외하고, 이전 승리나 패배가 2회 이상이면서 과반일 때만 반복이나 변화를 표시해요.'));
+    box.append(totals);
     return box;
   }
   function make(groups,active,open,inspect,history){
@@ -257,7 +325,7 @@ const MatchSummary = (() => {
       timeline.append(row);
     }
     page.append(timeline);
-    if(history)page.append(growthCard(history));
+    if(history)page.append(growthCard(history,groups,jump));
     if(data.key.length){
       const section=element('section','','key-rounds');
       section.append(element('h3','다시 볼 교전'));

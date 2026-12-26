@@ -137,7 +137,10 @@ def midgame_results(groups):
         if not re.fullmatch(r'[34]-[12356]', stage):
             continue
         report = group.get('review') or {}
-        if stage in outcomes or report.get('viewBlocked') or group.get('captureGaps'):
+        if (stage in outcomes or report.get('viewBlocked') or group.get('captureGaps')
+                or group.get('captureUnavailable') or group.get('streakEstimate')
+                or (report.get('analysisProvider') in ('local','cloud') and report.get('factors')
+                    and not combat_slot(group))):
             outcomes[stage] = None
         else:
             outcomes[stage] = report.get('verdict')

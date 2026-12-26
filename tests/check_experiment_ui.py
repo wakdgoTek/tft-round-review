@@ -191,6 +191,50 @@ def check_recognition_refresh(browser, folder):
         assert not errors, errors
 
 
+def check_growth_comparison(browser, folder):
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        def summary(day, result):
+            return dict(id='saved'+str(day), started=f'2026-01-0{day}T00:00:00Z', patch='19.2',
+                        status='complete', rounds=4, midgame=result)
+        meta = summary(4,'WLL-------')
+        matches = [summary(5,'WWWWWWWWWW'), meta, summary(3,'LL--------'),
+                   summary(2,'LLW-L-----'), summary(1,'LLW-L-----')]
+        groups = [dict(index=10+i, stage=f'3-{i}', frames=[], review=dict(sample,
+                       state=dict(sample['state'], stage=f'3-{i}'), verdict=v, factors=[]))
+                  for i, v in enumerate(['승리','패배','패배'],1)]
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=matches, enabled=True, autoAnalyze=True, provider='local')))
+        p.route('**/api/recordings/saved4', lambda route: route.fulfill(json=dict(meta,groups=groups)))
+        p.evaluate("()=>RecordingView.open('saved4')")
+        p.locator('#recording-rounds [data-index="11"]').click()
+        button(p,'경기 요약').click()
+        card=p.locator('.growth-card')
+        expect(card).to_contain_text('이전 기록 2판과 비교')
+        expect(card.locator('p')).to_contain_text('3-2 반복 패배')
+        expect(card.locator('button.growth-cell')).to_have_count(3)
+        expect(card.locator('.growth-cell').first).to_contain_text('이번엔 승리')
+        expect(card.locator('.growth-cell').nth(2)).to_contain_text('이번엔 패배')
+        expect(card.locator('.growth-cell').nth(4)).to_contain_text('이번 미확인')
+        expect(card.locator('.growth-cell').nth(3)).to_contain_text('비교 기록 부족')
+        expect(card.locator('.growth-empty')).to_contain_text('4단계 미확인')
+        card.locator('summary').click()
+        expect(card.locator('meter')).to_have_count(3)
+        expect(card.locator('.growth-bars')).not_to_contain_text('판 전')
+        for width in (375, 320, 720):
+            card.evaluate('(el,w)=>{el.style.width=w+"px"}',width)
+            assert card.evaluate('el=>el.scrollWidth<=el.clientWidth')
+            assert card.locator('button.growth-cell').evaluate_all(
+                'cells=>cells.every(c=>c.offsetWidth>=44 && c.offsetHeight>=44 && c.scrollWidth<=c.clientWidth)')
+            columns=card.locator('.growth-rounds').evaluate('el=>getComputedStyle(el).gridTemplateColumns.split(" ").length')
+            assert columns==(1 if width<=375 else 5), columns
+        card.get_by_role('button',name=re.compile('3-2 복기 열기')).click()
+        expect(p.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','12')
+        expect(p.locator('.review-top .badge')).to_contain_text('패배')
+        assert not errors, errors
+
+
 def check_streak_comparison(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -1369,6 +1413,7 @@ if __name__ == '__main__':
             check_window_menu(browser, folder / 'menu')
             check_capture_signal(browser, folder / 'signal')
             check_recognition_refresh(browser, folder / 'recognition')
+            check_growth_comparison(browser, folder / 'growth')
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
             check_account(browser, folder / 'account')

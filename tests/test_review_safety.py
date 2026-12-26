@@ -74,6 +74,17 @@ class ReviewSafety(unittest.TestCase):
                 dict(row('4-2'),captureGaps=[{}]),dict(stage='4-6',review=dict(verdict='패배'))]
         self.assertEqual(recordings.midgame_results(sample),'--W------L')
 
+    def test_midgame_summary_holds_conflicting_combat_sources(self):
+        group = dict(stage='3-1', frames=['opening','both-bars'], reviewFrames=['opening','both-bars'],
+                     frameTimes={'opening':10,'both-bars':10},
+                     review=dict(analysisProvider='local',factors=[dict(captureNumber=1)],verdict='패배',
+                                 perspectives=[dict(number=1,view='내 실제 교전'),dict(number=2,view='정찰')]))
+        self.assertEqual(recordings.midgame_results([group]),'----------')
+        group['frameTimes']['both-bars']=10.1
+        self.assertEqual(recordings.midgame_results([group]),'L---------')
+        self.assertEqual(recordings.midgame_results([dict(group,streakEstimate={'verdict':'패배'})]),'----------')
+        self.assertEqual(recordings.midgame_results([dict(group,captureUnavailable=True)]),'----------')
+
     def test_restrict_api_to_local_app(self):
         with app.ThreadingHTTPServer(('127.0.0.1',0),app.ReviewHandler) as server:
             worker=threading.Thread(target=server.serve_forever,daemon=True)

@@ -739,7 +739,7 @@ const RecordingView = (() => {
     const navigation = element('div', '', 'round-navigation');
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
-          MatchSummary.progress(currentState?.matches || [],selectedMatch.id)) : null;
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups)) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){

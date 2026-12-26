@@ -139,9 +139,70 @@ test('progress uses previous matches on the same patch with known outcomes only'
   const row=(id,midgame,patch='19.2')=>({id,midgame,patch,status:'complete'});
   const data=[row(4,'WWWWWWWWWW'),row(3,'WLW-------'),row(2,'LLLLLLLLLL','19.1'),
     row(1,'LLLW------'),row(0,'LL--------')];
-  assert.deepEqual(progress(data,3),{series:[{wins:1,total:4},{wins:2,total:3}],
-    focus:{stage:'3-2',n:2,seen:2}});
+  const comparison=progress(data,3);
+  assert.deepEqual(comparison.series,[{wins:1,total:4},{wins:2,total:3}]);
+  assert.equal(comparison.focus,undefined);
+  assert.deepEqual(comparison.rounds[1],{stage:'3-2',seen:1,losses:1,now:'L',trend:''});
   assert.equal(progress(data,1),null);
   data[3].autoPending=true;
   assert.equal(progress(data,3),null);
+});
+
+test('the selected game can break a run of losses without inheriting loss advice',()=>{
+  const {progress}=require('../match-summary.js');
+  const row=(id,midgame)=>({id,midgame,patch:'19.2',status:'complete'});
+  const data=[row(3,'WLL-W-----'),row(2,'LLWLL-----'),row(1,'LLWLL-----')];
+  const {rounds,focus}=progress(data,3);
+  assert.deepEqual(rounds.slice(0,5).map(r=>r.trend),['이번엔 승리','반복 패배','이번엔 패배','','이번엔 승리']);
+  assert.deepEqual(focus,{stage:'3-2',seen:2,losses:2,now:'L',trend:'반복 패배'});
+  assert.deepEqual(rounds[3],{stage:'3-5',seen:2,losses:2,now:'-',trend:''});
+  assert.equal(rounds[5].seen,0);
+  data[0].midgame='WWL-W-----';
+  assert.equal(progress(data,3).focus,undefined);
+});
+
+test('count distinct earlier games only, with at most five usable summaries',()=>{
+  const {progress}=require('../match-summary.js');
+  const row=(id,midgame='LLL-------')=>({id,midgame,patch:'19.2',status:'complete',
+    started:new Date(1000*id).toISOString()});
+  const data=[row(10),row(11),row(10),row(9),row(9),{...row(8),autoPending:true},
+    {...row(7),patch:'19.1'},row(6,'LL--------'),row(5,'LLLxxx----'),row(4),row(3),row(2),row(1),row(0,'WWW-------')];
+  const answer=progress(data,10);
+  assert.equal(answer.series.length,6);
+  assert.deepEqual(answer.rounds[0],{stage:'3-1',seen:5,losses:5,now:'L',trend:'반복 패배'});
+  assert.equal(progress(data,11).series.length,6);
+  assert.equal(progress(data,0),null);
+  assert.equal(progress(data,5),null);
+});
+
+test('ties, sparse results and missing current evidence never trigger a loss drill',()=>{
+  const {progress}=require('../match-summary.js');
+  const row=(id,midgame)=>({id,midgame,patch:'x',status:'complete'});
+  const data=[row(5,'LLLLLLLLLL'),row(4,'LLL----LLL'),row(3,'LLL----LLL'),
+    row(2,'W--L---LLL'),row(1,'W------LLL')];
+  const group=(stage,index)=>({stage,index,review:{verdict:'패배'}});
+  const groups=[group('3-1',1),group('3-2',2),group('3-2',3),
+    {...group('3-3',4),captureGaps:[{}]},group('3-5',5),group('3-6',6),
+    {...group('4-3',7),streakEstimate:{verdict:'패배'}},
+    {stage:'4-5',index:8,review:{verdict:'패배',viewBlocked:true}},
+    {stage:'4-6',index:9,review:{verdict:'승리'}}];
+  const view=progress(data,5,groups);
+  assert.equal(view.focus,undefined);
+  assert.deepEqual(view.rounds.map(r=>r.now),['L','-','-','L','L','-','-','-','-','-']);
+  assert.ok(view.rounds.every(r=>r.trend===''));
+  assert.deepEqual(view.series.at(-1),{wins:0,total:3});
+  assert.equal(view.rounds[0].seen,4);
+  assert.equal(view.rounds[3].seen,1);
+});
+
+test('a cached summary cannot revive a scout frame when drilling into a match',()=>{
+  const {progress}=require('../match-summary.js');
+  const rows=[3,2,1].map(id=>({id,patch:'19.2',status:'complete',midgame:'LLL-------'}));
+  const current={...replay,reviewFrames:['opening','both-bars'],
+    review:{...replay.review,analysisProvider:'local',verdict:'패배'}};
+  const unsafe=progress(rows,3,[current]);
+  assert.equal(unsafe.rounds[0].now,'-');
+  assert.equal(unsafe.focus,undefined);
+  const clear=progress(rows,3,[{...current,frameTimes:{...current.frameTimes,'both-bars':6}}]);
+  assert.equal(clear.focus.stage,'3-1');
 });
