@@ -4,6 +4,9 @@ const RecordingView = (() => {
   const panel = byId('recorder-panel');
   const vaultDialog=byId('vault-dialog');
   const agree=byId('vault-agree'), googleLogin=byId('vault-google');
+  const quick=byId('vault-quick'),quickGoogle=byId('quick-google'),openLogin=byId('vault-open');
+  document.querySelectorAll('#vault-dialog details p').forEach(p=>byId('quick-policy').append(p.cloneNode(true)));
+  let loginPoll,loginPending=false;
   const editMemory=new Map();
   const editStore={getItem:key=>editMemory.get(key)??null,setItem:(key,value)=>editMemory.set(key,value)};
   const vaultStatus=message=>{
@@ -24,7 +27,18 @@ const RecordingView = (() => {
     const v=data.vault;
     byId('vault').hidden=!v;
     if(!v)return;
-    byId('vault-open').hidden=v.connected;
+    clearTimeout(loginPoll);
+    if(v.busy)loginPoll=setTimeout(refresh,850);
+    const personal=!!v.quickStart && !v.busy && !v.connected;
+    const launch=typeof data.tftStartup==='boolean';
+    quick.hidden=!personal;
+    byId('quick-launch').hidden=!launch;
+    byId('quick-manual').hidden=launch;
+    byId('vault-cancel').hidden=!v.busy || vaultDialog.open;
+    byId('setup-notice').textContent=v.setupNotice||'';
+    openLogin.hidden=v.connected || v.busy;
+    openLogin.classList.toggle('custom-login',personal);
+    openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':'Google로 계속하기';
     byId('vault-account').hidden=!v.connected;
     byId('study-panel').hidden=!v.connected;
     byId('study-state').textContent=v.study?'참여 중':'꺼짐';
@@ -43,6 +57,15 @@ const RecordingView = (() => {
     vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||'');
     if(v.connected && vaultDialog.open)vaultDialog.close();
   }
+  quickGoogle.onclick=async()=>{
+    if(loginPending || quick.hidden || !currentState?.vault?.quickStart || currentState.vault.busy)return;
+    quickGoogle.disabled=loginPending=true;
+    try{
+      await account('login',{terms:'vault-v1',agree:true,remember:true,quickStart:'personal-v1',
+        autoLaunch:typeof currentState.tftStartup==='boolean'});
+    }finally{quickGoogle.disabled=loginPending=false;}
+  };
+  byId('vault-cancel').onclick=()=>account('cancel');
   byId('vault-open').onclick=()=>{
     agree.checked=byId('vault-remember').checked=false;
     googleLogin.disabled=true;
@@ -52,7 +75,7 @@ const RecordingView = (() => {
   byId('vault-close').onclick=()=>vaultDialog.close();
   vaultDialog.onclose=()=>{if(currentState?.vault?.busy)account('cancel');};
   googleLogin.onclick=()=>{
-    if(!agree.checked)return;
+    if(!agree.checked || loginPending)return;
     googleLogin.disabled=true;
     account('login',{terms:'vault-v1',agree:true,remember:byId('vault-remember').checked});
   };
@@ -305,7 +328,8 @@ const RecordingView = (() => {
       if (!settingsDirty) provider.value = data.provider || 'openai';
       showProvider();
       const keyless = data.provider !== 'openai';
-      byId('cloud-offer').hidden = data.provider === 'cloud' && data.enabled && data.autoAnalyze;
+      byId('cloud-offer').hidden = !!(data.vault && !data.vault.connected) ||
+        data.provider === 'cloud' && data.enabled && data.autoAnalyze;
       byId('api-settings').hidden = keyless;
       byId('hub-openai-settings').hidden = keyless;
       byId('recorder-forget').hidden = keyless || !data.localKey;
@@ -313,7 +337,9 @@ const RecordingView = (() => {
       configured = keyless || data.keyReady;
       const guide = byId('first-match-guide');
       const showGuide = (!data.vault || data.vault.available) && !data.active && !total && data.enabled && data.volatile && !data.historyUnavailable;
-      if (showGuide && guide.hidden) guide.open = true;
+      const ready=data.vault?.available && data.autoAnalyze && data.provider==='builtin';
+      byId('first-match-label').textContent=ready?'준비 완료 · TFT를 시작하세요':'첫 경기 준비 · 3단계';
+      if (showGuide && guide.hidden) guide.open = !ready;
       guide.hidden = !showGuide;
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = Studio.state(data,streaming);

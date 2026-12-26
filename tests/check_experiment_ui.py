@@ -14,10 +14,11 @@ from tft_stats import TftStats
 
 
 @contextmanager
-def session(browser, folder, errors, recorder=None):
+def session(browser, folder, errors, recorder=None, startup=None):
     with app.ThreadingHTTPServer(('127.0.0.1', 0), app.ReviewHandler) as server:
         server.tft_stats = TftStats(folder)
         server.recorder = recorder
+        server.startup = startup
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         page = browser.new_page(viewport={'width': 1370, 'height': 980}, locale='ko-KR')
@@ -245,6 +246,45 @@ def check_account(browser,folder):
         loc('#vault-account summary').click()
         loc('#vault-out').click()
         expect(loc('#vault-state')).to_have_text('로그인 후 자동 기록',timeout=12000)
+        assert not errors,errors
+
+
+def check_quick_start(browser, folder):
+    from recordings import Recorder
+    from unittest.mock import Mock
+    import cloud_archive
+    errors=[]
+    credentials=Mock()
+    rec=Recorder(folder,lambda:'19.2',None,vault_credentials=credentials)
+    seen=[]
+    def transport(path,*args,**kwargs):
+        seen.append(path)
+        return {'/challenge':{},'/login':{'token':'a'*64},'/list':{'rows':[],'available':True}}[path]
+    rec.vault.transport=transport
+    def authenticate(challenge,done,cancel):
+        done({'credential':'offline-test'})
+    startup=Mock()
+    startup.status.side_effect=lambda: startup.configure.called
+    with session(browser,folder,errors,rec,startup) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
+        loc=page.locator
+        page.set_viewport_size({'width':1280,'height':720})
+        expect(loc('#quick-google')).to_be_in_viewport()
+        expect(loc('#quick-launch')).to_be_visible()
+        expect(loc('#quick-policy')).to_contain_text('Cloudflare')
+        startup.configure.assert_not_called()
+        credentials.save.assert_not_called()
+        loc('#quick-google').click()
+        expect(loc('#vault-state')).to_have_text('연결됨 · 7일 보관')
+        expect(loc('#first-match-label')).to_contain_text('준비 완료')
+        expect(loc('#tft-startup')).to_be_checked()
+        expect(loc('#recorder-enabled')).to_be_checked()
+        expect(loc('#recorder-auto')).to_be_checked()
+        expect(loc('#ai-provider')).to_have_value('builtin')
+        expect(loc('#study-state')).to_have_text('꺼짐')
+        assert not rec.share_since and not rec.study_since and not rec.beta.since
+        assert seen==['/challenge','/login','/list'], seen
+        startup.configure.assert_called_once_with(True)
+        credentials.save.assert_called_once_with('a'*64)
         assert not errors,errors
 
 
@@ -1116,6 +1156,7 @@ if __name__ == '__main__':
             check_streak_comparison(browser, folder / 'streak')
             check_first_run(browser, folder / 'first')
             check_account(browser, folder / 'account')
+            check_quick_start(browser, folder / 'quick')
             check_history(browser, folder / 'archive')
             check_builtin_recovery(browser, folder / 'recovery')
             check(browser, folder)

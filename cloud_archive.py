@@ -117,6 +117,7 @@ class CloudArchive:
         self.credentials=credentials
         self.transport=transport
         self.mutex=threading.RLock()
+        self.setup_notice=''
         self.study=False
         self.study_message=''
         self.token=''
@@ -128,13 +129,19 @@ class CloudArchive:
         self.saved=self.units_saved=self.cached=None
         self.cancel=threading.Event()
 
+    def quick_start_available(self):
+        return (not self.token and self.rec.enabled and self.rec.auto_analyze and self.rec.provider=='builtin'
+                and not self.rec.settings.exists())
+
     def snapshot(self):
         return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
-                    study=self.study,studyMessage=self.study_message)
+                    study=self.study,studyMessage=self.study_message,quickStart=self.quick_start_available(),
+                    setupNotice=self.setup_notice)
 
     def reset(self):
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
+        self.setup_notice=''
         self.study=False
         self.study_message=''
         self.token=''
@@ -182,7 +189,7 @@ class CloudArchive:
         except NETWORK as exc:
             self.fail(exc)
 
-    def login(self,remember):
+    def login(self,remember,launch=None):
         try:
             challenge=self.transport('/challenge')
             def complete(data):
@@ -190,13 +197,22 @@ class CloudArchive:
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
                     token=self.transport('/login',payload=data)['token']
+                    if self.cancel.is_set() or self.rec.shutdown.is_set():
+                        raise StorageError('로그인이 취소됐어요.')
                     self.connect(token)
                     try:
                         self.credentials.remove()
                         if remember:
                             self.credentials.save(token)
                     except OSError:
-                        self.problem='이 기기에 로그인 정보를 저장하지 못했어요. 이번 실행 동안만 연결됩니다.'
+                        self.setup_notice='로그인 유지에 실패했어요. 이번 실행 동안만 연결됩니다.'
+                        return
+                    if launch and remember and not self.cancel.is_set() and not self.rec.shutdown.is_set():
+                        try:
+                            if not launch.status():
+                                launch.configure(True)
+                        except (OSError, ValueError):
+                            self.setup_notice='자동 실행을 켜지 못했어요. 게임 전에 헥스노트를 직접 열어 주세요.'
             google_login.authenticate(challenge,complete,self.cancel)
             if not self.token:
                 self.problem='로그인이 취소되었거나 시간이 지났어요. 다시 시도하세요.'
@@ -205,7 +221,7 @@ class CloudArchive:
         finally:
             self.busy=False
 
-    def action(self,payload):
+    def action(self,payload,*,startup=None):
         op=payload.get('action')
         if op=='cancel':
             self.cancel.set()
@@ -214,10 +230,20 @@ class CloudArchive:
             if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
                 raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
             if op=='login' and not self.token and payload.get('terms')==TERMS and payload.get('agree') is True:
-                self.problem=''
+                remember=payload.get('remember') is True
+                launch=None
+                if 'quickStart' in payload or 'autoLaunch' in payload:
+                    if (payload.get('quickStart')!='personal-v1' or not remember or not self.quick_start_available()
+                            or type(payload.get('autoLaunch')) is not bool):
+                        raise ValueError('시작 설정이 변경됐어요. 다시 확인해 주세요.')
+                    if payload['autoLaunch']:
+                        if startup is None:
+                            raise ValueError('TFT 자동 실행은 Windows 설치판에서만 지원합니다.')
+                        launch=startup
+                self.problem=self.setup_notice=''
                 self.cancel.clear()
                 self.busy=True
-                threading.Thread(target=self.login,args=(payload.get('remember') is True,),daemon=True).start()
+                threading.Thread(target=self.login,args=(remember,launch),daemon=True).start()
             elif op in ('logout','delete') and self.token:
                 if op=='delete' and payload.get('confirm')!='DELETE':
                     raise ValueError('삭제 확인이 필요합니다.')

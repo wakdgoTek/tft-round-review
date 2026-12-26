@@ -104,6 +104,50 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(list(self.root.iterdir()))
         self.assertFalse(self.v.token)
 
+    def test_quick_start_requires_explicit_choice_and_fresh_defaults(self):
+        choice=dict(action='login',terms=ca.TERMS,agree=True,remember=True,quickStart='personal-v1',autoLaunch=True)
+        start=Mock()
+        self.assertTrue(self.v.snapshot()['quickStart'])
+        for invalid in [dict(agree=False),dict(remember=False),dict(autoLaunch='yes'),dict(quickStart='old')]:
+            with self.assertRaises(ValueError):
+                self.v.action({**choice,**invalid},startup=start)
+        with self.assertRaises(ValueError):
+            self.v.action(choice)
+        self.rec.configure(False,False,'')
+        self.assertFalse(self.v.snapshot()['quickStart'])
+        with self.assertRaises(ValueError):
+            self.v.action(choice,startup=start)
+        self.assertFalse(self.rec.enabled)
+        self.creds.save.assert_not_called()
+        start.configure.assert_not_called()
+
+    def test_login_failure_never_registers_startup_or_sends_study(self):
+        start=Mock()
+        start.status.return_value=False
+        def finish(challenge,done,cancel):
+            done({})
+        def server(path,*args,**kwargs):
+            return {'/challenge':{},'/login':{'token':'a'*64},'/list':{'rows':[],'available':True}}[path]
+        self.v.transport=server
+        with patch('google_login.authenticate',side_effect=finish):
+            self.v.cancel.set()
+            self.v.login(True,start)
+            self.creds.save.assert_not_called()
+            self.assertFalse(self.v.token)
+            self.v.cancel.clear()
+            self.creds.save.side_effect=OSError()
+            self.v.login(True,start)
+            self.assertTrue(self.v.token)
+            self.assertIn('로그인 유지',self.v.setup_notice)
+            start.configure.assert_not_called()
+            self.v.reset()
+            self.creds.save.side_effect=None
+            start.configure.side_effect=OSError()
+            self.v.login(True,start)
+            self.assertIn('자동 실행',self.v.setup_notice)
+            self.assertTrue(self.v.available)
+            self.assertFalse(self.v.study)
+
     def test_research_requires_distinct_opt_in_and_failure_preserves_archive(self):
         self.v.connect('a'*64)
         self.assertFalse(self.v.study)

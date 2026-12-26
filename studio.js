@@ -32,6 +32,10 @@ window.Studio = (()=>{
   document.addEventListener('keydown',e=>{if(e.key==='Escape')expand(false);});
   btn.onclick=()=>{
     get('review-tab').click();
+    if(!get('vault').hidden && !get('vault-open').hidden){
+      get(get('vault-quick').hidden?'vault-open':'quick-google').focus();
+      return;
+    }
     get('recorder-settings').open=true;
     get('recorder-enabled').focus();
   };
@@ -45,6 +49,8 @@ window.Studio = (()=>{
   function captureInfo(data,streaming){
     if(data.vault && !data.vault.available && !data.active){
       const login=!data.vault.connected;
+      if(data.vault.busy)return {mode:'idle',label:'로그인 중',title:'Google 계정을 선택하세요',
+        detail:'기본 브라우저에서 로그인 중',hint:'로그인이 끝나면 이 화면에서 연결 상태를 확인할 수 있어요.'};
       const hint=login?'왼쪽 보관함에서 Google로 로그인하면 새 경기를 기록합니다.':'연결과 무료 한도를 확인하세요. PC에는 저장하지 않아요.';
       return {mode:login?'idle':'warning',label:login?'로그인 필요':'보관 대기',detail:hint,
         title:login?'내 복기 보관함을 연결하세요':'서버 보관을 기다리고 있어요',hint};
@@ -67,7 +73,7 @@ window.Studio = (()=>{
       return {mode:'live',label:pending?'화면 수신 중':'TFT 감지',detail:hint,title:'첫 구간을 확인하고 있어요',hint};
     }
     if(data.enabled) return {mode:'ready',label:'자동 기록 켜짐',detail:'다음 TFT 경기를 기다리는 중입니다.',
-      title:'첫 경기를 기다리고 있어요',hint:data.vault?'경기 후 서버 저장이 끝날 때까지 앱을 열어 두세요. 복기와 기물 부분 사진은 7일간 보관됩니다.':'경기가 끝나면 분석을 마칠 때까지 앱을 열어 두세요. 사진을 제외한 배치와 조언이 이 PC에 저장됩니다.'};
+      title:data.vault?.available && data.autoAnalyze?'준비 완료 · TFT를 시작하세요':'첫 경기를 기다리고 있어요',hint:data.vault?'경기 후 서버 저장이 끝날 때까지 앱을 열어 두세요. 복기와 기물 부분 사진은 7일간 보관됩니다.':'경기가 끝나면 분석을 마칠 때까지 앱을 열어 두세요. 사진을 제외한 배치와 조언이 이 PC에 저장됩니다.'};
     return {mode:'off',label:'자동 기록 꺼짐',detail:'자동 기록이 꺼져 있습니다.',
       title:'자동 기록이 꺼져 있어요',hint:'왼쪽에서 자동 기록을 켜거나 저장해 둔 캡처를 직접 추가하세요.'};
   }

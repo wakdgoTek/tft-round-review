@@ -7,6 +7,14 @@
 #study-toggle{width:100%;margin-top:6px}
 #study-panel summary,#vault-account summary,.vault-sheet summary{color:#c1b7ff;cursor:pointer}
 #vault-account button{margin:8px 0 0}
+#vault-quick h3{margin:6px 0;font-size:16px;color:#fff;letter-spacing:-.04em}
+#vault-quick p,#quick-policy{margin:8px 0;font-size:12px;line-height:1.55;color:#cfd3e7;word-break:keep-all}
+#vault-quick .quick-local{padding:8px 10px;border-radius:9px;background:#152d36;color:#99ecd8}
+#quick-policy summary{color:#cabfff;cursor:pointer}
+#quick-google{width:100%;border:0;border-radius:11px;padding:11px;background:#efeeff;color:#1f213a;font-weight:700}
+#quick-google:hover{background:#fff}
+#vault-open.custom-login{background:transparent;color:#d8d5f5;padding:8px 0 0;font-size:12px;text-decoration:underline}
+#setup-notice:not(:empty){display:block;margin-top:6px;color:#ffc887}
 #vault-dialog{position:fixed;inset:0;max-height:90vh;width:min(420px,92vw);margin:auto;padding:26px;border:1px solid #474460;background:radial-gradient(ellipse at top left,#30284d,#191d2d 48%);border-radius:24px;color:#f5f4fa;text-align:center;box-shadow:0 24px 56px #06060d77}
 #vault-dialog::backdrop{background:#060815ba;backdrop-filter:blur(5px)}
 #vault-dialog #vault-welcome{font-size:22px;margin:12px 0 7px}

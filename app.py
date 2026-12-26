@@ -753,7 +753,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 if vault is None or not isinstance(payload,dict):
                     return self.send_json(400,{'error':'Windows 설치판에서 사용할 수 있어요.'})
                 try:
-                    vault.action(payload)
+                    vault.action(payload,startup=getattr(self.server,'startup',None))
                 except (OSError,ValueError,TypeError) as exc:
                     return self.send_json(409,{'error':str(exc) if isinstance(exc,ValueError) else '계정 연결을 확인하세요.'})
                 return self.send_json(200,vault.snapshot())

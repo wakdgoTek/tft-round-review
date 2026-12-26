@@ -111,7 +111,18 @@
             <div class="vault-head"><img src="/app.ico" alt="" width="38" height="38">
               <div><strong id="vault-title">내 복기 보관함</strong><span id="vault-state" role="status"></span></div>
             </div>
+            <div id="vault-quick" hidden>
+              <h3>로그인하고 바로 플레이하세요</h3>
+              <p>게임을 자동으로 기록하고 종료 후 무료로 복기해요. 배치·아이템·분석과 기물 부분 사진 최대 12장을 서버에 7일간 보관합니다.</p>
+              <p class="quick-local">이 PC에서 로그인 30일 유지<span id="quick-launch" hidden> · Windows 시작 앱에 감지기를 추가해 TFT를 켜면 자동 실행</span></p>
+              <p id="quick-manual" hidden>플레이 전에 헥스노트를 직접 열어 주세요.</p>
+              <details id="quick-policy"><summary>이용 조건과 개인정보 처리 안내</summary></details>
+              <p>아래 버튼을 누르면 이용 조건과 서버 자동 보관에 동의합니다. 기물 연구와 통계 전송은 별도 선택이에요.</p>
+              <button type="button" id="quick-google">동의하고 Google로 시작</button>
+            </div>
             <button type="button" id="vault-open">Google로 계속하기</button>
+            <button type="button" class="secondary" id="vault-cancel" hidden>로그인 취소</button>
+            <small id="setup-notice" role="status"></small>
             <details id="vault-account" hidden><summary>계정 관리</summary>
               <p class="fine">로그아웃하면 현재 화면과 임시 사진이 지워져요.</p>
               <button type="button" id="vault-sync" class="secondary">다시 연결</button>
@@ -149,7 +160,7 @@
           </dialog>
           <h2 id="recorder-title">자동 경기 기록</h2>
           <details id="first-match-guide" class="first-match" hidden>
-            <summary>첫 경기 준비 · 3단계</summary>
+            <summary id="first-match-label">첫 경기 준비 · 3단계</summary>
             <ol>
               <li>이 창을 최소화하세요. 닫으면 기록이 멈춰요.</li>
               <li>게임 시작 후 아이콘의 초록 점과 기록 장수를 확인하세요. 노랑은 지연, 빨강은 오류예요.</li>
@@ -159,7 +170,7 @@
           </details>
           <div id="tft-startup-option" hidden>
             <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
-            <p id="tft-startup-info" class="fine" role="status">다음에도 TFT만 켜고 싶다면 이 옵션을 켜세요. Windows 로그인 후 감지기가 대기하고 TFT를 열면 앱이 최소화 상태로 시작돼요.</p>
+            <p id="tft-startup-info" class="fine" role="status">켜 두면 Windows 로그인 후 감지기가 대기하고 TFT를 열면 헥스노트가 최소화 상태로 시작돼요.</p>
           </div>
           <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
           <p class="fine" id="memory-policy" hidden>원본은 다음 판을 기록하거나 앱을 닫으면 사라집니다. 자동 복기와 서버 보관이 끝날 때까지 앱을 열어 두세요.</p>
