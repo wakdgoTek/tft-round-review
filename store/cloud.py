@@ -100,12 +100,23 @@ def previous_package(row):
 
 def free_pricing(row):
     pricing = row.get('pricing') or {}
-    return (pricing.get('priceId') == 'Free' and not pricing.get('marketSpecificPricings'))
+    markets = pricing.get('marketSpecificPricings') or {}
+    return (pricing.get('priceId') == 'Free' and isinstance(markets, dict)
+            and all(price in ('Base', 'Free', 'NotAvailable') for price in markets.values()))
 
 
 def inspect_pending(row):
     # Diagnostic only. Never log the returned submission, URLs or untrusted fields.
-    print('Free base price without overrides', free_pricing(row),
+    pricing = row.get('pricing') or {}
+    def category(value):
+        if value is None:
+            return 'absent'
+        if value in ('Base', 'Free', 'NotAvailable'):
+            return value
+        return 'tier' if re.fullmatch(r'Tier[0-9]+', str(value)) else 'other'
+    overrides = pricing.get('marketSpecificPricings') or {}
+    print('Pricing category', category(pricing.get('priceId')), 'market categories',
+          sorted({category(v) for v in overrides.values()}), 'free verified', free_pricing(row),
           'immediate publication', row.get('targetPublishMode') == 'Immediate')
     try:
         package = previous_package(row)
