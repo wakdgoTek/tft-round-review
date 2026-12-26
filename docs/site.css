@@ -110,6 +110,9 @@ a { color: var(--brand); text-underline-offset: .24em; }
 .download p { max-width: 520px; margin-top: 12px; color: var(--muted); }
 .download-options { display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: .9rem; font-weight: 650; }
 .download-options .button { width: 100%; font-size: 1rem; }
+.store-direct { display: inline-flex; align-items: center; border-radius: 7px; }
+.store-direct img { width: 180px; height: auto; }
+.classic-setup { text-decoration: underline; text-underline-offset: 3px; }
 .faq { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.8fr); gap: 32px; }
 .answers { border-top: 1px solid var(--line); }
 .answers details { border-bottom: 1px solid var(--line); }

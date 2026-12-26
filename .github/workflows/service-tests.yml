@@ -16,6 +16,9 @@ on:
       - Dockerfile
       - .dockerignore
       - docs/**
+      - website/store-status*.mjs
+      - website/wrangler.jsonc
+      - tests/store.test.js
       - requirements-service.txt
       - free_service/**
       - coach_service/**
@@ -48,6 +51,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --test free_service/worker.test.mjs coach_service/worker.test.mjs insights_service/worker.test.mjs
+      - run: node --test website/store-status.test.mjs tests/store.test.js
       - run: npx --yes wrangler@4 deploy --dry-run --config free_service/wrangler.jsonc --outdir "$RUNNER_TEMP/worker-bundle"
       - name: Start the deployment image
         shell: bash

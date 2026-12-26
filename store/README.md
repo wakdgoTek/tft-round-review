@@ -17,9 +17,9 @@ Windows x64의 Python 3.12.10, PowerShell 7, Windows SDK를 사용합니다. req
 
 1. Windows 빌드에서 설치판과 포터블, MSIX를 함께 만듭니다. 앱 주 버전에 1을 더하고 마지막 자리는 0으로 둡니다. 예를 들어 v0.66.0은 1.66.0.0입니다. 네 가지 STORE 변수가 없거나 패키지 검증에 실패하면 정식 릴리스를 만들지 않습니다.
 2. 테스트 통과 시 빌드한 커밋에 태그를 붙이고 EXE와 체크섬 등을 GitHub Releases에 게시합니다. 기존 태그를 옮기거나 이미 게시된 같은 버전의 파일을 덮어쓰지 않습니다. MSIX는 Actions의 HexNote-Unsigned-MSIX 아티팩트에만 둡니다.
-3. 관리 PC의 Codex 예약 작업이 3시간마다 최신 정식 릴리스와 파트너 센터의 실제 게시 버전을 비교합니다. 진행 중인 제출이나 초안은 보호합니다. 심사 중 릴리스가 여러 개 쌓이면 가장 최신 버전만 준비합니다. 관리 PC와 Codex가 실행 중이고 GitHub CLI와 파트너 센터에 로그인되어 있어야 합니다. 다른 개발 환경에 저장소를 복제해도 이 개인 예약 작업은 복제되지 않습니다.
+3. [GitHub Actions의 Microsoft Store sync](CLOUD.md)가 정식 배포 성공 시와 3시간 간격으로 최신 릴리스와 실제 게시 버전을 비교합니다. 진행 중인 제출이나 초안은 보호합니다. 심사 중 릴리스가 여러 개 쌓이면 가장 최신 버전만 준비합니다. 스토어 제출과 홈페이지 버튼 전환 모두 관리 PC를 꺼도 동작합니다.
 4. `python -m store.prepare --published 1.65.0.0`의 버전 자리에 실제 게시된 MSIX 버전을 넣습니다. 제출 진행 중이면 `--pending`을 추가합니다. hold와 current는 제출하지 않습니다. ready는 성공한 동일 커밋의 빌드에서 아티팩트 해시, 정식 패키지 ID와 게시자, 버전과 x64, 내장 EXE의 공개 릴리스 해시까지 검증한 상태입니다. 준비 명령 자체는 스토어에 업로드하지 않습니다.
-5. 예약 작업은 ready일 때만 Partner Center 제품 9NLNQMSBPKJ3에 해당 패키지와 변경 설명을 제출하고 인증 결과를 확인합니다. 새로운 약관, 본인인증, 반려 등은 사용자 확인을 요청합니다. 관리자 권한을 가진 Microsoft API 키는 GitHub에 저장하지 않습니다. 스토어 사용자에게 적용되는 시점은 Microsoft 심사와 게시 이후입니다.
+5. GitHub의 자동 제출은 ready일 때만 제품 9NLNQMSBPKJ3의 패키지를 교체합니다. 설명과 무료 가격, 게시 설정은 유지합니다. Microsoft 인증에는 main 브랜치로 제한한 단기 토큰을 사용합니다. 스토어 사용자에게 적용되는 시점은 Microsoft 심사와 게시 이후입니다.
 
 ## 최초 등록 및 수동 복구
 
@@ -39,6 +39,10 @@ Windows x64의 Python 3.12.10, PowerShell 7, Windows SDK를 사용합니다. req
 
 ## 홈페이지 연결
 
-무료 MSIX가 게시되고 한국에서 설치 가능해지면 `docs/index.html`의 `hexnote-store-id`에 실제 12자리 Store ID를 입력합니다. [Microsoft 배지 생성기](https://apps.microsoft.com/badge)에서 한국어, 직접 모드로 만든 URL과 대조한 뒤 사이트를 배포합니다. 배지가 정상 로드되면 상단과 다운로드 섹션에 직접 설치 링크가 표시됩니다. ID를 비우면 기존 다운로드로 돌아갑니다. 웹 설치 파일은 Microsoft에서 제공하며 사용자 환경에 따라 스토어 앱이 열릴 수 있습니다.
+Cloudflare의 app Worker가 5분마다 한국 공개 카탈로그에서 제품 ID, 패키지 이름, 게시자, 제품명, 무료 정식판 여부를 확인합니다. Microsoft 웹 설치 주소가 실행 파일을 반환할 때만 `ready`가 됩니다. 설치 파일을 실행하지 않고 헤더와 첫 두 바이트를 확인합니다. 심사 승인과 실제 설치 가능 시점은 다를 수 있습니다.
+
+[상태 확인](https://app.hexnote.workers.dev/api/store-status)에서 `checkedAt`은 마지막 검사 시각의 유닉스 밀리초입니다. Worker는 공개 상태 한 건만 KV에 덮어씁니다. 저장된 결과는 15분 후 만료되며 Microsoft 관리자 키는 사용하지 않습니다. 사이트는 페이지 로드와 탭 복귀 시, 열린 탭에서 5분마다 결과를 갱신합니다. `ready`일 때 상단과 다운로드 섹션에 공식 설치 버튼을 표시합니다. 설치 파일은 Microsoft에서 제공하며 환경에 따라 스토어 앱이 열릴 수 있습니다. 상태를 확인할 수 없을 때와 JavaScript가 꺼진 경우 기존 EXE 경로를 유지합니다.
+
+웹사이트 변경 시 `node --test website/store-status.test.mjs tests/store.test.js`로 검사한 뒤 `npx wrangler@4 deploy --config website/wrangler.jsonc`로 정적 파일과 예약 작업을 함께 배포합니다. 정적 파일만 단독으로 다시 배포하면 자동 확인이 중지될 수 있습니다. `catalog-error`, `check-error`, `unverified`가 반복되면 Microsoft 공개 응답의 형식과 등록 정보를 대조합니다. `installer-unavailable`이면 공식 설치 주소가 실제 EXE를 반환하는지 확인합니다.
 
 [MSIX 수동 패키징](https://learn.microsoft.com/windows/msix/desktop/desktop-to-uwp-manual-conversion) · [웹 설치 안내](https://learn.microsoft.com/windows/apps/distribute-through-store/how-to-use-store-web-installer-for-distribution)
