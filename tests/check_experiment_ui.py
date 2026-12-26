@@ -620,6 +620,7 @@ def check(browser, folder):
         expect(loc('.enemy .occupied[data-row="1"][data-column="4"] .local-face')).to_have_count(1)
         expect(loc('.ally .occupied')).to_have_count(0)
         expect(loc('.arena-reserve .reserve-unit')).to_have_count(1)
+        expect(loc('.arena-sparse')).to_have_count(0)
         loc('.enemy .occupied').click()
         expect(loc('#report .arena-detail:visible')).to_contain_text('1열 4칸')
         button(p, '기물·장비').click()
@@ -642,6 +643,7 @@ def check(browser, folder):
             sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
             row.augments=[{id:'DA_CalculatedLoss',name:'계산된 패배'}];
             window.renderEdits=()=>renderReport(sample,null,false,{key:'check.1',status:'complete',
+                evidence:Object.assign(document.createElement('section'),{id:'compare-test'}),
                 patch:roster.patchAtSync,frames:[],recognize:async()=>({row}),
                 image:()=>'/api/recordings/check/1/both-bars.jpg'});
             window.renderEdits();
@@ -653,6 +655,10 @@ def check(browser, folder):
         p.set_viewport_size({'width':1366,'height':768})
         shortcut=loc('.enemy .wearer-next')
         expect(loc('.coach-check')).to_contain_text('장비 1개')
+        expect(loc('.arena-sparse')).to_contain_text('이름 표시 0/3칸')
+        loc('.arena-compare').click()
+        expect(loc('#compare-test')).not_to_have_attribute('hidden','')
+        button(p, '배치').click()
         loc('.coach-check').click()
         expect(first).to_have_attribute('aria-pressed','true')
         expect(loc('.coach-more')).not_to_have_attribute('open','')

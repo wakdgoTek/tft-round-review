@@ -35,6 +35,59 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(phase, 'game')
             self.assertNotEqual(first, second)
 
+    def test_startup_before_lobby_does_not_replace_previous_game_or_report_failure(self):
+        from session_store import SessionRoot
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = Recorder(Path(folder), lambda: '19.2', lambda *_: {})
+            recorder.root = SessionRoot(Path(folder))
+            prior = recorder.root.begin('previous') / 'example.jpg'
+            prior.store(b'previous frame')
+            recorder.enabled = True
+            recorder.beta = Mock(since=1)
+            recorder.lifecycle = Mock()
+            recorder.lifecycle.poll.side_effect = [(None, None)] * 3 + [('lobby', None)]
+            source, stage = Mock(), Mock()
+            now = time.monotonic()
+            frame = Image.new('RGB', (640, 360), 'white')
+            source.read.side_effect = [(now, frame), (now + 19, frame)]
+            source.closed.return_value = False
+            stage.read.return_value = (None, None)
+            backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=lambda hwnd: source,
+                                      StageReader=lambda: stage)
+            recorder._capture(backend, 10)
+            self.assertEqual(prior.read_bytes(), b'previous frame')
+            self.assertEqual(recorder._capture_generation, 0)
+            self.assertFalse(recorder.active)
+            recorder.beta.schedule.assert_not_called()
+
+    def test_startup_can_enter_game_by_stage_log_or_missing_log_fallback(self):
+        for name, event, reading, delay in [
+                ('stage', (None, None), '2-1', 3),
+                ('log', ('game', 'start'), None, 3),
+                ('timer', (None, None), None, 46)]:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                recorder = Recorder(Path(folder), lambda: '19.2', lambda *_: {})
+                recorder.enabled = True
+                recorder.lifecycle = Mock()
+                recorder.lifecycle.poll.side_effect = [(None, None)] * 2 + [event] * 2 + [('lobby', None)]
+                source, stage = Mock(), Mock()
+                now = time.monotonic()
+                frame = Image.new('RGB', (640, 360), 'white')
+                source.read.side_effect = [(now + t, frame) for t in (0, delay, delay + 2)]
+                source.closed.return_value = False
+                stage.read.side_effect = [(None, None), (reading, 3), (reading, 1)]
+                backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=lambda hwnd: source,
+                                          StageReader=lambda: stage)
+                recorder._capture(backend, 10)
+                self.assertEqual(recorder._capture_generation, 1)
+                self.assertEqual(len(recorder.matches()), 1)
+                match = recorder.match(recorder.matches()[0]['id'])
+                self.assertTrue(match['ended'] and match['groups'])
+                if reading:
+                    self.assertEqual(match['groups'][0]['stage'], reading)
+                if event[1]:
+                    self.assertEqual(match['captureSession'], '12:900/start')
+
     def test_result_seals_capture_without_closing_process(self):
         with tempfile.TemporaryDirectory() as folder:
             recorder = Recorder(Path(folder), lambda: '19.2', lambda *_: {})

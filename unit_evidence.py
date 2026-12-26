@@ -323,7 +323,7 @@ def exposure_time(group, slot, path):
 
 def verified_opening(group, slot):
     """Require two own-combat captures in the same uninterrupted window."""
-    if (slot not in enemy_vision.OPENINGS or group.get('captureGaps')
+    if (slot not in (*enemy_vision.OPENINGS,'planning') or group.get('captureGaps')
             or group.get('captureUnavailable') or group.get('unreadableFrames')):
         return False
     times = group.get('frameTimes', {})
@@ -453,6 +453,8 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         import local_parts
         local_parts.collect(row, image, bars)
         if verified_opening(group, slot):
+            import formation_evidence
+            row['_formation'] = formation_evidence.observe(image,bars)
             row['_textures'] = [(team,x/image.width,y/image.height,local_parts.crop(image,x,y))
                 for team,markers in enumerate(bars) for x,y in markers[:14]
                 if not (covered and abs(x-image.width/2)<=.196*image.height and y<.18*image.height)]
@@ -717,11 +719,15 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False):
     local_parts.continuity(groups, data, roster, paused)
     local_parts.match_textures(groups, witnesses, paused)
     local_parts.verify_opponent_shapes(groups, witnesses[1], paused)
+    import formation_evidence
+    import formation_model
+    model = formation_model.load(data.get('set'), data.get('dataVersion'))
+    formation_evidence.complete(groups, roster, tracks, paused, model)
     if paused():
         return {}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
-                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures'):
+                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
             row.pop(field, None)
     if paused():
         return {}
@@ -823,7 +829,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 23
+CACHE_REVISION = 24
 
 
 def stable_items(items):

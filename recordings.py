@@ -29,6 +29,9 @@ FRAME_NAMES = ('first', 'planning', 'opening', 'opening-alt', 'opening-late', 'm
 RECONNECT_GRACE = 20
 SIGNAL_WARNING = 8
 SIGNAL_REOPEN = 18
+# A standalone TFT window can show the launcher before the first lobby event.
+# Keep the time-based fallback when neither the log nor stage OCR is available.
+STARTUP_GRACE = 45
 LOW_SPACE_BYTES = 512_000_000
 ANALYSIS_ERRORS = {
     401: 'OpenAI API 키가 만료되었거나 잘못되었습니다. 새 키를 입력해 주세요.',
@@ -1082,6 +1085,14 @@ class Recorder:
                 self.next_space_check = 0
                 self._wait(8)
 
+    def _start_signal(self, stamp, reader):
+        with self.lock:
+            self.active = True
+            self._capture_generation += 1
+            self.signal_since = stamp
+            self.signal_received = self.reconnecting = False
+            self.message = '' if reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
+
     def _capture(self, backend, hwnd):
         stage_reader = None
         source = None
@@ -1098,12 +1109,9 @@ class Recorder:
             stage_reader = backend.StageReader()
             start = time.monotonic()
             last_frame = start
-            with self.lock:
-                self.active = True
-                self._capture_generation += 1
-                self.signal_since = start
-                self.signal_received = self.reconnecting = False
-                self.message = '' if stage_reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
+            probing = bool(self.lifecycle and phase is None and not game_start)
+            if not probing:
+                self._start_signal(start, stage_reader)
             while self.enabled and not self.shutdown.is_set():
                 if self.lifecycle:
                     phase, observed_start = self.lifecycle.poll(session)
@@ -1114,12 +1122,25 @@ class Recorder:
                         # The first capture may precede the first readable log line.
                         match.manifest['captureSession'] = f'{session}/{observed_start}'
                     game_start = observed_start or game_start
+                    if probing and (phase == 'game' or game_start):
+                        self._start_signal(time.monotonic(), stage_reader)
+                        probing = False
                 self._check_space()
                 sample = source.read(timeout=1)
                 if sample:
                     stamp, frame = sample
                     if has_frame_content(frame):
                         last_frame = stamp
+                        stage, remaining = stage_reader.read(frame)
+                        if probing:
+                            # Creating a capture replaces the previous in-memory match.
+                            # Wait for evidence of play before touching that session.
+                            if not stage and stamp - start < STARTUP_GRACE:
+                                if source.closed():
+                                    break
+                                continue
+                            self._start_signal(stamp, stage_reader)
+                            probing = False
                         if match is None:
                             record_session = f'{session}/{game_start}' if session and game_start else session
                             previous = self._unfinished_session(record_session)
@@ -1136,7 +1157,6 @@ class Recorder:
                                 match.manifest['resumeReview'] = ('builtin' if self.auto_analyze
                                                                   and self.provider == 'builtin' else 'manual')
                                 self.current_match_id = match.id
-                        stage, remaining = stage_reader.read(frame)
                         if self.signal_received:
                             match.signal_gap(self.signal_since, stamp)
                         match.frame(stage, stamp, frame, remaining)
@@ -1186,7 +1206,7 @@ class Recorder:
                     if match and complete:
                         self._snapshots[match.id] = None
                 self.analysis_wake.set()
-        if self.beta.since and complete and (not match or not match.groups):
+        if self.beta.since and complete and not probing and (not match or not match.groups):
             self.beta.schedule(self,event='no_frames',started=capture_started)
         elif self.beta.since and not complete and match and self.enabled:
             self.beta.schedule(self,event='interrupted',started=capture_started)

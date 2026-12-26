@@ -164,6 +164,9 @@ const ReviewBoard = (() => {
     const state=element('small');
     const label=element('div','','arena-title');
     label.append(title,state);
+    const compare=button('원본 대조',()=>activate(source.evidence),'secondary arena-compare');
+    compare.hidden=true;
+    if(source?.evidence)label.append(compare);
     if(source?.unitNotice)label.append(source.unitNotice);
     const gearPanel=element('section','','panel gear-review');
     const pages=[];
@@ -866,7 +869,12 @@ const ReviewBoard = (() => {
       const counts=teams.map(t=>t.units.filter(u=>u.unitId).length);
       const total=teams.reduce((n,t)=>n+t.units.length,0);
       const pending=teams.reduce((n,t)=>n+t.unplaced.length,0);
+      const named=counts[0]+counts[1];
+      const sparse=inferred && !waiting && total>0 && named*2<total;
       state.textContent=waiting?'인식 결과 대조 중…':!total?'배치 근거 부족':inferred?'교전 중 위치 추정 · 이동 가능':'양쪽 모두 1열이 최전열';
+      if(sparse)state.textContent='이름 표시 '+named+'/'+total+'칸 · 교전 중 이동 가능';
+      state.classList.toggle('arena-sparse',sparse);
+      compare.hidden=!sparse;
       legend.textContent=(inferred?'?  이름 미확인 · 캡처 일부 표시   ·   ':'')+'테두리  코스트   ·   별  성급';
       toLab.disabled=!total;
       experiment.disabled=Boolean(review.viewBlocked);

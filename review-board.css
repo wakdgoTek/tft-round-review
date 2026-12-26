@@ -53,6 +53,9 @@
 .arena-title,.arena-team {justify-content:space-between}
 #report .arena-title h2 {font-size:15px}
 .arena-title small,.arena-legend {font-size:11px;color:#b1b7ca}
+.arena-title .arena-sparse {color:#ffda95}
+.arena-title .arena-compare {padding:3px 8px;font-size:12px}
+.arena-title .arena-compare[hidden] {display:none}
 .arena-grid {width:min(100%,clamp(340px,56vh,640px));margin:auto;font-variant-numeric:tabular-nums}
 .arena-side {--team:#8ce7c7;--empty-hex:#273c42;--stripe:#31494b;--tile:#386365}
 .arena-side.enemy {--team:#ffacb0;--empty-hex:#40313f;--stripe:#513948;--tile:#744452;border-bottom:1px dashed #656375;margin-bottom:4px;padding-bottom:4px}
