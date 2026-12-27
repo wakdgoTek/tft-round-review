@@ -103,6 +103,58 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db,{})
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_return_to_party_during_cloud_analysis_survives_reopening(self):
+        from game_lifecycle import MatchLifecycle
+        from recordings import auto_targets
+        from tests.test_game_lifecycle import screen, transition
+
+        self.v.connect('a'*64)
+        rec = self.rec
+        rec.enabled = rec.auto_analyze = True
+        rec.provider = 'cloud'
+        rec.analyze = lambda *_: dict(verdict='승리', summary='테스트')
+        path = self.root / 'TFT.log'
+        path.write_bytes(transition('Client', 1, 'InGame') + screen('Lobby')
+                         + transition('Client', 10, 'EndOfGameInterstitial')
+                         + transition('Client', 11, 'EndOfGameSummary'))
+        rec.lifecycle = MatchLifecycle(path)
+        _, start = rec.lifecycle.poll('12:900', force=True)
+        game = MatchCapture(rec.root, '19.2')
+        game.manifest['captureSession'] = '12:900/' + start
+        frame = Image.new('RGB', (640, 360), 'orange')
+        for i in range(34):
+            for stamp in (100, 103, 106):
+                game.frame(f'{i//7+1}-{i%7+1}', stamp+i*50, frame)
+        game.finish(True, True)
+        backend = Mock()
+        backend.window_session.return_value = '12:900'
+        backend.WindowFrames.side_effect = AssertionError('unexpected party capture')
+
+        def return_to_party(reports):
+            with path.open('ab') as stream:
+                stream.write(transition('Standalone', 16, 'SocialMode'))
+            rec.lifecycle.poll('12:900', force=True)
+            rec._capture(backend, 1)
+
+        # Insert the real transition between analysis and the first archive write.
+        targets = auto_targets(rec.match(game.id))
+        self.assertEqual(len(targets), 34)
+        with patch('cloud_coach.complete', side_effect=return_to_party) as coach:
+            rec._cloud_batch(game.id, targets)
+        coach.assert_called_once()
+        backend.WindowFrames.assert_not_called()
+        self.assertIn(game.id, self.db)
+        match = rec.match(game.id)
+        rec._archive_review(match, {'groups': {str(i): {'bars': [6, 6]} for i in targets},
+                                    'evidenceKey': recognition_key(match)})
+        reopened = self.restart()
+        reopened.vault.connect('a'*64)
+        restored = reopened.match(game.id)
+        self.assertTrue(restored['archived'])
+        self.assertEqual(sum(bool(g.get('review')) for g in restored['groups']), 34)
+        self.assertEqual(len(reopened.unit_review(game.id)['groups']), 34)
+        self.assertFalse(list(self.root.rglob('*.jpg')))
+
     def test_optional_images_can_not_displace_a_review_at_the_size_limit(self):
         self.v.connect('a'*64)
         m=self.sample()
