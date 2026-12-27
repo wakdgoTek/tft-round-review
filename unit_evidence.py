@@ -749,10 +749,12 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
     import lineup_review
     result = dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
     opponents = [b for b in end_boards if b != final['own']] if final and final.get('own') else []
-    result = lineup_review.enrich(match, result, roster, paused, opponents)
+    result = lineup_review.enrich(match, result, roster, paused, opponents, defer=True)
     if result.get('lineupRevision') and not match.get('recoveredEnd'):
         import appearance_bank
         appearance_bank.complete(result,textures,data,roster,paused,context)
+        # Inferred holders must never become appearance anchors or training samples.
+        result = lineup_review.enrich(match, result, roster, paused)
     return result
 
 def clean_boards(players, data):
@@ -849,7 +851,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 31
+CACHE_REVISION = 32
 
 
 def stable_items(items):

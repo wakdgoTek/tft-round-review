@@ -142,3 +142,21 @@ and a unique result entry. The last two groups are weak labels. Of 963
 observations, 430 are enemy views, including 90 mid-game enemy wearers.
 Separate camera models cover 40 allied and 57 opposing IDs. Missing classes,
 occlusion and low-confidence matches still leave unknowns.
+
+## Checking post-match item ownership
+
+Revision 4 in `lineup_review.py` runs `holder_continuity.complete` after the
+appearance pass. Keep the order intact. Research samples and visual anchors
+are frozen first. Each rule sees the same snapshots for its team, and
+conflicting claims for a name or a slot are discarded. Only eligible combat
+openings can contribute. The pass uses no image files, new logs or network calls.
+
+To compare against revision 3, replay its result through `lineup_review.archived`
+with the saved match and patch dictionary. For a fresh recording also compare
+the full pipeline. Require no lost labels or newly wrong names in
+`appearance_gate.check`. Report the number of named bars and linked item
+holders separately from agreement with independent labels. A successfully
+linked item holder can still have a mistaken name or item.
+
+Run `python -m unittest tests.test_holder_continuity tests.test_lineup_review`
+when changing matching thresholds, equipment provenance, or archive revisions.

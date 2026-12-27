@@ -6,7 +6,7 @@ import re
 
 from gear_evidence import GLOVES
 
-REVISION = 3
+REVISION = 4
 
 
 @dataclass
@@ -530,12 +530,13 @@ def rematch_holders(rows, roster, paused):
     return True
 
 
-def _enrich(match, result, roster, paused=lambda:False, boards=()):
+def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False):
     """Decorate a copy, never use new suggestions to support another guess."""
     from recordings import combat_slot
     from unit_evidence import verified_opening
     if (not result or not result.get('groups') or match.get('recoveredEnd') or not match.get('ended')
-            or result.get('lineupRevision',0) not in (0,1,2) or match.get('status','complete')!='complete'):
+            or result.get('lineupRevision',0) not in range(3 if defer else REVISION)
+            or match.get('status','complete')!='complete'):
         return result
     groups = result['groups']
     rows = []
@@ -607,14 +608,19 @@ def _enrich(match, result, roster, paused=lambda:False, boards=()):
     final = (result.get('final') or {}) if at_end else {}
     if result.get('lineupRevision',0)<2 and not corroborate(rows,roster,final,captures,paused):
         return result
-    if not rematch_holders(rows,roster,paused):
+    if result.get('lineupRevision',0)<3 and not rematch_holders(rows,roster,paused):
         return result
-    return dict(result,lineupRevision=REVISION,groups={**groups,**{str(r['index']):r for r in rows}})
+    if not defer:
+        from holder_continuity import complete
+        if not complete(rows, roster, final, paused):
+            return result
+    return dict(result,lineupRevision=3 if defer else REVISION,
+                groups={**groups,**{str(r['index']):r for r in rows}})
 
 
-def enrich(match, result, roster, paused=lambda:False, boards=()):
+def enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False):
     try:
-        return _enrich(match, result, roster, paused, boards)
+        return _enrich(match, result, roster, paused, boards, defer=defer)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         return result
 

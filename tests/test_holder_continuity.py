@@ -1,0 +1,154 @@
+"""Corroboration must be identical for saved and newly processed fights."""
+from copy import deepcopy
+import unittest
+
+import lineup_review as lr
+from tests.test_lineup_review import fixture
+
+
+def inventory(*names):
+    return [dict(id=k, similarity=.91) for k in names]
+
+
+def setup():
+    m, b, roster = fixture()
+    b.update(lineupRevision=3, dictionary=dict(roster=dict(
+        units=list(roster.values()), patchAtSync='19.2', dataVersion='1.2.3')))
+    for i, row in enumerate(b['groups'].values()):
+        row.update(teams=[[], []], bodyMatches=[], bars=[1, 3])
+        gear = row['gear']
+        actor = dict(team=1, x=.37, y=.1, badge=2)
+        p = dict(team=1, x=.45, y=.1, badge=2)
+        q = dict(team=1, x=.53, y=.1, badge=2)
+        gear['points'] = [gear['points'][0], p, q, actor]
+        gear['holders'] = [dict(p, items=inventory('a','b')), dict(q, items=inventory('c','d'))]
+        if i:
+            for h, uid in zip(gear['holders'], 'BC'):
+                h.update(unitId=uid, unitSource='교전 장비·결과 대조')
+            row['bodyMatches'] = [dict(actor, id='A')]
+        else:
+            row['teams'][1].append(dict(id='A', source='교전 스킬 추정'))
+            actor['suggestions'] = [dict(id='A', basis='명단·마나')]
+            p['suggestions'] = deepcopy(actor['suggestions'])
+    return m, b, roster
+
+
+def names(m, b):
+    row = lr.archived(m, b)['groups']['1']
+    return [s.name for s in lr.markers(row, 1)]
+
+
+class HolderContinuity(unittest.TestCase):
+    def test_two_known_wearers_back_a_third_cast_but_not_a_substitute(self):
+        m,b,_ = setup()
+        for row in b['groups'].values():
+            gear = row['gear']
+            row['teams'][1] = [dict(id=k,source='교전 스킬 추정') for k in 'ABC']
+            for h,uid in zip(gear['holders'],'BC'):
+                h.update(unitId=uid)
+            row['bodyMatches'] = []
+            new = dict(gear['points'][-1],items=inventory('z','DA_Component_Tear'))
+            if row['index'] != 1:
+                new.update(unitId='A',unitSource='교전 스킬·마나·위치 추정')
+            gear['holders'].append(new)
+        self.assertEqual(names(m,b), ['B','C','A'])
+        b['groups']['1']['teams'][1].pop(0)
+        self.assertEqual(names(m,b), ['B','C',None])
+
+    def test_three_encounters_and_shared_mana_hint(self):
+        m,b,r = setup()
+        old = deepcopy(b)
+        self.assertEqual(names(m,b), ['B','C','A'])
+        result = lr.archived(m,b)
+        self.assertIs(lr.archived(m,result), result)
+        self.assertEqual(b,old)
+        self.assertEqual(result['groups']['1']['gear']['holders'][0]['unitId'], 'B')
+        self.assertIs(lr.enrich(m,b,r,lambda:True), b)
+        self.assertIs(lr.archived(dict(m,patch='19.3'),b), b)
+
+    def test_reject_incomplete_inventory_scouting_and_hidden_changes(self):
+        for change in ('scouting','gap','blur','recovered','substitute','clash','rank','glove'):
+            with self.subTest(change=change):
+                m,b,_ = setup()
+                row = b['groups']['1']
+                rack = row['gear']['holders'][0]
+                if change == 'scouting':
+                    m['groups'][0]['review']['viewBlocked'] = True
+                elif change == 'gap':
+                    m['groups'][0]['captureGaps'] = True
+                elif change == 'blur':
+                    rack['items'][1]['similarity'] = .72
+                elif change == 'recovered':
+                    rack['items'][0]['recovered'] = True
+                elif change == 'substitute':
+                    rack['items'][0]['fromResult'] = True
+                elif change == 'clash':
+                    rack['items'][0]['id'] = 'c'
+                elif change == 'rank':
+                    row['gear']['points'][1]['badge'] = 3
+                else:
+                    rack['items'].append(inventory('DA_ThiefsGloves')[0])
+                self.assertEqual(names(m,b), [None]*3)
+
+    def test_require_unique_witness_and_preserve_other_names(self):
+        m,b,_ = setup()
+        b['groups']['3']['gear']['holders'][0]['unitId'] = 'D'
+        self.assertIsNone(names(m,b)[0])
+        b['groups']['1']['gear']['holders'][0]['unitId'] = 'E'
+        self.assertEqual(names(m,b)[0], 'E')
+        m,b,_ = setup()
+        b['groups']['1']['gear']['points'][1]['suggestions'][0]['basis'] = '외형·장비 후보'
+        self.assertIsNone(names(m,b)[0])
+        m,b,_ = setup()
+        b['groups']['1']['teams'][1].clear()
+        self.assertEqual(names(m,b), [None]*3)
+
+    def test_do_not_reuse_an_inferred_holder_as_a_witness(self):
+        m,b,_ = setup()
+        m['groups'][2]['review']['viewBlocked'] = True
+        self.assertEqual(names(m,b), [None, None, 'A'])
+        m,b,_ = setup()
+        for row in list(b['groups'].values())[1:]:
+            for h in row['gear']['holders']:
+                h['unitSource'] = '외형 추정'
+        self.assertEqual(names(m,b), [None, None, 'A'])
+
+    def test_glove_bridge_uses_position_and_rank_not_rolled_gear(self):
+        m,b,r = fixture()
+        b['lineupRevision'] = 3
+        for i,row in enumerate(b['groups'].values()):
+            h = dict(row['gear']['points'][0], items=inventory('DA_ThiefsGloves', str(i), str(i+3)))
+            if i != 1:
+                h.update(unitId='A', unitSource='시작 마나·명단 대조 추정')
+            else:
+                row['teams'][0].clear()
+            row['gear']['holders'].append(h)
+        def read():
+            return lr.enrich(m,b,r)['groups']['2']['gear']['holders'][1].get('unitId')
+        self.assertEqual(read(), 'A')
+        middle = b['groups']['2']
+        middle['gear']['points'][0]['badge'] = 3
+        self.assertIsNone(read())
+        middle['gear']['points'][0]['badge'] = 2
+        m['groups'][2]['captureGaps'] = True
+        self.assertIsNone(read())
+        del m['groups'][2]['captureGaps']
+        b['final'] = dict(own=[dict(id='C', items=['DA_ThiefsGloves'])])
+        self.assertIsNone(read())
+        del b['final']
+        middle['gear']['holders'].append(dict(team=0, x=.6, y=.48, items=inventory('DA_ThiefsGloves')))
+        self.assertIsNone(read())
+
+    def test_three_item_carry_does_not_cross_a_sale(self):
+        m,b,r = fixture()
+        b['lineupRevision'] = 3
+        for i,row in enumerate(b['groups'].values()):
+            h = dict(row['gear']['points'][0], items=inventory('x','y','z'))
+            if i != 1:
+                h.update(unitId='A')
+            row['gear']['holders'].append(h)
+        def read():
+            return lr.enrich(m,b,r)['groups']['2']['gear']['holders'][1].get('unitId')
+        self.assertEqual(read(),'A')
+        b['groups']['2']['teams'][0] = [dict(id='C')]
+        self.assertIsNone(read())
