@@ -1299,14 +1299,17 @@ class Recorder:
         try:
             session = backend.window_session(hwnd)
             phase, game_start = self.lifecycle.poll(session) if self.lifecycle else (None, None)
-            if phase == 'lobby':
+            # Unknown transitions can invalidate lobby safety for the updater
+            # while retaining the previous game's start for result recovery.
+            # That timestamp is not evidence of another game.
+            if phase == 'lobby' or (phase is None and game_start):
                 self._recover_result(session, game_start, getattr(self.lifecycle, 'result', None))
                 return
             source = backend.WindowFrames(hwnd)
             stage_reader = backend.StageReader()
             start = time.monotonic()
             last_frame = start
-            probing = bool(self.lifecycle and phase is None and not game_start)
+            probing = bool(self.lifecycle and phase is None)
             if not probing:
                 self._start_signal(start, stage_reader)
             while self.enabled and not self.shutdown.is_set():
@@ -1314,14 +1317,15 @@ class Recorder:
                     break
                 if self.lifecycle:
                     phase, observed_start = self.lifecycle.poll(session)
-                    if phase == 'lobby' or (game_start and observed_start and game_start != observed_start):
+                    if (phase == 'lobby' or (phase is None and observed_start)
+                            or (game_start and observed_start and game_start != observed_start)):
                         complete = True
                         break
                     if match and session and observed_start and not game_start:
                         # The first capture may precede the first readable log line.
                         match.manifest['captureSession'] = f'{session}/{observed_start}'
                     game_start = observed_start or game_start
-                    if probing and (phase == 'game' or game_start):
+                    if probing and phase == 'game':
                         self._start_signal(time.monotonic(), stage_reader)
                         probing = False
                 self._check_space()
@@ -1693,7 +1697,12 @@ class Recorder:
                     self.vault.incident(5,identifier)
                 self.beta.schedule(self,identifier,event='analysis')
                 with self.lock:
-                    self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
+                    if isinstance(self.root, session_store.SessionRoot):
+                        self.message = ('다음 기록으로 넘어가 이전 경기의 분석을 저장하지 못했어요.'
+                                        if self.root.active and self.root.active != identifier else
+                                        '분석을 저장하지 못했어요. 앱을 닫기 전에 복기 보관함을 확인해 주세요.')
+                    else:
+                        self.message = '분석 진행 상황을 저장하지 못했습니다. 기록 폴더와 디스크 공간을 확인해 주세요.'
                 self.shutdown.wait(3)
             finally:
                 with self.lock:

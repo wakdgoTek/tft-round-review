@@ -11,7 +11,7 @@ TRANSITION = re.compile(
 FRONTEND = re.compile(
     rb'^\[([\d.:-]+)\]\[\s*\d+\]TFT: \[Standalone\] BP_Mode_Frontend\d*_C_\d+: '
     rb'Exiting state \[ETFTFrontendState::\w+\], Entering state \[ETFTFrontendState::(Home|Lobby|Journal)\]')
-LOBBY = {b'Frontend', b'SoloMode', b'Matchmaking', b'EndOfGameInterstitial', b'EndOfGameSummary'}
+LOBBY = {b'Frontend', b'SoloMode', b'SocialMode', b'Matchmaking', b'EndOfGameInterstitial', b'EndOfGameSummary'}
 
 
 class MatchLifecycle:

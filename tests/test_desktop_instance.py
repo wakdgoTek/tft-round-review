@@ -129,6 +129,9 @@ class UpdateSafetyTests(unittest.TestCase):
                 patch.object(desktop.game_window, 'window_session', return_value='12:900'):
             self.assertFalse(desktop.update_hold(rec))
             self.assertIn('확인할 수 없어', append('Unknown'))
+            self.assertFalse(append('SocialMode'))
+            self.assertIn('매칭', append('Matchmaking'))
+            self.assertFalse(append('SocialMode'))
             self.assertFalse(append('SoloMode'))
             self.assertIn('매칭', append('Matchmaking'))
             self.assertFalse(append('SoloMode'))

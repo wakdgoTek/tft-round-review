@@ -23,6 +23,58 @@ def screen(name, season=19):
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_party_and_unknown_postgame_transitions_preserve_pending_review(self):
+        from session_store import SessionRoot
+        with tempfile.TemporaryDirectory() as folder:
+            rec = Recorder(Path(folder), lambda: '19.2', None)
+            rec.enabled = True
+            rec.root = SessionRoot(Path(folder))
+            prior = rec.root.begin('previous') / 'example.jpg'
+            prior.store(b'previous frame')
+            rec.processing = ('previous', 1)
+            rec.lifecycle = MatchLifecycle(Path(folder) / 'TFT.log')
+            backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=Mock(), StageReader=Mock())
+            path = rec.lifecycle.path
+            path.write_bytes(transition('Client', 1, 'InGame') + screen('Lobby')
+                             + transition('Client', 10, 'EndOfGameInterstitial')
+                             + transition('Client', 11, 'EndOfGameSummary'))
+            _, first = rec.lifecycle.poll('12:900', force=True)
+            result = rec.lifecycle.result
+            self.assertTrue(first and result)
+            for i, (name, state) in enumerate((('SocialMode', 'lobby'), ('FutureMode', None),
+                                                ('Matchmaking', 'lobby'), ('SocialMode', 'lobby'))):
+                with path.open('ab') as stream:
+                    stream.write(transition('Standalone', 16+i, name))
+                self.assertEqual(rec.lifecycle.poll('12:900', force=True), (state, first))
+                for elapsed in (2, 90):
+                    with patch('game_lifecycle.time.monotonic', return_value=time.monotonic()+elapsed):
+                        rec._capture(backend, 1)
+                self.assertEqual(rec.lifecycle.result, result)
+                self.assertEqual(prior.read_bytes(), b'previous frame')
+                self.assertEqual(rec._capture_generation, 0)
+            backend.WindowFrames.assert_not_called()
+            backend.StageReader.assert_not_called()
+            with path.open('ab') as stream:
+                stream.write(transition('Client', 31, 'InGame'))
+            phase, second = rec.lifecycle.poll('12:900', force=True)
+            self.assertEqual(phase, 'game')
+            self.assertNotEqual(first, second)
+            self.assertIsNone(rec.lifecycle.result)
+
+    def test_late_log_with_stale_start_does_not_promote_window_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = Recorder(Path(folder), lambda: '19.2', None)
+            rec.enabled = True
+            rec.lifecycle = Mock()
+            rec.lifecycle.poll.side_effect = [(None, None), (None, 'prior')]
+            source, stage = Mock(), Mock()
+            backend = SimpleNamespace(window_session=lambda hwnd: '12:900', WindowFrames=lambda hwnd: source,
+                                      StageReader=lambda: stage)
+            rec._capture(backend, 1)
+            source.read.assert_not_called()
+            source.close.assert_called_once()
+            self.assertEqual(rec._capture_generation, 0)
+
     def test_home_without_lobby_subsystem_never_opens_capture_or_replaces_review(self):
         with tempfile.TemporaryDirectory() as folder:
             rec = Recorder(Path(folder), lambda: '19.2', None)
