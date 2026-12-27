@@ -38,11 +38,11 @@ def predict(rows):
     except HTTPError as error:
         if error.code == 429:
             if b'capacity' in error.read(512):
-                raise RuntimeError('공용 AI 무료 한도에 도달했습니다. 다음 날 오전 9시(한국 시간) 이후 다시 시도하세요.') from None
-            raise RuntimeError('공용 AI 요청이 많습니다. 잠시 후 다시 시도하세요.') from None
-        raise RuntimeError('공용 AI 서버가 응답하지 않습니다. 잠시 후 다시 시도하세요.') from None
+                raise RuntimeError('오늘의 온라인 복기 무료 한도에 도달했어요. 내일 오전 9시(한국 시간) 이후 다시 시도하세요.') from None
+            raise RuntimeError('복기 요청이 많아요. 잠시 후 다시 시도하세요.') from None
+        raise RuntimeError('복기 서버가 응답하지 않아요. 잠시 후 다시 시도하세요.') from None
     except (OSError, URLError, ValueError) as error:
-        raise RuntimeError('공용 AI 응답을 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.') from error
+        raise RuntimeError('복기 결과를 받지 못했어요. 연결을 확인한 뒤 다시 시도하세요.') from error
 
 
 def prepare(stage, start, outcome, front, back, rivals, options, risks, number):

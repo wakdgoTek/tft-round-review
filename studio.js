@@ -7,6 +7,7 @@ window.Studio = (()=>{
     'experiment-tab':'M9 3h6M10 3v6l-6 10q-1 2 2 2h12q3 0 2-2L14 9V3M7.5 13.5q2-1 4.5 0t4.5 0M11 17h.1',
     'hub-tab':'M3 20h18M5 16v-4M12 16V9M19 16V6M3 8l5-4 4 1 6-3',
     arrow:'M4 12h15m-6-6 6 6-6 6',
+    settings:'M9 4.7 10 2h4l1 2.7 2 .9 2.6-.9 2 3.6-2 2.3v2.8l2 2.3-2 3.6-2.6-.9-2 .9-1 2.7h-4l-1-2.7-2-.9-2.6.9-2-3.6 2-2.3v-2.8l-2-2.3 2-3.6 2.6.9zM15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 1 1 7.2 0',
     file:'M14 3H5v18h14V8zM14 3v5h5M9 13l3-3 3 3M12 10v7'
   };
   function icon(key){
@@ -26,23 +27,37 @@ window.Studio = (()=>{
     updateBox.classList.toggle('expanded',on);
   };
   version.onclick=()=>expand(!updateBox.classList.contains('expanded'));
+  updateBox.querySelector('.review-utilities').addEventListener('click',e=>{
+    if(!e.target.closest('button'))return;
+    expand(false);
+    if(e.target.id==='demo')get('review-tab').click();
+  },true);
   document.addEventListener('click',e=>{
     if(!version.contains(e.target)&&!updateBox.contains(e.target))expand(false);
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape')expand(false);});
-  btn.onclick=()=>{
-    get('review-tab').click();
+  const preferences=get('recording-preferences');
+  function openSettings(advanced=false){
     if(!get('vault').hidden && !get('vault-open').hidden){
+      get('review-tab').click();
       get(get('vault-quick').hidden?'vault-open':'quick-google').focus();
       return;
     }
-    get('recorder-settings').open=true;
-    get('recorder-enabled').focus();
-  };
+    if(advanced)get('recorder-settings').open=true;
+    if(!preferences.open){
+      get('settings-feedback').textContent='';
+      preferences.showModal();
+    }
+    if(advanced)get('ai-provider').focus();
+  }
+  get('preferences-close').onclick=()=>preferences.close();
+  btn.onclick=()=>openSettings();
   function update(r){
     version.dataset.installed=r.version;
     version.hidden=false;
-    version.textContent=r.phase==='available'?'새 버전 설치':r.phase==='error'?'업데이트 확인':'v'+r.version+'  ▾';
+    version.textContent=r.phase==='available'?'새 버전 설치':r.phase==='error'?'업데이트 확인':'•••';
+    version.title='앱 메뉴 · v'+r.version;
+    updateBox.classList.add('has-updater');
     version.classList.toggle('available',r.phase==='available');
   }
   let last;
@@ -75,7 +90,7 @@ window.Studio = (()=>{
     if(data.enabled) return {mode:'ready',label:'자동 기록 켜짐',detail:'다음 TFT 경기를 기다리는 중입니다.',
       title:data.vault?.available && data.autoAnalyze?'준비 완료 · TFT를 시작하세요':'첫 경기를 기다리고 있어요',hint:data.vault?'경기 후 서버 저장이 끝날 때까지 앱을 열어 두세요. 복기와 기물 부분 사진은 7일간 보관됩니다.':'경기가 끝나면 분석을 마칠 때까지 앱을 열어 두세요. 사진을 제외한 배치와 조언이 이 PC에 저장됩니다.'};
     return {mode:'off',label:'자동 기록 꺼짐',detail:'자동 기록이 꺼져 있습니다.',
-      title:'자동 기록이 꺼져 있어요',hint:'왼쪽에서 자동 기록을 켜거나 저장해 둔 캡처를 직접 추가하세요.'};
+      title:'자동 기록이 꺼져 있어요',hint:'오른쪽 위 설정에서 자동 기록을 켜거나 캡처를 직접 추가하세요.'};
   }
   function state(data,streaming){
     last=[data,streaming];
@@ -107,8 +122,9 @@ window.Studio = (()=>{
       info.mode='review';
     }
     btn.dataset.mode=info.mode;
-    btn.textContent=info.label;
-    btn.title=info.detail+' · 자동 기록 설정';
+    if(btn.textContent!==info.label) btn.replaceChildren(info.label,icon('settings'));
+    btn.title=info.detail+' · 기록 및 계정 설정';
+    btn.setAttribute('aria-label',info.label+' · 기록 및 계정 설정');
     const title=get('welcome-title');
     if(title){
       title.textContent=info.title;
@@ -145,11 +161,12 @@ window.Studio = (()=>{
     btn.dataset.mode='off';
     last=null;
     btn.title='자동 기록 설정';
+    btn.setAttribute('aria-label','기록 상태 확인 중 · 자동 기록 설정');
     btn.textContent='기록 상태 확인 중';
     if(get('welcome-title')){
       get('welcome-title').textContent='기록 상태 확인 중';
       get('welcome-hint').textContent='앱 연결을 다시 확인하고 있어요.';
     }
   }
-  return {state,update,welcome,unavailable};
+  return {state,update,welcome,unavailable,openSettings};
 })();

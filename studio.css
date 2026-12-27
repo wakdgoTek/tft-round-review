@@ -59,9 +59,9 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 #builtin-recovery {padding:9px;border:1px solid #41557b;background:#18243d;border-radius:10px}
 #builtin-recovery button.secondary {width:100%;background:#284066;color:#e4f3ff;border-color:#4a6b97}
 #builtin-recovery p {font-size:11px;line-height:1.5;margin:6px 0 0}
-#recorder-panel .cloud-offer {background:#242646;padding:8px;border:1px solid #424873}
-#recorder-panel .cloud-offer button {width:100%;font-size:12px;padding:5px}
-#recorder-panel .cloud-offer p {font-size:11px}
+#recording-preferences .cloud-offer {background:#242646;padding:8px;border:1px solid #424873}
+#recording-preferences .cloud-offer button {width:100%;font-size:13px;padding:8px}
+#recording-preferences .cloud-offer p {font-size:12px}
 #recorder-settings {color:var(--muted)}
 #recording-rounds button {background:#10172d;color:#d5dfff;border-color:#2b3656}
 #recording-rounds button[aria-pressed=true],.round-filter button[aria-pressed=true],.review-tabs button[aria-pressed=true] {color:white;border-color:#7863cf;background:#433579}
@@ -272,3 +272,180 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 #beta-send-state{font-size:12px;color:#8febda}
 #beta-check #beta-preview{height:135px}
 @media(max-height:760px){#beta-check{padding:14px 18px}#beta-check #beta-preview{height:100px}#beta-check .beta-auto{margin:7px 0;padding:9px 12px}#beta-check label{margin:6px 0}}
+
+/* Player review. Keep navigation, matchup and the selected detail in one workspace. */
+.review-accessible {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+body:has(#review-view:not([hidden])) {background:#0d101a}
+body .bar {background:#111520;border-color:#262c40}
+.bar .view-nav button[aria-pressed=true] {background:#272841;color:#d8d2ff;border-color:transparent;box-shadow:none}
+#capture-state {background:none;border-color:transparent;gap:8px;color:#80dec6}
+#capture-state .line-icon {margin-left:4px;color:#c7cee0}
+#capture-state[data-mode=live] {background:#14372f;color:#7df1cc}
+#check-version {font-size:14px;letter-spacing:1px}
+#app-update.expanded {border:1px solid #363e56;background:#181e30;padding:12px;max-height:calc(100dvh - 70px);overflow:auto;right:max(12px,calc((100% - 1750px)/2))}
+#app-update:not(.has-updater)>:not(.review-utilities) {display:none}
+#app-update .review-utilities {display:flex;flex-wrap:wrap;gap:4px;width:100%}
+#app-update.has-updater .review-utilities {border-bottom:1px solid var(--line);padding-bottom:10px}
+#app-update .review-utilities button {flex:auto;font-size:13px;color:var(--text);background:#242c43;border:0;border-radius:8px;padding:9px}
+.review-utilities button:hover {background:#363957}
+#review-view {margin-block:18px 10px;--edge:#292f42;--surface:#151a29;--muted:#a4aec8}
+#review-view .layout {grid-template-columns:clamp(244px,19vw,290px) minmax(0,1fr);gap:20px}
+#review-view .panel {border:1px solid var(--edge);background:var(--surface);box-shadow:none}
+#review-view #recorder-panel {display:grid;gap:9px;padding:15px}
+#review-view #recorder-panel.needs-login {background:transparent;border:none;padding:0}
+#recorder-panel.needs-login #vault {padding:18px}
+#vault-quick button {white-space:normal;word-break:keep-all;font-size:14px}
+@media(min-width:861px) {
+  #review-view .layout:has(.needs-login) {grid-template-columns:clamp(335px,31vw,392px) minmax(0,1fr)}
+}
+#recorder-panel .history-heading label {font-size:16px;color:#e9edf9;font-weight:700}
+#history-count {font-size:12px;font-weight:500;color:#a5adc9}
+#recording-match {background-color:#1d2436;border-color:#333b50;font-size:13px;padding:10px}
+#match-storage {font-size:12px;color:var(--muted)}
+#match-storage p {padding-top:6px}
+#recorder-panel #recording-analysis-status:empty,#recorder-panel #recorder-status:empty,#settings-feedback:empty,#settings-profile:empty,
+#recorder-panel:not(:has(#recording-rounds button)) .timeline-heading,
+#recorder-panel:not(:has(#recording-match option:not([value=""])))>:is(.history-heading,#recording-match),
+#recorder-panel.needs-login>:is(.history-heading,#recording-match,#match-storage),
+#review-view .history:not(:has(button)) {display:none}
+#review-view #manual-entry:not([open]) {padding:9px 14px;background:transparent;border:none;color:var(--muted);font-size:13px}
+#recorder-panel .timeline-heading {display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:14px;border-top:1px solid var(--edge);margin-top:4px}
+#review-view .timeline-heading h2 {font-size:14px;color:#e2e7f6}
+#recorder-panel #coach-focus {color:#bcafff;background:none;border:0;width:auto;font-size:12px;padding:2px}
+#coach-focus::before {content:'✦';margin-right:4px}
+#round-filter {background:#0f1421;border-radius:8px;gap:1px;padding:3px}
+#round-filter button {color:#99a5c0;font-size:12px;padding-block:6px;border-radius:6px}
+#round-filter button[aria-pressed=true] {background:#2c354b;color:white}
+#round-filter button:hover {color:white}
+#recording-rounds {grid-template-columns:1fr;max-height:clamp(180px,calc(100dvh - 368px),1050px);gap:1px;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-color:#36415a transparent}
+#recording-rounds button {font-size:14px;line-height:1.3;font-weight:600;font-variant-numeric:tabular-nums;border:0;box-shadow:none;background:none;color:#d3dbed;justify-content:flex-start;gap:12px;padding:10px 12px;border-radius:7px;min-height:37px}
+#recording-rounds button::before {content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--outcome,#525f77)}
+#recording-rounds button[data-result="승리"] {--outcome:#5bd9be}
+#recording-rounds button[data-result="패배"] {--outcome:#f08699}
+#recording-rounds button span {margin-left:auto;font-weight:500;font-size:12px;color:#a1acc2}
+#recording-rounds button[aria-pressed=true] {color:white;background:#302d52;box-shadow:inset 3px 0 #a898ff}
+#recording-rounds button[aria-pressed=true] span {color:var(--outcome,#d6d1ff)}
+#recording-rounds button:hover {background:#222a41}
+#recording-preferences {width:min(460px,94vw);max-height:88dvh;overscroll-behavior:contain;background:#161c2c;color:var(--text);padding:0 20px 20px;border:1px solid #3c4561;border-radius:18px;box-shadow:0 24px 90px #0007}
+#recording-preferences::backdrop {background:#070a15bb}
+#recording-preferences[open] {display:grid;gap:14px}
+#recording-preferences>header {position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:14px 0;background:#161c2c;border-bottom:1px solid var(--edge)}
+#recording-preferences #recorder-title {font-size:18px}
+#recording-preferences {--edge:#292f42;--muted:#a4aec8}
+#preferences-close {border:0;background:none;color:#ccd4ea;font-size:23px;padding:0 6px}
+#settings-feedback {color:var(--own)}
+#recording-preferences .preference-group {display:grid;gap:8px}
+#recording-preferences .check {display:flex;align-items:center;gap:9px;font-size:14px}
+#recording-preferences .check input:not(#tft-startup,#recorder-enabled) {width:16px;height:16px;flex-shrink:0}
+#recording-preferences .preference-group .check {margin:0;justify-content:space-between;flex-direction:row-reverse;color:var(--text)}
+#recording-preferences .preference-group input {margin:0}
+#recording-preferences .fine {font-size:12px;line-height:1.65}
+#recording-preferences #recorder-settings {padding-top:12px;border-top:1px solid var(--line)}
+#recording-preferences #recorder-settings summary {color:#e0e6fa;font-size:14px}
+#report {gap:14px;align-items:start}
+#report .review-top {min-width:0;gap:15px;min-height:42px}
+#report .review-top .round-navigation {order:0}
+#report .report-head h2 {font-size:22px;font-weight:700;letter-spacing:-.045em}
+#report .report-head .badge {font-weight:500;border:0;font-size:12px}
+#report .round-navigation button {background:transparent;border:1px solid var(--edge);font-size:17px;width:30px;height:30px;padding:0}
+#report .round-navigation span {font-size:12px;color:var(--muted)}
+#report .metric {background:none;padding:3px 6px}
+#report .review-tabs {position:relative;width:100%;gap:18px;padding:0 4px;border:none;border-radius:0;border-bottom:1px solid var(--edge);background:none;align-items:center}
+#report .review-tabs>button,#report .review-more>summary {padding:8px 2px 12px;border:none;border-radius:0;background:none;color:var(--muted);font-weight:600;font-size:14px;cursor:pointer;line-height:1.4;white-space:nowrap}
+#report .review-tabs>button:hover,#report .review-more>summary:hover {color:white}
+#report .review-tabs>button[aria-pressed=true],#report .review-more.active>summary {color:#c1b3ff;box-shadow:0 2px #a491fc}
+.review-more {position:relative;list-style:none}
+.review-more>summary {list-style:none}
+.review-more>summary::after {content:'';display:inline-block;margin:0 2px 3px 9px;border-right:1.5px solid;border-bottom:1.5px solid;width:6px;height:6px;transform:rotate(45deg)}
+.review-options {position:absolute;z-index:20;top:100%;right:0;display:grid;min-width:152px;padding:6px;background:#20273b;border:1px solid #38415a;border-radius:12px;box-shadow:0 10px 38px #0007}
+#report .review-options button {text-align:left;font-size:13px;padding:9px 12px;color:#d5deef;border:none;background:none}
+#report .review-options button:hover,#report .review-options button[aria-pressed=true] {background:#353957;color:white}
+#report .arena-layout {grid-template-columns:minmax(0,1fr) clamp(295px,31%,428px);gap:16px}
+#report .arena {background:linear-gradient(180deg,#1b1c2b 0%,#141a28 50%,#131f2a);padding:14px 18px 16px}
+#report .arena-grid {width:min(100%,clamp(300px,calc(100dvh - 335px),730px))}
+#report .arena-grid .occupied[data-unidentified]:not(:hover,:focus-visible,[aria-pressed=true],.can-link,.link-focus):before {background:color-mix(in srgb,var(--team) 17%,var(--inside))}
+#report .arena-side {--empty-hex:#324756;--inside:#1a303d;--team:#6ddbc5}
+#report .arena-side.enemy {--empty-hex:#443343;--inside:#2b2130;--team:#f69aaa;border-color:#3b4057}
+#report .arena-grid span.hex-cell:before {background:var(--inside);inset:1px}
+#report .arena-team {padding:7px 0}
+#report .arena-team strong:before {box-shadow:none;border-radius:2px}
+#report .arena-team span,#report .arena-team small {font-weight:500;color:#a1aac2}
+#report .arena-title small {color:#a4aec6}
+#report .arena-legend {font-size:12px;color:#9daac1;white-space:normal;padding:5px 0 8px}
+#report .arena-buttons button {font-size:13px;background:#202b3b;border-color:#38445c;color:#dce3f6;box-shadow:none}
+#report .arena-buttons .primary {background:#6550ce;border-color:#7f69ee;color:white}
+#report .arena-buttons button:hover {filter:brightness(1.2)}
+#report .arena-insights {gap:14px;align-content:start}
+#report .arena-insights :is(.round-brief,.arena-inspect,.arena-reserve,.arena-drill) {border:1px solid var(--edge);background:var(--surface);padding:18px;border-radius:14px;line-height:1.7}
+#report .arena-insights .arena-detail:empty {display:none}
+#report .arena-insights .round-brief {background:linear-gradient(165deg,#22223a,#191d2e 42%,#151a29);border-color:#363750}
+#report .round-brief h2 {font-size:17px;color:#edebff;display:flex;align-items:center;gap:8px}
+#report .round-brief h2::before {content:'✦';color:#b4a4ff}
+#report .round-brief .summary {font-size:14px;color:#c7cfe4;line-height:1.8;margin:10px 0}
+#report .round-brief .analysis-notice {border:none;border-top:1px solid #353b50;border-radius:0;background:none;color:#d4dced;padding:14px 0 0;margin:14px 0 0}
+#report .round-brief .analysis-notice>strong {font-size:15px;color:#e7e4ff}
+#report .round-brief .analysis-notice p {font-size:14px;line-height:1.75;color:#c7cfe4}
+#report .round-brief .coach-more {margin-bottom:0}
+#report .round-brief .coach-more summary {color:#aea6df;font-weight:500}
+#report .arena-insights .arena-reserve {order:0;padding:14px 16px}
+#report .arena-reserve .reserve-row small {color:var(--muted)}
+#report .arena-reserve .reserve-unit {display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:9px;background:#20293c}
+#report .reserve-unit span:last-child {max-width:132px;font-size:12px}
+#report .reserve-unit .reserve-cost {right:auto;left:34px;top:2px;min-width:13px}
+#report .arena-insights:has(.piece-editor:not([hidden])) .arena-reserve:has([draggable=true]) {order:-3}
+#report .arena-insights:has(.link-choices) .arena-reserve {order:-1}
+#report .arena-insights:has(.piece-editor:not([hidden])) .arena-inspect {max-height:clamp(360px,calc(100dvh - 300px),850px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#report .arena-inspect:not(:empty) {order:-2}
+@media(min-width:1300px){
+  #report:has(>.review-top) {grid-template-columns:minmax(0,1fr) auto}
+  #report>.review-top {grid-column:1}
+  #report>.review-tabs {grid-column:2;width:auto;align-self:center;border:0}
+  #report:has(>.review-top)>:not(.review-top,.review-tabs) {grid-column:1/-1}
+  #report .review-tabs>button,#report .review-more>summary {padding-block:9px}
+  #report .arena-grid {width:min(100%,clamp(340px,calc(100dvh - 294px),746px))}
+}
+@media(max-width:1299px){
+  #report {gap:9px}
+  #review-view .layout,#report .arena-layout {gap:12px}
+  #report .arena-layout {grid-template-columns:minmax(0,1fr) clamp(245px,32%,345px)}
+  #report .arena {padding:11px 12px}
+  #report .arena-insights :is(.round-brief,.arena-inspect,.arena-reserve,.arena-drill) {padding:13px}
+}
+@container report (max-width:680px){
+  #report .arena-layout {grid-template-columns:minmax(0,1fr)}
+  #report .review-tabs {gap:12px}
+}
+@media(max-height:740px) and (min-width:861px){
+  #report .round-brief :is(.summary,.analysis-notice p) {font-size:13px;line-height:1.6}
+  #report .round-brief .analysis-notice {margin-top:8px;padding-top:9px}
+  #report .arena-insights .arena-reserve {padding:10px 12px}
+  #report .arena-reserve .reserve-row {margin-top:3px}
+  #report .arena-insights {gap:9px}
+  #report .arena-legend {padding:0;font-size:11px}
+  #report .arena-grid {width:min(100%,clamp(310px,calc(100dvh - 316px),430px))}
+}
+@media(max-width:860px) {
+  #review-view .layout {grid-template-columns:minmax(0,1fr)}
+  #review-view {margin-block:10px}
+  #recording-rounds {grid-template-columns:repeat(auto-fit,minmax(100px,1fr));max-height:136px}
+  #recording-rounds button {font-size:12px;padding:6px;gap:4px}
+  #recording-rounds button span {font-size:10px}
+  #report .review-tabs {gap:10px}
+  #report .review-tabs>button,#report .review-more>summary {font-size:12px}
+  #report .review-top {flex-wrap:wrap;gap:6px}
+  #report .review-top>.panel {flex-basis:220px}
+  #report .review-more {position:static}
+  .review-options {right:0}
+  #review-view #manual-entry:not([open]) {padding-block:2px}
+  #review-view #recorder-panel:has(#recording-rounds button) {display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:9px 12px}
+  #recorder-panel:has(#recording-rounds button) #recording-match {width:auto;flex:1 0 170px;padding:6px;font-size:12px}
+  #recorder-panel:has(#recording-rounds button) .timeline-heading {padding:0;border:0;margin:0}
+  #recorder-panel:has(#recording-rounds button) :is(.timeline-heading h2,.history-heading label) {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #round-filter {flex:1 0 min(100%,212px)}
+  #recording-rounds:has(button) {display:flex;width:100%;scrollbar-gutter:auto;overflow-x:auto;max-height:none}
+  #recording-rounds button {flex-shrink:0;min-width:52px;justify-content:center}
+  #recording-rounds button[aria-pressed=false] span {display:none}
+  #recording-rounds button[aria-pressed=true] {box-shadow:inset 0 -2px #a898ff}
+  #review-view aside:has(#recording-rounds button) {gap:4px}
+  #review-view aside:has(#recording-rounds button) #manual-entry:not([open]) {font-size:11px}
+}

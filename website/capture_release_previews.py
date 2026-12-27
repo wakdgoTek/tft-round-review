@@ -88,10 +88,12 @@ def capture(output):
                 page.set_default_timeout(12_000)
                 page.route('**/api/catalog/refresh', lambda route: route.fulfill(json=catalog))
                 page.goto(f'http://127.0.0.1:{server.server_port}/', wait_until='domcontentloaded')
+                page.locator('#check-version').click()
                 page.locator('#demo').click()
                 page.locator('#report .arena-grid[data-ready] .local-face').first.wait_for()
                 save_preview(page, output / 'hexnote-review.png')
 
+                page.locator('#check-version').click()
                 page.locator('#experiment-example').click()
                 page.get_by_role('button', name='대안 3개 비교').click()
                 page.locator('.xp-result').wait_for()

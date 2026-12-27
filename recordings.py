@@ -1797,7 +1797,7 @@ class Recorder:
                 group.update(review=report, reviewFrames=names, error='')
         except Exception as error:
             match['analysisError'] = (str(error) if isinstance(error, (ValueError, RuntimeError))
-                                      else '공용 AI 결과를 읽지 못했습니다. 다시 시도해 주세요.')
+                                      else '복기 결과를 읽지 못했어요. 다시 시도해 주세요.')
             for group, _, _ in prepared:
                 group['error'] = match['analysisError']
         if match['analysisError'] or not auto_targets(match):

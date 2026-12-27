@@ -169,9 +169,9 @@
       if (currentMatch !== game) return;
       if (data.linked) actions.append(button(`연결된 자동 기록${data.roundCount ? ` · 라운드 복기 ${data.roundCount}개` : ''}`, () => RecordingView.open(data.linked)));
       if (data.cloud) {
-        ai.replaceChildren(element('h3', '공용 AI 복기'), element('p', data.linked ?
+        ai.replaceChildren(element('h3', '라운드 복기'), element('p', data.linked ?
           '연결된 자동 기록을 열면 라운드별 배치와 연승·연패를 볼 수 있어요.' :
-          '공용 AI는 앱이 직접 기록한 경기에서 사용할 수 있어요. 전적 정보만으로는 라운드 배치를 복원할 수 없습니다.', 'subtle'));
+          '헥스노트로 기록한 경기에서 라운드별 배치와 조언을 볼 수 있어요.', 'subtle'));
         return;
       }
       if (!data.analysis) {

@@ -44,12 +44,18 @@
       <button id="lab-tab" class="secondary" type="button" aria-pressed="false"><span aria-hidden="true">⬡</span> 덱 연구실</button>
     </nav>
     <div class="sys-tools">
-      <button id="capture-state" hidden type="button" title="자동 기록 설정"></button>
-      <button id="check-version" hidden type="button" aria-controls="app-update" aria-expanded="false" title="업데이트 및 창 메뉴" aria-label="업데이트 및 창 메뉴"></button>
+      <button id="capture-state" hidden type="button" aria-haspopup="dialog" aria-controls="recording-preferences" title="기록 및 계정 설정"></button>
+      <button id="check-version" type="button" aria-controls="app-update" aria-expanded="false" title="앱 메뉴" aria-label="앱 메뉴">•••</button>
     </div>
   </header>
-  <section id="app-update" class="app-update panel" aria-label="앱 업데이트" hidden>
-    <div>
+  <section id="app-update" class="app-update panel" aria-label="앱 메뉴">
+    <div class="review-utilities">
+      <button id="lesson-open" type="button">운영 강의</button>
+      <button id="demo" type="button">예시 복기</button>
+      <button id="experiment-example" type="button">교전 실험 예시</button>
+      <button id="beta-open" type="button" hidden>기록 점검</button>
+    </div>
+    <div class="update-info">
       <strong id="app-update-version"></strong>
       <p id="app-update-status" class="fine" role="status" aria-live="polite"></p>
       <p id="app-update-meta" class="fine"></p>
@@ -99,21 +105,60 @@
     <p class="fine">직접 제보할 때만 복사하세요. 선택한 항목과 이 텍스트는 자동 전송되지 않아요.</p>
     <footer><span id="beta-result" role="status"></span><button class="primary" type="button" id="beta-copy">점검 내용 복사</button></footer>
   </dialog>
-  <main id="review-view">
-    <section class="intro review-intro">
-      <div class="intro-copy">
-        <h1>라운드 복기</h1>
-        <p>전투 배치, 덱 전환, 골드 운용을 돌아보세요.</p>
-        <button id="experiment-example" class="primary" type="button">60초 예시 실험</button>
-        <button id="beta-open" class="secondary" type="button" hidden>기록 점검</button>
-        <button id="lesson-open" class="secondary" type="button">운영 강의</button>
-        <button id="demo" class="secondary" type="button">예시 분석 보기</button>
+  <dialog id="recording-preferences" aria-labelledby="recorder-title">
+    <header><h2 id="recorder-title">기록 및 계정 설정</h2>
+      <button id="preferences-close" type="button" aria-label="설정 닫기">×</button>
+    </header>
+    <p id="settings-feedback" class="fine" role="status"></p>
+    <div id="settings-profile"></div>
+    <div class="preference-group">
+      <div id="tft-startup-option" hidden>
+        <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
+        <p id="tft-startup-info" class="fine" role="status">TFT를 열면 헥스노트가 최소화 상태로 시작돼요.</p>
       </div>
-      <img class="review-mascot" src="/review-mascot.webp" width="768" height="576" alt="">
-    </section>
+      <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
+      <p class="fine" id="memory-policy" hidden>저장 완료까지 앱을 열어 두세요. 원본은 다음 경기나 종료 시 사라져요.</p>
+    </div>
+    <div id="cloud-offer" class="cloud-offer" hidden>
+      <button type="button" class="secondary" id="enable-cloud">무료 자동 복기 사용</button>
+      <p class="fine">자동 기록과 분석을 켜고 위치·연승·장비 개수 등을 분석 서버로 보냅니다.</p>
+    </div>
+    <details id="recorder-settings" class="context"><summary>복기 설정</summary>
+      <label>분석 방식<select id="ai-provider">
+        <option value="builtin">기본 복기 · 설치 없이 이 PC에서</option>
+        <option value="cloud">온라인 복기 · 무료</option>
+        <option value="local">이 PC에서 분석 · API 요금 없음</option>
+        <option value="openai">OpenAI · API 사용료 별도</option>
+      </select></label>
+      <p id="builtin-help" class="fine" hidden>별도 설치나 키 없이 체력 막대와 장비, 기물 외형을 대조하고 배치 규칙으로 연습을 추천합니다.</p>
+      <p id="cloud-ai-help" class="fine" hidden>사진과 닉네임 없이 경기 수치만 서버에 보내요. 무료 한도에 도달하면 나중에 다시 시도할 수 있어요.</p>
+      <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
+      <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
+      <div id="developer-stats" hidden>
+      <label class="check"><input id="share-stats" type="checkbox"> 인식 개선 통계 공유 (선택)</label>
+      <p class="fine">저장 후 시작한 경기부터 구간별 교전·상대 체력 막대·식별 기물·장비 착용자 수와 직접 수정한 경기 수만 Cloudflare로 전송합니다. 원본·이름·ID는 제외됩니다. 해제 후 저장하면 전송이 중지됩니다. 이미 합산된 통계는 개별 삭제할 수 없습니다.</p>
+      </div>
+      <div id="meta-settings" hidden>
+      <label class="check"><input id="study-consent" type="checkbox"> 메타덱 연구 참여 (선택)</label>
+      <p class="fine">저장 이후 시작한 일반·랭크 경기의 8인 결과에서 핵심 기물 3인 조합과 기물별 장비의 등장·순방·1위 횟수만 Cloudflare에 보냅니다. 사진, 닉네임, 경기 ID는 제외해요. 요청 제한에는 IP를 씁니다. 합계는 최대 90일 보관하며 개인별 삭제는 불가능합니다. 해제 후 저장하면 중지됩니다. 자동 기록을 꺼도 연구에 참여할 수 있어요.</p>
+      <p class="fine" id="study-notice" role="status"></p>
+      </div>
+      <div id="openai-settings">
+      <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
+      <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>
+      <p class="fine">경기 후 선택한 캡처를 OpenAI의 이미지 분석 모델에 보냅니다. 화면에서 확인한 배치와 패치 자료를 바탕으로 조언하며, 라운드마다 API 요금이 적용됩니다.</p>
+      </div>
+      <div class="recording-actions">
+        <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
+        <button id="recorder-forget" class="secondary" type="button" hidden>키 삭제</button>
+      </div>
+    </details>
+  </dialog>
+  <main id="review-view">
+    <h1 class="review-accessible">라운드 복기</h1>
     <div class="layout">
       <aside>
-        <section id="recorder-panel" class="panel recorder-panel" aria-labelledby="recorder-title" hidden>
+        <section id="recorder-panel" class="panel recorder-panel" aria-label="경기 기록" hidden>
           <section id="vault" hidden aria-labelledby="vault-title">
             <div class="vault-head"><img src="/app.ico" alt="" width="38" height="38">
               <div><strong id="vault-title">내 복기 보관함</strong><span id="vault-state" role="status"></span></div>
@@ -221,60 +266,19 @@
             <button type="button" id="vault-google" class="secondary" disabled>추가 동의 없이 Google로 시작</button>
             <p id="vault-progress" role="status"></p>
           </dialog>
-          <h2 id="recorder-title">자동 경기 기록</h2>
           <details id="first-match-guide" class="first-match" hidden>
             <summary id="first-match-label">첫 경기 준비 · 3단계</summary>
             <ol>
               <li>이 창을 최소화하세요. 닫으면 기록이 멈춰요.</li>
               <li>게임 시작 후 아이콘의 초록 점과 기록 장수를 확인하세요. 노랑은 지연, 빨강은 오류예요.</li>
-              <li>보라색 분석 표시가 끝나면 아래 기록한 경기에서 복기를 여세요.</li>
+              <li>분석이 끝나면 아래 목록에서 경기를 선택하세요.</li>
             </ol>
             <p class="fine">기본 복기는 무료로 PC에서 처리해요. 통계 공유와 연구 참여는 선택이에요.</p>
           </details>
-          <div id="tft-startup-option" hidden>
-            <label class="check"><input id="tft-startup" type="checkbox" aria-describedby="tft-startup-info"> TFT를 켜면 헥스노트 자동 실행</label>
-            <p id="tft-startup-info" class="fine" role="status">TFT를 열면 헥스노트가 최소화 상태로 시작돼요.</p>
-          </div>
-          <label class="check"><input id="recorder-enabled" type="checkbox"> TFT 게임 창 자동 기록</label>
-          <p class="fine" id="memory-policy" hidden>저장 완료까지 앱을 열어 두세요. 원본은 다음 경기나 종료 시 사라져요.</p>
           <p class="fine analysis-failed" id="archive-alert" role="alert" hidden></p>
           <p id="recorder-status" class="fine" role="status"></p>
-          <div id="cloud-offer" class="cloud-offer" hidden>
-            <button type="button" class="secondary" id="enable-cloud">공용 AI로 전환</button>
-            <p class="fine">전환하면 자동 기록과 분석이 켜지고, 위치·연승·장비 개수 등을 공용 AI로 보냅니다.</p>
-          </div>
-          <details id="recorder-settings" class="context"><summary>복기 설정</summary>
-            <label>분석 방식<select id="ai-provider">
-              <option value="builtin">기본 복기 · 설치 없이 이 PC에서</option>
-              <option value="cloud">공용 AI · 무료 · 설치 불필요</option>
-              <option value="local">이 PC에서 분석 · API 요금 없음</option>
-              <option value="openai">OpenAI · API 사용료 별도</option>
-            </select></label>
-            <p id="builtin-help" class="fine" hidden>별도 설치나 키 없이 체력 막대와 장비, 기물 외형을 대조하고 배치 규칙으로 연습을 추천합니다.</p>
-            <p id="cloud-ai-help" class="fine" hidden>사진과 닉네임 없이 경기 수치만 서버에 보내요. 무료 한도에 도달하면 나중에 다시 시도할 수 있어요.</p>
-            <p id="local-ai-help" class="fine" hidden>Ollama와 qwen3-vl:4b-instruct가 필요합니다. 설치 후 <code>ollama pull qwen3-vl:4b-instruct</code>로 모델을 받으세요. 복기 중 GPU와 메모리를 사용합니다. 자동 분석을 끄면 원하는 라운드만 분석할 수 있습니다.</p>
-            <label class="check"><input id="recorder-auto" type="checkbox"> 경기 종료 후 라운드 자동 분석</label>
-            <div id="developer-stats" hidden>
-            <label class="check"><input id="share-stats" type="checkbox"> 인식 개선 통계 공유 (선택)</label>
-            <p class="fine">저장 후 시작한 경기부터 구간별 교전·상대 체력 막대·식별 기물·장비 착용자 수와 직접 수정한 경기 수만 Cloudflare로 전송합니다. 원본·이름·ID는 제외됩니다. 해제 후 저장하면 전송이 중지됩니다. 이미 합산된 통계는 개별 삭제할 수 없습니다.</p>
-            </div>
-            <div id="meta-settings" hidden>
-            <label class="check"><input id="study-consent" type="checkbox"> 메타덱 연구 참여 (선택)</label>
-            <p class="fine">저장 이후 시작한 일반·랭크 경기의 8인 결과에서 핵심 기물 3인 조합과 기물별 장비의 등장·순방·1위 횟수만 Cloudflare에 보냅니다. 사진, 닉네임, 경기 ID는 제외해요. 요청 제한에는 IP를 씁니다. 합계는 최대 90일 보관하며 개인별 삭제는 불가능합니다. 해제 후 저장하면 중지됩니다. 자동 기록을 꺼도 연구에 참여할 수 있어요.</p>
-            <p class="fine" id="study-notice" role="status"></p>
-            </div>
-            <div id="openai-settings">
-            <label>OpenAI API 키<input id="recorder-key" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false"></label>
-            <label class="check"><input id="recorder-remember-key" type="checkbox"> 이 PC에 키 저장</label>
-            <p class="fine">경기 후 선택한 캡처를 OpenAI의 이미지 분석 모델에 보냅니다. 화면에서 확인한 배치와 패치 자료를 바탕으로 조언하며, 라운드마다 API 요금이 적용됩니다.</p>
-            </div>
-            <div class="recording-actions">
-              <button id="recorder-save" class="secondary" type="button">분석 설정 저장</button>
-              <button id="recorder-forget" class="secondary" type="button" hidden>키 삭제</button>
-            </div>
-          </details>
           <div class="history-heading">
-            <label for="recording-match">기록한 경기 <span id="history-count"></span></label>
+            <label for="recording-match">내 경기 <span id="history-count"></span></label>
             <button type="button" id="history-more" class="secondary" hidden>전체 보기</button>
           </div>
           <select id="recording-match"><option value="">저장된 경기 선택</option></select>
@@ -282,11 +286,15 @@
           <button type="button" id="latest-match" class="secondary" hidden>최근 경기 열기</button>
           <button id="recorder-analyze-match" class="secondary" type="button" hidden>남은 라운드 AI 분석</button>
           <p id="recording-analysis-status" class="fine" aria-live="polite"></p>
+          <details id="match-storage" hidden><summary>저장 정보</summary><p class="fine"></p></details>
           <div id="builtin-recovery" hidden>
             <button id="recover-builtin" class="secondary" type="button">남은 구간 기본 복기</button>
             <p class="fine">이 경기만 키 없이 PC에서 처리해요. 기존 복기와 다음 경기의 AI 설정은 유지됩니다.</p>
           </div>
-          <button id="coach-focus" class="secondary" type="button" hidden></button>
+          <div class="timeline-heading">
+            <h2>라운드</h2>
+            <button id="coach-focus" class="secondary" type="button" hidden></button>
+          </div>
           <div class="round-filter" id="round-filter" hidden>
             <button type="button" aria-pressed="true" data-filter="">전체</button>
             <button type="button" aria-pressed="false" data-filter="승리">승리</button>

@@ -138,6 +138,11 @@ const RecordingView = (() => {
     byId('meta-settings').hidden=false;
     byId('beta-open').hidden=!!v;
     if(!v)return;
+    const profile=byId('settings-profile');
+    const vault=byId('vault');
+    if(v.connected && vault.parentElement!==profile)profile.append(vault);
+    if(!v.connected && vault.parentElement===profile)panel.prepend(vault);
+    panel.classList.toggle('needs-login',!v.connected);
     if(!byId('account-diagnostics').contains(opt)){
       byId('account-diagnostics').append(opt.closest('section'));
       byId('account-beta-info').append(byId('beta-policy'));
@@ -491,9 +496,10 @@ const RecordingView = (() => {
       const streaming = data.matches.find(match => match.status === 'recording');
       const captureState = Studio.state(data,streaming);
       analyzeMatch.textContent = data.provider==='builtin' ? '남은 라운드 복기' : '남은 라운드 AI 분석';
-      status.textContent = [captureState, data.message, data.provider === 'cloud' ? (data.autoAnalyze && data.enabled ? '무료 AI 자동 복기 켜짐' : '공용 AI · 무료') : data.provider==='builtin' ? '기본 복기 · PC 내 처리' : keyless ? '로컬 AI · API 요금 없음' :
-        data.autoAnalyze && !data.keyReady ? '분석 설정에 OpenAI API 키를 입력해 주세요.' : ''].filter(Boolean).join(' ');
-      if(data.vault&&!data.vault.available)status.textContent=data.vault.connected?'서버 보관 대기 중':'로그인하면 자동 기록을 시작해요.';
+      const mode=byId('capture-state').dataset.mode;
+      const keyHint=!keyless && data.autoAnalyze && !data.keyReady ? '설정에서 OpenAI API 키를 입력해 주세요.' : '';
+      status.textContent = [data.archiveNotice ? '' : ['live','warning','review'].includes(mode) ? captureState : '',
+        data.message, keyHint].filter(Boolean).join(' ');
       if (data.historyUnavailable) return;
       historyMore.hidden = total <= data.matches.length;
       byId('history-count').textContent = total ? (historyMore.hidden ? total : data.matches.length + '/' + total) + '판' : '';
@@ -507,7 +513,10 @@ const RecordingView = (() => {
           const captureCount = match.archived ? ` · 복기 ${match.analyzed}개` :
             Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
           const state = match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
-          matchSelect.add(new Option(`${date} · ${state} · ${match.rounds}구간${captureCount}`, match.id));
+          const label=match.recoveredEnd ? '종료 복구' : match.archived || match.status==='complete' ? match.rounds+' 라운드' : state;
+          const option=new Option(`${date}  ·  ${label}`, match.id);
+          option.title=`${date} · ${state} · ${match.rounds}구간${captureCount}`;
+          matchSelect.add(option);
         }
         matchSelect.value = data.matches.some((row) => row.id === current) ? current : data.matches[0]?.id || '';
       }
@@ -565,10 +574,12 @@ const RecordingView = (() => {
     } finally {
       saving = false;
       button.disabled = false;
-      if (failed) (metaOnly ? byId('study-notice') : status).textContent = failed;
+      const feedback=byId('settings-feedback');
+      if (failed) (metaOnly ? byId('study-notice') : feedback).textContent = failed;
       else {
         await refresh();
         if(metaOnly)byId('study-notice').textContent = '연구 설정을 저장했어요.';
+        else feedback.textContent='설정을 저장했어요.';
       }
     }
   }
@@ -694,14 +705,16 @@ const RecordingView = (() => {
   async function queueReview(index, builtin = false) {
     if (!match || busy() || recoverBuiltin.disabled) return;
     if (!builtin && provider.value !== currentState?.provider) {
-      byId('recorder-settings').open = true;
+      Studio.openSettings(true);
+      byId('settings-feedback').textContent = '분석 설정을 먼저 저장해 주세요.';
       analysisStatus.textContent = '분석 설정을 먼저 저장해 주세요.';
       return;
     }
     const keyless = builtin || currentState?.provider !== 'openai';
     const key = keyless ? '' : keyField.value.trim() || byId('api-key').value.trim();
     if (!keyless && !key && !currentState?.keyReady) {
-      byId('recorder-settings').open = true;
+      Studio.openSettings(true);
+      byId('settings-feedback').textContent = 'OpenAI API 키를 입력한 뒤 다시 분석해 주세요.';
       keyField.focus();
       analysisStatus.textContent = 'OpenAI API 키를 입력한 뒤 다시 분석해 주세요.';
       return;
@@ -1024,10 +1037,18 @@ const RecordingView = (() => {
     const list=byId('recording-rounds');
     const active=list.querySelector('[aria-pressed="true"]');
     if(!active || active.hidden)return;
+    if(list.scrollWidth>list.clientWidth+1){
+      const x=active.getBoundingClientRect().left-list.getBoundingClientRect().left;
+      if(x<0 || x+active.offsetWidth>list.clientWidth)
+        list.scrollLeft+=x+(active.offsetWidth-list.clientWidth)/2;
+    }
     const diff=active.getBoundingClientRect().top-list.getBoundingClientRect().top;
     if(diff<0 || diff+active.offsetHeight>list.clientHeight)
       list.scrollTop+=diff-list.clientHeight/2+active.offsetHeight/2;
   }
+  // A narrow window uses a horizontal timeline. Keep the same round in view
+  // when switching between the vertical and horizontal lists.
+  new ResizeObserver(listSelection).observe(byId('recording-rounds'));
   function inFilter(round) {
     return activeFilter==='check' ? issues.has(round.index) :
       !activeFilter || MatchSummary.result(round)===activeFilter;
@@ -1080,6 +1101,8 @@ const RecordingView = (() => {
     const matchId = matchSelect.value;
     recoveryPanel.hidden = true;
     byId('coach-focus').hidden = true;
+    const storage=byId('match-storage');
+    storage.hidden=true;
     if (!matchId) {
       if (report.querySelector('.recording-evidence,.archive-navigation'))
         report.replaceChildren(element('p', '저장된 경기를 선택해 주세요.', 'empty'));
@@ -1113,7 +1136,8 @@ const RecordingView = (() => {
       const focus = byId('coach-focus');
       focus.hidden = !highlight;
       if (highlight) {
-        focus.textContent = '✦ 먼저 볼 라운드 · ' + highlight.stage + ' 열기';
+        focus.textContent = '추천 ' + highlight.stage;
+        focus.title = '먼저 볼 라운드 열기';
         focus.onclick = () => showRound(highlight);
       }
       const labeled = match.groups.filter(r => r.stage);
@@ -1131,7 +1155,12 @@ const RecordingView = (() => {
         match.archived ? '보관된 복기 · 사진 제외' :
         savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :
         savedRow?.savedReview ? '완료된 조언 저장됨' : '';
-      analysisStatus.textContent = [saved,progress, pending, recovery, match.analysisError, waitingForKey].filter(Boolean).join(' · ');
+      const showProgress=pending || recovery || match.analysisError || waitingForKey || match.autoPending || missing;
+      analysisStatus.textContent = showProgress ? [progress,pending,recovery,match.analysisError,waitingForKey].filter(Boolean).join(' · ') : '';
+      storage.hidden=match.status==='recording' || (!saved && !labeled.length);
+      storage.querySelector('summary').textContent=saved ? '보관 정보' : '기록 정보';
+      storage.querySelector('p').textContent=[saved,progress].filter(Boolean).join(' · ');
+      if(switched)storage.open=false;
       if (match.analysisError?.includes('새 키')) byId('recorder-settings').open = true;
       analysisStatus.classList.toggle('analysis-failed', Boolean(match.analysisError && !pending));
       analyzeMatch.hidden = match.archived || match.status === 'recording' || !match.groups.some((round) => round.stage && !round.review);

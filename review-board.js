@@ -230,6 +230,14 @@ const ReviewBoard = (() => {
     const detail=element('section','','arena-inspect arena-detail');
     const tabs=element('nav','','review-tabs');
     tabs.setAttribute('aria-label','복기 항목');
+    const more=element('details','','review-more');
+    const summary=element('summary','더보기');
+    const options=element('div','','review-options');
+    more.append(summary,options);
+    more.onkeydown=e=>{
+      if(e.key==='Escape'){more.open=false;summary.focus();}
+    };
+    more.onfocusout=e=>{if(!more.contains(e.relatedTarget))more.open=false;};
     const toolbar=element('div','','arena-tools');
     const legend=element('div','','arena-legend');
     const tray=element('div','','arena-reserve');
@@ -251,10 +259,17 @@ const ReviewBoard = (() => {
         page.hidden=page!==which;
         b.setAttribute('aria-pressed',String(page===which));
       }
+      const selected=options.querySelector('[aria-pressed="true"]');
+      summary.textContent=selected?.textContent||'더보기';
+      more.classList.toggle('active',!!selected);
+      more.open=false;
     }
-    function tab(name,page) {
-      const b=button(name,()=>activate(page));
-      tabs.append(b);
+    function tab(name,page,secondary=false) {
+      const b=button(name,()=>{
+        activate(page);
+        if(secondary)summary.focus({preventScroll:true});
+      });
+      (secondary?options:tabs).append(b);
       pages.push([page,b]);
       page.hidden=true;
     }
@@ -271,8 +286,9 @@ const ReviewBoard = (() => {
       tab('덱·운영 코칭',coaching);
       info.append(lessonBrief);
     }
-    if(!review.viewBlocked) for(const [name,page] of sections) tab(name,page);
-    if(source?.evidence) tab('원본 캡처',source.evidence);
+    if(!review.viewBlocked) for(const [name,page] of sections) tab(name,page,true);
+    if(source?.evidence) tab('원본 캡처',source.evidence,true);
+    if(options.childElementCount)tabs.append(more);
     const top=element('div','','review-top');
     if(nav) top.append(nav);
     top.append(heading);
@@ -983,10 +999,12 @@ const ReviewBoard = (() => {
       if(sparse)state.textContent='이름 표시 '+named+'/'+total+'칸 · 교전 중 이동 가능';
       state.classList.toggle('arena-sparse',sparse);
       compare.hidden=!sparse;
-      legend.textContent=(inferred?'?  미확인   ·   ≈  이름 추정   ·   ':'')+'테두리  코스트   ·   별  성급';
+      legend.textContent=total ? '기물을 눌러 장비 확인'+(inferred?'　·　? 이름 확인　·　≈ 추정':'') : '';
+      legend.title='테두리 색은 코스트, 별은 성급입니다.';
       toLab.disabled=!total;
       experiment.disabled=Boolean(review.viewBlocked);
-      detail.replaceChildren(element('strong','기물 살펴보기'),element('p',total?'기물을 눌러 장비와 근거를 확인하세요. 물음표를 누르면 후보를 비교하고 이름을 고칠 수 있어요.':'양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
+      detail.replaceChildren();
+      if(!total)detail.append(element('strong','배치 확인 대기'),element('p','양쪽 위치를 확인할 수 있는 교전 화면이 필요합니다.'));
       for (const team of [1,0]) {
         const side=teams[team];
         const editable=inferred && side.units!==original[team].units;
@@ -1020,6 +1038,10 @@ const ReviewBoard = (() => {
         }
         const sourceText=element('small',side.coverage);
         sourceText.title=side.source||'';
+        if(side.coverage==='일부 확인' && counts[team]<side.units.length) {
+          sourceText.hidden=true;
+          tag.title=[side.coverage,side.source].filter(Boolean).join(' · ');
+        }
         tag.append(sourceText);
         if(team)half.append(tag);
         const cells=new Map(side.units.map(u=>[u.row*10+u.column,u]));
@@ -1114,7 +1136,7 @@ const ReviewBoard = (() => {
         grid.append(half);
         if(side.unplaced.length){
           const band=element('div','','reserve-row');
-          band.append(element('small',titles[team]+(link.targets.length?' · 초상화를 눌러 위치 선택 · ? 칸에 드래그':'')));
+          band.append(element('small',titles[team]+(link.targets.length?' · ? 칸에 끌어 놓기':'')));
           for(const u of side.unplaced){
             const b=button('',event=>{
               inspect(u,team,b);
@@ -1144,7 +1166,7 @@ const ReviewBoard = (() => {
           tray.append(band);
         }
       }
-      if(grid.querySelector('[draggable=true]'))legend.textContent+='   ·   드래그로 이름 이동 · 장비는 제자리';
+      if(grid.querySelector('[draggable=true]'))legend.textContent+='　·　드래그로 이름만 이동';
       tray.hidden=!pending;
       if(pending)tray.prepend(element('strong','위치 미확인 · '+pending));
       if(source?.evidence&&!total&&!waiting){
@@ -1190,7 +1212,7 @@ const ReviewBoard = (() => {
           const page=root.querySelector('[data-round-actions]');
           const render=target=>{
             const expanded=target.querySelector('.coach-more')?.open;
-            target.replaceChildren(element('strong','교전 복기 · '+plan.title));
+            target.replaceChildren(element('strong',plan.title));
             let body=target;
             if(target===box){
               const links=coachTargets(plan);

@@ -191,6 +191,17 @@ function roundLabel(data) {
   return stage && stage !== '미확인' ? `${stage} 라운드` : '라운드 미확인';
 }
 
+// Older reviews store the same placement template as a full sentence.
+// Keep custom advice intact and retain the source wording under evidence.
+function placementSummary(text) {
+  const found=/^체력 막대 기준으로 아군 전열의 중심은 (왼쪽|중앙|오른쪽), 후열은 (왼쪽|중앙|오른쪽)입니다\. 상대는 (왼쪽|중앙|오른쪽)에 무게를 뒀습니다\.$/.exec(text);
+  if(!found)return text;
+  const [,front,back,enemy]=found;
+  if(front===back && front===enemy)return `양쪽 모두 ${front}에 집중한 것으로 보여요.`;
+  if(front===back)return `내 전열과 후열은 ${front}, 상대는 ${enemy}에 집중한 것으로 보여요.`;
+  return `내 전열은 ${front}, 후열은 ${back}에 있었고 상대는 ${enemy}에 집중한 것으로 보여요.`;
+}
+
 function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const cloud = data.analysisProvider === 'cloud';
   const compact = cloud || data.analysisProvider === 'local';
@@ -200,7 +211,8 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const heading = section(example ? `예시 · ${roundLabel(data)}` : roundLabel(data));
   const header = element('div', '', 'report-head');
   header.append(heading.firstChild, element('span', estimate ? verdict + ' 추정 · 다음 라운드 근거' : `${verdict} · 확신 ${data.confidence}`, `badge ${verdictTone}`));
-  heading.append(header, element('p', data.summary, 'summary'));
+  const summary=data.viewBlocked ? data.summary : placementSummary(data.summary);
+  heading.append(header, element('p', summary, 'summary'));
   const metrics = element('div', '', 'metrics');
   for (const [key, label] of Object.entries({health: '체력', gold: '골드', level: '레벨'})) {
     const metric = element('div', '', 'metric');
@@ -218,20 +230,20 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
       streak.classList.add('compare-streak');
       streak.title = '연속 기록 캡처 비교';
     }
-    streak.append(element('small', (estimate ? '교전 전 → ' + estimate.stage : '교전 전 → 종료') +
-      (compare ? ' · 비교 ↗' : ' · 추정')),
+    streak.append(element('small', compare ? '연속 기록 비교 ↗' : '연속 기록 추정'),
       element('strong', data.streak + ' → ' + (estimate?.streak || data.endStreak || '미확인')));
     metrics.append(streak);
   }
   heading.append(metrics);
   if (data.analysisModel && Array.isArray(data.perspectives)) {
-    const method = element('details', '', 'context');
+    const method = element('details', '', 'context analysis-method');
     const local = data.analysisProvider === 'local';
-    method.append(element('summary', (data.builtin ? '기본 복기 근거 · ' : 'AI 분석 근거 · ') + (cloud ? '공용 AI / ' : local ? '이 PC / ' : 'OpenAI / ') + data.analysisModel),
-      element('p', data.viewBlocked ? data.viewBlockedReason || '접힌 상점이 감지된 장면은 자동 복기에서 제외했습니다. 이 구간의 캡처는 AI에 보내지 않았습니다.' : data.builtin ? '이 PC에서 체력 막대, 전열 간격과 연승·연패 표시를 읽고 위치에 맞는 연습을 고릅니다. 생성형 AI를 사용하지 않습니다.' : cloud ? 'PC에서 추정한 위치와 연승·연패 등 숫자로 공용 AI가 배치 연습을 고릅니다. 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
+    method.append(element('summary', '분석 방법과 참고 장면'),
+      element('small', (data.builtin ? '기본 복기' : cloud ? '온라인 복기' : local ? '내 PC' : 'OpenAI') + ' · ' + data.analysisModel),
+      element('p', data.viewBlocked ? data.viewBlockedReason || '접힌 상점이 감지된 장면은 자동 복기에서 제외했습니다. 이 구간의 캡처는 AI에 보내지 않았습니다.' : data.builtin ? '이 PC에서 체력 막대, 전열 간격과 연승·연패 표시를 읽고 위치에 맞는 연습을 고릅니다. 생성형 AI를 사용하지 않습니다.' : cloud ? '기물 위치와 연승·연패 등 경기 수치를 토대로 배치 연습을 추천합니다. 분석 서버에 캡처 원본은 전송하지 않습니다. 골드 운용은 조건별 안내입니다.' : local ? '화면에서 체력 막대와 연승·연패 표시를 읽습니다. 교전 후보가 있으면 이 PC의 AI가 배치 연습을 고릅니다. 골드 운용은 조건별 비교입니다.' :
         '모델이 캡처의 플레이어 표시와 기물 위치를 읽고 패치 목록과 대조합니다. 정찰하거나 시점을 확인할 수 없는 장면은 실제 상대 배치에서 제외합니다.', 'fine'));
     if (compact && !data.viewBlocked) method.append(element('p',
-      (data.gear?.priority ? '공용 AI가 장비 유형별 개수로 점검 항목을 골랐습니다. ' : '') +
+      (data.gear?.priority ? '장비 유형별 개수로 점검 항목을 골랐습니다. ' : '') +
       '장비 배분은 이 PC에서 아이콘을 대조하고 패치별 효과와 역할 규칙으로 비교합니다. 시뮬레이션으로 승패를 검증한 결과는 아닙니다.', 'fine'));
     for (const frame of data.perspectives) {
       method.append(line('캡처 ' + frame.number + ' · ' + frame.view, frame.basis));
@@ -308,6 +320,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
 
   const evidence = section('근거와 확인할 정보');
   const evidenceList = element('ul', '', 'detail-list');
+  if(summary!==data.summary)evidenceList.append(element('li',data.summary));
   if (estimate) evidenceList.append(element('li', '종료 표시가 없어 교전 전 ' + data.streak + '에서 ' +
     estimate.stage + ' 시작 ' + estimate.streak + '로 바뀐 기록을 근거로 ' + verdict + '로 추정했습니다.'));
   for (const item of data.evidence) evidenceList.append(element('li', `${item.fact} (${item.source})`));
@@ -316,7 +329,8 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   evidence.append(evidenceList);
   const info = section('핵심 복기', 'round-brief');
   for (const child of [...heading.children]) {
-    if (child!==header && child!==metrics) info.append(child);
+    if (child.classList.contains('analysis-method') && !data.viewBlocked) evidence.append(child);
+    else if (child!==header && child!==metrics) info.append(child);
   }
   for (const metric of [...metrics.children]) {
     if (metric.lastChild.textContent==='미확인') metric.remove();
