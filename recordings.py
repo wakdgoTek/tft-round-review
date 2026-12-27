@@ -129,6 +129,33 @@ def valid_recording(match, identifier):
                     for group in match['groups']))
 
 
+def _turn_pair(groups, index):
+    # Preserve source order. An unknown group, duplicate or neutral stage
+    # between fights must not be skipped to manufacture a reversal.
+    positions = [i for i,g in enumerate(groups) if g['index'] in (index,index+1)]
+    if len(positions) != 2 or positions[1] != positions[0]+1:
+        return
+    first, second = pair = [groups[i] for i in positions]
+    stage = first['stage'] or ''
+    if (first['index'] != index or not re.fullmatch(r'[2-9]-[125]', stage)
+            or second['stage'] != stage[:2]+str(int(stage[2])+1)):
+        return
+    for g in pair:
+        if (sum(row['stage'] == g['stage'] for row in groups) != 1
+                or any(g.get(k) for k in ('streakEstimate','viewBreaks','captureGaps','captureUnavailable',
+                                          'reviewFailed','unreadableFrames','error'))
+                or not combat_slot(g)):
+            return
+        views = g['review'].get('perspectives')
+        if (not views or len(views) != len(g['reviewFrames']) or len(views) > 5
+                or any(not isinstance(v, dict) or type(v.get('number')) is not int or v['number'] != i
+                       or v.get('view') == '정찰' or v.get('visibleStage') not in (None, '', g['stage'])
+                       for i, v in enumerate(views, 1))):
+            return
+    if {g['review'].get('verdict') for g in pair} == {'승리','패배'}:
+        return pair
+
+
 def midgame_results(groups):
     # Count only unambiguous PvP slots, once. Do not estimate wins from streaks.
     outcomes = {}
@@ -810,6 +837,7 @@ class Recorder:
         self._summaries = {}
         self._frame_lock = threading.Lock()
         self._preview_lock = threading.Lock()
+        self._comparison_lock = threading.Lock()
         self._listed = lru_cache(maxsize=2)(listed_frames)
         self._preview = lru_cache(maxsize=24)(frame_preview)
         self.shutdown = threading.Event()
@@ -1140,6 +1168,57 @@ class Recorder:
 
     def matches(self):
         return self.history()['matches']
+
+    def turn_readings(self, identifier, index, disconnected):
+        """A single bounded, read-only pass. Never fetch archived data or queue work."""
+        if (not MATCH_ID.fullmatch(identifier) or type(index) is not int or index < 1
+                or not self._comparison_lock.acquire(blocking=False)):
+            return None
+        try:
+            from game_window import find_tft_window, window_session
+            from hud_values import missing_in_combat
+            deadline = time.monotonic() + 3
+            token = self.vault.token if self.vault else None
+            lifecycle = MatchLifecycle(self.root.parent.parent / 'TFT' / 'Saved' / 'Logs' / 'TFT.log')
+
+            def idle():
+                # The standalone client remains open after a match. Recheck
+                # the log before returning, even inside the usual poll delay.
+                if stopped():
+                    return False
+                window = find_tft_window()
+                if window is None:
+                    return not stopped()
+                session = window_session(window)
+                return (session and lifecycle.poll(session, force=True)[0] == 'lobby'
+                        and lifecycle.lobby_phase != b'Matchmaking' and not stopped())
+
+            def stopped():
+                return (self.active or self.current_match_id or self.shutdown.is_set()
+                        or (self.vault and (not token or token != self.vault.token))
+                        or time.monotonic() >= deadline or disconnected())
+
+            if not idle():
+                return None
+            directory = self.root / identifier
+            match = read_json(directory / 'match.json', {})
+            if (not valid_recording(match, identifier) or not match.get('ended') or match.get('archived')
+                    or match.get('autoPending') or match.get('recoveredEnd')):
+                return None
+            pair = _turn_pair(match['groups'], index)
+            if not pair:
+                return None
+            output = []
+            for g in pair:
+                if stopped():
+                    return None
+                values = missing_in_combat(g, directory, stopped)
+                output.append(dict(index=g['index'], stage=g['stage'], verdict=g['review']['verdict'], values=values))
+            return output if idle() else None
+        except (OSError, AttributeError, TypeError, KeyError, ImportError, ValueError, RuntimeError):
+            return None
+        finally:
+            self._comparison_lock.release()
 
     def image(self, identifier, group_index, name, *, preview=False):
         if self.vault and not self.vault.token:

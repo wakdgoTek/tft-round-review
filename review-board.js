@@ -245,6 +245,7 @@ const ReviewBoard = (() => {
     const pages=[];
     function activate(which) {
       endDrag();
+      if(which!==source?.overview)source?.overview?.querySelector('.turn-card[open]')?.removeAttribute('open');
       if(which===source?.evidence)source.onEvidence?.();
       for(const [page,b] of pages) {
         page.hidden=page!==which;

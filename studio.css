@@ -203,7 +203,11 @@ main .intro p {margin:0;color:#c4cbea;font-size:13px}
 .turn-card button.turn-open {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-height:44px;padding:8px;font-size:14px}
 .turn-open img {width:100%;max-width:320px;aspect-ratio:16/9;object-fit:contain;border-radius:5px;background:#0f1421;justify-self:center}
 .turn-reading {display:grid;grid-template-columns:1fr 1.4fr auto 1.4fr 1fr;gap:4px;align-items:center;padding:8px 4px;border-radius:8px;font-size:13px;background:#26324b;color:#e1ebff}
-.turn-body .turn-reading small {color:#cfdbf9}
+.turn-status:empty {display:none}
+.turn-status progress {width:48px;height:6px;accent-color:#aa9afb;vertical-align:middle}
+.turn-values {display:grid;gap:6px}
+.turn-reading span {word-break:keep-all;overflow-wrap:anywhere}
+.turn-reading .turn-estimate {color:#e0d5ff;border:1px dashed #a693d6;border-radius:5px;font-size:12px;padding:3px 1px}
 .turn-body p {margin:0;font-size:13px;color:#d5deef;word-break:keep-all}
 .growth-card {container:growth / inline-size;min-width:0;background:#141f34;border:1px solid #364363;border-radius:12px;padding:14px;line-height:1.5}
 .growth-heading {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap}

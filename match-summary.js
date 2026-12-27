@@ -194,15 +194,26 @@ const MatchSummary = (() => {
     }
     return pairs;
   }
-  function changes(pair){
+  const hudFields=[['gold','골드',0,999],['level','레벨',1,10],['health','체력',0,999]];
+  const absent=value=>value==null || value==='' || value==='미확인';
+  function changes(pair,readings){
     function reading(value,min,max){
       if(typeof value==='string' && /^(0|[1-9]\d{0,2})$/.test(value))value=Number(value);
       return Number.isInteger(value) && min<=value && value<=max?value:null;
     }
-    return [['gold','골드',0,999],['level','레벨',1,10],['health','체력',0,999]].map(([key,label,min,max])=>{
-      const [before,after]=pair.map(({g})=>reading(g.review.state?.[key],min,max));
+    const valid=Array.isArray(readings) && readings.length===2 && pair.every(({g},i)=>
+      readings[i]?.stage===g.stage && readings[i].index===g.index && readings[i].verdict===g.review.verdict);
+    return hudFields.map(([key,label,min,max])=>{
+      const estimates={};
+      const [before,after]=pair.map(({g},i)=>{
+        const saved=g.review.state?.[key];
+        if(!valid || !absent(saved))return reading(saved,min,max);
+        const n=reading(readings[i].values?.[key],min,max);
+        if(n!=null)estimates[i?'afterEstimate':'beforeEstimate']=true;
+        return n;
+      });
       const delta=before==null || after==null?null:after-before;
-      return {label,before,after,delta};
+      return {label,before,after,delta,...estimates};
     });
   }
   function progress(matches,id,groups){
@@ -297,7 +308,7 @@ const MatchSummary = (() => {
     box.append(totals);
     return box;
   }
-  function turnCard(groups,active,jump,preview){
+  function turnCard(groups,active,jump,preview,readTurn){
     const pairs=turningPoints(groups);
     if(!pairs.length)return element('small','승패 전환 비교 · 비교할 수 있는 연속 교전이 없어요. 같은 단계에서 승패가 바뀌고 두 교전의 화면이 확인돼야 해요.','turn-empty');
     const card=element('details','','turn-card');
@@ -309,9 +320,15 @@ const MatchSummary = (() => {
     select.selectedIndex=Math.max(0,pairs.findIndex(pair=>pair.some(({g})=>g.index===active)));
     if(pairs.length>1)card.append(select);
     const body=element('div','','turn-body');
-    body.setAttribute('aria-live','polite');
     card.append(body);
+    let request;
+    function reset(){
+      request?.abort();
+      request=null;
+      body.replaceChildren();
+    }
     function draw(){
+      reset();
       const pair=pairs[select.selectedIndex];
       const rounds=element('div','','turn-rounds');
       for(const side of pair){
@@ -328,33 +345,58 @@ const MatchSummary = (() => {
         }
         rounds.append(b);
       }
-      body.replaceChildren(rounds);
-      const metrics=changes(pair);
-      const missing=[];
-      for(const {label,before,after,delta} of metrics){
-        if(before==null && after==null){
-          missing.push(label);
-          continue;
-        }
-        const row=element('div','','turn-reading');
-        const difference=delta==null?'비교 불가':delta===0?'같음':delta>0?'+'+delta:String(delta);
-        row.append(element('strong',label),element('span',String(before??'기록 없음')),
-          element('span','→'),element('span',String(after??'기록 없음')),element('small',difference));
-        body.append(row);
-      }
-      const notes=[];
-      if(missing.length)notes.push(missing.join('·')+' 기록 없음');
-      if(missing.length<metrics.length)notes.push('교전 화면에서 읽은 값은 실제와 다를 수 있어요.');
-      body.append(element('small',notes.join(' · ')));
+      const status=element('small','','turn-status');
+      status.setAttribute('role','status');
+      const values=element('div','','turn-values');
+      body.append(rounds,status,values);
+      showReadings(values,changes(pair));
       body.append(element('p','두 교전에서 달라 보이는 점을 하나 골라 보세요. 라운드를 눌러 전열과 주력 기물의 위치를 비교할 수 있어요.'));
+      if(!readTurn || !pair.some(({g})=>hudFields.some(([k])=>absent(g.review.state?.[k]))))return;
+      const controller=request=new AbortController();
+      status.append(element('progress'),' 이 PC에서 누락된 수치를 읽고 있어요.');
+      const current=()=>controller===request && card.open && card.isConnected;
+      readTurn(pair[0].g,controller.signal).then(data=>{
+        if(!current())return;
+        const metrics=changes(pair,data);
+        if(!metrics.some(m=>m.beforeEstimate || m.afterEstimate)){
+          status.textContent='재판독 불가 · 두 시점에서 일치한 추가 수치가 없어요.';
+          return;
+        }
+        showReadings(values,metrics);
+        status.textContent='추정은 교전 중 두 장 이상에서 일치한 값이에요. 이 비교에만 표시해요.';
+      }).catch(()=>{
+        if(current())status.textContent='재판독 불가 · 기존 기록만 표시해요.';
+      });
     }
     // Keep the normal summary image-free. Only fetch the two small local
     // previews when this comparison is opened, never the entire gallery.
-    card.ontoggle=()=>{if(card.open && !body.childElementCount)draw();};
+    card.ontoggle=()=>card.open?draw():reset();
     select.onchange=draw;
     return card;
   }
-  function make(groups,active,open,inspect,history,preview){
+  function showReadings(box,metrics){
+    box.replaceChildren();
+    const missing=[];
+    function cell(value,estimated){
+      return element('span',estimated?value+' (추정)':String(value??'기록 없음'),estimated?'turn-estimate':'');
+    }
+    for(const {label,before,after,delta,beforeEstimate,afterEstimate} of metrics){
+      if(before==null && after==null){
+        missing.push(label);
+        continue;
+      }
+      const row=element('div','','turn-reading');
+      const difference=delta==null?'비교 불가':delta===0?'같음':delta>0?'+'+delta:String(delta);
+      row.append(element('strong',label),cell(before,beforeEstimate),
+        element('span','→'),cell(after,afterEstimate),cell(difference,delta!=null && (beforeEstimate || afterEstimate)));
+      box.append(row);
+    }
+    const notes=[];
+    if(missing.length)notes.push(missing.join('·')+' 기록 없음');
+    if(missing.length<metrics.length)notes.push('화면에서 읽은 값은 실제와 다를 수 있어요.');
+    box.append(element('small',notes.join(' · ')));
+  }
+  function make(groups,active,open,inspect,history,preview,readTurn){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
@@ -430,7 +472,7 @@ const MatchSummary = (() => {
       timeline.append(row);
     }
     page.append(timeline);
-    page.append(turnCard(groups,active,jump,preview));
+    page.append(turnCard(groups,active,jump,preview,readTurn));
     if(history)page.append(growthCard(history,groups,jump));
     if(data.key.length){
       const section=element('section','','key-rounds');

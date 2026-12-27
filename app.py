@@ -122,6 +122,7 @@ MATCH_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})(?:/([1-9][0-9]?)/(' +
                          '|'.join(FRAME_NAMES) + r')\.jpg(\?preview=1)?)?')
 UNIT_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/units')
 GEAR_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/([1-9][0-9]?)/gear')
+TURN_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/([1-9][0-9]?)/turn')
 RECORDING_REVIEW_ROUTE = re.compile(r'/api/recordings/([0-9a-f]{32})/review')
 RECORDED_FRAME_HINTS = {
     'first': '구간 시작', 'middle': '구간 중간', 'last': '구간 후반',
@@ -692,6 +693,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not record or record['status'] != 'complete':
                 return self.send_json(409, {'error': '경기 종료 후에만 기물을 확인할 수 있습니다.'})
             return self.send_json(200, recorder.unit_review(units_path[1]))
+        turn = TURN_ROUTE.fullmatch(self.path)
+        if turn:
+            import select
+            recorder = getattr(self.server, 'recorder', None)
+            def disconnected():
+                return bool(select.select([self.connection], [], [], 0)[0])
+            readings = recorder.turn_readings(turn[1], int(turn[2]), disconnected) if recorder else None
+            return self.send_json(200 if readings else 409, {'rounds': readings or []})
         gear_path = GEAR_ROUTE.fullmatch(self.path)
         if gear_path:
             recorder = getattr(self.server, 'recorder', None)

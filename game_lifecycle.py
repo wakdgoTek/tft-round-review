@@ -25,12 +25,12 @@ class MatchLifecycle:
         self.partial = b''
         self.next_check = 0.0
 
-    def poll(self, session, now=None):
+    def poll(self, session, now=None, *, force=False):
         now = time.monotonic() if now is None else now
         if session != self.session:
             self.__init__(self.path)
             self.session = session
-        if now < self.next_check:
+        if not force and now < self.next_check:
             return self.state, self.start
         self.next_check = now + 1.5
         try:

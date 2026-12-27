@@ -140,3 +140,62 @@ def confirmed(images, views):
         if len(votes)==1 and sum(votes.values())>=2:
             result[field]=str(next(iter(votes)))
     return result
+
+
+def missing_in_combat(group, directory, stopped):
+    """Re-read missing fields for display only. These are in-fight estimates,
+    never planning balances, exact damage or amounts spent between rounds.
+    """
+    from recordings import combat_slot, compact_shop_button, load_capture
+
+    report = group['review']
+    state = report.get('state') or {}
+    bounds = {'gold': (0, 99), 'health': (1, 100), 'level': (2, 10)}
+    if not isinstance(state, dict):
+        return {}
+    fields = [k for k in bounds if state.get(k) in (None, '', '미확인')]
+    if not fields:
+        return {}
+    # The recorder has validated the ordered pair and its perspective list.
+    slots, views = group['reviewFrames'], report['perspectives']
+    times = group.get('frameTimes', {})
+    sources = []
+    for i, (slot, view) in enumerate(zip(slots, views), 1):
+        if view.get('view') != '내 실제 교전':
+            continue
+        if not combat_slot(group, i) or slot not in times or slot == 'last':
+            return {}
+        sources.append((slot, times[slot]))
+    if len(sources) < 2 or any(b[1] <= a[1] for a, b in zip(sources, sources[1:])):
+        return {}
+
+    samples = []
+    for slot, stamp in sources:
+        if stopped():
+            return {}
+        frame = load_capture(directory / f"{group['index']}-{slot}.jpg", slot, encoded=False)
+        if not frame:
+            return {}
+        with frame['_frame'] as image:
+            if compact_shop_button(image):
+                return {}
+            # Compare the board, not changing HUD digits, chat or the clock.
+            w, h = image.size
+            area = (int(w/2-h*.42), int(h*.10), int(w/2+h*.42), int(h*.68))
+            board = image.resize((32, 20), Image.Resampling.BOX, box=area).convert('L')
+            samples.append((stamp, np.asarray(board, dtype=np.int16), read(image)))
+
+    out = {}
+    for key in fields:
+        votes = [(t, b, values[key]) for t, b, values in samples if key in values]
+        # Even a dissenting near-duplicate blocks this field. Never vote down
+        # an actual level-up or a change of balance during the fight.
+        if len({v for _, _, v in votes}) != 1:
+            continue
+        value = votes[0][2]
+        lo, hi = bounds[key]
+        if type(value) is int and lo <= value <= hi and any(
+                t2 - t1 >= 1 and np.abs(b2 - b1).mean() >= 3
+                for i, (t1, b1, _) in enumerate(votes) for t2, b2, _ in votes[i+1:]):
+            out[key] = value
+    return out

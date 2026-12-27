@@ -257,18 +257,32 @@ def check_turn_comparison(browser, folder):
             available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
         p.route('**/api/recordings/turn1', lambda route: route.fulfill(json=dict(meta, groups=groups)))
         p.route('**/api/recordings/turn1/*/*.jpg*', frame)
+        reads=[]
+        def hud(route):
+            reads.append(route.request.url.split('/turn1/')[1])
+            if reads[-1]!='11/turn':
+                return route.fulfill(status=409,json={'rounds':[]})
+            route.fulfill(json=dict(rounds=[
+                dict(index=11,stage='3-1',verdict='승리',values=dict(health=74)),
+                dict(index=12,stage='3-2',verdict='패배',values=dict(health=67))]))
+        p.route('**/api/recordings/turn1/*/turn',hud)
         p.evaluate("()=>RecordingView.open('turn1')")
         p.locator('#recording-rounds [data-index="11"]').click()
         button(p, '경기 요약').click()
         expect(p.locator('.growth-card')).to_have_count(0)
         card = p.locator('.turn-card')
         expect(card.locator('summary')).to_contain_text('승패 전환 비교 · 2쌍')
-        assert not previews, previews
+        assert not previews and not reads, (previews,reads)
         card.locator('summary').click()
         expect(card.locator('.turn-open')).to_have_count(2)
         expect(card.locator('.turn-reading').first).to_contain_text('기록 없음')
         expect(card.locator('.turn-reading').first).to_contain_text('비교 불가')
         expect(card.locator('.turn-reading').nth(1)).to_contain_text('+1')
+        expect(card.locator('.turn-estimate')).to_have_count(3)
+        expect(card.locator('.turn-estimate').last).to_contain_text('-7 (추정)')
+        expect(card.locator('.turn-estimate').first).to_have_css('border-top-style','dashed')
+        expect(card.locator('.turn-status')).to_contain_text('이 비교에만 표시')
+        assert reads==['11/turn'],reads
         p.wait_for_function("()=>[...document.querySelectorAll('.turn-open img')].every(i=>i.naturalWidth)")
         assert sorted(previews) == ['11/opening.jpg?preview=1', '12/opening.jpg?preview=1'], previews
         for width in (320, 375, 720):
@@ -277,6 +291,8 @@ def check_turn_comparison(browser, folder):
             assert card.locator('button').evaluate_all(
                 'buttons=>buttons.every(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth)')
         card.get_by_label('비교할 두 교전 선택').select_option(index=1)
+        expect(card.locator('.turn-status')).to_contain_text('재판독 불가')
+        expect(card.locator('.turn-estimate')).to_have_count(0)
         expect(card.locator('.turn-reading').first).to_contain_text('+17')
         expect(card.locator('.turn-open').last).to_contain_text('미리보기 없음')
         button(p, '3-3 승리 복기 열기').click()
@@ -298,6 +314,22 @@ def check_turn_comparison(browser, folder):
         expect(standalone.locator('.turn-open')).to_have_count(2)
         expect(standalone.locator('select, img, .turn-reading')).to_have_count(0)
         expect(standalone).to_contain_text('골드·레벨·체력 기록 없음')
+        p.evaluate("""groups=>{
+            window.probes=[];
+            const card=MatchSummary.make(groups,11,()=>{},null,null,null,(g,signal)=>new Promise(resolve=>{
+                probes.push({signal,resolve});
+            })).querySelector('.turn-card');
+            card.id='pending-pair';
+            document.body.append(card);
+            card.open=true;
+        }""", groups)
+        pending=p.locator('#pending-pair')
+        expect(pending.locator('progress')).to_be_visible()
+        pending.locator('select').select_option(index=1)
+        assert p.evaluate('()=>probes.length===2 && probes[0].signal.aborted')
+        pending.locator('summary').click()
+        p.wait_for_function('()=>probes[1].signal.aborted')
+        expect(pending.locator('.turn-body')).to_be_empty()
         assert not errors, errors
 
 

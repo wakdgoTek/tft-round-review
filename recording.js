@@ -741,9 +741,16 @@ const RecordingView = (() => {
     const navigation = element('div', '', 'round-navigation');
     const preview=(g,frame)=>!selectedMatch.archived && Object.hasOwn(frameLabels,frame)
       ? frameUrl(selectedMatch,g,frame)+'?preview=1' : null;
+    const readTurn=selectedMatch.archived || selectedMatch.autoPending || selectedMatch.recoveredEnd
+      ? null : async (g,signal)=>{
+        if(currentState?.active)throw new Error();
+        const response=await fetch('/api/recordings/'+selectedMatch.id+'/'+g.index+'/turn',{signal});
+        if(!response.ok)throw new Error();
+        return (await response.json()).rounds;
+      };
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
-          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview) : null;
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){

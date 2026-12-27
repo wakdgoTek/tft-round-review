@@ -264,3 +264,20 @@ test('compare individual HUD values without coercing absent gold, levels or heal
   }
   assert.equal(compare({gold:0},{gold:'0'})[0].delta,0);
 });
+
+test('in-fight estimates are temporary, scoped to both selected rounds and cannot override a saved zero',()=>{
+  const pair=turningPoints([fight(7,'3-1','승리',{gold:0,level:'7 · 전투 전'}),
+    fight(8,'3-2','패배',{gold:'미확인',level:8})])[0];
+  const before=JSON.stringify(pair);
+  const extra=pair.map(({g},i)=>({index:g.index,stage:g.stage,verdict:g.review.verdict,
+    values:{gold:24+i,level:9,health:i?66:80}}));
+  const row=changes(pair,extra);
+  assert.deepEqual(row[0],{label:'골드',before:0,after:25,afterEstimate:true,delta:25});
+  assert.equal(row[1].before,null);
+  assert.equal(row[1].after,8);
+  assert.equal(row[2].delta,-14);
+  assert.ok(row[2].beforeEstimate && row[2].afterEstimate);
+  for(const stale of [[],extra.slice(1),extra.slice().reverse(),[extra[0],{...extra[1],stage:'3-5'}],
+    [extra[0],{...extra[1],verdict:'승리'}]])assert.deepEqual(changes(pair,stale),changes(pair));
+  assert.equal(JSON.stringify(pair),before);
+});
