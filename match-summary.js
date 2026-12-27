@@ -204,16 +204,17 @@ const MatchSummary = (() => {
     const valid=Array.isArray(readings) && readings.length===2 && pair.every(({g},i)=>
       readings[i]?.stage===g.stage && readings[i].index===g.index && readings[i].verdict===g.review.verdict);
     return hudFields.map(([key,label,min,max])=>{
-      const estimates={};
+      const flags={};
       const [before,after]=pair.map(({g},i)=>{
         const saved=g.review.state?.[key];
+        if(saved==='확인 필요')flags[i?'afterHold':'beforeHold']=true;
         if(!valid || !absent(saved))return reading(saved,min,max);
         const n=reading(readings[i].values?.[key],min,max);
-        if(n!=null)estimates[i?'afterEstimate':'beforeEstimate']=true;
+        if(n!=null)flags[i?'afterEstimate':'beforeEstimate']=true;
         return n;
       });
       const delta=before==null || after==null?null:after-before;
-      return {label,before,after,delta,...estimates};
+      return {label,before,after,delta,...flags};
     });
   }
   function progress(matches,id,groups){
@@ -377,21 +378,23 @@ const MatchSummary = (() => {
   function showReadings(box,metrics){
     box.replaceChildren();
     const missing=[];
-    function cell(value,estimated){
+    function cell(value,estimated,held){
+      if(held)return element('span','확인 필요','turn-held');
       return element('span',estimated?value+' (추정)':String(value??'기록 없음'),estimated?'turn-estimate':'');
     }
-    for(const {label,before,after,delta,beforeEstimate,afterEstimate} of metrics){
-      if(before==null && after==null){
+    for(const {label,before,after,delta,beforeEstimate,afterEstimate,beforeHold,afterHold} of metrics){
+      if(before==null && after==null && !beforeHold && !afterHold){
         missing.push(label);
         continue;
       }
       const row=element('div','','turn-reading');
       const difference=delta==null?'비교 불가':delta===0?'같음':delta>0?'+'+delta:String(delta);
-      row.append(element('strong',label),cell(before,beforeEstimate),
-        element('span','→'),cell(after,afterEstimate),cell(difference,delta!=null && (beforeEstimate || afterEstimate)));
+      row.append(element('strong',label),cell(before,beforeEstimate,beforeHold),
+        element('span','→'),cell(after,afterEstimate,afterHold),cell(difference,delta!=null && (beforeEstimate || afterEstimate)));
       box.append(row);
     }
     const notes=[];
+    if(metrics.some(m=>m.beforeHold||m.afterHold))notes.push('확인 필요 · 교전 중 수치가 달라 비교에서 뺐어요.');
     if(missing.length)notes.push(missing.join('·')+' 기록 없음');
     if(missing.length<metrics.length)notes.push('화면에서 읽은 값은 실제와 다를 수 있어요.');
     box.append(element('small',notes.join(' · ')));

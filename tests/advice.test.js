@@ -168,6 +168,17 @@ test('a one-copy reserve respects interest cliffs, free cash and uncertain targe
   assert.equal(calc('미확인',2).alternative,null);
 });
 
+test('a held or malformed balance never produces an interest or roll budget',()=>{
+  for(const gold of ['확인 필요','50 → 40','미확인',[],[50],{value:50},'50 (추정)']){
+    const plan=lessons.advice({state:{gold,level:7,health:60},streak:'3연승'},[]);
+    assert.equal(plan.budget.current,null);
+    assert.equal(plan.budget.alternative,null);
+    assert.equal(plan.principle,undefined);
+    assert.doesNotMatch(plan.budget.save+plan.budget.roll,/기본 이자 \+|유료 리롤 최대/);
+  }
+  assert.equal(lessons.compare({gold:'0'}).current.high,0);
+});
+
 test('each paid roll ceiling is maximal after reserving a copy and the interest floor',()=>{
   for(let gold=0;gold<=120;gold++)for(const purchase of [1,2,3,4,5,7]){
     const {current,alternative}=lessons.compare({gold,purchase});

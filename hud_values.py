@@ -47,6 +47,47 @@ def runs(mask):
     return zip(edges[::2],edges[1::2])
 
 
+def _cash_digits(white):
+    # Gold is centred. A lone digit left at either edge can be the visible
+    # half of a two-digit amount, even if that glyph matches perfectly.
+    digits = white[:, 22:42]
+    if ((white[:, 21] & digits[:, 0]).any() or (digits[:, -1] & white[:, 42]).any()
+            or white[:, 42:].sum() >= 3 or digits[:4].any() or digits[21:].any()):
+        return None
+    spans = list(runs(digits.any(0)))
+    if len(spans) == 1:
+        a, b = spans[0]
+        if not (4 <= a and b <= 16 and a < 10 < b):
+            return None
+    elif len(spans) == 2:
+        (a, b), (c, d) = spans
+        if not (a <= 4 and b <= 10 <= c and d >= 15):
+            return None
+    else:
+        return None
+    return [digit(digits[:, left:right]) for left, right in spans]
+
+
+def _gold(light, primary):
+    # Scaling can close the gap between loops and turn an 8 into a 0.
+    # Contrast checks are corroboration within ONE frame, never extra votes.
+    if None in primary or 0 in primary or 8 in primary:
+        matches = Counter()
+        for threshold in (120, 130, 140, 148, 160, 170, 180):
+            row = primary if threshold == 148 else _cash_digits(light > threshold)
+            if not row or len(row) != len(primary) or None in row:
+                continue
+            if any(a is not None and a != b for a, b in zip(primary, row)):
+                return None
+            matches[tuple(row)] += 1
+        if len(matches) != 1 or sum(matches.values()) < 2:
+            return None
+        primary = next(iter(matches))
+    if len(primary) == 1:
+        return primary[0]
+    return 10*primary[0]+primary[1] if primary[0] else None
+
+
 def read(image):
     w,h=image.size
     if h<660 or w/h<1.55:
@@ -57,22 +98,23 @@ def read(image):
         box=image.crop((left,top,left+round(dx*h/804),top+round(dy*h/804)))
         return np.asarray(box.convert('RGB').resize((dx,dy)),dtype=np.int16)
     out={}
-    cash=crop(-29,656,60,24,w/2)
-    r,g,b=cash.transpose(2,0,1)
-    coin=(r>155)&(g>125)&(r-b>40)
-    white=cash.min(2)>148
-    if coin[5:20,4:22].sum()>30 and white[:,42:].sum()<3:
-        spans=list(runs(white[:,22:42].any(0)))
-        if 1<=len(spans)<=2:
-            ns=[digit(white[:,22+a:22+b])for a,b in spans]
-            if None not in ns and (len(ns)==1 or ns[0]):
-                out['gold']=int(''.join(map(str,ns)))
-    level=crop(-512,653,28,28,w/2)
-    n=digit(level[3:21,4:15].min(2)>148)
-    if n==1:
-        n=10 if digit(level[3:21,15:24].min(2)>148)==0 else None
-    if n and 'gold'in out:
-        out['level']=n
+    cash = crop(-29,656,60,24,w/2)
+    r, g, b = cash.transpose(2, 0, 1)
+    coin = ((r>155) & (g>125) & (r-b>40))[5:20, 4:22].sum() > 30
+    light = cash.min(2)
+    primary = _cash_digits(light > 148) if coin else None
+    if primary:
+        gold = _gold(light, primary)
+        if gold is not None:
+            out['gold'] = gold
+        # Keep the independent level reading if the coin and amount layout
+        # are present, even when the digits of the balance are ambiguous.
+        level = crop(-512,653,28,28,w/2)
+        n = digit(level[3:21,4:15].min(2)>148)
+        if n == 1:
+            n = 10 if digit(level[3:21,15:24].min(2)>148) == 0 else None
+        if n:
+            out['level'] = n
     # The highlighted player's health is larger and farther from the right edge.
     side=crop(-110,85,110,575,w)
     hp=health(side)
@@ -129,7 +171,7 @@ def _plate(side,cut):
         return values[0]
 
 
-def confirmed(images, views):
+def confirmed(images, views, *, conflicts=None):
     readings=[]
     for im,view in zip(images,views):
         if view['view']=='내 실제 교전':
@@ -137,6 +179,13 @@ def confirmed(images, views):
     result={}
     for field in ('gold','health','level'):
         votes=Counter(r[field] for r in readings if field in r)
+        if field in ('gold','level'):
+            # An unreadable fight frame may hide a changed amount. Do not
+            # choose a majority or quote an interest budget across that gap.
+            if len(votes)>1 and conflicts is not None:
+                conflicts.append(field)
+            if sum(votes.values())!=len(readings):
+                continue
         if len(votes)==1 and sum(votes.values())>=2:
             result[field]=str(next(iter(votes)))
     return result
@@ -188,6 +237,8 @@ def missing_in_combat(group, directory, stopped):
     out = {}
     for key in fields:
         votes = [(t, b, values[key]) for t, b, values in samples if key in values]
+        if key in ('gold','level') and len(votes) != len(samples):
+            continue
         # Even a dissenting near-duplicate blocks this field. Never vote down
         # an actual level-up or a change of balance during the fight.
         if len({v for _, _, v in votes}) != 1:

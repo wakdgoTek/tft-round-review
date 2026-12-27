@@ -2,12 +2,67 @@ import io
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
+import app
 import hud_values
 import lesson_data
 
 
 class PublicLessons(unittest.TestCase):
+    def test_gold_layout_rejects_truncated_digit_pairs_and_clipped_edges(self):
+        mask = np.zeros((24,60),dtype=bool)
+        mask[7:18,23:31] = hud_values._GLYPHS[3]
+        self.assertIsNone(hud_values._cash_digits(mask))
+        mask[7:18,33:41] = hud_values._GLYPHS[6]
+        self.assertEqual(hud_values._cash_digits(mask),[3,6])
+        for x,y in [(21,8),(41,9)]:
+            clipped=mask.copy()
+            clipped[y,x:x+2]=True
+            self.assertIsNone(hud_values._cash_digits(clipped))
+        mask[:,23:31]=False
+        self.assertIsNone(hud_values._cash_digits(mask))
+
+    def test_contrast_retries_never_count_as_independent_frames(self):
+        light = np.zeros((24,60),dtype=np.uint8)
+        for primary, retries, expected in [
+                ([None,1],[[3,1],[3,1]],31),
+                ([None,1],[[3,1]],None),
+                ([None,1],[[3,1],[3,1],[8,1]],None),
+                ([0],[[0],[8]],None),
+                ([8],[[0],[8]],None),
+                ([None,3],[[3],[3]],None),
+                ([0],[[0]],0)]:
+            with patch.object(hud_values,'_cash_digits',side_effect=retries+[None]*(6-len(retries))):
+                self.assertEqual(hud_values._gold(light,primary),expected)
+        with patch.object(hud_values,'_cash_digits') as retry:
+            self.assertEqual(hud_values._gold(light,[5,2]),52)
+            retry.assert_not_called()
+
+    def test_gold_conflicts_and_partial_numbers_do_not_leak_into_advice(self):
+        views=[dict(view='내 실제 교전')]*3
+        for middle,expected in [({},[]),({'gold':31},['gold']),({'gold':55,'level':9},['level'])]:
+            votes=[dict(gold=55,level=8),{'level':8,**middle},dict(gold=55,level=8)]
+            with patch.object(hud_values,'read',side_effect=votes):
+                conflicts=[]
+                values=hud_values.confirmed(range(3),views,conflicts=conflicts)
+                self.assertEqual(conflicts,expected)
+                self.assertEqual(values,{'gold':'55'} if expected==['level'] else {'level':'8'})
+
+    def test_report_explains_conflicting_balances_but_keeps_an_independent_level(self):
+        views=[dict(number=i,view='내 실제 교전',basis='교전') for i in (1,2,3)]
+        points=[(500,250),(620,300)]
+        payload=dict(captures=[{}]*3,details={'stage':'3-2'})
+        content=[dict(type='recorded_frame',frame=Image.new('RGB',(1280,720)))]*3
+        with patch('board_cues.inspect',return_value=(views,(1,points,points),None,None)), \
+                patch.object(hud_values,'read',side_effect=[dict(gold=v,level=8) for v in (57,57,33)]), \
+                patch.object(app,'catalog_for',return_value=None),patch.object(app.gear_evidence,'inspect',return_value=None):
+            report=app.board_review(payload,content,True,builtin=True)
+        self.assertEqual(report['state']['gold'],'확인 필요')
+        self.assertEqual(report['state']['level'],'8')
+        self.assertTrue(any('골드 수치' in s for s in report['unknowns']))
+        self.assertNotIn('골드 57',str(report['evidence']))
+
     def test_plate_retries_require_agreement(self):
         for retries,expected in [([51,51,51,31],None),([51,None,None,None],None),([51,51,None,None],51)]:
             with patch.object(hud_values,'_plate',side_effect=[None,*retries]):

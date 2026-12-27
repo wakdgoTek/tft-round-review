@@ -499,12 +499,17 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
         report['streakReadings'] = readings
         if candidate:
             import hud_values
-            values = hud_values.confirmed(images, frames)
+            conflicts = []
+            values = hud_values.confirmed(images, frames, conflicts=conflicts)
+            labels = {'gold':'골드', 'health':'체력', 'level':'레벨'}
+            for field in conflicts:
+                if report['state'][field] == '미확인':
+                    report['state'][field] = '확인 필요'
+                    report['unknowns'].append(f"교전 중 {labels[field]} 수치가 화면마다 달라 하나의 값으로 정하지 않았어요.")
             for field, value in values.items():
                 if report['state'][field] == '미확인':
                     report['state'][field] = value
             if values:
-                labels = {'gold':'골드', 'health':'체력', 'level':'레벨'}
                 report['evidence'].append(dict(fact=' · '.join(labels[k]+' '+v for k,v in values.items()),
                                                source='교전 화면 2장 이상에서 일치한 추정치'))
     if candidate:

@@ -86,6 +86,7 @@ const Lessons = (() => {
         ({id:ids.get(name),name,row,column,stars:1}))}));
   }
   function number(value,max) {
+    if(typeof value!=='string' && typeof value!=='number')return null;
     const m = /^(\d{1,3})(?:\s*·\s*전투 전)?$/.exec(String(value).trim());
     return m && +m[1]<=max ? +m[1] : null;
   }
@@ -459,9 +460,13 @@ const Lessons = (() => {
       '핵심 기물이나 장비가 충분히 확인되지 않아 억지로 덱을 정하지 않았어요.'));
     if(decks.length) target.append(element('small',feed.patch+' · '+feed.checked+' 기준으로 보드와 장비를 대조한 가정이에요. 당시 세부 패치와 다를 수 있고, 순방률은 개인 승률이 아닙니다.','lesson-note'));
     const g=number(round.state.gold,999),h=number(round.state.health,999);
-    target.append(element('h3','골드와 체력 · '+(g===null?'골드 미확인':g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
+    const goldConflict=round.state.gold==='확인 필요';
+    const hold=goldConflict?'교전 중 골드 수치가 서로 달라요.':'골드를 확인하지 못했어요.';
+    if(round.state.level==='확인 필요')target.append(element('p','레벨 확인 필요 · 화면마다 값이 달라 레벨에 따른 운영 판단을 보류했어요.','lesson-note'));
+    target.append(element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 미확인'):g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
       element('div',move,'lesson-focus'),
-      element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+(g===null?'':' (기본 2G 기준)')),
+      g===null?element('p',hold+' 이자와 리롤 예산 계산을 보류했어요. 아래에서 보유 골드를 직접 입력할 수 있어요.','lesson-note'):
+        element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+' (기본 2G 기준)'),
       element('p',damage?'직전 라운드 대비 체력 −'+damage+' · 같은 감소폭이면 '+budget.hits+'번 뒤 탈락해요.':'연속된 체력 기록이 부족하거나 감소하지 않아 탈락 시점은 추정하지 않았어요.'),
       button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage,purchase:budget.purchase})),
       button('강의실 열기',()=>open('decks')));

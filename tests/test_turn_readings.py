@@ -87,6 +87,12 @@ class TurnReadings(unittest.TestCase):
             self.assertEqual([g['values'] for g in self.check()], [{},{}])
             read.assert_not_called()
 
+    def test_two_equal_balances_do_not_override_a_hidden_or_changed_third_reading(self):
+        votes=[dict(level=7,gold=25),dict(level=7),dict(level=7,gold=25),
+               dict(level=7,gold=35),dict(level=7,gold=35),dict(level=7,gold=33)]
+        with patch.object(hud_values,'read',side_effect=votes):
+            self.assertEqual([g['values'] for g in self.check()],[dict(level=7),dict(level=7)])
+
     def test_skip_unavailable_recording_disconnect_game_and_duplicate_work(self):
         with patch.object(recordings, 'load_capture') as load:
             for k,v in [('ended',None),('archived',True),('autoPending',True),('recoveredEnd',True)]:
