@@ -16,7 +16,7 @@ import game_window
 import windows_instance
 import tft_startup
 from game_lifecycle import MatchLifecycle
-from native_window import is_installed, refresh_shell_icon, set_app_identity, show_native_window
+from native_window import allow_close, is_installed, refresh_shell_icon, set_app_identity, show_native_window
 from recordings import Recorder
 from public_data import create_tft_stats
 from overlay import DeckOverlay
@@ -217,7 +217,13 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
         ttk.Label(panel, text='이 창을 닫으면 로컬 앱이 종료됩니다.').grid(columnspan=2, sticky='w', pady=(5, 0))
         ttk.Label(panel, text=url).grid(columnspan=2, sticky='w', pady=(3, 12))
         ttk.Button(panel, text='앱 열기', command=lambda: open_browser(url)).grid(row=3, column=0, sticky='w')
-        stop_button = ttk.Button(panel, text='종료', command=window.destroy)
+        def request_exit():
+            def confirm(message):
+                return messagebox.askyesno(app.APP_NAME, message, parent=window, default='no', icon='warning')
+            if allow_close(recorder, updater.snapshot()['phase'], confirm):
+                window.destroy()
+
+        stop_button = ttk.Button(panel, text='종료', command=request_exit)
         stop_button.grid(row=3, column=1, sticky='e')
         if recorder:
             overlay = DeckOverlay(window, server.tft_stats, lambda: open_browser(url), app.catalog.DATA_DIR, recorder=recorder)
@@ -258,7 +264,7 @@ def run_browser_window(server, url, updater, recorder, open_on_launch):
             window.iconify()
         else:
             window.deiconify()
-        window.protocol('WM_DELETE_WINDOW', lambda: window.destroy() if updater.snapshot()['phase'] != 'downloading' else None)
+        window.protocol('WM_DELETE_WINDOW', request_exit)
         if recorder:
             window.after(CHECK_INTERVAL_MS, periodic_check)
             window.after(0, poll_update)

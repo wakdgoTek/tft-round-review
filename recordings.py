@@ -956,6 +956,24 @@ class Recorder:
         # review and archive writes, even before the worker picks it up.
         return bool(self.processing or self._unit_resume or self.pending or self._snapshots)
 
+    def close_warning(self):
+        # Never hold the recorder lock across a dialog. Analysis and the
+        # second (board) upload can finish while the player reads it.
+        with self.lock:
+            if self.active or self.current_match_id:
+                return '경기를 기록하고 있어요. 지금 종료하면 이 판의 복기가 남지 않을 수 있어요.'
+            busy = self.review_busy()
+            current = self.root.active if isinstance(self.root, session_store.SessionRoot) else None
+            auto = self.auto_analyze
+        if not busy and current and auto:
+            # A brief gap exists after the result snapshot, before the
+            # analysis worker claims this job. Only inspect the RAM manifest.
+            record = read_json(self.root / current / 'match.json', {})
+            busy = isinstance(record, dict) and record.get('ended') and record.get('autoPending')
+        if busy:
+            return '복기를 처리하고 있어요. 지금 종료하면 아직 저장하지 못한 라운드나 기물 배치가 사라질 수 있어요.'
+        return ''
+
     def overlay_signal(self):
         # Do not scan history, read credentials or block the Tk event loop.
         if not self.lock.acquire(blocking=False):

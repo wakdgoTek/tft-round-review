@@ -85,6 +85,67 @@ class CaptionTests(unittest.TestCase):
             native_window.style_title_bar(42)
 
 
+class CloseSafetyTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.rec = Recorder(Path(work.name), lambda: '19.2', None, volatile=True)
+        self.confirm = Mock(return_value=False)
+
+    def test_close_needs_explicit_consent_during_capture_and_second_upload(self):
+        rec = self.rec
+        rec.active = True
+        self.assertFalse(desktop.allow_close(rec, 'current', self.confirm))
+        self.assertIn('경기를 기록', self.confirm.call_args.args[0])
+        rec.active = False
+        rec.processing = ('match', None)
+        def finish_upload(message):
+            self.assertIn('기물 배치', message)
+            self.assertTrue(rec.lock.acquire(blocking=False))
+            rec.processing = None
+            rec.lock.release()
+            return False
+        self.confirm.side_effect = finish_upload
+        self.assertFalse(desktop.allow_close(rec, 'current', self.confirm))
+        self.assertTrue(desktop.allow_close(rec, 'current', self.confirm))
+        self.assertEqual(self.confirm.call_count, 2)
+
+    def test_handoff_has_no_silent_exit_gap_or_network_call(self):
+        from recordings import write_json
+        rec = self.rec
+        rec.auto_analyze = True
+        rec.match = Mock(side_effect=AssertionError('unexpected archive lookup'))
+        path = rec.root.begin('previous') / 'match.json'
+        write_json(path, dict(ended='done', autoPending=True))
+        self.assertFalse(desktop.allow_close(rec, 'available', self.confirm))
+        self.confirm.return_value = True
+        self.assertTrue(desktop.allow_close(rec, 'available', self.confirm))
+        write_json(path, dict(ended='done', autoPending=False))
+        self.assertTrue(desktop.allow_close(rec, 'available', self.confirm))
+        self.assertEqual(self.confirm.call_count, 2)
+        rec.match.assert_not_called()
+
+    def test_update_and_idle_exits_do_not_show_a_dialog(self):
+        self.assertTrue(desktop.allow_close(self.rec, 'idle', self.confirm))
+        self.assertTrue(desktop.allow_close(None, 'idle', self.confirm))
+        self.rec._snapshots['match'] = None
+        self.assertFalse(desktop.allow_close(self.rec, 'downloading', self.confirm))
+        self.assertTrue(desktop.allow_close(self.rec, 'restarting', self.confirm))
+        self.confirm.assert_not_called()
+        self.assertFalse(desktop.allow_close(self.rec, 'current', self.confirm))
+
+    def test_native_exit_defaults_to_keep_open(self):
+        import ctypes
+        import native_window
+        api = Mock()
+        api.MessageBoxW.side_effect = [7, 0, 6]
+        with patch.object(ctypes, 'WinDLL', return_value=api, create=True):
+            self.assertFalse(native_window.confirm_exit(42, '질문'))
+            self.assertFalse(native_window.confirm_exit(42, '질문'))
+            self.assertTrue(native_window.confirm_exit(42, '질문'))
+        self.assertEqual(api.MessageBoxW.call_args.args[3], 0x134)
+
+
 class UpdateSafetyTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

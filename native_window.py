@@ -54,6 +54,23 @@ def style_title_bar(hwnd):
         pass  # Unsupported systems retain their native caption.
 
 
+def allow_close(recorder, phase, confirm):
+    if phase == 'downloading':
+        return False
+    if not recorder or phase == 'restarting':
+        return True
+    warning = recorder.close_warning()
+    return not warning or confirm(warning + '\n\n그래도 헥스노트를 종료할까요?')
+
+
+def confirm_exit(hwnd, message):
+    prompt = ctypes.WinDLL('user32').MessageBoxW
+    prompt.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+    prompt.restype = ctypes.c_int
+    # Yes/No, warning icon, default to No. Only an explicit Yes exits.
+    return prompt(hwnd, message, APP_NAME, 0x04 | 0x30 | 0x100) == 6
+
+
 def show_native_window(server, url, updater, recorder, data_dir, icon):
     import webview
 
@@ -147,7 +164,8 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
     def close_control():
         if stopped.is_set():
             return True
-        if not unsuccessful.is_set() and updater.snapshot()['phase'] == 'downloading':
+        if not unsuccessful.is_set() and not allow_close(
+                recorder, updater.snapshot()['phase'], lambda message: confirm_exit(hwnd, message)):
             return False
         stopped.set()
         if hwnd:
