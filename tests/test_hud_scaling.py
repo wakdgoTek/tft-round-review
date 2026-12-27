@@ -29,6 +29,37 @@ def frame(height, plates):
 
 
 class NumericScaling(unittest.TestCase):
+    def test_shape_check_is_a_veto_and_never_changes_one_amount_to_another(self):
+        for amount in (20, 23, 25, 28, 33, 35, 53, 55, 80, 88):
+            with self.subTest(gold=amount):
+                cash, badge = tiles(*divmod(amount, 10))
+                image = frame(804, (cash, badge))
+                self.assertEqual(hud.read(image), {'gold': amount, 'level': 5})
+                opposite = {3: 5, 5: 3, 0: 8, 8: 0}[amount % 10]
+                with patch.object(hud, '_gold', return_value=amount // 10 * 10 + opposite):
+                    self.assertEqual(hud.read(image), {'level': 5})
+                    self.assertIsNone(hud._retry_gold(cash))
+
+    def test_matching_binary_masks_do_not_cancel_out_weak_contrast(self):
+        for ones in (3, 5):
+            with self.subTest(ones=ones):
+                cash, badge = tiles(2, ones)
+                upper = cash[9:11, 33:41]
+                upper[:] = np.where(upper, 160, 140)
+                light, primary, _ = hud._balance(cash)
+                self.assertEqual(hud._gold(light, primary), 20 + ones)
+                self.assertIsNone(hud._verified_gold(light, primary))
+                image = frame(804, (cash, badge))
+                votes = hud.confirmed([image] * 3, [{'view': '내 실제 교전'}] * 3)
+                self.assertEqual(votes, {'level': '5'})
+
+    def test_faded_bridge_cannot_pass_as_zero_even_when_thresholds_agree(self):
+        cash, badge = tiles(2, 0)
+        cash[11:14, 36:38] = 100
+        light, primary, _ = hud._balance(cash)
+        self.assertEqual(hud._gold(light, primary), 20)
+        self.assertEqual(hud.read(frame(804, (cash, badge))), {'level': 5})
+
     def test_recovers_scaled_fields_but_each_capture_still_casts_one_vote(self):
         for h, gold, level in [(768, 62, 6), (900, 53, 5)]:
             with self.subTest(height=h):

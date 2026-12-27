@@ -103,6 +103,43 @@ def _gold(light, primary, retry=None):
     return 10*primary[0]+primary[1] if primary[0] else None
 
 
+def _verified_gold(light, primary, retry=None):
+    value = _gold(light, primary, retry)
+    if value is None or value % 10 not in (0, 3, 5, 8):
+        return value
+    expected = value % 10
+    # Blur can repeat the same template error across consecutive frames.
+    # Use greyscale strokes to veto a reading, never to substitute a value.
+    digits = light[:, 22:42]
+    spans = list(runs((digits > 148).any(0)))
+    if not spans:
+        return None
+    left, right = spans[-1]
+    strip = digits[:, left:right]
+    rows = np.flatnonzero((strip > 148).any(1))
+    glyph = strip[rows[0]:rows[-1]+1]
+    if not (6 <= glyph.shape[1] <= 10 and 9 <= glyph.shape[0] <= 13):
+        return None
+    scaled = Image.fromarray(glyph.astype('uint8')).resize((8, 11), Image.Resampling.BILINEAR)
+    pixels = np.asarray(scaled)
+    background = np.median(strip[:4])
+    if expected in (0, 8):
+        # Both digits have side strokes, but only 8 has a central bridge.
+        middle = pixels[4:7]
+        sides = min(middle[:, :3].max(1).mean(), middle[:, 5:].max(1).mean())
+        center = middle[:, 3:5].mean(1).max() - background
+        if sides - background >= 80 and (center <= 40 if expected == 0 else center >= 80):
+            return value
+        return None
+    upper = pixels[2:4]
+    # The upright stroke of 5 sits on the left, the arc of 3 further right.
+    a, b = upper[:, :3].max(1).mean(), upper[:, 3:].max(1).mean()
+    support, oppose = (a, b) if expected == 5 else (b, a)
+    if support - background >= 80 and support - oppose >= 40:
+        return value
+    return None
+
+
 _CASH_BOX = (-29, 656, 60, 24)
 _LEVEL_BOX = (-512, 653, 28, 28)
 
@@ -151,7 +188,7 @@ def _aligned(light, primary, coin):
 def _retry_gold(cash):
     light, primary, coin = _balance(cash)
     if primary and _aligned(light, primary, coin):
-        return _gold(light, primary)
+        return _verified_gold(light, primary)
 
 
 def _level_masks(level):
@@ -188,7 +225,7 @@ def read(image):
         def retry_gold():
             if h != 804 and _aligned(light, primary, coin):
                 return _scaled_retry(image, _CASH_BOX, _retry_gold)
-        gold = _gold(light, primary, retry_gold)
+        gold = _verified_gold(light, primary, retry_gold)
         if gold is not None:
             out['gold'] = gold
         # Keep the independent level reading if the coin and amount layout

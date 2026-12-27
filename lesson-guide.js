@@ -461,9 +461,9 @@ const Lessons = (() => {
     if(decks.length) target.append(element('small',feed.patch+' · '+feed.checked+' 기준으로 보드와 장비를 대조한 가정이에요. 당시 세부 패치와 다를 수 있고, 순방률은 개인 승률이 아닙니다.','lesson-note'));
     const g=number(round.state.gold,999),h=number(round.state.health,999);
     const goldConflict=round.state.gold==='확인 필요';
-    const hold=goldConflict?'교전 중 골드 수치가 서로 달라요.':'골드를 확인하지 못했어요.';
+    const hold=goldConflict?'교전 중 골드 수치가 서로 달라요.':'보유 골드는 수동 확인이 필요해요.';
     if(round.state.level==='확인 필요')target.append(element('p','레벨 확인 필요 · 화면마다 값이 달라 레벨에 따른 운영 판단을 보류했어요.','lesson-note'));
-    target.append(element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 미확인'):g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
+    target.append(element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 —'):g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
       element('div',move,'lesson-focus'),
       g===null?element('p',hold+' 이자와 리롤 예산 계산을 보류했어요. 아래에서 보유 골드를 직접 입력할 수 있어요.','lesson-note'):
         element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+' (기본 2G 기준)'),

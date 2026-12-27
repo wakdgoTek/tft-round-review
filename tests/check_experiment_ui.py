@@ -313,6 +313,20 @@ def check_turn_comparison(browser, folder):
         expect(card.locator('.turn-open').last).to_have_attribute('aria-current', 'true')
         button(p, '3-2 패배 복기 열기').click()
         expect(p.locator('.review-top .badge')).to_contain_text('패배')
+        button(p, '덱·운영 코칭').click()
+        expect(coach).to_contain_text('골드와 체력 · 0G')
+        # A low-contrast balance is unknown, not 0G or a conflict between frames.
+        p.evaluate("""sample=>{
+            const target=document.createElement('div');
+            target.id='held-gold';
+            document.body.append(target);
+            Lessons.review(target,{...sample,state:{stage:'3-2',gold:'미확인',level:6,health:67}});
+        }""", sample)
+        held = p.locator('#held-gold')
+        expect(held).to_contain_text('골드 — / 체력 67')
+        expect(held).to_contain_text('수동 확인이 필요해요')
+        expect(held).not_to_contain_text('유료 리롤 최대')
+        expect(held).not_to_contain_text('기본 이자 +')
         # A single pair needs neither a picker nor access to the local gallery.
         p.evaluate("""groups=>{
             for(const g of groups)delete g.review.state;
