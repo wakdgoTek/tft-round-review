@@ -713,7 +713,13 @@ const Lessons = (() => {
     }
     body=element('div','','lesson-content');
     modal.append(bar,tabs,body);
-    modal.addEventListener('close',()=>{ clearTimeout(expiry);body.replaceChildren();state={}; });
+    modal.addEventListener('close',()=>{
+      // A queued close can arrive after the next round has already opened.
+      if(modal.open) return;
+      clearTimeout(expiry);
+      body.replaceChildren();
+      state={};
+    });
     document.body.append(modal);
     byId('lesson-open').addEventListener('click',()=>open('basics'));
     byId('lesson-decks').addEventListener('click',()=>open('decks'));

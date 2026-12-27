@@ -4,6 +4,7 @@ import base64
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 import appearance_bank as bank
@@ -93,6 +94,63 @@ def refine(previous,ds,data,exclude=None,*,enemy_only=False):
     return doc
 
 
+def aligned_shape(pixels):
+    """Average five crop alignments into one target, entirely offline."""
+    if pixels.shape != (80,76,3) or pixels.dtype != np.uint8:
+        raise ValueError('Expected an RGB local_parts crop')
+    # Reflect inside the body mask. Shifting the whole image would leak the
+    # equipment strip into the silhouette of an equipped champion.
+    patch = pixels[23:75,8:68]
+    padded = cv2.copyMakeBorder(patch,2,2,2,2,cv2.BORDER_REFLECT_101)
+    view = pixels.copy()
+    total = bank.features(pixels)[0]
+    for y,x in ((0,2),(4,2),(2,0),(2,4)):
+        view[23:75,8:68] = padded[y:y+52,x:x+60]
+        total = total + bank.features(view)[0]
+    return total / 5
+
+
+def refine_alignment(previous,ds,data,exclude=None):
+    """Update only the existing enemy outline head. Never re-fit colour.
+
+    A shifted descriptor belongs to its original row, including its game
+    split. Replay rows constrain the original scores. New exposures and
+    averaged alignments train residuals against their reviewed labels.
+    """
+    validate(ds,data)
+    banks = bank.decode(previous,data['set'],data['dataVersion'])
+    if not banks or any(not set(ids)<={u['id'] for u in data['units']} for ids,_ in banks):
+        raise ValueError('Incompatible starting model')
+    for field in ('aligned','reviewed'):
+        if ds[field].dtype.kind!='b' or ds[field].shape!=ds['game'].shape:
+            raise ValueError('Expected one Boolean flag per observation')
+    if (ds['shift'].shape!=ds['shape'].shape or not np.isfinite(ds['shift']).all()
+            or np.any(ds['aligned'] & (ds['side']!=1))):
+        raise ValueError('Invalid opponent alignments')
+    ids,heads = banks[1]
+    mean,weights = heads[0]
+    select = (ds['side']==1) & np.isin(ds['uid'],ids)
+    if exclude is not None:
+        select &= ds['game']!=exclude
+    valid = ds['aligned'][select]
+    fresh = ds['reviewed'][select]
+    if not valid.any():
+        return previous.copy()
+    if fresh.all():
+        raise ValueError('Missing opponent replay examples')
+    target = (ds['uid'][select,None]==np.array(ids)).astype('f')
+    z = bank.normalize(ds['shape'][select].astype('f')-mean)
+    residual = target-z@weights.T
+    residual[~fresh] = 0
+    jitter = bank.normalize(ds['shift'][select][valid].astype('f')-mean)
+    z = np.vstack([z,jitter])
+    residual = np.vstack([residual,target[valid]-jitter@weights.T])
+    gram = z@z.T + .23*np.eye(len(z),dtype='f')
+    adjusted = weights + .75*np.linalg.solve(gram,residual).T@z
+    enemy = dict(ids=ids,heads=[encode(mean,adjusted),previous['enemy']['heads'][1]])
+    return dict(previous,enemy=enemy)
+
+
 def fit(ds,data,exclude=None):
     validate(ds,data)
     doc = dict(schema=1,season=data['set'],version=data['dataVersion'])
@@ -115,14 +173,21 @@ if __name__=='__main__':
     parser.add_argument('dataset',type=Path)
     parser.add_argument('--refine',type=Path,help='Existing weights to update with newly reviewed examples')
     parser.add_argument('--enemy-only',action='store_true',help='Only update reviewed opponent classes')
+    parser.add_argument('--align-enemy',action='store_true',help='Update existing enemy outlines with aligned crops')
     parser.add_argument('--export',type=Path,required=True)
     args = parser.parse_args()
-    if args.enemy_only and not args.refine:
-        parser.error('--enemy-only requires --refine')
+    if (args.enemy_only or args.align_enemy) and not args.refine:
+        parser.error('Opponent updates require --refine')
+    if args.enemy_only and args.align_enemy:
+        parser.error('Choose one opponent update mode')
     data = json.loads(bank.MODEL.with_name('catalog.json').read_bytes())
     with np.load(args.dataset,allow_pickle=False) as source:
-        trained = (refine(json.loads(args.refine.read_bytes()),dict(source),data,enemy_only=args.enemy_only)
-                   if args.refine else fit(dict(source),data))
+        if args.align_enemy:
+            trained = refine_alignment(json.loads(args.refine.read_bytes()),dict(source),data)
+        elif args.refine:
+            trained = refine(json.loads(args.refine.read_bytes()),dict(source),data,enemy_only=args.enemy_only)
+        else:
+            trained = fit(dict(source),data)
     blob = json.dumps(trained,separators=(',',':'))+'\n'
     if len(blob)>800000 or not bank.decode(trained,data['set'],data['dataVersion']):
         raise ValueError('Invalid export')

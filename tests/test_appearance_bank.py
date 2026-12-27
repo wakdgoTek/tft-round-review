@@ -12,6 +12,44 @@ from tests.test_lineup_review import fixture
 
 
 class AppearanceTests(unittest.TestCase):
+    def test_alignment_uses_only_body_even_at_shifted_edges(self):
+        rng = np.random.default_rng(30)
+        crop = rng.integers(0,256,(80,76,3),dtype=np.uint8)
+        original = crop.copy()
+        shape = train_appearance.aligned_shape(crop)
+        np.testing.assert_array_equal(crop,original)
+        self.assertEqual(shape.shape,(bank.WIDTHS[0],))
+        masked = np.zeros_like(crop)
+        masked[23:75,8:68] = crop[23:75,8:68]
+        np.testing.assert_array_equal(shape,train_appearance.aligned_shape(masked))
+        with self.assertRaises(ValueError):
+            train_appearance.aligned_shape(crop[:50])
+
+    def test_alignment_freezes_colour_allies_and_excludes_all_test_views(self):
+        rng = np.random.default_rng(31)
+        ds = dict(shape=rng.normal(size=(12,2304)),colour=rng.normal(size=(12,300)),
+                  side=np.array([0,0,1,1]*3),game=np.repeat([1,2,3],4),
+                  uid=np.array(list('ABCD'*3)),season=np.array(19),version=np.array('1'),
+                  reviewed=np.arange(12)>=10,aligned=np.array([False,False,True,True]*3),
+                  shift=rng.normal(size=(12,2304)))
+        data = dict(units=[dict(id=u) for u in 'ABCD'],set=19,dataVersion='1')
+        base = train_appearance.fit(ds,data,exclude=3)
+        refine = train_appearance.refine_alignment
+        updated = refine(base,ds,data,exclude=3)
+        self.assertEqual(updated['own'],base['own'])
+        self.assertEqual(updated['enemy']['ids'],base['enemy']['ids'])
+        self.assertEqual(updated['enemy']['heads'][1],base['enemy']['heads'][1])
+        self.assertNotEqual(updated['enemy']['heads'][0],base['enemy']['heads'][0])
+        for key in ('shape','colour','shift'):
+            ds[key][8:] *= -5
+        self.assertEqual(refine(base,ds,data,exclude=3),updated)
+        self.assertEqual(refine(base,dict(ds,aligned=ds['reviewed']),data,exclude=3),base)
+        self.assertNotEqual(refine(base,ds,data),updated)
+        for bad in (dict(shift=ds['shift'][:-1]),dict(aligned=ds['aligned'].astype(int)),
+                    dict(aligned=ds['side']==0),dict(reviewed=ds['aligned'])):
+            with self.assertRaises(ValueError):
+                refine(base,dict(ds,**bad),data)
+
     def test_middle_band_requires_both_heads_and_no_other_evidence(self):
         _,_,roster=fixture()
         def vote(y=.18,agree=True,context=None,peer=None):

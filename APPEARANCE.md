@@ -46,6 +46,28 @@ For cross-validation, start with a fresh base excluding the evaluation game,
 then exclude that same game in `refine`. Never use a published model trained
 on the evaluation game as a held-out baseline.
 
+## Training for small bar offsets
+
+Run `python train_appearance.py private.npz --refine appearance-weights.json --align-enemy --export candidate.json`
+for a single silhouette update. Use the same private arrays and Boolean
+`reviewed` flags as above. Also include the following two arrays.
+
+- `aligned` is a Boolean mask of eligible opponent crops. Select clear,
+  reviewed originals and verified additional exposures. Leave it false
+  for allied views and obstructed or unavailable crops.
+- `shift` has shape N × 2304. Fill each eligible row with
+  `train_appearance.aligned_shape(rgb)` from that exact crop and use zeros
+  elsewhere. The helper averages the centre and four two-pixel offsets
+  within the body mask. One crop still counts as one observation.
+
+This keeps the class list, allied camera and opponent colour weights
+unchanged. Add new classes separately. Recreate each base model without
+the held-out game and call `refine_alignment(base, ds, data, exclude=game)`
+with the same exclusion. Never split a row from its shifted features.
+Report top-one rankings on original crops separately from accepted board
+names. Run the final exported model against saved captures as an additional
+regression check. Those captures may also be in the exported training set.
+
 ## Comparing a candidate offline
 
 Use `appearance_gate.check` on final board predictions from the same set of

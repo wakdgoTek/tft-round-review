@@ -1037,6 +1037,16 @@ def check(browser, folder):
         expect(guide.locator('[data-price=""]')).to_have_attribute('aria-pressed','true')
         expect(cap).to_contain_text('2~4회')
         expect(guide.locator('[data-roll-budget] small')).to_contain_text('7~9회')
+        # Deliver the previous close event after opening a different round.
+        p.evaluate("""() => new Promise(resolve => {
+            const dialog = document.getElementById('lesson-guide');
+            dialog.addEventListener('close', () => resolve(true), {once:true});
+            dialog.close();
+            Lessons.open('economy', {gold:60, purchase:2});
+        })""")
+        expect(guide.locator('[data-price="2"]')).to_have_attribute('aria-pressed','true')
+        expect(cap).to_contain_text('최대 4회')
+        p.evaluate("Lessons.open('economy', {gold:60})")
         p.set_viewport_size({'width':1024,'height':640})
         assert guide.locator('.lesson-content').evaluate(
             '(e)=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight+1')
