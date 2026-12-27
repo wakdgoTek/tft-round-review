@@ -68,24 +68,109 @@ def _cash_digits(white):
     return [digit(digits[:, left:right]) for left, right in spans]
 
 
-def _gold(light, primary):
+def _gold(light, primary, retry=None):
     # Scaling can close the gap between loops and turn an 8 into a 0.
     # Contrast checks are corroboration within ONE frame, never extra votes.
     if None in primary or 0 in primary or 8 in primary:
         matches = Counter()
+        evidence = []
         for threshold in (120, 130, 140, 148, 160, 170, 180):
             row = primary if threshold == 148 else _cash_digits(light > threshold)
-            if not row or len(row) != len(primary) or None in row:
+            if not row or len(row) != len(primary):
+                continue
+            evidence.append(row)
+            if None in row:
                 continue
             if any(a is not None and a != b for a, b in zip(primary, row)):
                 return None
             matches[tuple(row)] += 1
-        if len(matches) != 1 or sum(matches.values()) < 2:
+        if len(matches) > 1:
             return None
+        if sum(matches.values()) < 2:
+            if retry is None or None not in primary:
+                return None
+            value = retry()
+            if value is None:
+                return None
+            digits = tuple(map(int, str(value)))
+            if len(digits) != len(primary) or any(
+                    a is not None and a != b for row in evidence for a, b in zip(row, digits)):
+                return None
+            return value
         primary = next(iter(matches))
     if len(primary) == 1:
         return primary[0]
     return 10*primary[0]+primary[1] if primary[0] else None
+
+
+_CASH_BOX = (-29, 656, 60, 24)
+_LEVEL_BOX = (-512, 653, 28, 28)
+
+
+def _scaled_retry(image, region, reader):
+    # Preserve fractional HUD coordinates, interpolating only a padded tile.
+    # Two filters on one capture are still a single piece of evidence.
+    x, y, width, height = region
+    scale = image.height / 804
+    left, top = image.width / 2 + x * scale, y * scale
+    right, bottom = left + width * scale, top + height * scale
+    pad = int(2 * max(1, scale)) + 1
+    u, v = int(left) - pad, int(top) - pad
+    tile = image.crop((u, v, int(right) + pad + 1, int(bottom) + pad + 1)).convert('RGB')
+    box = (left - u, top - v, right - u, bottom - v)
+    values = []
+    for kernel in (Image.Resampling.BICUBIC, Image.Resampling.BILINEAR):
+        patch = tile.resize((width, height), kernel, box=box)
+        value = reader(np.asarray(patch, dtype=np.int16))
+        if value is None:
+            return None
+        values.append(value)
+    return values[0] if values[0] == values[1] else None
+
+
+def _balance(cash):
+    r, g, b = cash.transpose(2, 0, 1)
+    coin = ((r>155) & (g>125) & (r-b>40))[5:20, 4:22]
+    light = cash.min(2)
+    primary = _cash_digits(light > 148) if coin.sum() > 30 else None
+    return light, primary, coin
+
+
+def _aligned(light, primary, coin):
+    # A single digit moves the coin towards the centre. Measure the gap
+    # in glyph heights rather than source pixels.
+    y, x = np.where(light[:, 22:42] > 148)
+    if not len(y) or x.min() == 0 or x.max() == 19:
+        return False
+    height = np.ptp(y) + 1
+    gap = (22 + (x.min() + x.max()) / 2 - (4 + np.where(coin)[1].mean())) / height
+    lo, hi = (1.0, 1.52) if len(primary) == 1 else (1.36, 1.95)
+    return 9 <= height <= 13 and abs((y.max() + y.min()) / 2 - 12) <= height / 4 and lo <= gap <= hi
+
+
+def _retry_gold(cash):
+    light, primary, coin = _balance(cash)
+    if primary and _aligned(light, primary, coin):
+        return _gold(light, primary)
+
+
+def _level_masks(level):
+    white = level[3:21].min(2) > 148
+    return white[:, 4:15], white[:, 15:24]
+
+
+def _single_level(first, last):
+    # The localized level label follows the digit. Do not mistake a clipped
+    # '10' for a single digit, or join it to the adjacent label.
+    return (first.any() and not first[[0, -1]].any() and not first[:, [0, -1]].any()
+            and not last[:, 0].any() and digit(last) != 0)
+
+
+def _retry_level(level):
+    first, last = _level_masks(level)
+    if _single_level(first, last):
+        n = digit(first)
+        return n if n and n >= 2 else None
 
 
 def read(image):
@@ -98,21 +183,22 @@ def read(image):
         box=image.crop((left,top,left+round(dx*h/804),top+round(dy*h/804)))
         return np.asarray(box.convert('RGB').resize((dx,dy)),dtype=np.int16)
     out={}
-    cash = crop(-29,656,60,24,w/2)
-    r, g, b = cash.transpose(2, 0, 1)
-    coin = ((r>155) & (g>125) & (r-b>40))[5:20, 4:22].sum() > 30
-    light = cash.min(2)
-    primary = _cash_digits(light > 148) if coin else None
+    light, primary, coin = _balance(crop(*_CASH_BOX, w/2))
     if primary:
-        gold = _gold(light, primary)
+        def retry_gold():
+            if h != 804 and _aligned(light, primary, coin):
+                return _scaled_retry(image, _CASH_BOX, _retry_gold)
+        gold = _gold(light, primary, retry_gold)
         if gold is not None:
             out['gold'] = gold
         # Keep the independent level reading if the coin and amount layout
         # are present, even when the digits of the balance are ambiguous.
-        level = crop(-512,653,28,28,w/2)
-        n = digit(level[3:21,4:15].min(2)>148)
+        first, last = _level_masks(crop(*_LEVEL_BOX, w/2))
+        n = digit(first)
         if n == 1:
-            n = 10 if digit(level[3:21,15:24].min(2)>148) == 0 else None
+            n = 10 if digit(last) == 0 else None
+        elif n is None and h != 804 and _single_level(first, last) and _aligned(light, primary, coin):
+            n = _scaled_retry(image, _LEVEL_BOX, _retry_level)
         if n:
             out['level'] = n
     # The highlighted player's health is larger and farther from the right edge.
