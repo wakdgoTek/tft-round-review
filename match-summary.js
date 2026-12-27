@@ -194,6 +194,19 @@ const MatchSummary = (() => {
     }
     return pairs;
   }
+  function previousReview(groups, current){
+    const previous=groups[groups.indexOf(current)-1];
+    if(!previous || !Number.isSafeInteger(previous.index) || previous.index+1!==current.index)return;
+    for(const g of [previous,current]){
+      if(!g.review || g.review.viewBlocked || g.review.state?.stage!==g.stage ||
+          g.error || g.reviewFailed || g.captureUnavailable || g.streakEstimate ||
+          [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames].some(v=>v!=null && (!Array.isArray(v)||v.length)) ||
+          (Array.isArray(g.review.perspectives) && g.review.perspectives.some(v=>
+            v?.view==='정찰' || (v?.visibleStage && v.visibleStage!==g.stage))) ||
+          groups.some(other=>other!==g && (other.index===g.index || other.stage===g.stage)))return;
+    }
+    return previous.review;
+  }
   const hudFields=[['gold','골드',0,999],['level','레벨',1,10],['health','체력',0,999]];
   const absent=value=>value==null || value==='' || value==='미확인';
   function changes(pair,readings){
@@ -208,6 +221,10 @@ const MatchSummary = (() => {
       const [before,after]=pair.map(({g},i)=>{
         const saved=g.review.state?.[key];
         if(saved==='확인 필요')flags[i?'afterHold':'beforeHold']=true;
+        if(key==='health' && reading(saved,min,max)!=null &&
+           (g.review.state.healthSource || ['local','cloud'].includes(g.review.analysisProvider))){
+          flags[i?'afterEstimate':'beforeEstimate']=true;
+        }
         if(!valid || !absent(saved))return reading(saved,min,max);
         const n=reading(readings[i].values?.[key],min,max);
         if(n!=null)flags[i?'afterEstimate':'beforeEstimate']=true;
@@ -492,6 +509,6 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes};
+  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

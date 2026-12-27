@@ -71,6 +71,40 @@ class PublicLessons(unittest.TestCase):
             self.assertEqual(hud_values.health(None),81)
             read.assert_called_once()
 
+    def test_health_source_survives_archive_without_relabeling_manual_values(self):
+        from review_archive import record_for_storage
+        views=[dict(number=i,view='내 실제 교전',basis='교전') for i in (1,2,3)]
+        points=[(500,250),(620,300)]
+        content=[dict(type='recorded_frame',frame=Image.new('RGB',(1280,720)))]*3
+        for votes,manual,value,source in [
+                ([40,40,40],None,'40','combat'),([40,40,None],None,'40','partial'),
+                ([40,None,40],None,'40','partial'),([40,40,35],None,'확인 필요',None),
+                ([40,None,None],None,'미확인',None),([None]*3,None,'미확인',None),
+                ([40,40,None],'55 · 전투 전','55 · 전투 전',None)]:
+            with self.subTest(votes=votes,manual=manual):
+                payload=dict(captures=[{}]*3,details={'stage':'3-2','health':manual})
+                reads=[dict(gold=52,level=7,**({'health':hp} if hp is not None else {})) for hp in votes]
+                with patch('board_cues.inspect',return_value=(views,(1,points,points),None,None)), \
+                        patch.object(hud_values,'read',side_effect=reads),patch.object(app,'catalog_for',return_value=None), \
+                        patch.object(app.gear_evidence,'inspect',return_value=None):
+                    report=app.board_review(payload,content,True,builtin=True)
+                state=record_for_storage({'groups':[{'review':report}]})['groups'][0]['review']['state']
+                self.assertEqual(state['health'],value)
+                self.assertEqual(state.get('healthSource'),source)
+                self.assertEqual((state['gold'],state['level']),('52','7'))
+                if source=='partial':
+                    self.assertIn('3장 중 2장',str(report['unknowns']))
+                if manual:
+                    self.assertNotIn('체력 40',str(report['evidence']))
+
+    def test_scout_frames_do_not_change_health_evidence(self):
+        samples={}
+        with patch.object(hud_values,'read',side_effect=[dict(health=40),dict(health=40)]):
+            result=hud_values.confirmed(range(3),[dict(view=v) for v in ['내 실제 교전','정찰','내 실제 교전']],
+                                        health_samples=samples)
+        self.assertEqual(samples,dict(seen=2,total=2))
+        self.assertEqual(result,dict(health='40'))
+
     def test_local_only_inputs_and_cache(self):
         with patch.multiple(lesson_data,_checked=0,_last=None), patch.object(
                 lesson_data,'urlopen',return_value=io.BytesIO(b'{"schema":1,"decks":[],"videos":[]}')) as read:

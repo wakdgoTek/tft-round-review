@@ -69,6 +69,8 @@
 .lesson-coaching .lesson-cards {margin:12px 0}
 .lesson-coaching>button {margin:5px 6px 0 0}
 .lesson-coaching .lesson-note {color:#bdc7e8;font-size:12px}
+.lesson-coaching .hp-estimate,.metric .hp-estimate {color:#ffd391;border-bottom:1px dashed #daaa64;line-height:1.6}
+.metric .hp-estimate {font-size:13px}
 @media (min-width:1050px) and (max-height:900px) {
   #lesson-guide {width:min(1130px,96vw);max-height:96vh}
   .lesson-bar {padding:12px 18px}

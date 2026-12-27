@@ -327,6 +327,36 @@ def check_turn_comparison(browser, folder):
         expect(held).to_contain_text('수동 확인이 필요해요')
         expect(held).not_to_contain_text('유료 리롤 최대')
         expect(held).not_to_contain_text('기본 이자 +')
+        held.evaluate("""(target,sample)=>{
+            target.className='lesson-coaching';
+            const before={verdict:'패배',state:{stage:'3-1',health:'55 · 전투 전'}};
+            Lessons.review(target,{...sample,state:{stage:'3-2',gold:'52',level:6,
+                health:40,healthSource:'partial'}},{previousReview:before});
+        }""", sample)
+        expect(held.locator('.hp-estimate')).to_contain_text('체력 40 · 일부 판독 · 추정')
+        expect(held.locator('.hp-estimate')).to_have_css('border-bottom-style','dashed')
+        expect(held).not_to_contain_text('번 뒤 탈락')
+        expect(held).to_contain_text('기본 이자 +5G')
+        held.get_by_role('button', name='내 수치로 다시 계산').click()
+        expect(guide.get_by_label('체력',exact=True)).to_have_value('')
+        expect(guide.get_by_label('패배당 피해')).to_have_value('')
+        expect(guide.get_by_label('보유 골드')).to_have_value('52')
+        guide.get_by_role('button',name='닫기',exact=True).click()
+        brief=held.evaluate("""(target,sample)=>{
+            const badge=document.createElement('span');
+            const before={verdict:'패배',state:{stage:'3-1',health:'55 · 전투 전'}};
+            Lessons.review(target,{...sample,state:{stage:'3-2',gold:'52',level:6,
+                health:40,healthSource:'combat'}},{previousReview:before},null,badge);
+            return badge.textContent;
+        }""", sample)
+        assert '체력 점검' in brief and '맞다면' not in brief
+        expect(held).not_to_contain_text('번 뒤 탈락')
+        held.evaluate("""(target,sample)=>{
+            const before={verdict:'패배',state:{stage:'3-1',health:'55 · 전투 전'}};
+            Lessons.review(target,{...sample,state:{stage:'3-2',gold:'52',level:6,
+                health:'40 · 전투 전'}},{previousReview:before});
+        }""", sample)
+        expect(held).to_contain_text('같은 감소폭이 반복되면 3번 뒤 탈락해요')
         # A single pair needs neither a picker nor access to the local gallery.
         p.evaluate("""groups=>{
             for(const g of groups)delete g.review.state;

@@ -294,7 +294,7 @@ def _plate(side,cut):
         return values[0]
 
 
-def confirmed(images, views, *, conflicts=None):
+def confirmed(images, views, *, conflicts=None, health_samples=None):
     readings=[]
     for im,view in zip(images,views):
         if view['view']=='내 실제 교전':
@@ -302,15 +302,18 @@ def confirmed(images, views, *, conflicts=None):
     result={}
     for field in ('gold','health','level'):
         votes=Counter(r[field] for r in readings if field in r)
+        if len(votes)>1 and conflicts is not None:
+            conflicts.append(field)
         if field in ('gold','level'):
             # An unreadable fight frame may hide a changed amount. Do not
             # choose a majority or quote an interest budget across that gap.
-            if len(votes)>1 and conflicts is not None:
-                conflicts.append(field)
             if sum(votes.values())!=len(readings):
                 continue
         if len(votes)==1 and sum(votes.values())>=2:
             result[field]=str(next(iter(votes)))
+            if field=='health' and health_samples is not None:
+                # Agreement during combat says nothing about the final damage.
+                health_samples.update(seen=sum(votes.values()), total=len(readings))
     return result
 
 

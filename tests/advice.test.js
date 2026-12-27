@@ -99,9 +99,9 @@ test('live tier evidence is patch-bound and coaching ignores late or scouted uni
   assert.equal(lessons.live(sample,roster,'2026-12-30').length,0);
   assert.equal(lessons.live(sample,roster,sample.checked,['19.2c']).length,0);
   assert.equal(lessons.live({...sample,revision:'later'},roster,sample.checked).length,0);
-  const round={state:{stage:'4-2',gold:'52',health:'16',level:7},
+  const round={state:{stage:'4-2',gold:'52',health:'16 · 전투 전',level:7},
     boards:{own:{units:decks[0].units.map(u=>({unitId:u.id,items:u.items}))}}};
-  const advice=lessons.advice(round,decks,{state:{stage:'4-1',health:'25'}});
+  const advice=lessons.advice(round,decks,{verdict:'패배',state:{stage:'4-1',health:'25 · 전투 전'}});
   assert.equal(advice.damage,9);
   assert.equal(advice.options[0].have.length,3);
   assert.match(advice.move,/생존/);
@@ -137,6 +137,50 @@ test('deck lessons require the reviewed patch, recent notes and two high ratings
   }
   assert.ok(lessons.basics.every(([, ,key])=>lessons.sources[key].views>=50000));
 });
+test('only a single confirmed PvP loss between consecutive pre-fight readings yields a damage scenario',()=>{
+  const now={state:{stage:'4-2',health:'40 · 전투 전',gold:'57',level:7}};
+  const lost={verdict:'패배',state:{stage:'4-1',health:'55 · 전투 전'}};
+  const plan=(current=now,previous=lost)=>lessons.advice(current,[],previous);
+  assert.equal(plan().budget.hits,3);
+  assert.equal(plan().damage,15);
+  assert.equal(plan({state:{stage:'3-6',health:'30 · 전투 전'}},
+    {verdict:'패배',state:{stage:'3-5',health:'45 · 전투 전'}}).budget.hits,2);
+  for(const previous of [null,{...lost,viewBlocked:true},{...lost,verdict:'승리'},{...lost,verdict:'판단 보류'},
+      {...lost,verdict:undefined}, ...[{health:55},{health:'55 · 전투 후'},{healthSource:'partial'},
+        {stage:'4-0'},{stage:'3-1'},{health:'40 · 전투 전'},{health:'35 · 전투 전'}]
+          .map(change=>({...lost,state:{...lost.state,...change}}))]){
+    assert.equal(plan(now,previous).damage,null);
+    assert.equal(plan(now,previous).budget.hits,null);
+  }
+  for(const next of ['4-4','4-5','4-7','1-2','0-2','4-8']){
+    const prior=next.slice(0,2)+(Number(next[2])-1);
+    assert.equal(plan({state:{...now.state,stage:next}},{...lost,state:{...lost.state,stage:prior}}).damage,null);
+  }
+  for(const health of [40,'40 · 전투 중','40 · 전투 후','확인 필요','미확인','0 · 전투 전','0',null]){
+    const result=plan({state:{...now.state,health}});
+    assert.equal(result.damage,null);
+    assert.equal(result.budget.hits,null);
+    assert.ok(result.budget.current);
+  }
+  assert.match(plan({state:{...now.state,health:'미확인'}}).reason,/4-1 전투 전 체력은 55/);
+});
+
+test('provisional and legacy combat HP stay visible without a survival countdown',()=>{
+  const lost={verdict:'패배',state:{stage:'3-1',health:'44 · 전투 전'}};
+  const state={stage:'3-2',health:15,gold:58,level:7};
+  for(const entry of [{state:{...state,healthSource:'combat'}},{state:{...state,healthSource:'partial'}},
+      {state,streakReadings:{}},{state,perspectives:[],analysisProvider:'cloud'}]){
+    const result=lessons.advice(entry,[],lost);
+    assert.match(result.health.label,/15 .*추정/);
+    assert.equal(result.damage,null);
+    assert.equal(result.budget.hits,null);
+    assert.doesNotMatch(result.reason,/탈락/);
+    if(result.health.partial)assert.doesNotMatch(result.move,/생존 우선|리롤 구간/);
+    else assert.match(result.move,/추정 체력이 맞다면/);
+  }
+  assert.match(lessons.healthInfo({state:{health:'25 · 전투 후'}}).label,/전투 후/);
+});
+
 test('round calculator handles partial evidence, survival and capped interest',()=>{
   const a=lessons.compare({gold:'36 · 전투 전',health:'24 · 전투 전',damage:12,cost:16,purchase:4});
   assert.equal(a.hits,2);

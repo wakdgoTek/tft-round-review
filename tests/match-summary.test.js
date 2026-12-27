@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {result,analyze,turningPoints,changes}=require('../match-summary.js');
+const {result,analyze,turningPoints,changes,previousReview}=require('../match-summary.js');
 
 function game(index,stage,verdict,streak) {
   return {index,stage,review:verdict?{verdict,streak}:null};
@@ -249,6 +249,23 @@ test('a change of result never connects estimates, gaps, ambiguous views or fail
     {reviewFrames:['opening','first'],review:{...a.review,perspectives:[...a.review.perspectives,scout]}}
   ])assert.deepEqual(turningPoints([{...a,...change},b]),[]);
   assert.deepEqual(turningPoints([a,{...b,review:{...b.review,verdict:'판단 보류'}}]),[]);
+});
+
+test('a damage comparison never jumps a gap, duplicate stage, or estimated outcome',()=>{
+  const first=fight(1,'2-5','패배',{health:74,healthSource:'partial'});
+  const last=fight(2,'2-6','승리',{health:59,healthSource:'combat'});
+  assert.equal(previousReview([first,last],last),first.review);
+  assert.equal(previousReview([first,last],first),undefined);
+  for(const change of [{index:4},{captureGaps:[{}]},{viewBreaks:[1]},{captureUnavailable:true},
+      {streakEstimate:{}},{reviewFailed:true},{compactShopFrames:['opening']},{review:{...first.review,viewBlocked:true}},
+      {review:{...first.review,perspectives:[{view:'정찰'}]}},{review:{...first.review,perspectives:[{visibleStage:'3-1'}]}}]){
+    assert.equal(previousReview([{...first,...change},last],last),undefined);
+  }
+  assert.equal(previousReview([first,last,{...first}],last),undefined);
+  assert.equal(previousReview([first,{},last],last),undefined);
+  const hp=changes(turningPoints([first,last])[0])[2];
+  assert.ok(hp.beforeEstimate && hp.afterEstimate);
+  assert.equal(hp.delta,-15);
 });
 
 test('compare individual HUD values without coercing absent gold, levels or health into zero',()=>{

@@ -500,15 +500,20 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
         if candidate:
             import hud_values
             conflicts = []
-            values = hud_values.confirmed(images, frames, conflicts=conflicts)
+            health_samples = {}
+            values = hud_values.confirmed(images, frames, conflicts=conflicts, health_samples=health_samples)
             labels = {'gold':'골드', 'health':'체력', 'level':'레벨'}
             for field in conflicts:
                 if report['state'][field] == '미확인':
                     report['state'][field] = '확인 필요'
                     report['unknowns'].append(f"교전 중 {labels[field]} 수치가 화면마다 달라 하나의 값으로 정하지 않았어요.")
-            for field, value in values.items():
-                if report['state'][field] == '미확인':
-                    report['state'][field] = value
+            values = {k: v for k, v in values.items() if report['state'][k] == '미확인'}
+            report['state'].update(values)
+            if 'health' in values:
+                seen, total = health_samples['seen'], health_samples['total']
+                report['state']['healthSource'] = 'partial' if seen < total else 'combat'
+                if seen < total:
+                    report['unknowns'].append(f'교전 화면 {total}장 중 {seen}장에서만 체력을 읽었어요. 전투 후 체력은 확인되지 않았어요.')
             if values:
                 report['evidence'].append(dict(fact=' · '.join(labels[k]+' '+v for k,v in values.items()),
                                                source='교전 화면 2장 이상에서 일치한 추정치'))

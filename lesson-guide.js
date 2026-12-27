@@ -90,6 +90,35 @@ const Lessons = (() => {
     const m = /^(\d{1,3})(?:\s*·\s*전투 전)?$/.exec(String(value).trim());
     return m && +m[1]<=max ? +m[1] : null;
   }
+  function healthInfo(round) {
+    const state=round?.state||{};
+    const tagged=typeof state.health==='string' && /^(\d{1,3})\s*·\s*전투 (전|중|후)$/.exec(state.health.trim());
+    const value=tagged?Number(tagged[1]):number(state.health,999);
+    if(value===null)return {value,label:state.health==='확인 필요'?'확인 필요':'미확인'};
+    const before=tagged?.[2]==='전' && !state.healthSource;
+    const after=tagged?.[2]==='후' && !state.healthSource;
+    // Older automatic reviews saved the number without a source marker.
+    const partial=state.healthSource==='partial';
+    const estimated=!before && !after && (tagged?.[2]==='중' || !!state.healthSource || !!round.streakReadings ||
+      (['cloud','local'].includes(round.analysisProvider) && Array.isArray(round.perspectives)));
+    const note=partial?'일부 판독 · 추정':estimated?'교전 중 추정':before?'전투 전':after?'전투 후':'';
+    return {value,before,after,estimated,partial,label:String(value)+(note?' · '+note:'')};
+  }
+
+  function healthChange(round,previous,current){
+    const prior=healthInfo(previous);
+    const stage=typeof round.state?.stage==='string' && /^([2-9])-([236])$/.exec(round.state.stage);
+    const adjacent=stage && !previous?.viewBlocked && previous?.state?.stage===stage[1]+'-'+(+stage[2]-1);
+    if(current.value===null){
+      const last=adjacent && prior.before?' 직전 '+previous.state.stage+' 전투 전 체력은 '+prior.value+'였어요.':'';
+      return {reason:'이번 체력을 확인할 수 없어요.'+last};
+    }
+    if(current.estimated)return {reason:'교전 중에 읽은 체력이에요. 전투가 끝난 뒤의 체력과 다를 수 있어요.'};
+    if(!adjacent || previous.verdict!=='패배')return {reason:'바로 앞 대인전의 패배 기록이 없어 피해량을 계산하지 않았어요.'};
+    if(!prior.before || !current.before)return {reason:'두 라운드 모두 전투 전 체력이 있어야 직전 패배의 감소폭을 비교할 수 있어요.'};
+    if(current.value<=0 || prior.value<=current.value)return {reason:'연속된 두 전투 전 기록에서 비교할 체력 감소폭이 없어요.'};
+    return {damage:prior.value-current.value};
+  }
   // A buying budget covers one copy, not a roll or the XP purchase.
   // With no selected target, quote the ordinary 1–5G scenarios as a range.
   function rollBudget(gold,purchase,keep) {
@@ -199,9 +228,11 @@ const Lessons = (() => {
     if(c.topic==='lose_streak' || c.when.includes('연패')) {
       if(!/^(?:[2-9]|\d{2})연패/.test(round.streak))return false;
     }
-    if(c.topic==='low_hp')return !!risky && number(round.state.health,999)>0;
     if(c.topic==='items' || c.topic==='position')return true;
-    return !risky && number(round.state.health,999)>0 && number(round.state.gold,999)!==null;
+    const hp=healthInfo(round);
+    if(hp.partial || hp.after || !(hp.value>0))return false;
+    if(c.topic==='low_hp')return !!risky;
+    return !risky && number(round.state.gold,999)!==null;
   }
   function showVideo(parent,c) {
     const panel=element('details','','lesson-auto');
@@ -339,7 +370,8 @@ const Lessons = (() => {
     const own=(round.boards?.own?.units||[]).filter(u=>u.unitId && !u.later);
     const seen=new Map(own.map(u=>[u.unitId,u]));
     const gear=new Set(own.flatMap(u=>u.items||[]));
-    const state=round.state||{}, hp=number(state.health,999), gold=number(state.gold,999);
+    const state=round.state||{}, health=healthInfo(round), gold=number(state.gold,999);
+    const hp=health.partial || health.after || !health.value?null:health.value;
     const level=number(state.level,10);
     const options=[];
     for(const d of decks) {
@@ -356,17 +388,14 @@ const Lessons = (() => {
       options.push({deck:d,score:score+worn.length,have,matches,worn,missing,need:core.filter(u=>!seen.has(u.id))});
     }
     options.sort((a,b)=>Number(!!a.missing.length)-Number(!!b.missing.length) || b.score-a.score || a.deck.avg-b.deck.avg);
-    const prev=previous?.state, before=number(prev?.health,999);
-    const cur=/^(\d)-(\d)$/.exec(state.stage);
-    const adjacent=cur && prev?.stage===cur[1]+'-'+(+cur[2]-1) && !previous.viewBlocked;
-    const damage=adjacent && before!==null && hp>0 && before>hp ? before-hp : null;
+    const {damage=null,reason}=healthChange(round,previous,health);
     const eligible=options.filter(o=>!o.missing.length);
     const target=eligible[0]?.deck;
     // This is a conditional scenario, not evidence of what the player bought.
     const lead=target?.units[0],held=seen.get(lead?.id);
     const priced=eligible.length===1 && target.strategy==='리롤' && held &&
       (!held.estimate || held.manualName) && !(held.stars>=3);
-    const budget=compare({...state,damage,purchase:priced?target.carryCost:null});
+    const budget=compare({...state,health:hp,damage,purchase:priced?target.carryCost:null});
     if(budget.purchase)budget.candidate=lead.name;
     const risky=hp!==null && (hp<=20 || (budget.hits && budget.hits<=2));
     const pairs=[...seen.keys()].filter(id=>own.filter(u=>u.unitId===id && u.stars===1).length===2);
@@ -393,7 +422,6 @@ const Lessons = (() => {
     if(hp!==null && gold!==null) {
       if(/^(?:[2-9]|\d{2})연패/.test(round.streak)) {
         principle={key:'dpei',at:355,text:'연패를 끊을 시점과 목표를 같이 정하세요. '+
-          (budget.hits?'직전과 같은 피해라면 '+budget.hits+'번 안에 탈락해요. ':'')+
           '앞줄 2성이나 캐리 완성처럼 상점을 멈출 기준을 먼저 정해 두세요.'};
       } else if(!risky && /^(?:[2-9]|\d{2})연승/.test(round.streak)) {
         principle={key:'dpei',at:160,text:'연승 중엔 탱커 한 자리가 다음 승리를 지켜 줄지 보세요. 앞줄이 이미 버틴다면 이자를 지키는 쪽이 유리해요.'};
@@ -407,7 +435,8 @@ const Lessons = (() => {
         .filter(c=>o.have.some(u=>u.name===c.partner) && timely(c,round,risky)).slice(0,1);
     }
     const general=(decks[0]?.general||[]).find(c=>timely(c,round,risky));
-    return {options:top,budget,damage,move,principle,general};
+    if(health.estimated && hp!==null)move='추정 체력이 맞다면 · '+move;
+    return {options:top,budget,damage,health,reason,move,principle,general};
   }
   function review(target,round,source,context,brief) {
     currentReview=[target,round,source,context,brief];
@@ -422,7 +451,7 @@ const Lessons = (() => {
     target.replaceChildren();
     if(brief) {
       const top=result?.options[0];
-      const action=result?.move.split(' · ')[0];
+      const action=result?.health.estimated?'체력 점검':result?.move.split(' · ')[0];
       const tags=[];
       if(top) tags.push(top.deck.title+(top.missing.length?' (조건부)':''));
       if(result?.principle && action.length<14) tags.push(action);
@@ -430,7 +459,7 @@ const Lessons = (() => {
       brief.textContent=tags.join(' · ')+'  ›';
     }
     if(!result) return;
-    const {options,budget,damage,move}=result;
+    const {options,budget,damage,health,reason,move}=result;
     const heading=element('h2','이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
@@ -459,16 +488,18 @@ const Lessons = (() => {
     if(!options.length) target.append(element('p',!decks.length?'이 경기와 맞는 최신 티어 자료가 없어 덱 추천을 보류했어요.':
       '핵심 기물이나 장비가 충분히 확인되지 않아 억지로 덱을 정하지 않았어요.'));
     if(decks.length) target.append(element('small',feed.patch+' · '+feed.checked+' 기준으로 보드와 장비를 대조한 가정이에요. 당시 세부 패치와 다를 수 있고, 순방률은 개인 승률이 아닙니다.','lesson-note'));
-    const g=number(round.state.gold,999),h=number(round.state.health,999);
+    const g=number(round.state.gold,999);
     const goldConflict=round.state.gold==='확인 필요';
     const hold=goldConflict?'교전 중 골드 수치가 서로 달라요.':'보유 골드는 수동 확인이 필요해요.';
     if(round.state.level==='확인 필요')target.append(element('p','레벨 확인 필요 · 화면마다 값이 달라 레벨에 따른 운영 판단을 보류했어요.','lesson-note'));
-    target.append(element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 —'):g+'G')+' / '+(h===null?'체력 미확인':'체력 '+h)),
+    const headingHP=element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 —'):g+'G')+' / ');
+    headingHP.append(element('span','체력 '+health.label,health.estimated?'hp-estimate':''));
+    target.append(headingHP,
       element('div',move,'lesson-focus'),
       g===null?element('p',hold+' 이자와 리롤 예산 계산을 보류했어요. 아래에서 보유 골드를 직접 입력할 수 있어요.','lesson-note'):
         element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+' (기본 2G 기준)'),
-      element('p',damage?'직전 라운드 대비 체력 −'+damage+' · 같은 감소폭이면 '+budget.hits+'번 뒤 탈락해요.':'연속된 체력 기록이 부족하거나 감소하지 않아 탈락 시점은 추정하지 않았어요.'),
-      button('내 수치로 다시 계산',()=>open('economy',{...round.state,damage,purchase:budget.purchase})),
+      element('p',damage?'직전 패배 전후 체력 −'+damage+' · 같은 감소폭이 반복되면 '+budget.hits+'번 뒤 탈락해요.':reason,'lesson-note'),
+      button('내 수치로 다시 계산',()=>open('economy',{...round.state,health:health.estimated || health.after?null:health.value,damage,purchase:budget.purchase})),
       button('강의실 열기',()=>open('decks')));
     const links=element('div','','lesson-refs');
     if(result.general)showVideo(target,result.general);
@@ -687,6 +718,6 @@ const Lessons = (() => {
     byId('lesson-open').addEventListener('click',()=>open('basics'));
     byId('lesson-decks').addEventListener('click',()=>open('decks'));
   }
-  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics,live,review,advice,eligibleVideos};
+  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics,live,review,advice,eligibleVideos,healthInfo};
 })();
 if(typeof module!=='undefined') module.exports=Lessons;

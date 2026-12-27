@@ -204,7 +204,9 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const metrics = element('div', '', 'metrics');
   for (const [key, label] of Object.entries({health: '체력', gold: '골드', level: '레벨'})) {
     const metric = element('div', '', 'metric');
-    metric.append(element('small', label), element('strong', String(data.state[key] ?? '미확인')));
+    const health=key==='health'?Lessons.healthInfo(data):null;
+    metric.append(element('small', label), element('strong', health?.label ?? String(data.state[key] ?? '미확인'),
+      health?.estimated?'hp-estimate':''));
     metrics.append(metric);
   }
   if (data.streak && data.streak !== '미확인') {
@@ -291,7 +293,9 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   economy.append(econGrid);
   const learn = element('button', '이 라운드로 골드·체력 계산하기', 'secondary lesson-review');
   learn.type = 'button';
-  learn.addEventListener('click', () => Lessons.open('economy', data.state));
+  learn.addEventListener('click', () => Lessons.open('economy', {
+    ...data.state, health:Lessons.healthInfo(data).estimated?null:data.state.health
+  }));
   economy.append(learn);
 
   const next = section('다음 라운드에서 바꿀 점');
