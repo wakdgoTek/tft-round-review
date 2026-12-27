@@ -4,6 +4,11 @@ from collections import Counter, defaultdict
 from formation_evidence import used_names
 from lineup_review import GLOVES, fits, lane, markers, order
 
+THREE_RACKS = '재대결 스킬·착용자 세 명의 장비 대조 추정'
+CAST_ANCHOR = '재대결 장비 두 쌍·스킬·시작 마나 추정'
+THREE_FIGHTS = '세 교전 장비·동료·착용 위치 추정'
+REV4_ESTIMATES = {THREE_RACKS, CAST_ANCHOR, THREE_FIGHTS}
+
 
 def _glove(slot):
     items = (slot.holder or {}).get('items', ())
@@ -105,6 +110,7 @@ def _pairs(left, right, aspect):
         return ()
     return pairs
 
+
 def _shared_partner(refs, others, names, aspect):
     # A cast witness can itself have a persistent inventory. Never count
     # the target's own repeated items twice.
@@ -118,14 +124,108 @@ def _shared_partner(refs, others, names, aspect):
     return False
 
 
+def _completed(s):
+    """Trust on-screen permanent icons only, including duplicate completed items."""
+    if (not s.items or any(m.get('fromResult') or m.get('similarity', 0) < .8
+                           for m in s.holder['items'])):
+        return Counter()
+    return Counter(k for k in s.items if 'Component_' not in k)
+
+
+def _spells(row):
+    return {u['id'] for u in row['teams'][1] if '스킬' in u.get('source', '')}
+
+
+def _resolve_mana(row, line):
+    """Two cast candidates, one located independently by appearance."""
+    casts = _spells(row)
+    for slot in line:
+        if (slot.name or slot.holder or len(slot.hints) != 2 or not slot.hints <= casts
+                or not all(h.get('basis') == '명단·마나' for h in slot.point.get('suggestions', ()))):
+            continue
+        # Never use another inferred mana assignment to disambiguate this slot.
+        direct = [m for m in row.get('bodyMatches', ())
+                  if m['team'] == 1 and not m.get('frame') and m['id'] in slot.hints
+                  and '외형' in m.get('source', '') and '마나' not in m['source']]
+        if len(direct) != 1:
+            continue
+        witness = direct[0]
+        owner = witness['id']
+        match = [a for a in line if a.name == owner]
+        if (len(match) != 1 or lane(match[0].point) != lane(slot.point)
+                or abs(match[0].point['x']-witness['x'])*row['gear']['aspect'] >= .006
+                or abs(match[0].point['y']-witness['y']) >= .006
+                or sum(u['id'] == owner for u in row['teams'][1]) != 1
+                or not match[0].rank or match[0].rank < 2):
+            continue
+        uid = next(iter(slot.hints - {owner}))
+        if sum(uid in s.hints for s in line) == 1:
+            yield slot, uid, '교전 스킬·시작 마나·동료 외형 추정'
+
+
+def _between_fights(rows, cells, paused):
+    """An unidentified caster bracketed by two independent rematches."""
+    casts = [_spells(r) for r in rows]
+    for i, line in enumerate(cells):
+        if paused():
+            return
+        for slot, uid, reason in _resolve_mana(rows[i], line):
+            yield i, slot, uid, reason
+        if not i or i == len(rows)-1 or len(casts[i]) < 3:
+            continue
+        aspect = rows[i]['gear']['aspect']
+        peers = [a for a in line if a.name in casts[i] and _completed(a)
+                 and sum(b.name == a.name for b in line) == 1]
+        if not peers:
+            continue
+        for s in line:
+            items = _completed(s)
+            if s.name or s.rank not in (2, 3) or len(items) < 2:
+                continue
+            hits = defaultdict(set)
+            for j, others in enumerate(cells):
+                if i == j or abs(order(rows[i])-order(rows[j])) > 7:
+                    continue
+                common = casts[i] & casts[j]
+                if len(common) < 2:
+                    continue
+                near = [v for v in others if s.near(v, aspect)]
+                if len(near) != 1:
+                    continue
+                v = near[0]
+                if (v.name not in casts[i] or v.rank != s.rank or s.hints - {v.name}
+                        or lane(v.point) != lane(s.point) or sum(a.name == v.name for a in others) != 1):
+                    continue
+                prev, later = (_completed(v), items) if j < i else (items, _completed(v))
+                if not prev or prev-later:
+                    continue
+                for peer in peers:
+                    if peer.name not in common or peer.name == v.name:
+                        continue
+                    partners = [a for a in others if a.name == peer.name]
+                    if len(partners) != 1:
+                        continue
+                    first, last = (partners[0], peer) if j < i else (peer, partners[0])
+                    if not _stable(first, last, aspect):
+                        continue
+                    shared = _completed(peer) & _completed(partners[0])
+                    if shared and not shared.keys() & items.keys():
+                        for k in shared:
+                            hits[v.name, peer.name, k].add(-1 if j < i else 1)
+            for (uid, _, _), directions in hits.items():
+                if len(directions) == 2:
+                    yield i, s, uid, '전후 재대결·스킬·완성 장비 대조 추정'
+
+
 def _rivals(rows, cells, paused):
     """Recognise a rematch by two inventories AND a separate casting unit."""
+    yield from _between_fights(rows, cells, paused)
     for i, line in enumerate(cells):
         if paused():
             return
         if sum(bool(_inventory(s)) for s in line) < 2:
             continue
-        spells = {u['id'] for u in rows[i]['teams'][1] if '스킬' in u.get('source', '')}
+        spells = _spells(rows[i])
         aspect = rows[i]['gear']['aspect']
         for j in range(i+1, len(rows)):
             if order(rows[j])-order(rows[i]) > 10:
@@ -144,7 +244,7 @@ def _rivals(rows, cells, paused):
                     if (not s.name and ref.name in spells and not s.hints - {ref.name}
                             and ref.holder.get('unitSource') in (
                                 '교전 스킬·마나·위치 추정', '결과 장비 대조', '교전 장비·결과 대조')):
-                        yield i, s, ref.name, '재대결 스킬·착용자 세 명의 장비 대조 추정'
+                        yield i, s, ref.name, THREE_RACKS
             # An inventory can be sold or passed on. Require another caster
             # in a matching lane, from a different square than either owner.
             cast = {}
@@ -164,7 +264,7 @@ def _rivals(rows, cells, paused):
                 continue
             for uid,s in anchors.items():
                 if not s.name:
-                    yield i, s, uid, '재대결 장비 두 쌍·스킬·시작 마나 추정'
+                    yield i, s, uid, CAST_ANCHOR
             for s, ref in pairs:
                 if s.name:
                     continue
@@ -196,22 +296,36 @@ def _rivals(rows, cells, paused):
                         or not any(v.holder.get('unitSource') in ('결과 장비 대조', '교전 장비·결과 대조')
                                    for v in [ref, *other])):
                     continue
-                yield i, s, ref.name, '세 교전 장비·동료·착용 위치 추정'
+                yield i, s, ref.name, THREE_FIGHTS
 
 
-def complete(rows, roster, final, paused):
+def complete(rows, roster, final, paused, *, upgrade=False):
     # Resolve all conflicts before writing any names. Never feed a new name
     # back into this pass, even when an old review is reopened repeatedly.
-    for team in (0, 1):
+    for team in ((1,) if upgrade else (0, 1)):
         if paused():
             return False
         cells = [markers(row, team) for row in rows]
-        votes = _rivals(rows, cells, paused) if team else _allied(rows, cells, final)
+        protected = set()
+        if upgrade:
+            # Keep saved assignments intact without treating our own old
+            # estimates as observations. Preserve occupied slots for ties.
+            for row, line in zip(rows, cells):
+                derived = {m['id'] for m in row.get('bodyMatches', ())
+                           if m['team'] == team and m.get('source') in REV4_ESTIMATES}
+                for slot in line:
+                    if slot.name in derived or (slot.holder or {}).get('unitSource') in REV4_ESTIMATES:
+                        protected.add(id(slot))
+                        slot.name = None
+                        slot.items = ()
+            votes = _between_fights(rows, cells, paused)
+        else:
+            votes = _rivals(rows, cells, paused) if team else _allied(rows, cells, final)
         pending = defaultdict(dict)
         for i, s, uid, reason in votes:
             row = rows[i]
             known = [u['id'] for u in row['teams'][team]]
-            if (s.name or uid in used_names(row, team) or known.count(uid) > 1
+            if (s.name or id(s) in protected or uid in used_names(row, team) or known.count(uid) > 1
                     or (team in row.get('confirmed', ()) and uid not in known)
                     or not fits(uid, lane(s.point), roster)):
                 continue

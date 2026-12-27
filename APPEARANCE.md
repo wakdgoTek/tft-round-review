@@ -145,11 +145,18 @@ occlusion and low-confidence matches still leave unknowns.
 
 ## Checking post-match item ownership
 
-Revision 4 in `lineup_review.py` runs `holder_continuity.complete` after the
+Revision 5 in `lineup_review.py` runs `holder_continuity.complete` after the
 appearance pass. Keep the order intact. Research samples and visual anchors
 are frozen first. Each rule sees the same snapshots for its team, and
 conflicting claims for a name or a slot are discarded. Only eligible combat
 openings can contribute. The pass uses no image files, new logs or network calls.
+
+For an opponent who completes an item, require matching evidence on both
+sides of the fight, stable rank and location, and another caster retaining
+a separate item. Disambiguate two starting-mana candidates only when
+both cast and another slot has a distinct appearance match. When reopening
+revision 4, keep its assignments but mask them as witnesses before applying
+these two new rules. Reopening revision 5 does no further inference.
 
 To compare against revision 3, replay its result through `lineup_review.archived`
 with the saved match and patch dictionary. For a fresh recording also compare

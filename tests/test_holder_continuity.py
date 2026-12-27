@@ -38,7 +38,95 @@ def names(m, b):
     return [s.name for s in lr.markers(row, 1)]
 
 
+def bracket():
+    m,b,_ = setup()
+    for i,row in enumerate(b['groups'].values()):
+        row['teams'][1] = [dict(id=k,source='교전 스킬 추정') for k in 'ABC']
+        gear = row['gear']
+        gear['points'][1].pop('suggestions', None)
+        gear['points'][-1].pop('suggestions', None)
+        gear['holders'][0] = dict(gear['points'][1], items=inventory(
+            *[('a','DA_Component_Belt'), ('a','b'), ('a','b','e')][i]))
+        gear['holders'][1].update(unitId='C',items=inventory('c'))
+        if i != 1:
+            gear['holders'][0].update(unitId='B',unitSource='외형 추정')
+    return m,b
+
+
+def mana_pair():
+    m,b,_ = setup()
+    row = b['groups']['1']
+    row['teams'][1].append(dict(id='B', source='교전 스킬 추정'))
+    row['gear']['points'][-1]['suggestions'].append(dict(id='B', basis='명단·마나'))
+    point = row['gear']['points'][1]
+    point.pop('suggestions')
+    row['bodyMatches'] = [dict(point,id='B',source='교전 명단·국소 외형 추정')]
+    return m,b
+
+
 class HolderContinuity(unittest.TestCase):
+    def test_bracket_item_completion_on_saved_and_current_evidence(self):
+        for rev in (3,4):
+            m,b = bracket()
+            b['lineupRevision'] = rev
+            before = deepcopy(b)
+            out = lr.archived(m,b)
+            self.assertEqual(out['lineupRevision'], 5)
+            self.assertEqual(out['groups']['2']['gear']['holders'][0]['unitId'], 'B')
+            self.assertIs(lr.archived(m,out), out)
+            self.assertEqual(b,before)
+
+    def test_bracket_needs_two_independent_witnesses_and_stable_peer(self):
+        for change in ('scout','removed','rank','peer','conflict','missing','previous','wrongItem','blur'):
+            with self.subTest(change=change):
+                m,b = bracket()
+                b['lineupRevision'] = 4
+                gear = b['groups']['3']['gear']
+                if change == 'scout':
+                    m['groups'][0]['review']['viewBlocked'] = True
+                elif change == 'removed':
+                    gear['holders'][0]['items'].pop(0)
+                elif change == 'rank':
+                    gear['points'][1]['badge'] = 1
+                elif change == 'peer':
+                    gear['points'][2]['x'] = gear['holders'][1]['x'] = .6
+                elif change == 'conflict':
+                    gear['holders'][0]['unitId'] = 'A'
+                elif change == 'missing':
+                    b['groups']['2']['teams'][1].pop()
+                elif change == 'previous':
+                    b['groups']['1']['bodyMatches'].append(dict(
+                        b['groups']['1']['gear']['points'][1],id='B',source='세 교전 장비·동료·착용 위치 추정'))
+                elif change == 'wrongItem':
+                    gear['holders'][1]['items'] = inventory('d')
+                else:
+                    gear['holders'][0]['items'][0]['similarity'] = .71
+                out = lr.archived(m,b)
+                self.assertNotIn('unitId',out['groups']['2']['gear']['holders'][0])
+                self.assertEqual(out['groups']['1']['gear']['holders'][0]['unitId'], 'B')
+
+    def test_mana_tie_requires_distinct_appearance_witness(self):
+        for change in ('stable','rank','other','invalid','fallback','double','duplicate','candidate'):
+            with self.subTest(change=change):
+                m,b = mana_pair()
+                row = b['groups']['1']
+                pts = row['gear']['points']
+                if change == 'rank':
+                    pts[1]['badge'] = 1
+                elif change == 'other':
+                    pts[-1]['y'] = .26
+                elif change == 'invalid':
+                    row['bodyMatches'][0]['source'] = '외형·마나 추정'
+                elif change == 'fallback':
+                    row['bodyMatches'][0]['frame'] = 2
+                elif change == 'double':
+                    pts[2]['suggestions'] = [dict(id='A',basis='명단·마나')]
+                elif change == 'duplicate':
+                    row['teams'][1].append(dict(row['teams'][1][1]))
+                elif change == 'candidate':
+                    pts[-1]['suggestions'][0]['basis'] = '외형·장비 후보'
+                self.assertEqual(names(m,b)[-1], 'A' if change == 'stable' else None)
+
     def test_two_known_wearers_back_a_third_cast_but_not_a_substitute(self):
         m,b,_ = setup()
         for row in b['groups'].values():
