@@ -58,7 +58,7 @@ SIGNALS = {
 
 
 class DeckOverlay:
-    def __init__(self, root, service, open_app, data_dir, find_game=None, is_minimized=None, recorder=None):
+    def __init__(self, root, service, open_app, data_dir, find_game=None, on_game_exit=None, recorder=None):
         self.root = root
         self.service = service
         self.recorder = recorder
@@ -72,6 +72,9 @@ class DeckOverlay:
         if not all(type(value) is int and 0 <= value < 16384 for value in self.position):
             self.position = (root.winfo_screenwidth() - 66, 155)
         self.playing = False
+        self._seen_game = False
+        self._missing = 0
+        self._exit_pending = threading.Event()
         self.guides = []
         self.guide_key = None
         self.portrait_sheet = None
@@ -80,7 +83,7 @@ class DeckOverlay:
         self.guide_window = None
         self.closed = threading.Event()
         self.find_game = find_game
-        self.is_minimized = is_minimized or (lambda: self.root.state() == 'iconic')
+        self.on_game_exit = on_game_exit or root.iconify
         self.drag = None
 
         self.dock = tk.Toplevel(root)
@@ -125,24 +128,46 @@ class DeckOverlay:
         except OSError:
             pass
 
+    def _observe(self, visible):
+        # Only the watcher updates the session state. The UI thread consumes
+        # one exit notification, so a manually reopened review stays open.
+        self.playing = visible is True
+        if self.playing:
+            self._seen_game = True
+            self._exit_pending.clear()
+        if visible is not False:
+            self._missing = 0
+        elif self._seen_game:
+            self._missing += 1
+            if self._missing >= 2:
+                self._seen_game = False
+                self.guides = []
+                self._exit_pending.set()
+
     def _watch(self):
-        detector = self.find_game
-        if detector is None:
+        if self.find_game is None:
             try:
-                from capture_windows import find_tft_window
-                detector = find_tft_window
+                from game_window import overlay_probe
+                detector = overlay_probe()
             except (ImportError, OSError):
-                detector = lambda: None
+                return
+        else:
+            detector = lambda: bool(self.find_game())
         last_load = -100.0
         while not self.closed.is_set():
             try:
-                self.playing = bool(detector())
-                if (not self.playing or not self.guides) and time.monotonic() - last_load >= 8:
+                visible = detector()
+            except (OSError, ValueError, RuntimeError):
+                visible = None
+            self._observe(visible)
+            try:
+                if self.playing and not self.guides and time.monotonic() - last_load >= 8:
                     last_load = time.monotonic()
                     self.guides = self.service.overlay_guides()
             except (OSError, ValueError, KeyError, RuntimeError):
                 pass
-            self.closed.wait(2)
+            # Confirm a vanished handle promptly without polling faster in play.
+            self.closed.wait(.4 if self._missing == 1 else 2)
 
     def _sync(self):
         if self.closed.is_set():
@@ -155,12 +180,18 @@ class DeckOverlay:
                 self.dot.itemconfigure(self.lamp, fill=color)
                 if self.status_label:
                     self.status_label.configure(text=label,fg=color)
-        visible = self.enabled.get() and (self.playing or self.is_minimized())
+        visible = self.enabled.get() and self.playing
         if visible and self.dock.state() == 'withdrawn':
             self.dock.deiconify()
-        if not visible and self.dock.state() != 'withdrawn':
-            self.dock.withdraw()
+        if not visible:
+            if self.dock.state() != 'withdrawn':
+                self.dock.withdraw()
+            self.drag = None
             self._close_guide()
+        if self._exit_pending.is_set():
+            self._exit_pending.clear()
+            if not self.playing:
+                self.on_game_exit()
         self.root.after(400, self._sync)
 
     def _drag_start(self, event):
@@ -218,6 +249,8 @@ class DeckOverlay:
     def open_guide(self):
         if self.guide_window is not None:
             self._close_guide()
+            return
+        if not self.playing or not self.enabled.get() or self.closed.is_set():
             return
         window = tk.Toplevel(self.root)
         self.guide_window = window

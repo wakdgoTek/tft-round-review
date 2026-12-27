@@ -92,7 +92,11 @@ def show_native_window(server, url, updater, recorder, data_dir, icon):
     def monitor_overlay():
         root = tk.Tk()
         root.withdraw()
-        overlay = DeckOverlay(root, server.tft_stats, focused.set, data_dir, is_minimized=is_minimized, recorder=recorder)
+        def game_ended():
+            if hwnd and not stopped.is_set() and not is_minimized():
+                user32.ShowWindowAsync(hwnd, 7)  # SW_SHOWMINNOACTIVE, keep the review worker running
+
+        overlay = DeckOverlay(root, server.tft_stats, focused.set, data_dir, on_game_exit=game_ended, recorder=recorder)
 
         def poll():
             if stopped.is_set():

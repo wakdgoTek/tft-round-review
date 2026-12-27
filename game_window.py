@@ -8,6 +8,27 @@ from pathlib import PureWindowsPath
 GAME_EXE = 'tftclient-win64-shipping.exe'
 
 
+def overlay_probe():
+    """Report a visible game, a hidden window (None), or a closed window."""
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    user.IsWindow.argtypes = user.IsIconic.argtypes = (wintypes.HWND,)
+    previous = None
+
+    def read():
+        nonlocal previous
+        hwnd = find_tft_window()
+        if hwnd:
+            previous = hwnd
+            return None if user.IsIconic(hwnd) else True
+        # Minimize, Alt+Tab or a temporary resize need not mean a game exit.
+        if previous and user.IsWindow(previous):
+            return None
+        previous = None
+        return False
+
+    return read
+
+
 def find_tft_window():
     user = ctypes.WinDLL('user32', use_last_error=True)
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
