@@ -145,7 +145,7 @@ occlusion and low-confidence matches still leave unknowns.
 
 ## Checking post-match item ownership
 
-Revision 5 in `lineup_review.py` runs `holder_continuity.complete` after the
+Revision 6 in `lineup_review.py` runs `holder_continuity.complete` after the
 appearance pass. Keep the order intact. Research samples and visual anchors
 are frozen first. Each rule sees the same snapshots for its team, and
 conflicting claims for a name or a slot are discarded. Only eligible combat
@@ -156,7 +156,23 @@ sides of the fight, stable rank and location, and another caster retaining
 a separate item. Disambiguate two starting-mana candidates only when
 both cast and another slot has a distinct appearance match. When reopening
 revision 4, keep its assignments but mask them as witnesses before applying
-these two new rules. Reopening revision 5 does no further inference.
+these two rules. Revision 6 adds `carry_links.proposals` to the same vote.
+It checks a stable, unique item build across separate fights against
+direct casts, teammate identities and starting mana. The older revision
+5 estimates are masked on upgrade. Reopening revision 6 does no further
+inference. New placement estimates are never labels for the appearance model.
+
+## Archived review images
+
+Choose at most six eligible middle-stage frames before decoding. Take up to
+one existing 48×48 crop per side in each, giving priority to unresolved item
+holders. Store the index in the original gear points alongside the round,
+side and JPEG. Do not reorder these points. Old three-field samples refer to
+the first eligible central point for that side. Never link a preview to a
+different round, camera cut, delayed marker or manually assigned name.
+If previews overflow the per-match limit, retry encoding without them before
+the single archive upload. Keep these private previews separate from study
+submissions.
 
 To compare against revision 3, replay its result through `lineup_review.archived`
 with the saved match and patch dictionary. For a fresh recording also compare

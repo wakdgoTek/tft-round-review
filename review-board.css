@@ -114,6 +114,7 @@
 .arena-inspect .arena-buttons:not(:empty) {margin-top:9px}
 .inspect-head small {display:block;font-size:11px}
 .inspect-head .board-portrait,.reserve-unit .board-portrait {width:40px;height:40px;position:static;display:block;z-index:auto;border-radius:8px;opacity:1;flex:none}
+.reserve-row.crop-only .saved-portrait {position:static;z-index:auto;flex:none;width:48px;height:48px;border-radius:8px}
 .reserve-row {display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
 .reserve-row small {flex-basis:100%}
 .reserve-unit {display:grid;text-align:center;border:0;gap:3px;background:transparent;font-size:10px;padding:0}

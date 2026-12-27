@@ -69,7 +69,6 @@
 #vault-google:disabled,#vault-all:disabled{opacity:.45}
 #vault-open:hover{background:white}
 #vault-progress:empty{display:none}
-.vault-crop{width:40px;height:40px;border:1px solid #61578a;border-radius:8px}
 :root {
   color-scheme: dark;
   font-family: "Segoe UI Variable", "Malgun Gothic", "Segoe UI", sans-serif;

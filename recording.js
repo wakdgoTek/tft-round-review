@@ -977,16 +977,11 @@ const RecordingView = (() => {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
       unitNotice.roundKey=selectedMatch.id+'.'+round.index;
-      if(selectedMatch.archived && currentState?.vault){
-        for(const [idx,team,jpeg] of selectedMatch.samples||[]){
-          if(idx!==round.index||![0,1].includes(team)||!/^\/9j\/[A-Za-z0-9+/=]{1,12000}$/.test(jpeg))continue;
-          const image=element('img','','vault-crop');
-          image.alt=image.title=team?'상대 기물 일부':'내 기물 일부';
-          image.src='data:image/jpeg;base64,'+jpeg;
-          unitNotice.append(image);
-        }
-      }
+      const crops=selectedMatch.archived && currentState?.vault && !round.review.viewBlocked &&
+        Array.isArray(selectedMatch.samples) ? selectedMatch.samples.slice(0,12).filter(
+          sample=>Array.isArray(sample)&&sample[0]===round.index) : [];
       renderReport(round.review, null, false, {
+        savedPortrait:crops.length ? (team,u,points)=>ReviewBoard.savedPortrait(crops,team,u,points) : null,
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
         previousReview:MatchSummary.previousReview(selectedMatch.groups,round),

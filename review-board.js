@@ -93,6 +93,23 @@ const ReviewBoard = (() => {
     });
   }
 
+  // A vault crop belongs to a single starting marker, never to a name.
+  // Older archives used the first central point on each side in array order.
+  function savedPortrait(crops,team,u,points) {
+    if(![0,1].includes(team)||!u?.point||u.later||!Array.isArray(points))return null;
+    const rows=crops.filter(row=>Array.isArray(row)&&row[1]===team);
+    if(rows.length!==1)return null;
+    const row=rows[0], jpeg=row[2];
+    if(typeof jpeg!=='string'||!/^\/9j\/[A-Za-z0-9+/]{1,12000}={0,2}$/.test(jpeg))return null;
+    const eligible=p=>p?.team===team && Number.isFinite(p.x) && Number.isFinite(p.y)
+      && p.x>.30 && p.x<.70 && p.y>.07 && p.y<.57;
+    const point=row.length===3 ? points.find(eligible) :
+      row.length===4 && Number.isInteger(row[3]) && row[3]>=0 ? points[row[3]] : null;
+    if(!eligible(point)||point.frame||point.x!==u.point.x||point.y!==u.point.y||
+        points.filter(p=>p?.team===team && p.x===point.x && p.y===point.y).length!==1)return null;
+    return 'data:image/jpeg;base64,'+jpeg;
+  }
+
   function evidenceFor(u) {
     if(!u?.estimate || !u.unitId || u.manualName)return null;
     const source=typeof u.detail==='string'?u.detail.trim():'';
@@ -320,8 +337,18 @@ const ReviewBoard = (() => {
       return icon;
     }
     const localFrame=url=>/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url);
-    function crop(u) {
-      if(!u.point || !inferred || !source?.image) return null;
+    function crop(u,team) {
+      if(!u.point || !inferred) return null;
+      if(source?.archived){
+        const url=source.savedPortrait?.(team,u,context.row?.gear?.points);
+        if(!url)return null;
+        const image=element('img','','board-portrait sprite-crop saved-portrait');
+        image.alt=image.title='보관한 기물 사진 · 주변 기물이 함께 보일 수 있어요';
+        image.onerror=()=>image.remove();
+        image.src=url;
+        return image;
+      }
+      if(!source?.image)return null;
       const {aspect,capture}=context.observed;
       const url=source.image(capture,null,u.later || undefined);
       if(!localFrame(url)) return null;
@@ -332,6 +359,19 @@ const ReviewBoard = (() => {
       box.style.backgroundPosition=(100*(u.point.x*w-32)/(w-size))+'% '+(100*(u.point.y*804+20)/(804-size))+'%';
       box.title='체력 막대 아래 원본 일부 · 주변 기물이 섞일 수 있어요';
       return box;
+    }
+    function unplacedPhoto(side,team) {
+      // Some real opening bars fall between hexes. Show the saved image
+      // separately without inventing an extra piece or snapping to a cell.
+      if(!inferred || !source?.archived || !source.savedPortrait)return null;
+      const points=context.row?.gear?.points||[];
+      const photo=u=>source.savedPortrait(team,u,points);
+      if(side.units.some(photo)||side.unplaced.some(photo))return null;
+      const point=points.find(p=>p.team===team && photo({point:p}));
+      if(!point)return null;
+      const band=element('div','','reserve-row crop-only');
+      band.append(element('small',titles[team]+' · 위치를 확인하지 못한 사진'),crop({point},team));
+      return band;
     }
     function tileAt(team,u) {
       return grid.querySelector('.'+(team?'enemy':'ally')+' button[data-row="'+u.row+'"][data-column="'+u.column+'"]');
@@ -543,7 +583,7 @@ const ReviewBoard = (() => {
       modal.addEventListener('close',()=>modal.remove(),{once:true});
       const heading=element('header');
       const portrait=face(context.units.get(u.unitId));
-      const evidence=crop(u);
+      const evidence=crop(u,team);
       if(portrait)heading.append(portrait);
       if(evidence)heading.append(evidence);
       const title=element('div');
@@ -742,7 +782,7 @@ const ReviewBoard = (() => {
         const tile=tileAt(team,p);
         const name=p.row+'열 '+p.column+'칸';
         const choice=button('',()=>move?exchange(team,u,p):connect(team,u,p),'link-choice');
-        const image=crop(p);
+        const image=crop(p,team);
         if(image)choice.append(image);
         else if(move && p.unitId){
           const portrait=face(context.units.get(p.unitId));
@@ -813,7 +853,7 @@ const ReviewBoard = (() => {
         compare.append(element('small','같은 후보가 있는 칸'));
         for(const [p,id] of related){
           const jump=button('',()=>jumpTo(team,p),'position-link');
-          const image=crop(p);
+          const image=crop(p,team);
           if(image)jump.append(image);
           jump.append(element('span',p.row+'열 '+p.column+'칸'));
           jump.title=context.units.get(id)?.label+' 후보 · 이 칸 확인';
@@ -889,11 +929,11 @@ const ReviewBoard = (() => {
       tile.setAttribute('aria-pressed','true');
       const unit=context?.units.get(u.unitId);
       const head=element('div','','inspect-head');
-      const portrait=face(unit)||crop(u);
+      const portrait=face(unit)||crop(u,team);
       if(portrait)head.append(portrait);
       const holder=inferred && u.entry!=null ? context.holders[u.entry] : null;
       const comparison=holder && GearAdvice.boardComparison(holder,context.observed,source);
-      const evidence=!comparison && unit && crop(u);
+      const evidence=!comparison && unit && crop(u,team);
       if(evidence)head.append(evidence);
       const identity=element('div');
       const label=!u.unitId && u.estimate && u.items?.length?'장비 '+u.items.length+'개 · 착용자 미확인':u.name;
@@ -1101,7 +1141,7 @@ const ReviewBoard = (() => {
               tile.setAttribute('aria-pressed','false');
               tile.dataset.cost=unit?.cost||'';
               tile.dataset.rank=u.stars||0;
-              let portrait=face(unit)||crop(u);
+              let portrait=face(unit)||crop(u,team);
               if(!portrait && u.portrait && !inferred) {
                 portrait=element('img','','board-portrait');
                 portrait.alt='';
@@ -1143,7 +1183,7 @@ const ReviewBoard = (() => {
               if(event.detail===0)detail.querySelector('.link-choice')?.focus();
             },'reserve-unit');
             const unit=context?.units.get(u.unitId);
-            const art=face(unit)||crop(u);
+            const art=face(unit)||crop(u,team);
             if(art)b.append(art);
             b.append(element('span',unit?.name||u.name));
             b.title=describe(u);
@@ -1167,7 +1207,11 @@ const ReviewBoard = (() => {
         }
       }
       if(grid.querySelector('[draggable=true]'))legend.textContent+='　·　드래그로 이름만 이동';
-      tray.hidden=!pending;
+      for(const [team,side] of teams.entries()){
+        const photo=unplacedPhoto(side,team);
+        if(photo)tray.append(photo);
+      }
+      tray.hidden=!tray.childElementCount;
       if(pending)tray.prepend(element('strong','위치 미확인 · '+pending));
       if(source?.evidence&&!total&&!waiting){
         const capture=source.evidence.querySelector('.capture-viewer img');
@@ -1253,6 +1297,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks};
+  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks,savedPortrait};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

@@ -67,40 +67,89 @@ def exchange(path, token='', payload=None, headers=None):
         conn.close()
 
 
-def samples(match,units,folder,paused):
-    """Only small central board regions below bars in verified combat views."""
+def _crop_target(gear, row, team):
+    """Choose one original point, never a delayed or reconstructed position."""
+    points = gear.get('points', ())
+    aspect = gear.get('aspect', 1.78)
+    choices = []
+    for index, point in enumerate(points):
+        if point.get('team') != team:
+            continue
+        x, y = point['x'], point['y']
+        if not (.30 < x < .70 and (.07 < y < .29 if team else .28 < y < .57)):
+            continue
+        def same(p):
+            return (p.get('team') == team and not p.get('frame')
+                    and abs(p['x'] - x)*aspect < .006 and abs(p['y'] - y) < .006)
+        if point.get('frame') or sum(same(p) for p in points) != 1:
+            continue
+        racks = [h for h in gear.get('holders', ()) if same(h)]
+        if len(racks) > 1:
+            continue
+        h = racks[0] if racks else {}
+        named = h.get('unitId') or any(same(v) and v.get('id')
+                  for key in ('bodyMatches','positionMatches') for v in row.get(key, ()))
+        items = min(3, len(h.get('items', ())))
+        # Preserve a useful image where a correction would otherwise be blind.
+        priority = (4 if not named else 0) + items
+        choices.append((priority, -index, point))
+    if choices:
+        priority, negative, point = max(choices)
+        return priority, -negative, point
+
+
+def crop_plan(match, units, paused):
+    """Rank metadata only. Never decode more than six two-sided game frames."""
     from recordings import combat_slot
     from unit_evidence import verified_opening
-    out=[]
-    for g in match['groups']:
-        if paused() or len(out)>=12:
-            break
-        if not str(g.get('stage','')).startswith(('3-','4-')):
+    ranked = []
+    if match.get('recoveredEnd'):
+        return []
+    for pos, g in enumerate(match['groups']):
+        if paused():
+            return []
+        if not re.fullmatch('[34]-[12356]', str(g.get('stage',''))):
             continue
         row=units.get('groups',{}).get(str(g['index'])) or {}
+        if (g.get('error') or (g.get('review') or {}).get('viewBlocked')
+                or row.get('stage', g['stage']) != g['stage']):
+            continue
         gear=row.get('gear') or {}
         slot=combat_slot(g,gear.get('capture'))
         if not slot or not verified_opening(g,slot) or slot in g.get('compactShopFrames',[]):
             continue
-        points=gear.get('points',[])
+        try:
+            choices = [(team, *pick) for team in (1, 0) if (pick := _crop_target(gear, row, team))]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if choices:
+            priority = sum(score + 1 + (2 if team and score > 4 else 0)
+                           for team, score, _, _ in choices)
+            ranked.append((-priority, pos, g['index'], slot, choices))
+    return sorted(sorted(ranked)[:6], key=lambda choice:choice[1])
+
+
+def samples(match,units,folder,paused):
+    """Only small central board regions below bars in verified combat views."""
+    out=[]
+    for _, _, index, slot, choices in crop_plan(match, units, paused):
+        if paused():
+            break
         with contextlib.suppress(OSError,ValueError,TypeError,KeyError):
-            raw=(folder/f"{g['index']}-{slot}.jpg").read_bytes()
+            raw=(folder/f"{index}-{slot}.jpg").read_bytes()
             with Image.open(io.BytesIO(raw)) as im:
                 w,h=im.size
-                for team in [1,0]:
-                    if len(out)>=12 or paused():
+                for team, _, ordinal, point in choices:
+                    if paused():
                         break
-                    point=next((p for p in points if p['team']==team and
-                                .30<p['x']<.70 and .07<p['y']<.57),None)
-                    if not point:
-                        continue
                     x,y=w*point['x'],h*point['y']
                     # Exclude the top, sidebar, player list, chat, HUD and the source nameplate.
                     box=tuple(round(t) for t in (x-.028*h,y+.034*h,x+.028*h,y+.090*h))
                     crop=im.crop(box).resize((48,48)).convert('RGB')
                     stream=io.BytesIO()
                     crop.save(stream,'JPEG',quality=75)
-                    out.append([g['index'],team,base64.b64encode(stream.getvalue()).decode('ascii')])
+                    # Append only the existing point's ordinal. Older clients read the first three fields.
+                    out.append([index,team,base64.b64encode(stream.getvalue()).decode('ascii'),ordinal])
     return out
 
 
@@ -478,6 +527,10 @@ class CloudArchive:
             try:
                 crops=samples(match,units,self.rec.root/ident,lambda:self.rec.active) if units else []
                 raw=encode(match,units,catalog,crops)
+                # An optional preview must never crowd out the board and review.
+                if crops and len(raw)>LIMIT:
+                    crops=[]
+                    raw=encode(match,units,catalog,crops)
                 if len(raw)>LIMIT:
                     raise StorageError('경기 보관 용량 512 KiB를 초과했어요. PC에는 저장하지 않았어요.')
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,

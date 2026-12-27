@@ -88,6 +88,56 @@ def check_capture_signal(browser, folder):
         assert not errors, errors
 
 
+def check_vault_crops(browser, folder):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    stream = BytesIO()
+    Image.new('RGB',(48,48),'orange').save(stream,'JPEG')
+    jpeg = base64.b64encode(stream.getvalue()).decode('ascii')
+    errors, requests = [], []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        sample.update(analysisProvider='local', factors=[dict(sample['factors'][0],captureNumber=1)],
+                      boards={k:dict(coverage='미확인',units=[]) for k in ('own','opponent')})
+        sample.pop('catalogRevision', None)
+        sample.pop('gear', None)
+        sample['state']['stage']='3-2'
+        version,patch = p.evaluate("""async()=>{
+            const {roster,gear}=await GearAdvice.data();
+            return [gear.version,roster.patchAtSync];
+        }""")
+        meta = dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',archived=True,
+                    rounds=1,evidenceKey='first',patch=patch,hasBoards=True)
+        groups = [dict(index=1,stage='3-2',frames=['opening'],reviewFrames=['opening'],review=sample)]
+        status = dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
+                      vault=dict(connected=True,available=True))
+        row = dict(gear=dict(version=version,patch=patch,aspect=2,capture=1,holders=[],
+                             points=[dict(x=.5,y=.239,team=1),dict(x=.607,y=.239,team=1),
+                                     dict(x=.33,y=.29,team=0)]),
+                   teams=[[],[]],bars=[0,2],bodyMatches=[])
+        p.route('**/api/recordings',lambda r:r.fulfill(json=status))
+        p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(
+            meta,groups=groups,samples=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]])))
+        p.route('**/api/recordings/saved/units',lambda r:r.fulfill(json=dict(groups={'1':row},evidenceKey='first')))
+        p.on('request',lambda r:requests.append(r.url) if '.jpg' in r.url else None)
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        cells=p.locator('.arena-grid .enemy .occupied')
+        expect(cells).to_have_count(2)
+        expect(cells.first.locator('.saved-portrait')).to_have_count(0)
+        expect(cells.last.locator('.saved-portrait')).to_be_visible()
+        expect(p.locator('.crop-only .saved-portrait')).to_have_count(1)
+        expect(p.locator('.crop-only')).to_contain_text('내 덱')
+        cells.last.click()
+        preview=p.locator('.inspect-head .saved-portrait')
+        expect(preview).to_be_visible()
+        assert preview.evaluate('async img=>{await img.decode();return img.naturalWidth}')==48
+        cells.first.click()
+        expect(preview).to_have_count(0)
+        assert not requests and not errors, (requests, errors)
+
+
 def check_recognition_refresh(browser, folder):
     errors, calls = [], []
     with session(browser, folder, errors) as p:
@@ -1611,6 +1661,7 @@ if __name__ == '__main__':
             check_window_menu(browser, folder / 'menu')
             check_capture_signal(browser, folder / 'signal')
             check_recognition_refresh(browser, folder / 'recognition')
+            check_vault_crops(browser, folder / 'vault-crops')
             check_growth_comparison(browser, folder / 'growth')
             check_turn_comparison(browser, folder / 'turn')
             check_streak_comparison(browser, folder / 'streak')

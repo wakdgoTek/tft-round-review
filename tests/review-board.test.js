@@ -2,6 +2,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {project,infer} = require('../review-board.js');
 const units = new Map(['a','b'].map(id=>[id,{id,label:id}]));
+test('vault photos stay with their exact starting marker across name edits and legacy records',()=>{
+  const {savedPortrait}=require('../review-board.js');
+  const jpeg='/9j/AAAA';
+  const src='data:image/jpeg;base64,'+jpeg;
+  const points=[{team:1,x:.14,y:.12},{team:1,x:.41,y:.12},{team:0,x:.47,y:.44},{team:1,x:.53,y:.25}];
+  const read=(index,sample,changes={})=>savedPortrait([sample],1,{point:points[index],...changes},points);
+  const old=[3,1,jpeg], row=[...old,3];
+  assert.equal(read(1,old),src);
+  assert.equal(read(3,old),null);
+  assert.equal(read(3,row,{manualName:true}),src);
+  assert.equal(read(1,row),null);
+  assert.equal(read(3,row,{later:'opening'}),null);
+  assert.equal(read(3,[3,1,'https://example.com',3]),null);
+  assert.equal(read(2,[...old,2]),null);
+  assert.equal(read(1,[...old,99]),null);
+  assert.equal(savedPortrait([row,row],1,{point:points[3]},points),null);
+  assert.equal(savedPortrait([row],1,{point:points[3]},[...points,points[3]]),null);
+});
 test('pending checks prioritize wearers across both boards and respect manual skips',()=>{
   const {pendingChecks}=require('../review-board.js');
   const p=(col,n=0)=>({column:col,row:1,items:Array(n).fill('gear')});

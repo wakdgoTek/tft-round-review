@@ -65,13 +65,107 @@ def mana_pair():
 
 
 class HolderContinuity(unittest.TestCase):
+    def carry(self):
+        m,b,_ = setup()
+        b['lineupRevision'] = 5
+        for v in b['dictionary']['roster']['units']:
+            v['stats']['range'] = 4 if v['id']=='A' else 1
+        del b['groups']['3']
+        m['groups'].pop()
+        for i, row in enumerate(b['groups'].values()):
+            row['teams'][1] = [dict(id=k,source='교전 스킬 추정') for k in 'ABC']
+            row['bodyMatches'] = []
+            gear = row['gear']
+            p = dict(team=1,x=.43,y=.11,badge=2)
+            gear['points'] = [p,dict(team=1,x=.53,y=.21),dict(team=1,x=.59,y=.22)]
+            gear['holders'] = [dict(p,items=inventory('x','y','x') if i else inventory('x'))]
+            if i:
+                p['suggestions'] = [dict(id='A',basis='명단·마나')]
+        return m,b
+
+    def test_repeated_ranged_caster_and_completed_duplicate_equipment(self):
+        m,b=self.carry()
+        before = deepcopy(b)
+        out = lr.archived(m,b)
+        self.assertEqual(b,before)
+        self.assertEqual(out['lineupRevision'],lr.REVISION)
+        self.assertIs(lr.archived(m,out),out)
+        for i,row in out['groups'].items():
+            h = row['gear']['holders'][0]
+            self.assertEqual(h['unitId'],'A')
+            self.assertIn('3-2' if i=='1' else '3-1', h['unitSource'])
+            self.assertEqual(h['items'],b['groups'][i]['gear']['holders'][0]['items'])
+        for rev in (3,4):
+            self.assertEqual(lr.archived(m,dict(b,lineupRevision=rev)),out)
+
+    def test_abstain_on_rack_conflict_and_noncombat(self):
+        for change in ('removed','wrongHint','duplicate','earlyTie','rank','delayed',
+                       'aspect','recycled','scout','cover','glove','stale'):
+            with self.subTest(change=change):
+                m,b = self.carry()
+                first,last = b['groups'].values()
+                g=last['gear']
+                if change=='removed':
+                    first['gear']['holders'][0]['items'] = inventory('other')
+                elif change=='wrongHint':
+                    g['points'][0]['suggestions'][0]['id']='C'
+                elif change=='duplicate':
+                    g['holders'].append(dict(g['points'][1], items=inventory('x')))
+                elif change=='earlyTie':
+                    first['gear']['points'][1]['y']=.12
+                elif change=='rank':
+                    g['points'][0]['badge']=1
+                elif change=='delayed':
+                    g['holders'][0]['frame']='opening'
+                elif change=='aspect':
+                    g['aspect']=1.6
+                elif change=='recycled':
+                    first['teams'][1][0]['source']='재대결 스킬·장비 추정'
+                elif change=='scout':
+                    m['groups'][0]['review']['viewBlocked']=True
+                elif change=='cover':
+                    m['groups'][0]['captureGaps']=True
+                elif change=='glove':
+                    g['holders'][0]['items'][-1]['id']='DA_ThiefsGloves'
+                else:
+                    g['holders'][0]['items'][1]['fromResult']=True
+                result=lr.archived(m,b)
+                for row in result['groups'].values():
+                    self.assertNotIn('unitId',row['gear']['holders'][0])
+
+    def test_two_matching_frontliners_do_not_place_earlier_owner_without_cast(self):
+        m,b = self.carry()
+        first,last = b['groups'].values()
+        first['teams'][1]=[]
+        for r in (first,last):
+            r['bodyMatches']=[dict(p,id=k,source='외형 추정')
+                              for k,p in zip('BC',r['gear']['points'][1:])]
+        out=lr.archived(m,b)
+        self.assertNotIn('unitId',out['groups']['1']['gear']['holders'][0])
+        self.assertEqual(out['groups']['2']['gear']['holders'][0]['unitId'],'A')
+        last['bodyMatches'][0]['source']='교전 스킬·시작 마나·동료 외형 추정'
+        self.assertNotIn('unitId',lr.archived(m,b)['groups']['2']['gear']['holders'][0])
+
+    def test_pair_transfer_requires_separate_equipped_caster(self):
+        m,b,_=setup()
+        b['lineupRevision']=5
+        del b['groups']['3']
+        m['groups'].pop()
+        first,last=b['groups'].values()
+        first['teams'][1]=[dict(id=k,source='교전 스킬 추정') for k in 'BC']
+        first['gear']['points'][1].pop('suggestions')
+        first['gear']['holders'][1]['unitId']='C'
+        self.assertEqual(names(m,b)[0],'B')
+        last['gear']['holders'][1]['items'][0]['id']='different'
+        self.assertIsNone(names(m,b)[0])
+
     def test_bracket_item_completion_on_saved_and_current_evidence(self):
         for rev in (3,4):
             m,b = bracket()
             b['lineupRevision'] = rev
             before = deepcopy(b)
             out = lr.archived(m,b)
-            self.assertEqual(out['lineupRevision'], 5)
+            self.assertEqual(out['lineupRevision'], lr.REVISION)
             self.assertEqual(out['groups']['2']['gear']['holders'][0]['unitId'], 'B')
             self.assertIs(lr.archived(m,out), out)
             self.assertEqual(b,before)

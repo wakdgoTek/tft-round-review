@@ -1,5 +1,6 @@
 """Match-local, post-combat evidence only. No screenshots or new model calls."""
 from collections import Counter, defaultdict
+from itertools import chain
 
 from formation_evidence import used_names
 from lineup_review import GLOVES, fits, lane, markers, order
@@ -8,6 +9,9 @@ THREE_RACKS = '재대결 스킬·착용자 세 명의 장비 대조 추정'
 CAST_ANCHOR = '재대결 장비 두 쌍·스킬·시작 마나 추정'
 THREE_FIGHTS = '세 교전 장비·동료·착용 위치 추정'
 REV4_ESTIMATES = {THREE_RACKS, CAST_ANCHOR, THREE_FIGHTS}
+MANA_TIE = '교전 스킬·시작 마나·동료 외형 추정'
+BRACKET = '전후 재대결·스킬·완성 장비 대조 추정'
+REV5_ESTIMATES = REV4_ESTIMATES | {MANA_TIE, BRACKET}
 
 
 def _glove(slot):
@@ -160,7 +164,7 @@ def _resolve_mana(row, line):
             continue
         uid = next(iter(slot.hints - {owner}))
         if sum(uid in s.hints for s in line) == 1:
-            yield slot, uid, '교전 스킬·시작 마나·동료 외형 추정'
+            yield slot, uid, MANA_TIE
 
 
 def _between_fights(rows, cells, paused):
@@ -214,7 +218,7 @@ def _between_fights(rows, cells, paused):
                             hits[v.name, peer.name, k].add(-1 if j < i else 1)
             for (uid, _, _), directions in hits.items():
                 if len(directions) == 2:
-                    yield i, s, uid, '전후 재대결·스킬·완성 장비 대조 추정'
+                    yield i, s, uid, BRACKET
 
 
 def _rivals(rows, cells, paused):
@@ -299,28 +303,32 @@ def _rivals(rows, cells, paused):
                 yield i, s, ref.name, THREE_FIGHTS
 
 
-def complete(rows, roster, final, paused, *, upgrade=False):
+def complete(rows, roster, final, paused, *, previous=3):
     # Resolve all conflicts before writing any names. Never feed a new name
     # back into this pass, even when an old review is reopened repeatedly.
-    for team in ((1,) if upgrade else (0, 1)):
+    for team in ((1,) if previous >= 4 else (0, 1)):
         if paused():
             return False
         cells = [markers(row, team) for row in rows]
         protected = set()
-        if upgrade:
+        if previous >= 4:
             # Keep saved assignments intact without treating our own old
             # estimates as observations. Preserve occupied slots for ties.
+            earlier = REV5_ESTIMATES if previous >= 5 else REV4_ESTIMATES
             for row, line in zip(rows, cells):
                 derived = {m['id'] for m in row.get('bodyMatches', ())
-                           if m['team'] == team and m.get('source') in REV4_ESTIMATES}
+                           if m['team'] == team and m.get('source') in earlier}
                 for slot in line:
-                    if slot.name in derived or (slot.holder or {}).get('unitSource') in REV4_ESTIMATES:
+                    if slot.name in derived or (slot.holder or {}).get('unitSource') in earlier:
                         protected.add(id(slot))
                         slot.name = None
                         slot.items = ()
-            votes = _between_fights(rows, cells, paused)
+            votes = _between_fights(rows, cells, paused) if previous == 4 else ()
         else:
             votes = _rivals(rows, cells, paused) if team else _allied(rows, cells, final)
+        if team:
+            from carry_links import proposals
+            votes = chain(votes, proposals(rows, cells, roster, paused))
         pending = defaultdict(dict)
         for i, s, uid, reason in votes:
             row = rows[i]

@@ -103,6 +103,24 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.db,{})
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_optional_images_can_not_displace_a_review_at_the_size_limit(self):
+        self.v.connect('a'*64)
+        m=self.sample()
+        key=m['id']
+        units={'groups':{'1':{'bars':[6,6]}},'evidenceKey':recognition_key(m)}
+        encode=ca.encode
+        def size(record,board,catalog,crops):
+            return bytes(ca.LIMIT+1) if crops else encode(record,board,catalog,[])
+        with patch.object(ca,'encode',side_effect=size) as packed, \
+                patch.object(ca,'samples',return_value=[[1,1,'example',0]]):
+            self.rec._archive_review(m,units)
+        self.assertEqual(packed.call_count,2)
+        saved=ca.decode(self.db[key][1],key)
+        self.assertEqual(saved['samples'],[])
+        self.assertEqual(saved['boards']['groups']['1']['bars'],[6,6])
+        self.assertEqual(self.rec.history()['matches'][0]['sampleCount'],0)
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_failure_full_and_expired_never_write_files(self):
         for ex in (ca.StorageError(ca.FULL),OSError(),ca.StorageError(ca.NO_AUTH)):
             self.v.transport=self.transport
@@ -355,10 +373,43 @@ class ArchiveTests(unittest.TestCase):
         with patch('recordings.combat_slot',return_value='first'),patch('unit_evidence.verified_opening',return_value=True):
             result=run()
             self.assertEqual(len(result),1)
+            self.assertEqual(result[0][3],0)
             self.assertEqual(Image.open(BytesIO(base64.b64decode(result[0][2]))).size,(48,48))
             m['groups'][0]['compactShopFrames']=['first']
             self.assertFalse(run())
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
+        from copy import deepcopy
+        self.v.connect('a'*64)
+        m=self.sample()
+        sample=m['groups'][0]
+        units=dict(groups={})
+        m['groups']=[]
+        for i in range(1,10):
+            stage=('3-' if i<=5 else '4-')+'12356'[(i-1)%5]
+            m['groups'].append(dict(deepcopy(sample),index=i,stage=stage))
+            enemy=dict(team=1,x=.4,y=.21)
+            ally=dict(team=0,x=.54,y=.47)
+            missing=dict(team=1,x=.55,y=.24)
+            gear=dict(capture=1,points=[enemy,ally,missing],
+                      holders=[dict(missing,items=[dict(id='x')])])
+            if i<7:
+                gear['holders'][0]['unitId']='A'
+            units['groups'][str(i)]=dict(gear=gear,stage=stage)
+        m['groups'][8]['review']['viewBlocked']=True
+        with patch('recordings.combat_slot',return_value='first'),patch('unit_evidence.verified_opening',return_value=True):
+            before=deepcopy(units)
+            plan=ca.crop_plan(m,units,lambda:False)
+            self.assertEqual(len(plan),6)
+            self.assertEqual(sum(len(p[-1]) for p in plan),12)
+            self.assertEqual([p[2] for p in plan],[1,2,3,4,7,8])
+            self.assertEqual(plan[-1][-1][0][2],2)
+            self.assertEqual(units,before)
+            self.assertEqual(ca.crop_plan(m,units,lambda:True),[])
+            self.assertEqual(ca.crop_plan(dict(m,recoveredEnd=True),units,lambda:False),[])
+            m['groups'][7]['compactShopFrames']=['first']
+            self.assertNotIn(8,[p[2] for p in ca.crop_plan(m,units,lambda:False)])
 
     def test_expired_and_legacy_records_never_returned(self):
         (self.root/'recordings'/('b'*32)).mkdir(parents=True)
