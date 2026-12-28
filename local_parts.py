@@ -189,6 +189,13 @@ def choose(gallery, repeat, known, unplaced, stats, fill, y, rack, hints):
         return None
     if first in unplaced and compatible(first) and max(a,b)>=.31 and gap>=.10:
         return first, '교전 명단·국소 외형 추정'
+    # A gallery entry and a different fight can show the very same pose.
+    # Without a roster or slot hint, don't count that visual cue twice
+    # against a close lookalike. Compare the strongest single votes.
+    if b>=.50 and first not in known and first not in hints:
+        rival = max(max(gallery.get(u,0.),repeat.get(u,0.)) for u in ranked if u!=first)
+        if rival >= .80*max(a,b):
+            return None
     if b>=1.35 and gap>=.38 and (a>=.30 or first in known or b>=2.4):
         return first, REPEAT
     if rack and a>=.40 and gap>=.20 and gauge(first) and compatible(first):

@@ -44,6 +44,32 @@ class PartRecognition(unittest.TestCase):
         self.assertIsNone(choose(.01,.01,True,.25))
         self.assertEqual(choose(1.,.1,True,.25)[0],'a')
 
+    def test_visual_votes_cannot_double_count_a_near_tie(self):
+        stats = {k:dict(maxMana=100,startMana=25,range=4) for k in 'abc'}
+        def pick(gallery,repeat,*,rack=False,known=(),hints=()):
+            return lp.choose(gallery,repeat,set(known),set(),stats,None,.1,rack,set(hints))
+
+        # A close rival in either source matters, even if a third unit
+        # finishes second on the combined score.
+        gallery = dict(a=2.,b=1.7,c=1.3)
+        repeat = dict(a=2.,c=1.1)
+        self.assertIsNone(pick(gallery,repeat))
+        self.assertIsNone(pick(repeat,gallery,rack=True))
+        self.assertIsNone(pick(dict(a=.8,b=.7),dict(a=.8)))
+        self.assertIsNone(pick(dict(a=2.,b=1.6),dict(a=2.)))
+        self.assertIsNone(pick(gallery,repeat,hints=['c']))
+
+    def test_clear_visual_winner_and_independent_support_still_work(self):
+        stats = {k:dict(maxMana=100,startMana=25,range=4) for k in 'ab'}
+        def pick(b,*,known=(),hints=()):
+            return lp.choose(dict(a=2.,b=b),dict(a=2.),set(known),set(),stats,None,.1,True,set(hints))
+        self.assertEqual(pick(1.),('a',lp.REPEAT))
+        self.assertEqual(pick(1.7,known=['a']),('a',lp.REPEAT))
+        self.assertEqual(pick(1.7,hints=['a']),('a',lp.REPEAT))
+        # A candidate outside the current season is not a rival.
+        self.assertEqual(lp.choose(dict(a=2.,b=.1,old=3.),dict(a=2.),set(),set(),
+                                   stats,None,.1,False,set()),('a',lp.REPEAT))
+
     def test_no_work_when_paused_or_no_opening(self):
         with patch.object(lp,'load') as model:
             lp.complete({}, {}, {}, lambda: True)
