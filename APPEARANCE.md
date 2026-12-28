@@ -145,7 +145,7 @@ occlusion and low-confidence matches still leave unknowns.
 
 ## Checking post-match item ownership
 
-Revision 6 in `lineup_review.py` runs `holder_continuity.complete` after the
+Revision 7 in `lineup_review.py` runs `holder_continuity.complete` after the
 appearance pass. Keep the order intact. Research samples and visual anchors
 are frozen first. Each rule sees the same snapshots for its team, and
 conflicting claims for a name or a slot are discarded. Only eligible combat
@@ -159,8 +159,25 @@ revision 4, keep its assignments but mask them as witnesses before applying
 these two rules. Revision 6 adds `carry_links.proposals` to the same vote.
 It checks a stable, unique item build across separate fights against
 direct casts, teammate identities and starting mana. The older revision
-5 estimates are masked on upgrade. Reopening revision 6 does no further
-inference. New placement estimates are never labels for the appearance model.
+5 estimates are masked on upgrade.
+
+Revision 7 shares those fight snapshots with `opening_links.opening_votes`.
+When reading revision 6 it masks earlier stage-prefixed predictions and
+preserves their occupied slots. Reopening revision 7 does no further inference.
+New placement estimates are never labels for the appearance model.
+
+* A delayed rear portrait can explain one existing rack only in an unbroken
+  combat view at the same coordinates. A weaker portrait also needs a prior
+  two-star to three-star transition and a separate stable teammate inventory.
+  Mark the delayed observation as equipped so the board renders just one unit.
+* A growing build requires a casting owner, matching teammates and a second
+  equipped caster. An emblem requires a second permanent item, stable peers
+  and a separate casting wearer. Never infer or copy any inventory.
+* A starting-mana hint for an equipped rear caster needs independent casting
+  peers. For a repeated cast, the only open square must match the same position
+  and a teammate must retain equipment. Require matching mana hints on both
+  observations for a new wearer, or a separate appearance match and two
+  shared teammate items for a bare square.
 
 ## Archived review images
 
@@ -181,5 +198,10 @@ the full pipeline. Require no lost labels or newly wrong names in
 holders separately from agreement with independent labels. A successfully
 linked item holder can still have a mistaken name or item.
 
-Run `python -m unittest tests.test_holder_continuity tests.test_lineup_review`
+For a negative control, pair eligible openings from different matches within
+the same patch and aspect ratio. Count cross-fight proposals separately from
+single-round inferences. Keep the newest match out of rule development and
+report its results even when unchanged.
+
+Run `python -m unittest tests.test_holder_continuity tests.test_lineup_review tests.test_opening_links`
 when changing matching thresholds, equipment provenance, or archive revisions.

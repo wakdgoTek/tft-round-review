@@ -107,8 +107,7 @@ def _known_owner(a, b, s, t):
             return uid
 
 
-def proposals(rows, cells, roster, paused):
-    fights = [Fight.read(row, line) for row, line in zip(rows, cells)]
+def proposals(rows, fights, roster, paused):
     for i, a in enumerate(fights):
         if paused():
             return

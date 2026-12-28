@@ -6,7 +6,7 @@ import re
 
 from gear_evidence import GLOVES
 
-REVISION = 6
+REVISION = 7
 
 
 @dataclass
@@ -612,7 +612,7 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
         return result
     if not defer:
         from holder_continuity import complete
-        if not complete(rows, roster, final, paused, previous=result.get('lineupRevision', 0)):
+        if not complete(rows, roster, final, paused, captures=captures, previous=result.get('lineupRevision', 0)):
             return result
     return dict(result,lineupRevision=3 if defer else REVISION,
                 groups={**groups,**{str(r['index']):r for r in rows}})

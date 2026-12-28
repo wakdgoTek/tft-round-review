@@ -12,6 +12,8 @@ REV4_ESTIMATES = {THREE_RACKS, CAST_ANCHOR, THREE_FIGHTS}
 MANA_TIE = '교전 스킬·시작 마나·동료 외형 추정'
 BRACKET = '전후 재대결·스킬·완성 장비 대조 추정'
 REV5_ESTIMATES = REV4_ESTIMATES | {MANA_TIE, BRACKET}
+REV6_SUFFIXES = (' 재대결 장비·동료 스킬 대조 추정', ' 재대결 후열 스킬·장비 대조 추정',
+                 ' 재대결 장비·후열 스킬·시작 마나 대조 추정')
 
 
 def _glove(slot):
@@ -303,7 +305,7 @@ def _rivals(rows, cells, paused):
                 yield i, s, ref.name, THREE_FIGHTS
 
 
-def complete(rows, roster, final, paused, *, previous=3):
+def complete(rows, roster, final, paused, *, captures, previous=3):
     # Resolve all conflicts before writing any names. Never feed a new name
     # back into this pass, even when an old review is reopened repeatedly.
     for team in ((1,) if previous >= 4 else (0, 1)):
@@ -315,11 +317,13 @@ def complete(rows, roster, final, paused, *, previous=3):
             # Keep saved assignments intact without treating our own old
             # estimates as observations. Preserve occupied slots for ties.
             earlier = REV5_ESTIMATES if previous >= 5 else REV4_ESTIMATES
+            def estimate(source):
+                return source in earlier or (previous >= 6 and (source or '').endswith(REV6_SUFFIXES))
             for row, line in zip(rows, cells):
                 derived = {m['id'] for m in row.get('bodyMatches', ())
-                           if m['team'] == team and m.get('source') in earlier}
+                           if m['team'] == team and estimate(m.get('source'))}
                 for slot in line:
-                    if slot.name in derived or (slot.holder or {}).get('unitSource') in earlier:
+                    if slot.name in derived or estimate((slot.holder or {}).get('unitSource')):
                         protected.add(id(slot))
                         slot.name = None
                         slot.items = ()
@@ -327,13 +331,20 @@ def complete(rows, roster, final, paused, *, previous=3):
         else:
             votes = _rivals(rows, cells, paused) if team else _allied(rows, cells, final)
         if team:
-            from carry_links import proposals
-            votes = chain(votes, proposals(rows, cells, roster, paused))
+            from carry_links import Fight, proposals
+            from opening_links import opening_votes, STATIONARY
+            fights = [Fight.read(row, line) for row, line in zip(rows, cells)]
+            if previous < 6:
+                votes = chain(votes, proposals(rows, fights, roster, paused))
+            votes = chain(votes, opening_votes(rows, fights, captures, paused))
         pending = defaultdict(dict)
         for i, s, uid, reason in votes:
             row = rows[i]
             known = [u['id'] for u in row['teams'][team]]
-            if (s.name or id(s) in protected or uid in used_names(row, team) or known.count(uid) > 1
+            # The stationary check alone can consume an otherwise occupied
+            # delayed mark. It has already ruled out every other use of uid.
+            if (s.name or id(s) in protected or known.count(uid) > 1
+                    or (uid in used_names(row, team) and not (team and reason == STATIONARY))
                     or (team in row.get('confirmed', ()) and uid not in known)
                     or not fits(uid, lane(s.point), roster)):
                 continue
@@ -349,6 +360,10 @@ def complete(rows, roster, final, paused, *, previous=3):
                 continue
             if s.holder:
                 s.holder.update(unitId=uid, unitSource=reason)
+                if team and reason == STATIONARY:
+                    for mark in rows[i]['bodyMatches']:
+                        if mark['team'] == team and mark['id'] == uid and mark.get('frame'):
+                            mark['equipped'] = True
             s.point.pop('suggestions', None)
             rows[i].setdefault('bodyMatches', []).append(dict(
                 team=team, id=uid, x=s.point['x'], y=s.point['y'], source=reason, equipped=bool(s.holder)))
