@@ -82,13 +82,13 @@ const ReviewBoard = (() => {
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
           items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
         if(team===1 && !unit && !point.frame && !unanchored && (observed.points||[]).some(p=>
-          p.team===1 && p.bannerOverlap===true && !p.frame && p.x===point.x && p.y===point.y)){
+          p.team===1 && p.bannerOverlap===true && core.openingPoint(p,observed) && p.x===point.x && p.y===point.y)){
           piece.detail='전투 시작 배너와 겹친 위치예요. 체력 막대는 보이지만 기물 이름은 확인하지 못했어요.';
         }
         if(holder?.manualName)piece.manualName=true;
         if(holder?.manualStars)piece.stars=holder.stars;
-        if(unit&&!piece.stars&&!point.frame){
-          const matching=(observed.points||[]).filter(p=>!p.frame && p.team===team&&
+        if(unit&&!piece.stars&&core.openingPoint(point,observed)){
+          const matching=(observed.points||[]).filter(p=>core.openingPoint(p,observed) && p.team===team&&
             Math.abs(p.x-point.x)<.001&&Math.abs(p.y-point.y)<.001);
           const rank=matching.length===1?matching[0].badge:null;
           if((!rank||!holder?.badge||rank===holder.badge)&&matching.length<=1){

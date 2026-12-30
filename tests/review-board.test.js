@@ -114,6 +114,23 @@ test('unidentified wearers expose opening clues without changing a lab or review
   assert.equal(rankLabel({unitId:'a',badgeStars:3}),'표식 3성 추정');
   assert.equal(rankLabel({unitId:'a',badgeStars:3,stars:1}),'1성');
 });
+test('a named opening unit cannot borrow a star badge or banner hint from a different view',()=>{
+  const {rankLabel}=require('../review-board.js');
+  const p={team:1,x:.5,y:.239};
+  const read=(flags,known=true)=>{
+    const observed={aspect:2,capture:1,holders:[],points:[{...p,badge:3,bannerOverlap:!known,...flags}]};
+    if(!known)observed.points.push({...p,capture:1});
+    const row={stage:'3-2',teams:[[],[]],bodyMatches:known?[{...p,id:'a',capture:1}]:[]};
+    const [u]=infer({row,holders:[],observed,units})[1].units;
+    assert.equal(u.unitId,known?'a':'');
+    return u;
+  };
+  for (const flags of [{},{capture:1}])assert.equal(rankLabel(read(flags)),'표식 3성 추정');
+  for (const flags of [{capture:2},{later:true},{opening:false},{frame:'other'}]){
+    assert.equal(rankLabel(read(flags)),'성급 미확인');
+    assert.doesNotMatch(read(flags,false).detail,/배너/);
+  }
+});
 test('both halves count from the frontline, without mirroring the columns',()=>{
   for(const aspect of [16/9, 21/9, 32/9]) {
     assert.deepEqual(project({team:0,x:.5-.113*.5/aspect,y:.313},aspect),{row:1,column:4});
