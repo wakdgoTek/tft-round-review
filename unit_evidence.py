@@ -851,7 +851,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 36
+CACHE_REVISION = 37
 
 
 def stable_items(items):

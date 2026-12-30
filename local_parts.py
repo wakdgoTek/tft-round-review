@@ -259,9 +259,18 @@ def complete(groups, data, roster, paused):
         uid,source = choice
         if 1 in row.get('confirmed',()) and (uid not in known or uid in used):
             continue
-        if uid in used and not (repeat.get(uid,0)>=1.45 and
-                                (gallery.get(uid,0)>=.30 or repeat[uid]>=2.4)):
-            continue
+        if uid in used:
+            a,b = gallery.get(uid,0.),repeat.get(uid,0.)
+            if b<1.45 or (a<.30 and b<2.4):
+                continue
+            # Two copies can be legal. Without a roster or slot hint, a
+            # moderate match to one fight can also be the same lookalike
+            # twice. Count distinct fights, not individual anchor crops.
+            if uid not in known and uid not in hints and max(a,b)<2.4:
+                support = {other for (other,name,_),s in zip(anchors,sims)
+                           if other!=key and name==uid and s>=.50}
+                if len(support)<2:
+                    continue
         pending.setdefault((key,uid),[]).append((x,y,racks,points,source))
     for (key,uid),options in pending.items():
         if len(options)!=1:
