@@ -1,0 +1,39 @@
+name: Fresh Windows Store install
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/round-experiment-p0]
+    paths:
+      - '.github/workflows/fresh-install.yml'
+      - 'tests/fresh-store/**'
+
+permissions:
+  contents: read
+
+jobs:
+  first-install:
+    if: github.repository == 'wakdgoTek/tft-round-review'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/fresh-store
+      - name: Verify this is a clean VM and record its security configuration
+        shell: powershell
+        run: ./tests/fresh-store/Check.ps1 -Preflight
+      - name: Click the public download button in a new Microsoft Edge profile
+        shell: pwsh
+        working-directory: tests/fresh-store
+        run: |
+          npm install --no-fund --no-audit --ignore-scripts --no-save playwright-core@1.56.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node edge.cjs
+      - name: Verify the signed web installer, open it in Windows, and observe first launch
+        shell: powershell
+        run: ./tests/fresh-store/Check.ps1
