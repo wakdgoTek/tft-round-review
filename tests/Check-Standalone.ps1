@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Installer)
+param([Parameter(Mandatory)][string]$Installer, [switch]$FromWeb)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Use a disposable CI machine.' }
 if (!$env:EXPECT_VERSION -or $env:EXPECT_SHA -notmatch '^[0-9a-f]{64}$') { throw 'Expected a verified payload' }
@@ -12,7 +12,17 @@ $os = Get-CimInstance Win32_OperatingSystem
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 Write-Host "Fresh machine: $($os.Caption) $($cpu.Name) $env:PROCESSOR_ARCHITECTURE"
 $begin = Get-Date
-$process = Start-Process -FilePath (Resolve-Path -LiteralPath $Installer).Path -PassThru
+$file = Get-Item -LiteralPath $Installer
+if ($FromWeb) {
+    $marked = (Get-Content -LiteralPath $file.FullName -Stream Zone.Identifier) -contains 'ZoneId=3'
+    Write-Host "InternetZone=$marked Signature=$((Get-AuthenticodeSignature -FilePath $file.FullName).Status) Bytes=$($file.Length)"
+    if (!$marked -or $file.Name -cne 'HexNote-Setup.exe' -or
+        (Get-FileHash -LiteralPath $file.FullName).Hash -ne $env:EXPECT_SETUP_SHA) { throw 'Unexpected download' }
+    Write-Host 'Opening the verified, Internet-marked installer via Explorer'
+    Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList ('"' + $file.FullName + '"')
+} else {
+    $process = Start-Process -FilePath $file.FullName -PassThru
+}
 $observed = @{}
 $ready = $false
 do {
@@ -40,11 +50,11 @@ do {
             }
         } catch [Windows.Automation.ElementNotAvailableException] {continue}
     }
-    if ($process.HasExited -and $process.ExitCode -ne 0) {throw "Installer exit $($process.ExitCode)"}
-    if ($process.HasExited -and $ready) {break}
+    if (!$FromWeb -and $process.HasExited -and $process.ExitCode -ne 0) {throw "Installer exit $($process.ExitCode)"}
+    if ($ready -and ($FromWeb -or $process.HasExited)) {break}
     Start-Sleep -Milliseconds 500
 } while (((Get-Date)-$begin).TotalSeconds -lt 115)
-if (!$process.HasExited -or !$ready) { throw 'No automatic first launch within 115s' }
+if ((!$FromWeb -and !$process.HasExited) -or !$ready) { throw 'No automatic first launch within 115s' }
 if ((Get-Item -LiteralPath $bin).VersionInfo.ProductVersion -ne $env:EXPECT_VERSION -or
     (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ne $env:EXPECT_SHA) { throw 'Payload differs from the release' }
 Write-Host "PASS v$env:EXPECT_VERSION exact hash, automatic install and visible application, no Store handoff."

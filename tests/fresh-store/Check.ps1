@@ -1,4 +1,4 @@
-param([switch]$Preflight, [switch]$UseExplorer, [switch]$DirectOnly)
+param([switch]$Preflight, [switch]$UseExplorer, [switch]$DirectOnly, [switch]$Standalone)
 # Disposable VM only. Do not handle or dismiss any security prompts.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -33,6 +33,14 @@ if ($Preflight) {
     $exe = @($release.assets | Where-Object name -eq 'TFT-Round-Review.exe')
     if ($release.tag_name -notmatch '^v\d+\.\d+\.\d+$' -or $exe.Count -ne 1 -or $exe[0].digest -notmatch '^sha256:[A-Fa-f0-9]{64}$') { throw 'Missing public release metadata' }
     Write-Host "Target $($release.tag_name)"
+    "EXPECT_VERSION=$($release.tag_name.Substring(1))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+    "EXPECT_SHA=$($exe[0].digest.Substring(7))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+    if ($Standalone) {
+        $setup = @($release.assets | Where-Object name -eq 'HexNote-Setup.exe')
+        if ($setup.Count -ne 1 -or $setup[0].digest -notmatch '^sha256:[A-Fa-f0-9]{64}$') { throw 'Missing installer digest' }
+        "EXPECT_SETUP_SHA=$($setup[0].digest.Substring(7))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+        return
+    }
     $products = (Invoke-RestMethod -Uri 'https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NLNQMSBPKJ3&market=US&languages=en-us' -TimeoutSec 20).Products
     $sku = @($products | Where-Object { $_.ProductId -eq '9NLNQMSBPKJ3' -and $_.Properties.PackageIdentityName -eq $name } |
         ForEach-Object { $_.DisplaySkuAvailabilities } | Where-Object { $_.Sku.SkuType -eq 'full' -and $_.Sku.Properties.IsTrial -eq $false })
@@ -40,8 +48,6 @@ if ($Preflight) {
         $_.OrderManagementData.Price.CurrencyCode -eq 'USD' -and $_.OrderManagementData.Price.ListPrice -eq 0 -and
         $_.OrderManagementData.Price.IsPIRequired -eq $false })
     if (!$offers.Count) { throw 'No free Store offer verified.' }
-    "EXPECT_VERSION=$($release.tag_name.Substring(1))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-    "EXPECT_SHA=$($exe[0].digest.Substring(7))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
     return
 }
 

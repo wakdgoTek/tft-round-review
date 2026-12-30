@@ -9,6 +9,9 @@ const { setTimeout: wait } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const home = 'https://app.hexnote.workers.dev/';
 const ms = 'https://get.microsoft.com/installer/download/9NLNQMSBPKJ3';
+const standalone = process.argv.includes('--standalone');
+const source = standalone ? 'https://github.com/wakdgoTek/tft-round-review/releases/latest/download/HexNote-Setup.exe' : ms;
+const route = home + (standalone ? 'download/classic' : 'download/windows');
 const downloads = join(process.env.USERPROFILE, 'Downloads');
 
 async function check() {
@@ -29,23 +32,24 @@ async function check() {
   const page = await context.newPage();
   const seen = [];
   page.on('request', r => {
-    if (r.url().startsWith(ms)) seen.push(r.url());
+    if (r.url().startsWith(source)) seen.push(r.url());
   });
   page.on('response', resp => {
-    if (resp.url().startsWith(ms) || resp.url() === home + 'download/windows')
+    if (resp.url().startsWith(source) || resp.url() === route)
       console.log('download HTTP', resp.status(), new URL(resp.url()).hostname);
   });
   await page.goto(home, { waitUntil:'domcontentloaded', timeout:30000 });
   await page.waitForLoadState('networkidle', { timeout:15000 }).catch(()=>{});
-  const link = page.locator('a[data-installer]').first();
+  const link = page.locator(standalone ? 'a[data-direct]' : 'a[data-installer]').first();
   console.log('Edge', browser.version(), 'site:', await page.locator('[data-install-status]').innerText());
-  assert.equal(await link.getAttribute('href'), home+'download/windows');
+  assert.equal(await link.getAttribute('href'), route);
   const before = new Set(readdirSync(downloads));
   await link.click({noWaitAfter:true, timeout:15000});
-  for (let i=0; i<60; i++) {
+  for (let i=0; i<(standalone ? 240 : 60); i++) {
     const added = readdirSync(downloads).filter(f=>!before.has(f) && /\.exe$/i.test(f));
     if (added.length === 1) {
-      assert(seen.length, 'No Store download navigation');
+      assert(seen.length, 'Missing expected download source');
+      if (standalone) assert.equal(added[0], 'HexNote-Setup.exe');
       console.log('Edge saved EXE without confirmation. No Keep or Run anyway action used.');
       await wait(1500);
       return;
@@ -56,8 +60,11 @@ async function check() {
   const history = await context.newPage();
   await history.goto('edge://downloads/all');
   await wait(1500);
-  console.log('Downloads visible text:', (await history.locator('body').innerText()).replace(/\s+/g, ' ').slice(0,500));
+  console.log('Downloads visible text:', redact(await history.locator('body').innerText()));
   throw Error('No EXE saved by Edge. Check for blocked download, network or permission errors.');
 }
 
-check().then(()=>process.exit(0), err=>{console.error(err.message.slice(0,500));process.exit(1);});
+function redact(message) {
+  return message.replace(/https?:\/\/\S+/gi, '[URL]').replace(/\s+/g, ' ').slice(0,500);
+}
+check().then(()=>process.exit(0), err=>{console.error(redact(err.message));process.exit(1);});
