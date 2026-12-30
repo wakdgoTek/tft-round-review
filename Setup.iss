@@ -53,6 +53,9 @@ Type: files; Name: "{app}\HexNoteWatcher.exe"
 Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent
 
 [Code]
+const
+  BM_CLICK = $00F5;
+
 var
   StartedInstall: Boolean;
 
@@ -63,7 +66,9 @@ begin
   if (CurPageID = wpReady) and not WizardSilent and not StartedInstall then
   begin
     StartedInstall := True;
-    WizardForm.NextButton.OnClick(WizardForm.NextButton);
+    { The page-change callback runs before the wizard accepts navigation.
+      Queue the transition on this installer's own Ready button. }
+    PostMessage(WizardForm.NextButton.Handle, BM_CLICK, 0, 0);
   end;
 end;
 

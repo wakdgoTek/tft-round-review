@@ -28,9 +28,13 @@ do {
             }
             if ($owner.ProcessName -like '*Setup*' -or $owner.ProcessName -eq 'TFT-Round-Review') {
                 $text = ($w.FindAll([Windows.Automation.TreeScope]::Descendants,$any) | ForEach-Object { $_.Current.Name }) -join ' '
-                if (!$observed[$windowPid]) {
-                    $observed[$windowPid] = $true
+                $state = $text.Substring(0,[Math]::Min(38,$text.Length))
+                if ($observed[$windowPid] -ne $state) {
+                    $observed[$windowPid] = $state
                     Write-Host "Window: $title $($text.Substring(0,[Math]::Min(100,$text.Length)))"
+                }
+                if ($text -match 'Ready to Install|Click Install to' -and ((Get-Date)-$begin).TotalSeconds -gt 30) {
+                    throw 'The installer is waiting for an extra click.'
                 }
                 if ($owner.Path -eq $bin -and $title -and $text -match 'TFT|\uBCF5\uAE30|\uC5F0\uAD6C\uC2E4') { $ready=$true }
             }
