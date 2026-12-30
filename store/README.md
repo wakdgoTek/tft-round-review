@@ -47,7 +47,7 @@ Cloudflare의 app Worker가 5분마다 한국 공개 카탈로그에서 제품 I
 
 두 버전이 일치할 때만 `upToDate`가 true가 됩니다. 심사나 배포 중 버전이 다르면 현재 설치 가능한 버전을 표시합니다. GitHub 오류, 여러 버전의 동시 배포, 만료 등으로 대조할 수 없으면 null입니다. 설치 주소는 항상 같은 제품 ID를 사용합니다. GitHub의 응답은 버전 대조에만 쓰며 설치 경로에 사용하지 않습니다.
 
-상단과 다운로드 영역은 [Windows 설치 파일](https://app.hexnote.workers.dev/download/windows)로 연결됩니다. 이 주소는 Worker가 직접 확인하며 `ready`일 때만 Microsoft가 제공하는 스토어판 웹 설치 EXE로 연결합니다. 확인 실패, 상태 만료 시에는 공식 스토어 제품 페이지로 연결합니다. JavaScript가 꺼져 있어도 동일하게 동작합니다. `docs/_redirects`에 이 주소를 추가하면 Worker 검사를 거치지 않을 수 있습니다.
+상단과 다운로드 영역의 기본 버튼은 [원클릭 설치](https://app.hexnote.workers.dev/download/classic)입니다. 공인 서명 안내를 버튼과 함께 표시하고 최신 정식 릴리스의 `HexNote-Setup.exe`로 연결합니다. 별도 [Microsoft 서명판](https://app.hexnote.workers.dev/download/windows) 버튼은 Worker가 직접 확인하며 `ready`일 때만 Microsoft가 제공하는 스토어판 웹 설치 EXE로 연결합니다. 확인 실패, 상태 만료 시에는 공식 스토어 제품 페이지로 연결합니다. JavaScript가 꺼져 있어도 동일하게 동작합니다. `docs/_redirects`에 서명판 주소를 추가하면 Worker 검사를 거치지 않을 수 있습니다.
 
 독립 설치판은 `/download/classic`, 포터블은 `/download/portable`을 사용합니다. 이 두 파일에는 Microsoft Store 서명이 적용되지 않습니다. 독립 설치판은 v0.80.7부터 설치 진행 상황을 보여 주며 완료 시 앱을 자동으로 엽니다. 무인 설치는 자동 실행을 건너뜁니다. 서명판에서 다른 설치판으로 자동 전환하지 않습니다.
 

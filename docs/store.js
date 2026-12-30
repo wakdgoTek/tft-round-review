@@ -5,6 +5,7 @@
   const links = document.querySelectorAll('[data-installer]');
   const status = document.querySelector('[data-install-status]');
   const version = document.querySelector('[data-store-version]');
+  const directVersion = document.querySelector('[data-direct-version]');
   if (!links.length || !status) return;
   let checking = false;
 
@@ -19,12 +20,14 @@
       link.querySelector('.file-type').hidden = !ready;
     }
     const numeric = value => typeof value === 'string' && /^\d{1,5}(\.\d{1,5}){2}$/.test(value);
+    if (directVersion) directVersion.textContent = result?.id === id && numeric(result.latestVersion)
+      ? '독립판 v' + result.latestVersion : '최신 독립판';
     const known = ready && numeric(result.storeVersion);
     const latest = known && result.upToDate === true && result.latestVersion === result.storeVersion;
     const label = known ? (latest ? '최신' : '스토어') + ' v' + result.storeVersion : 'Microsoft Store 제공';
     if (version) version.textContent = label;
     if (!ready) {
-      status.textContent = '지금은 직접 다운로드를 확인할 수 없어 공식 스토어 페이지로 연결합니다.';
+      status.textContent = 'Microsoft 서명판은 현재 공식 스토어 페이지에서 받을 수 있어요.';
       return;
     }
     const info = ['Microsoft 서명 설치 파일'];
