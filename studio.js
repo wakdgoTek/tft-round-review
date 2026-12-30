@@ -97,9 +97,10 @@ window.Studio = (()=>{
     btn.hidden=false;
     const info=captureInfo(data,streaming);
     if(data.archiveNotice){
+      const retry=data.enabled && data.vault?.checkPending;
       info.mode='warning';
-      info.label=data.vault?'서버 보관 대기':'복기 저장 오류';
-      info.title=data.vault?'내 복기 보관함을 확인하세요':'저장 위치를 확인해 주세요';
+      info.label=retry?'기록 연결 대기':data.vault?'서버 보관 대기':'복기 저장 오류';
+      info.title=retry?'서버 연결을 다시 확인할게요':data.vault?'내 복기 보관함을 확인하세요':'저장 위치를 확인해 주세요';
       info.hint=info.detail=data.archiveNotice;
     } else if(data.enabled && data.captureError){
       info.mode='warning';

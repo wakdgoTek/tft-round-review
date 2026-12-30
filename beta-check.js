@@ -25,6 +25,7 @@ const BetaCheck = (() => {
       if(!d.enabled)add(false,'자동 기록 꺼짐','자동 경기 기록에서 TFT 게임 창 자동 기록을 켜세요.');
       else if(d.vault?.restoring)add(false,'보관함 다시 연결 중','자동 기록을 시작하려면 보관함 연결이 완료될 때까지 기다려 주세요.');
       else if(d.vault && !d.vault.connected)add(false,d.vault.busy?'로그인 진행 중':'Google 로그인 필요','내 복기 보관함에서 로그인과 자동 보관 동의를 완료하세요.');
+      else if(d.vault?.checkPending && !live)add(false,'자동 기록 대기','TFT 창을 열어 두면 서버 연결을 자동으로 다시 확인해요.');
       else if(d.vault && !d.vault.available && !live)add(false,'자동 기록 대기','서버 연결과 무료 보관 한도를 확인하세요.');
       else if(d.captureError){
         const error=String(d.captureError);
@@ -40,6 +41,7 @@ const BetaCheck = (() => {
       } else add(true,'자동 기록 켜짐','앱을 닫지 말고 최소화한 뒤 TFT 한 판을 플레이하세요.');
       if(d.vault){
         if(!d.vault.connected)add(false,'보관함 미연결','로그인 전에는 새 경기 화면을 수집하지 않아요.');
+        else if(d.enabled && d.vault.checkPending)add(false,'연결 재확인 대기','보관함에 다시 연결되면 새 경기를 기록해요.');
         else if(!d.vault.available||d.historyUnavailable)add(false,'서버 보관 중지','내 복기 보관함의 안내를 확인한 후 계정 관리에서 다시 연결하세요.');
         else add(true,'서버 보관 가능','저장 완료까지 앱을 열어 두세요. 서버에 7일간 보관해요.');
       }

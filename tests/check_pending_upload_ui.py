@@ -77,6 +77,17 @@ def check(browser, folder):
         page.evaluate("()=>RecordingView.open('partial')")
         expect(loc('#match-storage p')).to_contain_text('서버 저장 완료')
         expect(loc('#match-storage p')).not_to_contain_text('재분석 전')
+        vault.update(available=False,checkPending=True)
+        state['archiveNotice']='일시적인 연결 끊김'
+        page.evaluate("()=>RecordingView.open('partial')")
+        expect(loc('#capture-state')).to_have_text('기록 연결 대기')
+        expect(loc('#vault-state')).to_have_text('연결 재확인 대기')
+        expect(loc('#archive-alert')).to_contain_text('자동으로 다시')
+        vault.update(available=True,checkPending=False)
+        state['archiveNotice']=''
+        page.evaluate("()=>RecordingView.open('partial')")
+        expect(loc('#capture-state')).to_have_text('자동 기록 켜짐')
+        expect(loc('#vault-state')).to_contain_text('연결됨')
         assert not errors, errors
     print('PASS pending review, safe logout, retry, auth expiry, explicit discard and preserved boards')
 

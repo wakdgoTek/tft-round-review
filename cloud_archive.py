@@ -36,6 +36,8 @@ LIMIT = 512 * 1024
 DECODE_LIMIT = 8 * 1024 * 1024
 STUDY_LIMIT = 24 * 1024
 RETRY_DELAYS = (5, 15, 60, 180, 300)
+CHECK_INTERVAL = 60
+CHECK_RECOVERY_DELAY = 5
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
 FULL = '무료 보관 한도에 도달해 새 기록을 중지했어요.'
@@ -295,6 +297,7 @@ class CloudArchive:
         self.busy=False
         self.available=False
         self.last_check=0
+        self._probe_at=None
         self.rows={}
         self.saved=self.units_saved=self.cached=None
         self.omitted_digest=b''
@@ -315,6 +318,7 @@ class CloudArchive:
         blocked=bool(item and (item.blocked or not self.token))
         after=None if not item or blocked or item.retrying else max(0,math.ceil(item.retry_at-time.monotonic()))
         return dict(connected=bool(self.token),busy=self.busy,restoring=restoring,available=self.available,terms=TERMS,
+                    checkPending=bool(view and not item and not self.available and self._probe_at is not None),
                     pendingUploads=int(item is not None),pendingBoards=bool(item and item.boards),
                     retrying=bool(item and item.retrying),retryAfter=after,uploadBlocked=blocked,
                     accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
@@ -348,12 +352,14 @@ class CloudArchive:
             self.pending.study=b''
         self.available=False
         self.last_check=0
+        self._probe_at=None
         self.rec.root.clear()
         self.rec._preview.cache_clear()
         self.rec._listed.cache_clear()
         self.rec._summaries.clear()
 
     def fail(self,exc):
+        self._probe_at=None
         self.problem=str(exc) if isinstance(exc,StorageError) else OFFLINE
         self.available=False
         if self.problem==NO_AUTH:
@@ -443,6 +449,7 @@ class CloudArchive:
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
         self.last_check=time.monotonic()
+        self._probe_at=None
         if self.pending:
             if self.binding and not self.pending.binding:
                 self.pending.binding=self.binding
@@ -633,7 +640,8 @@ class CloudArchive:
                 self.rec._listed.cache_clear()
                 self.rec._summaries.clear()
                 self.problem=''
-                self.last_check=-60
+                self.last_check=-CHECK_INTERVAL
+                self._probe_at=None
                 if self.token:
                     self.permitted()
                 self.rec.wake.set()
@@ -703,21 +711,47 @@ class CloudArchive:
         with self.rec.lock:
             return self.rec.active or self.rec.review_busy(include_upload=False)
 
+    def _read_failed(self,exc,*,check=False):
+        # A previously healthy session gets one early check on the existing
+        # TFT watcher. Never start capturing on the strength of a cached OK.
+        ready,scheduled=self.available,self._probe_at
+        self.fail(exc)
+        if not self.token or self.pending:
+            return
+        now=time.monotonic()
+        if check:
+            self.last_check=now
+        if isinstance(exc,(TimeoutError,ConnectionError)):
+            if ready:
+                self._probe_at=min(now+CHECK_RECOVERY_DELAY,self.last_check+CHECK_INTERVAL)
+            elif scheduled is not None:
+                # Further detail reads cannot reset the budget in either direction.
+                self._probe_at=now+CHECK_INTERVAL if check else scheduled
+        elif not check and (ready or scheduled is not None):
+            # An HTTP refusal (including 429), invalid body or expired record
+            # cannot inherit an earlier fast retry.
+            self.last_check=now
+
     def permitted(self):
         if not self.token or self.busy:
             return False
         with self.mutex:
-            if self.pending or not self.token or self.busy or self._review_in_progress():
+            if self.pending or not self.token or self.busy or self.rec.shutdown.is_set() or self._review_in_progress():
                 return False
             now=time.monotonic()
-            if now-self.last_check>=60:
-                self.last_check=now
+            due=self._probe_at if self._probe_at is not None else self.last_check+CHECK_INTERVAL
+            if now>=due:
                 try:
-                    self.available=self.transport('/check',self.token)['available'] is True
+                    result=self.transport('/check',self.token)
+                    if not isinstance(result,dict) or type(result.get('available')) is not bool:
+                        raise StorageError(OFFLINE)
+                    self.last_check=time.monotonic()
+                    self._probe_at=None
+                    self.available=result['available']
                     self.problem='' if self.available else FULL
                 except NETWORK as exc:
-                    self.fail(exc)
-            return self.available and bool(self.token)
+                    self._read_failed(exc,check=True)
+            return self.available and bool(self.token) and not self.rec.shutdown.is_set()
 
     def history(self,limit,exclude):
         pending=self.pending
@@ -891,7 +925,8 @@ class CloudArchive:
                 self.pending=None
                 self.omitted_digest=b''
                 self.cached=None
-                self.last_check=-60
+                self.last_check=-CHECK_INTERVAL
+                self._probe_at=None
                 self.problem='서버에서 같은 경기의 복기와 배치를 확인했어요.'
                 self.rec.wake.set()
                 return
@@ -920,6 +955,7 @@ class CloudArchive:
                 self.omitted_digest=item.omitted_digest
                 self.cached=None
                 self.last_check=time.monotonic()
+                self._probe_at=None
                 self.problem='' if self.available else FULL
                 if info.get('boardUnavailable') and self.available:
                     self.problem='복기는 저장했어요. 기물 배치는 저장할 수 없어 이번 기록에서 제외했어요.'
@@ -965,7 +1001,7 @@ class CloudArchive:
                 try:
                     payload=self.transport('/load',self.token,headers={'X-Match':identifier})
                 except NETWORK as exc:
-                    self.fail(exc)
+                    self._read_failed(exc)
                     temporary=(isinstance(exc,(OSError,HTTPException))
                                or isinstance(exc,StorageError) and exc.retryable)
                     if detail and temporary and authorized():
@@ -974,7 +1010,7 @@ class CloudArchive:
                 try:
                     loaded=decode(payload,identifier)
                 except NETWORK as exc:
-                    self.fail(exc)
+                    self._read_failed(exc)
                     return None
                 if not authorized():
                     return None

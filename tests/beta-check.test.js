@@ -8,6 +8,7 @@ test('cloud account checks do not promise recording before sign-in or suggest lo
   for(const [vault,labels] of [
     [{connected:false},['Google 로그인 필요','보관함 미연결']],
     [{connected:true,available:false},['자동 기록 대기','서버 보관 중지']],
+    [{connected:true,available:false,checkPending:true},['자동 기록 대기','연결 재확인 대기']],
     [{connected:true,available:true},['자동 기록 켜짐','서버 보관 가능']]
   ]){
     const result=describe({...ready,vault,archiveNotice:'private-test-value'});

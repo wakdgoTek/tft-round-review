@@ -187,7 +187,7 @@ const RecordingView = (() => {
     };
     byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.restoring?'보관함 다시 연결 중':v.pendingUploads?
       (v.connected?'복기 저장 대기 중':'같은 Google 계정으로 다시 연결하세요'):v.connected?
-      (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
+      (v.available?'연결됨 · 7일 보관':v.checkPending && data.enabled?'연결 재확인 대기':'서버 보관 중지'):'로그인 후 자동 기록';
     byId('vault-open').disabled=v.busy;
     googleLogin.disabled=customAll.disabled=!agree.checked||v.busy||loginPending;
     vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||
@@ -523,6 +523,8 @@ const RecordingView = (() => {
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (!data.available || request !== refreshId) return;
+      if (data.enabled && data.vault?.checkPending)
+        data.archiveNotice='연결이 끊겨 새 경기 기록이 대기 중이에요. TFT 창이 열려 있으면 자동으로 다시 확인해요.';
       if (startup && !startup.disabled && revision === startupRevision) {
         byId('tft-startup-option').hidden = typeof data.tftStartup !== 'boolean';
         startup.checked = data.tftStartup === true;

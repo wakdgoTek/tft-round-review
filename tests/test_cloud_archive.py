@@ -193,6 +193,123 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(self.detail(rec,ident)[0],404)
             self.assertIsNone(v.cached)
 
+    def test_first_check_timeout_retries_once_after_completion_not_start(self):
+        self.v.connect('a'*64)
+        v=self.v
+        v.last_check=900
+        with patch.object(ca.time,'monotonic',return_value=1000) as clock:
+            checks=[]
+            def slow(path,token):
+                self.assertEqual(path,'/check')
+                checks.append(clock())
+                if len(checks)==1:
+                    clock.return_value+=9
+                    raise TimeoutError()
+                return dict(available=True)
+            v.transport=slow
+            self.assertFalse(v.permitted())
+            self.assertTrue(v.snapshot()['checkPending'])
+            for at in (1009,1013.99):
+                clock.return_value=at
+                self.assertFalse(v.permitted())
+            clock.return_value=1014
+            self.assertTrue(v.permitted())
+            self.assertTrue(v.permitted())
+            self.assertFalse(v.snapshot()['checkPending'])
+            self.assertEqual(checks,[1000,1014])
+
+    def test_repeated_load_timeouts_do_not_move_probe_or_reenable_capture(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        v.last_check=1000
+        with patch.object(ca.time,'monotonic',return_value=1000) as clock:
+            v.transport=Mock(side_effect=ConnectionResetError())
+            for at in (1000,1004):
+                clock.return_value=at
+                self.assertEqual(self.detail(rec,ident)[0],503)
+                self.assertFalse(v.permitted())
+            self.assertEqual(v.transport.call_count,2)
+            clock.return_value=1005
+            v.transport=Mock(return_value=dict(available=True))
+            for field,value in (('active',True),('processing',('other',1))):
+                with patch.object(rec,field,value):
+                    self.assertFalse(v.permitted())
+            for field,value in (('pending',object()),('busy',True)):
+                with patch.object(v,field,value):
+                    self.assertFalse(v.permitted())
+            v.transport.assert_not_called()
+            self.assertTrue(v.permitted())
+            self.assertTrue(v.permitted())
+            v.transport.assert_called_once_with('/check','a'*64)
+
+    def test_load_refusal_cancels_quick_recovery(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        v.last_check=1000
+        with patch.object(ca.time,'monotonic',return_value=1000) as clock:
+            v.transport=Mock(side_effect=[TimeoutError(),ca.StorageError('429',retryable=True),dict(available=True)])
+            self.assertEqual(self.detail(rec,ident)[0],503)
+            clock.return_value=1001
+            self.assertEqual(self.detail(rec,ident)[0],503)
+            self.assertFalse(v.snapshot()['checkPending'])
+            clock.return_value=1060
+            self.assertFalse(v.permitted())
+            clock.return_value=1061
+            self.assertTrue(v.permitted())
+            self.assertEqual(v.transport.call_count,3)
+
+    def test_persistent_outage_never_turns_the_watcher_into_a_fast_poll(self):
+        self.v.connect('a'*64)
+        self.v.last_check=900
+        self.v.transport=Mock(side_effect=TimeoutError())
+        with patch.object(ca.time,'monotonic') as clock:
+            calls=[]
+            for second in range(301):
+                clock.return_value=1000+second
+                self.assertFalse(self.v.permitted())
+                if self.v.transport.call_count>len(calls):
+                    calls.append(second)
+            self.assertEqual(calls,[0,5,65,125,185,245])
+
+    def test_transport_loss_cannot_shorten_a_denial_or_rate_limit(self):
+        for rejected in (dict(available=False),dict(available='yes'),ca.StorageError(ca.FULL),
+                         ca.StorageError('rate limit',retryable=True),ca.StorageError('denied')):
+            with self.subTest(rejected=rejected):
+                rec,ident=self.remote_record()
+                v=rec.vault
+                v.last_check=900
+                v.transport=Mock(side_effect=[rejected,TimeoutError(),dict(available=True)])
+                with patch.object(ca.time,'monotonic',return_value=1000) as clock:
+                    self.assertFalse(v.permitted())
+                    clock.return_value=1003
+                    self.assertIsNone(rec.match(ident))
+                    clock.return_value=1059
+                    self.assertFalse(v.permitted())
+                    self.assertFalse(v.snapshot()['checkPending'])
+                    self.assertEqual(v.transport.call_count,2)
+                    clock.return_value=1060
+                    self.assertTrue(v.permitted())
+
+    def test_successful_reconnect_and_signout_clear_pending_checks(self):
+        self.v.connect('a'*64)
+        self.v.last_check=900
+        with patch.object(ca.time,'monotonic',return_value=1000) as clock:
+            self.v.transport=Mock(side_effect=TimeoutError())
+            self.assertFalse(self.v.permitted())
+            self.v.transport=self.transport
+            self.v.connect('a'*64)
+            self.v.transport=Mock(side_effect=TimeoutError())
+            clock.return_value=1006
+            self.assertTrue(self.v.permitted())
+            self.v.transport.assert_not_called()
+            clock.return_value=1060
+            self.assertFalse(self.v.permitted())
+            self.v.reset()
+            clock.return_value=1100
+            self.assertFalse(self.v.permitted())
+            self.assertFalse(self.v.snapshot()['checkPending'])
+            self.v.transport.assert_called_once_with('/check','a'*64)
+
     def test_reopen_on_another_client_logout_delete_and_no_local_files(self):
         self.v.connect('a'*64)
         m=self.sample()
