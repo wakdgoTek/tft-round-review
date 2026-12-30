@@ -3,7 +3,7 @@
 // launch switches that change SmartScreen or disable background networking.
 const { chromium } = require('playwright-core');
 const { spawn } = require('node:child_process');
-const { existsSync, readFileSync, readdirSync } = require('node:fs');
+const { existsSync, readFileSync, readdirSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const assert = require('node:assert/strict');
@@ -45,6 +45,7 @@ async function check() {
   assert.equal(await link.getAttribute('href'), route);
   const before = new Set(readdirSync(downloads));
   await link.click({noWaitAfter:true, timeout:15000});
+  let history;
   for (let i=0; i<(standalone ? 240 : 60); i++) {
     const added = readdirSync(downloads).filter(f=>!before.has(f) && /\.exe$/i.test(f));
     if (added.length === 1) {
@@ -54,13 +55,29 @@ async function check() {
       await wait(1500);
       return;
     }
+    if (i === 40 || i === 239 || (!standalone && i === 59)) {
+      // Edge renders its download warnings inside a shadow tree. Observe the
+      // visible UI only. Never click a confirmation or open a partial download.
+      const pending = readdirSync(downloads).filter(f=>!before.has(f));
+      for (const file of pending) {
+        const info = statSync(join(downloads, file), {throwIfNoEntry:false});
+        if (info) console.log('Download extension and bytes',file.split('.').pop(),info.size);
+      }
+      if (!history) {
+        history = await context.newPage();
+        await history.goto('edge://downloads/all');
+        await wait(1800);
+      }
+      const view = await history.locator('body').ariaSnapshot({timeout:5000});
+      const messages = view.split('\n').filter(line =>
+        /HexNote|\.exe|commonly|trust|[Ss]mart[Ss]creen|blocked|[Vv]irus|discard|dangerous|unsafe|[Ff]ailed|[Kk]eep|network error/i.test(line));
+      console.log('Downloads status:', redact(messages.join(' ') || view));
+      if (/not commonly|n.t commonly|make sure you trust|blocked|unsafe|dangerous|could harm|[Vv]irus detected/i.test(view))
+        throw Error('Edge requires a security decision. No warning was dismissed.');
+    }
     await wait(500);
   }
   console.log('New download file extensions', readdirSync(downloads).filter(f=>!before.has(f)).map(f=>f.split('.').pop()));
-  const history = await context.newPage();
-  await history.goto('edge://downloads/all');
-  await wait(1500);
-  console.log('Downloads visible text:', redact(await history.locator('body').innerText()));
   throw Error('No EXE saved by Edge. Check for blocked download, network or permission errors.');
 }
 
