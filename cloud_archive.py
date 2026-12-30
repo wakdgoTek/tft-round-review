@@ -81,6 +81,13 @@ class StorageError(ValueError):
         self.retryable=retryable
 
 
+class DetailUnavailable(Exception):
+    """Request-scoped signal for a temporarily unreadable, still authorized review."""
+    def __init__(self,view_session):
+        super().__init__('복기를 일시적으로 불러올 수 없습니다.')
+        self.view_session=view_session
+
+
 def exchange(path, token='', payload=None, headers=None):
     conn=HTTPSConnection(HOST,timeout=9)
     try:
@@ -283,6 +290,7 @@ class CloudArchive:
         self.study=False
         self.study_message=''
         self.token=''
+        self._view_session=''
         self.problem=''
         self.busy=False
         self.available=False
@@ -302,6 +310,7 @@ class CloudArchive:
 
     def snapshot(self):
         item=self.pending
+        view=self._view_session if self.token else ''
         restoring=self.restoring and not self._restore_stopped()
         blocked=bool(item and (item.blocked or not self.token))
         after=None if not item or blocked or item.retrying else max(0,math.ceil(item.retry_at-time.monotonic()))
@@ -310,7 +319,8 @@ class CloudArchive:
                     retrying=bool(item and item.retrying),retryAfter=after,uploadBlocked=blocked,
                     accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
                     study=self.study,studyMessage=self.study_message,quickStart=not restoring and self.quick_start_available(),
-                    setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id)
+                    setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id,
+                    **({'viewSession':view} if view else {}))
 
     def reset(self, *, keep_pending=False):
         self.rec.beta.reset(0)
@@ -328,6 +338,7 @@ class CloudArchive:
         self.study=False
         self.study_message=''
         self.token=''
+        self._view_session=''
         self.binding=''
         if not keep_pending:
             self.pending=None
@@ -392,7 +403,7 @@ class CloudArchive:
                 rows[info['id']]=dict(info,expires=r['created']/1000+7*86400)
         if opt_ins and (self.cancel.is_set() or self.rec.shutdown.is_set()):
             raise StorageError('로그인이 취소됐어요.')
-        if self.token!=token:
+        if self.token!=token or (self.binding and binding and self.binding!=binding):
             self.reset(keep_pending=True)
         self.binding=binding
         self.rows=rows
@@ -424,6 +435,10 @@ class CloudArchive:
             self.notice_id=self.notice_id or secrets.token_hex(16)
         else:
             self.notice_id=''
+        # Local display scope only. Never derive it from the session token,
+        # vault binding or diagnostics consent, and never send it upstream.
+        if not self._view_session:
+            self._view_session=secrets.token_hex(16)
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
@@ -932,19 +947,38 @@ class CloudArchive:
                 except NETWORK:
                     self.study_message='복기는 저장했어요. 연구 표본은 전송을 확인하지 못했어요.'
 
-    def load(self,identifier,*,boards=False):
+    def load(self,identifier,*,boards=False,detail=False):
         with self.mutex:
-            if not self.token or self.rows.get(identifier,{}).get('expires',0)<=time.time():
+            view=self._view_session
+            def authorized():
+                row=self.rows.get(identifier,{})
+                expires=row.get('expires')
+                return (self.token and view and self._view_session==view and row.get('id')==identifier
+                        and type(expires) in (float,int) and math.isfinite(expires) and expires>time.time())
+            if not authorized():
                 return None
             if not self.cached or self.cached['record']['id']!=identifier:
                 if self._review_in_progress():
+                    if detail and authorized():
+                        raise DetailUnavailable(view)
                     return None
                 try:
                     payload=self.transport('/load',self.token,headers={'X-Match':identifier})
-                    self.cached=decode(payload,identifier)
+                except NETWORK as exc:
+                    self.fail(exc)
+                    temporary=(isinstance(exc,(OSError,HTTPException))
+                               or isinstance(exc,StorageError) and exc.retryable)
+                    if detail and temporary and authorized():
+                        raise DetailUnavailable(view) from None
+                    return None
+                try:
+                    loaded=decode(payload,identifier)
                 except NETWORK as exc:
                     self.fail(exc)
                     return None
+                if not authorized():
+                    return None
+                self.cached=loaded
             if boards:
                 return self.cached['boards'] or {'groups':{}}
             return dict(self.cached['record'],samples=self.cached.get('samples',[])[:12])

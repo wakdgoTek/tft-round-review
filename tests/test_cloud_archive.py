@@ -80,6 +80,119 @@ class ArchiveTests(unittest.TestCase):
             self.v.action({'action':'login','terms':ca.TERMS,'agree':False})
         self.assertFalse(list(self.root.iterdir()))
 
+    def detail(self,rec,identifier):
+        # Exercise the actual dispatch without opening a socket.
+        import app
+        handler=object.__new__(app.ReviewHandler)
+        handler.server=Mock(recorder=rec)
+        handler.local_request=lambda:True
+        handler.send_json=lambda status,body:(status,body)
+        handler.path='/api/recordings/'+identifier
+        return handler.do_GET()
+
+    def remote_record(self):
+        self.v.connect('a'*64)
+        match=self.sample()
+        self.rec._archive_review(match)
+        rec=self.restart()
+        rec.vault.connect('a'*64)
+        return rec,match['id']
+
+    def test_view_scope_is_random_local_and_rotates_only_on_session_change(self):
+        self.assertNotIn('viewSession',self.v.snapshot())
+        binding='f'*64
+        self.v.transport=Mock(return_value=dict(rows=[],available=True,vaultBinding=binding))
+        self.v.connect('a'*64)
+        first=self.rec.status()['vault']['viewSession']
+        self.assertRegex(first,'^[0-9a-f]{32}$')
+        self.assertNotIn(binding,str(self.v.snapshot()))
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.v.snapshot()['viewSession'],first)
+        self.v.connect('b'*64)
+        second=self.v.snapshot()['viewSession']
+        self.assertNotEqual(second,first)
+        self.v.transport.return_value['vaultBinding']='e'*64
+        self.v.action({'action':'refresh'})
+        third=self.v.snapshot()['viewSession']
+        self.assertNotIn(third,(first,second))
+        self.v.action({'action':'logout'})
+        self.assertNotIn('viewSession',self.v.snapshot())
+        self.v.connect('b'*64)
+        self.assertNotIn(self.v.snapshot()['viewSession'],(first,second,third))
+        for scope in (first,second,third,self.v.snapshot()['viewSession']):
+            self.assertNotIn(scope,str(self.v.transport.call_args_list))
+
+    def test_detail_transport_failures_are_request_scoped_and_recover(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        scope=v.snapshot()['viewSession']
+        for exc in (TimeoutError(),ca.HTTPException(),ca.StorageError('retry',retryable=True)):
+            with self.subTest(error=type(exc).__name__):
+                v.transport=Mock(side_effect=exc)
+                status,body=self.detail(rec,ident)
+                self.assertEqual(status,503)
+                self.assertEqual(body['viewSession'],scope)
+                self.assertEqual(set(body),{'error','viewSession'})
+                self.assertIsNone(rec.match(ident))
+                self.assertIsNone(rec._stored(ident,boards=True))
+                self.assertNotIn(scope,str(v.transport.call_args_list))
+                self.assertEqual(self.detail(rec,'b'*32)[0],404)
+        v.transport=self.transport
+        status,record=self.detail(rec,ident)
+        self.assertEqual((status,record['id']),(200,ident))
+        self.assertNotIn('viewSession',record)
+        self.assertTrue(record['archived'])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_deferred_detail_requires_authorized_unexpired_record(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        v.transport=Mock(side_effect=AssertionError('unexpected /load'))
+        for field,value in (('active',True),('processing',('other',1)),('_unit_resume',['other','key'])):
+            with patch.object(rec,field,value):
+                status,body=self.detail(rec,ident)
+                self.assertEqual(status,503)
+                self.assertEqual(body['viewSession'],v.snapshot()['viewSession'])
+                self.assertIsNone(rec.match(ident))
+                self.assertEqual(self.detail(rec,'c'*32)[0],404)
+        rec.active=True
+        for invalid in ({'expires':time.time()-1},{'expires':float('nan')},{'id':'c'*32}):
+            with patch.dict(v.rows[ident],invalid):
+                self.assertEqual(self.detail(rec,ident)[0],404)
+        v.reset()
+        self.assertEqual(self.detail(rec,ident)[0],404)
+        v.transport.assert_not_called()
+
+    def test_denied_corrupt_or_mismatched_detail_is_not_retryable(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        other=self.sample()
+        bad_payload=ca.encode(other,None,None,[])
+        for value in (ca.StorageError('denied'),ca.StorageError(ca.EXPIRED),
+                      b'corrupt',bad_payload,ca.StorageError(ca.NO_AUTH)):
+            with self.subTest(kind=type(value).__name__):
+                v.transport=Mock(side_effect=[value])
+                status,body=self.detail(rec,ident)
+                self.assertEqual(status,404)
+                self.assertNotIn('viewSession',body)
+                self.assertIsNone(v.cached)
+        self.assertFalse(v.token)
+        self.assertNotIn('viewSession',v.snapshot())
+
+    def test_expiry_during_detail_fetch_cannot_return_a_body_or_reuse_notice(self):
+        rec,ident=self.remote_record()
+        v=rec.vault
+        for timeout in (True,False):
+            v.rows[ident]['expires']=time.time()+10
+            def expire(*args,**kwargs):
+                v.rows[ident]['expires']=time.time()-1
+                if timeout:
+                    raise TimeoutError()
+                return self.db[ident][1]
+            v.transport=expire
+            self.assertEqual(self.detail(rec,ident)[0],404)
+            self.assertIsNone(v.cached)
+
     def test_reopen_on_another_client_logout_delete_and_no_local_files(self):
         self.v.connect('a'*64)
         m=self.sample()

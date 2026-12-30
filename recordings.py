@@ -1152,22 +1152,24 @@ class Recorder:
         except ARCHIVE_ERRORS:
             self.archive.problem = '복기를 보관하지 못했어요. 앱을 닫기 전 저장 공간과 권한을 확인해 주세요.'
 
-    def _stored(self, identifier, *, boards=False):
+    def _stored(self, identifier, *, boards=False, detail=False):
         if self.archive:
             try:
+                if detail and self.vault:
+                    return self.vault.load(identifier,detail=True)
                 return self.archive.load(identifier,boards=boards)
             except ARCHIVE_ERRORS:
                 self.archive.problem = '저장된 복기를 읽지 못했습니다. 기존 파일은 유지됩니다.'
         return None
 
-    def match(self, identifier):
+    def match(self, identifier, *, detail=False):
         if self.vault and not self.vault.token:
             return None
         if not MATCH_ID.fullmatch(identifier):
             return None
         match = read_json(self.root / identifier / 'match.json', {})
         if not match and self.archive:
-            return self._stored(identifier)
+            return self._stored(identifier,detail=detail)
         if (not isinstance(match, dict) or match.get('id') != identifier
                 or not isinstance(match.get('groups'), list) or not match['groups']):
             return None

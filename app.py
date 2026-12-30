@@ -746,7 +746,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if recorder:
                 identifier, group, name, preview = recording_path.groups()
                 if not group:
-                    match = recorder.match(identifier)
+                    from cloud_archive import DetailUnavailable
+                    try:
+                        match = recorder.match(identifier,detail=True)
+                    except DetailUnavailable as error:
+                        return self.send_json(503, {'error': str(error), 'viewSession': error.view_session})
                     if match:
                         import board_cues
                         from game_lifecycle import capture_delay_seconds

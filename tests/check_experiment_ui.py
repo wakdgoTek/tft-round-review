@@ -302,6 +302,144 @@ def check_vault_crops(browser, folder):
         assert not requests and not errors, (requests, errors)
 
 
+def check_detail_retry(browser, folder):
+    """A failed refresh must not bounce a player from a later fight to the first one."""
+    errors, calls = [], []
+    with session(browser, folder, errors) as p:
+        sample, version, patch_id = p.evaluate("""async()=>{
+            const {roster,gear}=await GearAdvice.data();
+            return [await (await fetch('/demo.json')).json(),gear.version,roster.patchAtSync];
+        }""")
+        for key in ('catalogRevision','gear','coachFocus'):
+            sample.pop(key,None)
+        groups,rows=[],{}
+        for i,stage in enumerate(('3-1','3-2'),1):
+            review=dict(sample,analysisProvider='local',state=dict(sample['state'],stage=stage),
+                        factors=[dict(sample['factors'][0],captureNumber=1)],
+                        perspectives=[dict(number=1,view='내 실제 교전')],
+                        boards={k:dict(coverage='미확인',units=[]) for k in ('own','opponent')})
+            groups.append(dict(index=i,stage=stage,frames=['opening'],reviewFrames=['opening'],review=review))
+            points=[dict(x=.5+j*.107,y=.239,team=1) for j in range(i)]
+            rows[str(i)]=dict(index=i,stage=stage,teams=[[],[]],bars=[0,i],bodyMatches=[],
+                              gear=dict(version=version,patch=patch_id,aspect=2,capture=1,holders=[],points=points))
+        session_id='a'*32
+        meta=dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',rounds=2,analyzed=2,
+                  archived=True,hasBoards=True,expires=2100000000,evidenceKey='first',patch=patch_id,revision=1)
+        status=dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
+                    vault=dict(connected=True,available=True,viewSession=session_id))
+        fault=None
+        def detail(route):
+            calls.append(fault)
+            if fault=='abort':
+                return route.abort('connectionreset')
+            if fault=='wrong-id':
+                return route.fulfill(json=dict(meta,id='other',groups=groups))
+            if fault:
+                code=503 if fault=='different-session' else fault
+                return route.fulfill(status=code,json=dict(viewSession='b'*32 if fault=='different-session' else session_id))
+            route.fulfill(json=dict(meta,groups=groups))
+        p.route('**/api/recordings',lambda r:r.fulfill(json=status))
+        p.route('**/api/recordings/saved',detail)
+        p.route('**/api/recordings/saved/units',lambda r:r.fulfill(json=dict(groups=rows,evidenceKey=meta['evidenceKey'])))
+        p.add_init_script("""const set=window.setInterval;
+          window.setInterval=(fn,ms,...args)=>{if(ms===7000&&fn.name==='refresh'){window.pollDetail=fn;return 0;}
+          return set(fn,ms,...args)}""")
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        loc=p.locator
+        selected=loc('#recording-rounds [aria-pressed=true]')
+        cells=loc('.arena-grid .enemy .occupied')
+        notice=loc('#recording-analysis-status')
+        def poll():
+            p.evaluate('()=>window.pollDetail()')
+        def second():
+            expect(selected).to_have_attribute('data-index','2')
+            expect(cells).to_have_count(2)
+        loc('#recording-rounds [data-index="2"]').click()
+        second()
+        for problem in (503,'abort'):
+            fault=problem
+            meta['revision']+=1
+            before=len(calls)
+            poll()
+            second()
+            expect(notice).to_contain_text('마지막으로 불러온 복기')
+            fault=None
+            poll()
+            second()
+            expect(notice).not_to_contain_text('마지막으로 불러온 복기')
+            poll()
+            assert len(calls)==before+2, calls
+        # Two overlapping poll callbacks share just one slow read.
+        meta['revision']+=1
+        before=len(calls)
+        p.evaluate("""()=>{
+            const fetch=window.fetch.bind(window);
+            window.detailReads=0;
+            const gate=new Promise(resolve=>window.finishDetail=resolve);
+            window.fetch=async(url,opts)=>{
+                if(url==='/api/recordings/saved'){window.detailReads++;await gate;}
+                return fetch(url,opts);
+            };
+            window.firstPoll=window.pollDetail();
+        }""")
+        p.wait_for_function('()=>window.detailReads===1')
+        with p.expect_response(lambda r:r.url.endswith('/api/recordings')):
+            p.evaluate('()=>{window.nextPoll=window.pollDetail()}')
+        p.evaluate('()=>{finishDetail();return Promise.all([firstPoll,nextPoll])}')
+        assert len(calls)==before+1, calls
+        second()
+        # Repeated failures back off. A new evidence revision invalidates
+        # that hold immediately, even if the same match ID remains selected.
+        meta['revision']+=1
+        fault=503
+        before=len(calls)
+        poll()
+        poll()
+        poll()
+        assert len(calls)==before+2, calls
+        second()
+        meta['evidenceKey']='second'
+        poll()
+        expect(cells).to_have_count(0)
+        expect(selected).to_have_count(0)
+        for problem in (401,403,404,410,'different-session','wrong-id'):
+            fault=None
+            poll()
+            loc('#recording-rounds [data-index="2"]').click()
+            second()
+            fault=problem
+            meta['revision']+=1
+            poll()
+            expect(cells).to_have_count(0)
+            expect(selected).to_have_count(0)
+        # No extra archive reads during another game, then one retry. An
+        # expired record may never be retained on a transport failure.
+        fault=None
+        poll()
+        loc('#recording-rounds [data-index="2"]').click()
+        second()
+        fault=503
+        meta['revision']+=1
+        status['active']=True
+        before=len(calls)
+        poll()
+        poll()
+        assert len(calls)==before+1
+        second()
+        status['active']=False
+        fault=None
+        poll()
+        assert len(calls)==before+2
+        second()
+        meta['expires']=1000
+        fault='abort'
+        poll()
+        expect(cells).to_have_count(0)
+        expect(selected).to_have_count(0)
+        assert not errors,errors
+
+
 def check_recognition_refresh(browser, folder):
     errors, calls = [], []
     with session(browser, folder, errors) as p:
@@ -1897,6 +2035,7 @@ if __name__ == '__main__':
                 driver.chromium.launch(channel='msedge') as browser:
             check_window_menu(browser, folder / 'menu')
             check_capture_signal(browser, folder / 'signal')
+            check_detail_retry(browser,folder/'detail-retry')
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
             check_growth_comparison(browser, folder / 'growth')
