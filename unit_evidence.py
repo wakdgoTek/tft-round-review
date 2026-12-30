@@ -282,6 +282,23 @@ def same_fight(current, candidate):
     return len(set(before)) >= 2 and len(allies) >= 2
 
 
+def _retry_delay(group, original, name, path, start):
+    # A deferred JPEG's write time can postdate its exposure by several seconds.
+    # Compare two timestamps from the same clock, never a write to an exposure.
+    times = group.get('frameTimes', {})
+    if original in times and name in times:
+        return round(times[name] - times[original], 3)
+    stamps = group.get('captureTimes')
+    if stamps:
+        if not isinstance(stamps, dict) or not all(
+                type(stamps.get(k)) in (int, float) and 0 < stamps[k] < math.inf
+                for k in (original, name)):
+            return None
+        return round(stamps[name] - stamps[original], 3)
+    # Legacy disk recordings without an exposure timeline use two JPEG times.
+    return path.stat().st_mtime - start
+
+
 def retry_opening(directory, group, roster, events, previous, data, bounds, row, start):
     # Only a nearby already-reviewed frame. Preserve the original review and skip
     # any interval containing even one compact-shop (possible scouting) view.
@@ -291,13 +308,14 @@ def retry_opening(directory, group, roster, events, previous, data, bounds, row,
     if not original:
         return row
     for number, name in enumerate(group.get('reviewFrames', []), 1):
-        if name not in ('both-bars', 'opening-alt', 'opening-late'):
+        if name == original or name not in ('both-bars', 'opening-alt', 'opening-late'):
             continue
         if not reviewed_combat_span(group, original, name):
             continue
         path = captured(directory, group, name)
         try:
-            if not path or not .25 <= path.stat().st_mtime-start <= 4.6:
+            delay = _retry_delay(group, original, name, path, start) if path else None
+            if delay is None or not .25 <= delay <= 4.6:
                 continue
             alternate = inspect_group(directory, group, roster, events, previous, data, bounds, retry=number)
             if alternate and same_fight(row, alternate):
@@ -389,7 +407,10 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
         if min(map(len, bars)) < 2:
             return
         gear = report.get('gear')
-        if not isinstance(gear, dict) or gear.get('capture') != number:
+        # A mixed legacy rack cannot supply opening items, badges or body cues.
+        # Re-read the selected frame as a whole instead of moving correction slots.
+        if (not isinstance(gear, dict) or gear.get('capture') != number
+                or any(h.get('frame') for h in gear.get('holders', ()))):
             gear = gear_evidence.inspect(image, data, number, bars=bars)
         if gear:
             # Hints belong to this pass only, not the original capture.
@@ -876,7 +897,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 39
+CACHE_REVISION = 40
 
 
 def stable_items(items):

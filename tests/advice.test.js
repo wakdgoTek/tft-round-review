@@ -560,6 +560,34 @@ test('round synthesis separates conditional income, confirmed results and random
   assert.equal(coach.roundPlan(packet,{...r,viewBlocked:true}),null);
 });
 
+test('a later or detached rack is excluded from matchup advice, counts and starting corrections',()=>{
+  const p={x:.5,y:.239,team:1};
+  const foe={...wearer('DA_Draven19','Deathblade','InfinityEdge'),...p};
+  const first={...foe,items:foe.items.map(({id})=>({id}))};
+  const later={...first,frame:'opening-late'};
+  const observed={aspect:2,points:[p],holders:[later,first]};
+  const plan=h=>coach.roundPlan({row:{bars:[1,1]},holders:[h],items,observed},{factors:[{}]});
+  assert.match(plan(foe).title,/물리 피해/);
+  for(const change of [{frame:'opening-late'},{frame:'opening-late',manualName:true},{x:.51}]){
+    assert.match(plan({...foe,...change}).title,/판단 보류/);
+    assert.doesNotMatch(JSON.stringify(plan({...foe,...change})),/드레이븐|물리 피해/);
+  }
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  assert.equal(lookup(1,p),1);
+  assert.equal(lookup(1,later),-1);
+  const unitMap=new Map([[foe.unit.id,foe.unit]]);
+  const edits=coach.bindEdits(anchors,null,unitMap,items);
+  edits.changes[0]=foe.unit.id;
+  const stored=edits.snapshot();
+  assert.equal(stored.ambiguous,false);
+  assert.deepEqual(coach.bindEdits([first],stored.data,unitMap,items).changes,{});
+  const displayed=coach.displayedHolders(anchors,lookup,observed,null,edits.changes,
+    {units:unitMap,items,gear:{}});
+  const counted=coach.allocation(displayed,1);
+  assert.equal(counted.total,2);
+  assert.equal(counted.linked,0);
+  assert.equal(counted.unknown[0].anchorIndex,1);
+});
 test('bar-only coaching explains missing evidence without prescribing a direction',()=>{
   const r={factors:[{}],adjustments:[{action:'왼쪽으로',condition:'오른쪽으로'}]};
   const left={team:0,x:.3,y:.32},right={team:1,x:.7,y:.22};

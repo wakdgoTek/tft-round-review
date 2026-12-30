@@ -16,12 +16,23 @@ const HexNoteCore = (() => {
     return {row: Math.floor((n - 1) / columns) + 1, column: (n - 1) % columns + 1};
   }
 
+  // A later observation can explain a name, never the opening location.
+  // A user can resolve an uncertain bar, but only within the same capture.
+  function openingRack(h, observed) {
+    if(h.frame || h.later)return false;
+    if(h.manualName || h.manualGear || h.manualStars)return true;
+    return (observed?.points||[]).filter(p=>p.team===h.team && !p.frame &&
+      Math.abs(p.x-h.x)*observed.aspect<.006 && Math.abs(p.y-h.y)<.006).length===1;
+  }
+
   // Missing evidence must survive the round trip. null = unknown, [] = confirmed empty.
   function reviewDraft(review) {
     return ['own', 'opponent'].map(side => {
       const board = review?.boards?.[side];
       if (!board || board.coverage === '미확인' || !Array.isArray(board.units)) return [];
-      return board.units.map(u => ({
+      // A unit may already have moved by the time a later frame reveals it.
+      // Older reports use frame, and the review board maps it to later.
+      return board.units.filter(u => u && !u.later && !u.frame).map(u => ({
         row: u.row, column: u.column, unitId: u.unitId || '', stars: u.stars || 0,
         itemIds: Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true)
           && u.items.length >= (u.itemNames?.length || 0) ? [...u.items] : null,
@@ -89,7 +100,7 @@ const HexNoteCore = (() => {
     return 'HN1.'+btoa(String.fromCharCode(...new TextEncoder().encode(body))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   }
   return Object.freeze({schema:1,rows,columns,capacity,slots,validCell,validStars,validCode,
-    cell,position,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
+    cell,position,openingRack,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
     sameCohort,equipmentConflict,encodeDeck});
 })();
 if (typeof module !== 'undefined') module.exports = HexNoteCore;

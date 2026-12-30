@@ -1287,16 +1287,30 @@ def check(browser, folder):
             sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
             delete sample.catalogRevision;
             const row={
-                gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,holders:[]},
+                gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,holders:[
+                    {team:0,x:.22,y:.36,items:Array(2).fill({id:gear.items.find(i=>i.icon).id,similarity:.91})}
+                ]},
                 teams:[[{id:b.id,source:'교전 스킬 추정'}],[{id:a.id,source:'기물 외형 추정'}]],
-                bars:[2,3],bodyMatches:[{id:a.id,team:1,x:.5,y:.239,equipped:false}]
+                bars:[2,3],bodyMatches:[{id:a.id,team:1,x:.5,y:.239,equipped:false},
+                    {id:b.id,team:1,x:.5,y:.239,equipped:false,frame:'opening-late'}]
             };
             renderReport(sample,null,false,{status:'complete',frames:[],patch:roster.patchAtSync,
                 recognize:async()=>({row}),image:()=>null});
         }''')
         expect(loc('.enemy .occupied[data-row="1"][data-column="4"] .local-face')).to_have_count(1)
         expect(loc('.ally .occupied')).to_have_count(0)
-        expect(loc('.arena-reserve .reserve-unit')).to_have_count(1)
+        expect(loc('.arena-reserve .reserve-unit')).to_have_count(3)
+        rack=loc('.arena-reserve .reserve-unit:has(.link-gear)')
+        expect(rack.locator('.gear-icon')).to_have_count(2)
+        assert rack.evaluate('(b)=>b.scrollWidth<=b.clientWidth+1')
+        rack.click()
+        expect(loc('#report .arena-detail:visible')).to_contain_text('장비 2개 · 착용자 미확인')
+        late = loc('.arena-reserve .later-sighting')
+        expect(late).to_have_count(1)
+        assert not late.evaluate('(button)=>button.draggable')
+        late.click()
+        expect(loc('#report .arena-detail:visible')).to_contain_text('시작 배치와 모의전에서 제외')
+        expect(loc('#report .arena-detail:visible .open-rack')).to_have_count(0)
         expect(loc('.arena-sparse')).to_have_count(0)
         loc('.enemy .occupied').click()
         expect(loc('#report .arena-detail:visible')).to_contain_text('1열 4칸')

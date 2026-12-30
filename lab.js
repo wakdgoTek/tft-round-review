@@ -1708,6 +1708,7 @@ const Lab = (() => {
     modifiers=[{},{}];
     let unknown = 0;
     let missingBoards = 0;
+    let laterSightings = 0;
     let rolledItems = 0;
     const sameRevision = !!review.catalogRevision && !!catalogData &&
       HexNoteCore.matchesReview(HexNoteCore.version(catalogData,{}), review);
@@ -1716,6 +1717,11 @@ const Lab = (() => {
       const board = review.boards[key];
       if (board.coverage !== '확인 가능') missingBoards += 1;
       for (const position of board.units) {
+        // Direct imports can bypass the experiment's opening-draft filter.
+        if (position.later || position.frame) {
+          laterSightings += 1;
+          continue;
+        }
         const {row, column, name, unitId, stars} = position;
         if (!HexNoteCore.cell(row,column)) continue;
         const unit = sameRevision ? findUnit(unitId, name) : undefined;
@@ -1729,9 +1735,10 @@ const Lab = (() => {
       }
     }
     const reminders = [];
-    partial=!!(unknown||missingBoards||rolledItems||!sameRevision||Object.values(review.boards).some(b=>
+    partial=!!(unknown||missingBoards||laterSightings||rolledItems||!sameRevision||Object.values(review.boards).some(b=>
       b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
     if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
+    if(laterSightings)reminders.push('교전 시작 후에만 확인된 기물은 시작 배치에서 제외했어요.');
     if(rolledItems)reminders.push('도적의 장갑과 함께 보인 임시 장비 '+rolledItems+'개는 제외했습니다.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');

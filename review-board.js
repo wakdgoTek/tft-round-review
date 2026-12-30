@@ -1,6 +1,7 @@
 'use strict';
 
 const ReviewBoard = (() => {
+  const core=typeof module==='undefined'?HexNoteCore:require('./hexnote-core.js');
   const sides = ['own', 'opponent'];
   const titles = ['내 덱', '상대 덱'];
   // Health bar centres in the standard camera, as fractions of image height.
@@ -36,11 +37,9 @@ const ReviewBoard = (() => {
       function add(point,id,items,detail,entry,holder) {
         // Rounding two observations to the same hex is not evidence that
         // they share a wearer. Keep the original rack available for review.
-        const automatic=holder && !holder.manualName && !holder.manualGear && !holder.manualStars;
-        const unanchored=automatic && (point.frame || (observed.points||[]).filter(p=>
-          p.team===team && !p.frame && Math.abs(p.x-point.x)*observed.aspect<.006 &&
-          Math.abs(p.y-point.y)<.006).length!==1);
+        const unanchored=point.frame || (holder && !core.openingRack(holder,observed));
         const pos = unanchored ? null : project(point,observed.aspect);
+        if(point.frame)detail='추가 장면 · '+detail;
         if(unanchored)detail+=' · 시작 위치 미확인';
         const unit = units.get(id);
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
@@ -53,7 +52,7 @@ const ReviewBoard = (() => {
         if(holder?.manualName)piece.manualName=true;
         if(holder?.manualStars)piece.stars=holder.stars;
         if(unit&&!piece.stars&&!point.frame){
-          const matching=(observed.points||[]).filter(p=>p.team===team&&
+          const matching=(observed.points||[]).filter(p=>!p.frame && p.team===team&&
             Math.abs(p.x-point.x)<.001&&Math.abs(p.y-point.y)<.001);
           const rank=matching.length===1?matching[0].badge:null;
           if((!rank||!holder?.badge||rank===holder.badge)&&matching.length<=1){
@@ -82,11 +81,11 @@ const ReviewBoard = (() => {
         add(m,m.id,[],m.source || (m.frame?'배너 이후 외형 추정':'기물 외형 추정'));
       }
       for (const m of row?.positionMatches||[]) {
-        if (m.team!==team || !units.has(m.id) || holders.some(h=>h.team===team && h.unit?.id===m.id)) continue;
+        if (m.team!==team || !units.has(m.id) || holders.some(h=>h.team===team && !h.frame && h.unit?.id===m.id)) continue;
         add(m,m.id,[],m.source+' · 시작 마나 '+m.openingMana+'%');
       }
       for (const p of observed.points||[]) {
-        if (p.team!==team) continue;
+        if (p.team!==team || p.frame) continue;
         const pos=project(p,observed.aspect);
         if (!pos) continue;
         const key=pos.row*10+pos.column;
@@ -130,7 +129,7 @@ const ReviewBoard = (() => {
       [/마나/,'마나'],[/스킬/,'스킬'],[/장비/,'장비'],[/위치/,'위치']
     ])if(pattern.test(source))clues.push(label);
     return {clues,source:source||'세부 인식 근거가 기록되지 않았어요.',
-      caution:u.later?'뒤에 찍힌 화면에서 찾았어요. 이동 전 위치와 다를 수 있어요.':
+      caution:u.later?'뒤에 찍힌 화면에서 찾았어요. 이동했을 수 있어 시작 배치와 모의전에서 제외했어요.':
         '교전 중 관찰한 위치예요. 전투 시작 배치와 다를 수 있어요.'};
   }
 
@@ -340,6 +339,24 @@ const ReviewBoard = (() => {
     function describe(u) {
       const itemNames=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
       return [u.name,u.stars?u.stars+'성':u.badgeStars?'표식 '+u.badgeStars+'성 추정':'성급 미확인',...(itemNames.length?itemNames:u.itemNames||[]),u.detail].filter(Boolean).join(' · ');
+    }
+    function rackIcons(target,u,style){
+      if(!u.items?.length)return;
+      const rack=element('span','',style);
+      for(const id of u.items.slice(0,3)){
+        const item=context?.items.get(id);
+        const badge=element('span',(item?.name||'?')[0],'gear-icon');
+        badge.title=item?.name||'장비 미확인';
+        if(item?.icon){
+          const img=element('img','','gear-image');
+          img.alt='';
+          img.onerror=()=>img.remove();
+          img.src=item.icon;
+          badge.append(img);
+        }
+        rack.append(badge);
+      }
+      target.append(rack);
     }
     function face(unit) {
       if (!unit || !context?.gear.portraits?.[unit.id]) return null;
@@ -853,7 +870,7 @@ const ReviewBoard = (() => {
       const suggested=new Map();
       for(const hint of edit.suggestions)if(!placed.has(hint.id))suggested.set(hint.id,hint.basis);
       for(const p of teams[team].unplaced)if(p.unitId && !placed.has(p.unitId) && !suggested.has(p.unitId))
-        suggested.set(p.unitId,'위치 미확인');
+        suggested.set(p.unitId,p.later?'추가 장면 · 위치 미확인':'위치 미확인');
       const related=new Map();
       for(const p of remaining){
         for(const hint of context.editor(team,p).suggestions) {
@@ -1174,20 +1191,7 @@ const ReviewBoard = (() => {
               tile.append(element('span',name==='미확인 기물'?'?':name,'cell-label'));
               if(unit)tile.append(element('small',String(unit.cost),'board-cost'));
               if([1,2,3,4].includes(u.stars)) tile.append(element('span','★'.repeat(u.stars),'board-rank'));
-              const rack=element('span','','board-gear');
-              for(const id of (u.items||[]).slice(0,3)){
-                const item=context?.items.get(id);
-                const badge=element('span',(item?.name||'?')[0],'gear-icon');
-                if(item?.icon){
-                  const img=element('img','','gear-image');
-                  img.alt='';
-                  img.onerror=()=>img.remove();
-                  img.src=item.icon;
-                  badge.append(img);
-                }
-                rack.append(badge);
-              }
-              if(rack.childElementCount)tile.append(rack);
+              rackIcons(tile,u,'board-gear');
             }
             strip.append(tile);
           }
@@ -1206,8 +1210,16 @@ const ReviewBoard = (() => {
             const unit=context?.units.get(u.unitId);
             const art=face(unit)||crop(u,team);
             if(art)b.append(art);
-            b.append(element('span',unit?.name||u.name));
+            const label=element('span','','reserve-identity');
+            label.append(element('span',unit?.name||u.name));
+            rackIcons(label,u,'link-gear');
+            b.append(label);
             b.title=describe(u);
+            b.setAttribute('aria-label',titles[team]+' · 위치 미확인 · '+b.title);
+            if(u.later){
+              b.classList.add('later-sighting');
+              b.prepend(element('small','후속'));
+            }
             if(link.targets.length && link.sources.includes(u)){
               b.draggable=true;
               b.dataset.cost=unit.cost;

@@ -119,7 +119,9 @@
 .reserve-row small {flex-basis:100%}
 .reserve-unit {display:grid;text-align:center;border:0;gap:3px;background:transparent;font-size:10px;padding:0}
 .reserve-unit[aria-pressed=true] {color:var(--accent)}
-.reserve-unit span:last-child {max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reserve-unit.later-sighting small {flex:0 0 auto;padding:2px 5px;border-radius:5px;background:#393164;color:#e1d5ff;font-size:10px;line-height:1.3}
+.reserve-identity {display:grid;align-content:center;text-align:left;gap:3px;min-width:0}
+.reserve-identity>span:first-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @container report (max-width:660px){
   #report .arena-layout {grid-template-columns:1fr}
   #report .metrics {margin-left:0}

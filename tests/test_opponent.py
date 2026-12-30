@@ -1,5 +1,6 @@
 """Fictional, anonymous racks and portraits. No match files are needed."""
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -122,6 +123,58 @@ class OpponentEvidenceTests(unittest.TestCase):
         after['gear']['holders'][-1] = rack('z', team=0)
         after['gear']['holders'][0] = rack('a', 'q')
         self.assertFalse(units.same_fight(before, after))
+
+    def test_retry_uses_exposure_interval_not_delayed_jpeg_write(self):
+        slots = ['both-bars', 'opening-alt']
+        group = dict(index=1, stage='3-2', frames=slots, reviewFrames=slots,
+                     review=dict(factors=[dict(captureNumber=1)],
+                                 perspectives=[dict(number=n,view='내 실제 교전') for n in (1,2)]))
+        before = fight([], [rack('a','b'), rack('z',team=0)])
+        before['gear']['capture'] = 1
+        for times, stamps, saved, accept in [
+                ([20,22], [100,102], 108, True),    # slow encoding
+                ([20,20], [100,100], 102, False),   # alias of the primary frame
+                ([20,18], [100,98], 102, False),    # delayed earlier frame
+                ([20,24.6], [], 108, True),
+                ([20,24.7], [], 102, False),
+                ([], [100,102], 108, True),
+                ([], [100], 102, False),            # no second exposure stamp
+                ([], [], 102, True),                # old JPEG pair
+                ([], [], 108, False)]:
+            with self.subTest(times=times, stamps=stamps, saved=saved):
+                group.update(frameTimes=dict(zip(slots,times)), captureTimes=dict(zip(slots,stamps)))
+                after = fight([], [rack('a','b'), rack('d','e'), rack('z',team=0)])
+                after['gear']['capture'] = 2
+                before['_strip'] = after['_strip'] = self.sample[:,:,1].copy()
+                path = Mock()
+                path.stat.return_value.st_mtime = saved
+                with patch.object(units,'captured',return_value=path), \
+                        patch.object(units,'inspect_group',return_value=after) as inspect:
+                    result = units.retry_opening(None,group,{},[],set(),{},(0,200),before,100)
+                self.assertIs(result, after if accept else before)
+                self.assertEqual(inspect.call_count, int(accept))
+                if accept:
+                    self.assertEqual(inspect.call_args.kwargs['retry'], 2)
+                    self.assertEqual(result['recoveredFrom'], 1)
+                if times or stamps:
+                    path.stat.assert_not_called()
+
+    def test_mixed_cached_gear_is_read_again_on_the_original_frame(self):
+        later = dict(rack('a','b'), frame='opening-late')
+        group = dict(index=1, stage='3-2', frames=['opening','opening-late'], reviewFrames=['opening'],
+                     review=dict(analysisProvider='local', factors=[dict(captureNumber=1)],
+                                 gear=dict(capture=1, version='v', holders=[later])))
+        bars = [[(350,100),(500,100)],[(350,200),(500,200)]]
+        with patch.object(units,'captured',return_value='synthetic'), \
+                patch.object(Image,'open',return_value=Image.new('RGB',(1200,804))) as opened, \
+                patch.object(units,'compact_shop_button',return_value=False), \
+                patch.object(units.board_cues,'markers',return_value=bars), \
+                patch.object(gear,'inspect',return_value=None) as inspect:
+            self.assertIsNone(units.inspect_group(None,group,{},[],set(),{'dataVersion':'v'},(0,200)))
+            opened.assert_called_once_with('synthetic')
+            inspect.assert_called_once()
+            self.assertEqual(inspect.call_args.args[2], 1)
+        self.assertEqual(group['review']['gear']['holders'], [dict(rack('a','b'), frame='opening-late')])
 
     def test_overlapping_tank_pairs_require_cast_before_tie_break(self):
         board = [piece('A','a','b','c'), piece('B','d','e'),piece('C','d','e','f')]

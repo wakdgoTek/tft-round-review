@@ -2,6 +2,23 @@
 from tests.check_experiment_ui import (Path, tempfile, sync_playwright, patch, app, session, expect, button)
 
 
+def check_opening_import(p):
+    p.evaluate("""async () => {
+      const roster=await (await fetch('/api/catalog')).json();
+      const opening={row:1,column:4,unitId:'DA_Sett19',stars:2,items:['DA_BlueBuff']};
+      const later={...opening,stars:3,items:['DA_EdgeOfNight','DA_BlueBuff'],later:'opening-late'};
+      const legacy={...opening,column:5,frame:'opening-alt'};
+      const own={coverage:'확인 가능',units:[opening,later]};
+      const opponent={coverage:'확인 가능',units:[legacy]};
+      await Lab.importReview({boards:{own,opponent},catalogRevision:roster.dataRevision});
+    }""")
+    expect(p.locator('#lab-boards .occupied')).to_have_attribute('data-rank','2')
+    expect(p.locator('#lab-boards .gear-icon')).to_have_count(1)
+    expect(p.locator('#lab-boards .opponent .occupied')).to_have_count(0)
+    expect(p.locator('#lab-import')).to_contain_text('부분 모의전')
+    expect(p.locator('#lab-import')).to_contain_text('시작 배치에서 제외')
+
+
 def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -105,6 +122,7 @@ def check(browser, folder):
         expect(L('#deck-study')).to_contain_text('임시 장비')
         expect(L('#deck-study')).to_contain_text('2성 가정')
         expect(L('.study-coach button')).to_have_count(0)
+        check_opening_import(p)
         assert not errors, errors
         print('PASS deck storage, history, sharing and comparisons')
 

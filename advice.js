@@ -3,6 +3,8 @@
 // All holder decisions stay on the device. A cloud priority is a question to check,
 // never a claim that an item caused the outcome.
 const GearAdvice = (() => {
+  const core=typeof module==='undefined'?HexNoteCore:require('./hexnote-core.js');
+  const usable=h=>!h.frame && !h.later && h.opening!==false;
   // Normalize spaces and Korean initials the same way in both editors.
   function searchFilter(query) {
     const key=value=>String(value??'').normalize('NFC').replace(/\s+/gu,'').toLowerCase();
@@ -98,7 +100,7 @@ const GearAdvice = (() => {
   function buildPlan(holders, catalog, priority) {
     // A rolled item is visible this round but cannot be redistributed. Do not
     // count it as a fixed damage type, component, or spare recipient slot.
-    const permanent = holders.filter(h=>!hasGloves(h) && !h.unknownEquipment);
+    const permanent = holders.filter(h=>usable(h) && !hasGloves(h) && !h.unknownEquipment);
     const ours = permanent.filter(h => !h.team), enemies = permanent.filter(h => h.team);
     const pairs = ours.flatMap(h => h.items.map(item => ({h,item})));
     const worn = pairs.map(p => p.item);
@@ -258,10 +260,13 @@ const GearAdvice = (() => {
 
   function roundPlan({row,holders,items,observed},review) {
     if(!row || review.viewBlocked || !review.factors?.length)return null;
+    const current=holders.filter(h=>usable(h) && (!Array.isArray(observed.points) || core.openingRack(h,observed)));
+    const complete=current.length===holders.length;
+    holders=current;
     const stable=holders.filter(h=>!hasGloves(h) && !h.unknownEquipment && h.items.length);
     const ours=stable.filter(h=>!h.team);
     const foes=stable.filter(h=>h.team);
-    const priority=holders.some(h=>h.manualGear || h.manualName) ? null : observed.priority;
+    const priority=!complete || holders.some(h=>h.manualGear || h.manualName) ? null : observed.priority;
     const options=buildPlan(holders,items,priority);
     const mismatch=ours.some(h=>h.items.some(i=>assess(i,h)?.value<0));
     const plan=options.find(p=>p.key!=='M' || mismatch);
@@ -544,14 +549,14 @@ const GearAdvice = (() => {
   }
 
   function comparisonRefs(holder) {
-    if(!holder || holder.manualName || holder.manualGear)return [];
+    if(!holder || holder.frame || holder.manualName || holder.manualGear)return [];
     if(!holder.unit)return holder.comparison?[holder.comparison]:[];
     if(holder.rearCheck?.followup)return [holder.rearCheck.followup];
     return holder.witness?[holder.witness,holder.secondWitness].filter(Boolean):[];
   }
 
   function rearNote(holder) {
-    if(!holder?.unit || !holder.rearCheck || holder.manualName || holder.manualGear)return '';
+    if(!holder?.unit || holder.frame || !holder.rearCheck || holder.manualName || holder.manualGear)return '';
     const {bars,followup}=holder.rearCheck;
     const clue=followup?'배너가 사라진 뒤에도 같은 위치에서 비슷한 외형을 확인했어요.':
       '후열 '+bars+'곳 중 이곳만 시작 마나가 0으로 보였어요.';
@@ -589,7 +594,7 @@ const GearAdvice = (() => {
   }
 
   function allocation(holders,side) {
-    const racks=holders.filter(h=>h.team===side && h.items.length);
+    const racks=holders.filter(h=>h.team===side && h.items.length && usable(h));
     const total=racks.reduce((n,h)=>n+h.items.length,0);
     const unknown=racks.filter(h=>!h.unit);
     const linked=total-unknown.reduce((n,h)=>n+h.items.length,0);
@@ -609,7 +614,7 @@ const GearAdvice = (() => {
       const visible=new Map(entries.filter(u=>!['기물 외형 추정','외형·마나·위치 추정','전용 장비 대조'].includes(u.source) ||
         poses.some(m=>m.team===side && m.id===u.id)).map(u=>[u.id,{...u}]));
       const extra=[];
-      for (const h of holders.filter(h=>h.team===side && (h.items.length || h.manualStars || h.manualGear))) {
+      for (const h of holders.filter(h=>h.team===side && usable(h) && (h.items.length || h.manualStars || h.manualGear))) {
         if (!h.unit) continue;
         const uid=h.unit.id;
         const prev=visible.get(uid);
@@ -632,8 +637,11 @@ const GearAdvice = (() => {
       const stats=team.querySelector('.advice-title small');
       const bodies=poses.filter(m=>m.team===i).length;
       if (bodies) stats.textContent+=' · 외형 추정 '+bodies+'명';
-      stats.textContent+=total?' · 착용자 연결 '+linked+'/'+total+'개':' · 장비 미감지';
-      stats.title='캡처에서 읽은 장비 중 착용자를 연결한 개수입니다. 정답률과 다릅니다.';
+      const separate=holders.filter(h=>h.team===i && !usable(h)).reduce((n,h)=>n+h.items.length,0);
+      if(total)stats.textContent+=' · 착용자 연결 '+linked+'/'+total+'개';
+      if(separate)stats.textContent+=' · 위치 미확인 장비 '+separate+'개';
+      if(!total && !separate)stats.textContent+=' · 장비 미감지';
+      stats.title='같은 화면에서 위치를 대조한 장비 중 착용자를 연결한 개수입니다. 정답률과 다릅니다.';
       team.querySelectorAll('.recognized-tile').forEach(tile=>{
         if (tile.dataset.entry!=null) tile.onclick=()=>jump(Number(tile.dataset.entry));
       });
@@ -695,8 +703,8 @@ const GearAdvice = (() => {
   // A correction follows a specific observation, never a grid index that
   // might be reassigned when a new recognizer or camera projection is loaded.
   function boardAnchors(observed) {
-    const nearby=(a,b)=>a.team===b.team && Math.abs(a.x-b.x)*observed.aspect<.006 && Math.abs(a.y-b.y)<.006;
-    const points=observed.points||[];
+    const nearby=(a,b)=>!a.frame && !b.frame && a.team===b.team && Math.abs(a.x-b.x)*observed.aspect<.006 && Math.abs(a.y-b.y)<.006;
+    const points=(observed.points||[]).filter(p=>!p.frame);
     const extras=points.filter(p=>!observed.holders.some(h=>nearby(p,h))).map(p=>({...p,items:[]}));
     const anchors=observed.holders.concat(extras);
     function lookup(team,point) {
@@ -781,7 +789,8 @@ const GearAdvice = (() => {
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
-      holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,manualName:!!changes[i],
+      const opening=core.openingRack({...h,manualName:!!changes[i],manualGear,manualStars},observed);
+      holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
         manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
         ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
     });
@@ -793,7 +802,7 @@ const GearAdvice = (() => {
       const ids=h.items.map(m=>m.id);
       if (![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
           ids.some(id=>typeof id!=='string'||!id)) return null;
-      const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort()]);
+      const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort(),...(h.frame?[h.frame]:[])]);
       const anchor=key(ids);
       const base=h.items.filter(m=>!m.recovered).map(m=>m.id);
       const prior=base.length && base.length!==ids.length ? key(base) : null;
@@ -1054,7 +1063,7 @@ const GearAdvice = (() => {
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
         source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
-        const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
+        const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h))?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
@@ -1079,7 +1088,7 @@ const GearAdvice = (() => {
           const box=element('details','','advice-entry');
           box.open=active===i;
           const head=element('summary');
-          const image=source?.image?.(observed.capture);
+          const image=source?.image?.(observed.capture,null,h.frame || undefined);
           if (image && observed.aspect) {
             const crop=element('span','','holder-crop');
             const x=h.x*observed.aspect*354, y=h.y*354;
@@ -1096,6 +1105,7 @@ const GearAdvice = (() => {
           const badges=element('span','','advice-icons');
           for (const item of h.items) badges.append(chip(item,isRoll(h,item)));
           head.append(badges,element('small','확인 ›'));
+          if(!usable(h))head.append(element('small',h.frame?'추가 장면 · 시작 배치에서 제외':'위치 미확인 · 배치 조언에서 제외','recognized-basis'));
           box.append(head);
           const edit=element('div','','advice-edit');
           const select=element('select');
@@ -1132,7 +1142,7 @@ const GearAdvice = (() => {
             const inspect=element('div','','gear-compare');
             const show=()=>{
               if (!box.open || inspect.childElementCount) return;
-              const here=evidenceCrop(source,{...observed,x:h.x,y:h.y},'현재 교전');
+              const here=evidenceCrop(source,{...observed,x:h.x,y:h.y,frame:h.frame},h.frame?'추가 장면':'현재 교전');
               if (here) {
                 inspect.append(here);
                 for (const ref of comparisonRefs(h)) {

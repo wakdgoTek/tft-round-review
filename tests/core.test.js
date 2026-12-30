@@ -34,6 +34,22 @@ test('legacy unknown gear cannot be exported as unequipped and unobserved boards
   assert.deepEqual(C.toCells(draft()[0])[0].items,[]);
   u.itemNames=['장비'];assert.equal(C.toCells(draft()[0]),null);
 });
+test('opening drafts exclude later sightings and their gear on both sides',()=>{
+  const opening={row:1,column:4,unitId:piece.id,items:[...piece.items],stars:2,manualName:true};
+  const later={...opening,unitId:'DA_Later',later:'opening-late',items:['DA_X']};
+  const legacy={...opening,unitId:'DA_Legacy',frame:'opening-alt',items:['DA_Y']};
+  const marker={row:2,column:2,unitId:'',items:[],estimate:true};
+  const review={boards:{
+    own:{coverage:'일부 확인',units:[later,opening,legacy,marker]},
+    opponent:{coverage:'확인 가능',units:[legacy,{...later,later:true}]}
+  }};
+  const before=JSON.stringify(review);
+  const expected=[[{row:1,column:4,unitId:piece.id,stars:2,itemIds:piece.items},
+    {row:2,column:2,unitId:'',stars:0,itemIds:null}],[]];
+  assert.deepEqual(C.reviewDraft(review),expected);
+  assert.deepEqual(E.reviewDraft(review),expected);
+  assert.equal(JSON.stringify(review),before);
+});
 test('cross-client HN1 reads legacy wire format and preserves three legal duplicates',()=>{
   const ctx={season:c.set,units:new Map(c.units.map(x=>[x.id,x])),items:new Map(a.items.map(x=>[x.id,x])),conflicts:gear.conflicts};
   const p={...piece,items:Array(3).fill(piece.items[0]),nickname:'PRIVATE',...C.position(1)};

@@ -11,6 +11,21 @@ import gear_evidence as gear
 
 
 class GearTest(unittest.TestCase):
+    def test_only_opening_racks_can_gain_a_third_icon_from_the_opening(self):
+        _,version,*_ = gear._index()
+        icons = [dict(id=k,similarity=.94) for k in 'abc']
+        opening = dict(team=1,x=.42,y=.16,items=icons[:2])
+        later = dict(team=1,x=.56,y=.16,items=icons[:2],frame='opening-late')
+        info = dict(version=version,holders=[later,opening])
+        with patch.object(gear,'_extra_markers',return_value=[]), \
+                patch.object(gear,'_icons',return_value=icons) as detect, \
+                patch.object(gear,'complete_rack') as complete:
+            gear.recover_opponents(Image.new('RGB',(1428,804)),info,[])
+        detect.assert_called_once()
+        complete.assert_not_called()
+        self.assertEqual(later['items'],icons[:2])
+        self.assertEqual(opening['items'],icons)
+
     def test_cached_strips_need_same_frame_bar_and_matching_icons(self):
         _,version,*_=gear._index()
         image=Image.new('RGB',(1428,804))

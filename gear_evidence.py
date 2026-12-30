@@ -277,7 +277,7 @@ def recover_opponents(image, gear, markers):
             if gear.get('points') and len(markers) <= 15:
                 gear['points'].append(point)
     for h in gear['holders']:
-        if h['team'] and len(h['items']) == 2:
+        if h['team'] and len(h['items']) == 2 and not h.get('frame'):
             # Never move an existing item to a different correction slot.
             expanded = _icons(bgr, round(h['x']*width), round(h['y']*804), keys, matrix, bridge=True)
             if len(expanded) != 3:

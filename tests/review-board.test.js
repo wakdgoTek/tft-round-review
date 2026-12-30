@@ -85,9 +85,27 @@ test('retain duplicates, body-only units, unknown markers and unlocated skill ev
   assert.equal(own.units[0].stars,2);
   assert.equal(own.units[1].unitId,'');
   assert.deepEqual(own.units[0].items,['x','x']);
-  assert.equal(other.units[0].unitId,'b');
-  assert.equal(other.unplaced[0].unitId,'a');
-  assert.equal(other.unplaced[0].row,undefined);
+  assert.equal(other.units[0].unitId,'');
+  assert.deepEqual(other.unplaced.map(u=>u.unitId),['b','a']);
+  assert.equal(other.unplaced[0].later,'opening-late');
+  assert.ok(other.unplaced.every(u=>u.row===undefined));
+});
+test('a follow-up cannot erase a corrected wearer, occupy a starting cell or lend its star badge',()=>{
+  const p={team:1,x:.5,y:.239}, later={...p,frame:'opening-late'};
+  const rack={...p,unit:units.get('a'),items:[{id:'x'}],manualName:true,index:0};
+  const observed={aspect:2,points:[p,{...later,badge:3}]};
+  for(const field of ['bodyMatches','positionMatches']){
+    const row={teams:[[],[{id:'b'}]],[field]:[{...later,id:'b',openingMana:55,source:'스킬'}]};
+    const [own,opponent]=infer({units,observed,row,holders:[rack]});
+    assert.deepEqual(opponent.units.map(u=>[u.unitId,u.items,u.badgeStars]),[['a',['x'],undefined]]);
+    assert.deepEqual(opponent.unplaced.map(u=>[u.unitId,u.later]),[['b','opening-late']]);
+    assert.match(opponent.unplaced[0].detail,/추가 장면.*시작 위치 미확인/);
+    const draft=require('../experiment-core.js').reviewDraft({boards:{own,opponent}});
+    assert.deepEqual(draft[1].map(u=>[u.unitId,u.itemIds]),[['a',['x']]]);
+  }
+  const [,team]=infer({units,observed:{aspect:2,points:[later]},holders:[{...rack,...later}]});
+  assert.equal(team.units.length,0);
+  assert.deepEqual(team.unplaced.map(u=>u.items),[['x']]);
 });
 test('a collision does not move either unit onto an adjacent tile',()=>{
   const p={team:1,x:.5,y:.239};
