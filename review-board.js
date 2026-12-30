@@ -81,6 +81,9 @@ const ReviewBoard = (() => {
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
           items,detail,entry,estimate:true,later:point.frame,point:{x:point.x,y:point.y}};
+        // The reserve can include a rack from another capture at the same
+        // coordinates. Retain the exclusion when projecting to a UI piece.
+        if(!point.frame && !core.openingPoint(point,observed))piece.opening=false;
         if(team===1 && !unit && !point.frame && !unanchored && (observed.points||[]).some(p=>
           p.team===1 && p.bannerOverlap===true && core.openingPoint(p,observed) && p.x===point.x && p.y===point.y)){
           piece.detail='전투 시작 배너와 겹친 위치예요. 체력 막대는 보이지만 기물 이름은 확인하지 못했어요.';
@@ -148,19 +151,27 @@ const ReviewBoard = (() => {
 
   // A vault crop belongs to a single starting marker, never to a name.
   // Older archives used the first central point on each side in array order.
-  function savedPortrait(crops,team,u,points) {
-    if(![0,1].includes(team)||!u?.point||u.later||!Array.isArray(points))return null;
+  function savedPortrait(crops,team,u,points,capture) {
+    if(![0,1].includes(team)||!u?.point||!core.openingPoint(u,{capture})||
+       !Array.isArray(points)||!Array.isArray(crops))return null;
     const rows=crops.filter(row=>Array.isArray(row)&&row[1]===team);
-    if(rows.length!==1)return null;
-    const row=rows[0], jpeg=row[2];
-    if(typeof jpeg!=='string'||!/^\/9j\/[A-Za-z0-9+/]{1,12000}={0,2}$/.test(jpeg))return null;
+    if(!rows.length||rows.length>2||!Number.isSafeInteger(rows[0][0])||rows[0][0]<1)return null;
     const eligible=p=>p?.team===team && Number.isFinite(p.x) && Number.isFinite(p.y)
       && p.x>.30 && p.x<.70 && p.y>.07 && p.y<.57;
-    const point=row.length===3 ? points.find(eligible) :
-      row.length===4 && Number.isInteger(row[3]) && row[3]>=0 ? points[row[3]] : null;
-    if(!eligible(point)||point.frame||point.x!==u.point.x||point.y!==u.point.y||
-        points.filter(p=>p?.team===team && p.x===point.x && p.y===point.y).length!==1)return null;
-    return 'data:image/jpeg;base64,'+jpeg;
+    // A legacy photo has no ordinal. Never advance it to the next eligible
+    // point when the original marker is invalid, missing or ambiguous.
+    if(rows.length===2 && (rows[0][0]!==rows[1][0] || rows.some(r=>r.length!==4)
+        || rows[0][3]===rows[1][3]))return null;
+    for(const row of rows){
+      const point=row.length===3 ? points.find(eligible) :
+        row.length===4 && Number.isInteger(row[3]) && row[3]>=0 ? points[row[3]] : null;
+      if(!eligible(point)||!core.openingPoint(point,{capture})||point.x!==u.point.x||point.y!==u.point.y||
+          points.filter(p=>p?.team===team && p.x===point.x && p.y===point.y).length!==1)continue;
+      const jpeg=row[2];
+      if(typeof jpeg==='string'&&/^\/9j\/[A-Za-z0-9+/]{1,12000}={0,2}$/.test(jpeg))
+        return 'data:image/jpeg;base64,'+jpeg;
+    }
+    return null;
   }
 
   // A bare marker edited by the player is represented as a body match.
@@ -539,7 +550,7 @@ const ReviewBoard = (() => {
       }
     }
     function crop(u,team) {
-      if(!u.point || !inferred) return null;
+      if(!u.point || !inferred || u.opening===false) return null;
       if(source?.archived){
         const url=source.savedPortrait?.(team,u,context.row?.gear?.points);
         if(!url)return null;
@@ -566,12 +577,13 @@ const ReviewBoard = (() => {
       // separately without inventing an extra piece or snapping to a cell.
       if(!inferred || !source?.archived || !source.savedPortrait)return null;
       const points=context.row?.gear?.points||[];
-      const photo=u=>source.savedPortrait(team,u,points);
-      if(side.units.some(photo)||side.unplaced.some(photo))return null;
-      const point=points.find(p=>p.team===team && photo({point:p}));
-      if(!point)return null;
+      const seen=[...side.units,...side.unplaced];
+      const missing=points.filter(p=>p.team===team && !seen.some(u=>!u.later && u.opening!==false &&
+        u.point?.x===p.x && u.point?.y===p.y) && source.savedPortrait(team,{point:p},points));
+      if(!missing.length)return null;
       const band=element('div','','reserve-row crop-only');
-      band.append(element('small',titles[team]+' · 위치를 확인하지 못한 사진'),crop({point},team));
+      band.append(element('small',titles[team]+' · 위치를 확인하지 못한 사진'));
+      for(const point of missing)band.append(crop({point},team));
       return band;
     }
     function tileAt(team,u) {

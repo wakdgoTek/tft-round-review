@@ -136,21 +136,24 @@ def exchange(path, token='', payload=None, headers=None):
         conn.close()
 
 
-def _crop_target(gear, row, team):
-    """Choose one original point, never a delayed or reconstructed position."""
+def _crop_targets(gear, row, team):
+    """Rank original points, never delayed or reconstructed positions."""
     points = gear.get('points', ())
     aspect = gear.get('aspect', 1.78)
+    if type(aspect) not in (int,float) or not 1.25 <= aspect <= 3.75:
+        return []
     choices = []
     for index, point in enumerate(points):
-        if point.get('team') != team:
+        if (not beta_stats.opening_point(point,gear) or type(point.get('team')) is not int
+                or point['team'] != team):
             continue
         x, y = point['x'], point['y']
         if not (.30 < x < .70 and (.07 < y < .29 if team else .28 < y < .57)):
             continue
         def same(p):
-            return (p.get('team') == team and not p.get('frame')
+            return (beta_stats.opening_point(p,gear) and p.get('team') == team
                     and abs(p['x'] - x)*aspect < .006 and abs(p['y'] - y) < .006)
-        if point.get('frame') or sum(same(p) for p in points) != 1:
+        if sum(same(p) for p in points) != 1:
             continue
         racks = [h for h in gear.get('holders', ()) if same(h)]
         if len(racks) > 1:
@@ -166,10 +169,27 @@ def _crop_target(gear, row, team):
         # another image. A covered unknown still outranks a named unit.
         if team == 1 and point.get('bannerOverlap') is True:
             priority = (3.5 if not named else 0) + items / 10
-        choices.append((priority, -index, point))
-    if choices:
-        priority, negative, point = max(choices)
-        return priority, -negative, point
+        choices.append((priority, index, point))
+    return sorted(choices,key=lambda c:-c[0])
+
+
+def _crop_target(gear, row, team):
+    return next(iter(_crop_targets(gear,row,team)),None)
+
+
+def _frame_targets(gear, row):
+    # Keep the first view per side unless a second unidentified wearer can
+    # use a slot that would show a known champion or an empty item bar.
+    sides = {t:_crop_targets(gear,row,t) for t in (1,0)}
+    picks = [(t,*v[0]) for t,v in sides.items() if v]
+    for t, values in sides.items():
+        if len(values)<2 or values[1][0]<5:
+            continue
+        if any(side!=t and (score>=5 or
+               (point.get('bannerOverlap') and score>3.5)) for side,score,_,point in picks):
+            continue
+        return [(t,*v) for v in values[:2]]
+    return picks
 
 
 def _unique_capture_indices(match):
@@ -203,7 +223,7 @@ def crop_plan(match, units, paused):
         if not slot or not verified_opening(g,slot) or slot in g.get('compactShopFrames',[]):
             continue
         try:
-            choices = [(team, *pick) for team in (1, 0) if (pick := _crop_target(gear, row, team))]
+            choices = _frame_targets(gear,row)
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
         if choices:
@@ -1099,14 +1119,23 @@ class CloudArchive:
                     return None
                 if not authorized():
                     return None
+                # Recognition inputs can stay identical when a later board
+                # pass picks a different opening. Bind both HTTP responses to
+                # the exact packet, never to a value supplied by the archive.
+                loaded.pop('portraitKey',None)
+                if loaded.get('samples'):
+                    loaded['portraitKey']=hashlib.sha256(payload).hexdigest()
                 self.cached=loaded
-            if boards:
-                return self.cached['boards'] or {'groups':{}}
             record=self.cached['record']
             eligible=_unique_capture_indices(record)
             samples=[s for s in self.cached.get('samples',[])[:12]
                      if isinstance(s,list) and s and type(s[0]) is int and s[0] in eligible]
-            result=dict(record,samples=samples)
+            result=dict(self.cached['boards'] or {'groups':{}}) if boards else dict(record,samples=samples)
+            result.pop('portraitKey',None)
+            if samples and (key:=self.cached.get('portraitKey')):
+                result['portraitKey']=key
+            if boards:
+                return result if authorized() else None
             # Never trust a compatibility signal from storage. The display
             # scope belongs only to this one local, authorized HTTP response.
             result.pop('legacyEvidence',None)

@@ -361,10 +361,14 @@ const RecordingView = (() => {
     if(ref.scope && reviewScope(currentState?.matches.find(r=>r.id===record.id))!==ref.scope)return null;
     return ref;
   }
+  function samePortraitPacket(record,summary){
+    return record.archived && currentState?.vault && typeof record.portraitKey==='string' &&
+      /^[a-f0-9]{64}$/.test(record.portraitKey) && record.portraitKey===summary?.portraitKey;
+  }
   function showWearers(record,overview,notice,request,summary){
-    const photos=record.archived && currentState?.vault && Array.isArray(record.samples)?record.samples.slice(0,12):[];
+    const photos=samePortraitPacket(record,summary) && Array.isArray(record.samples)?record.samples.slice(0,12):[];
     const hasPhoto=(g,point,points)=>photos.length && ReviewBoard.savedPortrait(
-      photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points);
+      photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points,summary.groups[g.index]?.gear?.capture);
     const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
     function checkWearer(position,order){
       const target=order?.[position];
@@ -406,7 +410,7 @@ const RecordingView = (() => {
       notice.textContent=work;
       return null;
     }
-    const key = record.id+'.'+(record.evidenceKey || record.groups.filter(g=>g.review).length);
+    const key = record.id+'.'+(record.evidenceKey || record.groups.filter(g=>g.review).length)+'.'+(record.portraitKey||'');
     if (key !== unitKey || !unitRequest) {
       if(currentState?.active && !record.archived){
         notice.dataset.resume='true';
@@ -479,7 +483,8 @@ const RecordingView = (() => {
       }
       return summary.groups[ref.index];
     }
-    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary,archivedPeer};
+    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary,archivedPeer,
+      samePortraitPacket:samePortraitPacket(record,summary)};
   }
   let currentState, connected=false;
   const beta=byId('beta-check'), topic=byId('beta-topic'), preview=byId('beta-preview');
@@ -910,7 +915,7 @@ const RecordingView = (() => {
       g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index),
       g.review?.state,Boolean(g.error || g.reviewFailed)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
-    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, reportOnly(match),
+    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, match.portraitKey, reportOnly(match),
       round, outcomes, workLabel(match.id), activeRound]);
   }
 
@@ -1172,11 +1177,14 @@ const RecordingView = (() => {
       const unitNotice=element('span','','unit-notice');
       unitNotice.setAttribute('role','status');
       unitNotice.roundKey=selectedMatch.id+'.'+round.index;
+      let portraitCapture;
       const crops=uniqueRound && selectedMatch.archived && currentState?.vault && !round.review.viewBlocked &&
+        !round.error && !round.reviewFailed &&
         Array.isArray(selectedMatch.samples) ? selectedMatch.samples.slice(0,12).filter(
           sample=>Array.isArray(sample)&&sample[0]===round.index) : [];
       renderReport(round.review, null, false, {
-        savedPortrait:crops.length ? (team,u,points)=>ReviewBoard.savedPortrait(crops,team,u,points) : null,
+        savedPortrait:crops.length ? (team,u,points)=>portraitCapture ?
+          ReviewBoard.savedPortrait(crops,team,u,points,portraitCapture) : null : null,
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, wearerCheck,
         openEvidence:checking && !wearerCheck, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,openCoaching,
@@ -1190,7 +1198,13 @@ const RecordingView = (() => {
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
         onWearerEdits:(units,items)=>unitNotice.wearerEdits?.(units,items),
-        unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice, overview),
+        unitNotice, recognize: async () => {
+          const result=await recognize(selectedMatch, round, unitNotice, overview);
+          const capture=result?.row?.gear?.capture;
+          portraitCapture=crops.length && result?.samePortraitPacket &&
+            MatchSummary.evidenceFrame(round,capture) ? capture : null;
+          return result;
+        },
         archivedFollowup: (row, slot) => {
           const n=row?.gear?.capture;
           return selectedMatch.archived===true && !round.error && !round.reviewFailed &&

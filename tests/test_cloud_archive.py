@@ -1776,6 +1776,27 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(v.account_code or v.account_header(m,None))
         self.assertTrue(v.study and self.rec.beta.since)
 
+    def test_prioritize_two_missing_wearers_without_extra_frame_or_losing_allied_wearer(self):
+        points=[dict(x=.40,y=.15,team=1),dict(x=.51,y=.16,team=1),dict(x=.61,y=.41,team=0)]
+        gear=dict(capture=1,aspect=2,points=points,holders=[
+            dict(point,items=[dict(id='bow')]) for point in points])
+        gear['holders'][2]['unitId']='known'
+        group=dict(index=1,stage='3-2',review=dict(perspectives=[
+            dict(number=n,view='내 실제 교전',visibleStage='3-2') for n in (1,2)]),
+            frames=['opening','opening-alt'],reviewFrames=['opening','opening-alt'],
+            frameTimes={'opening':2,'opening-alt':4})
+        def plan():
+            result=ca.crop_plan(dict(groups=[group]),dict(groups={'1':dict(gear=gear)}),lambda:False)
+            self.assertEqual(len(result),1)
+            return [choice[2] for choice in result[0][-1]]
+        self.assertEqual(plan(),[0,1])
+        for flag in [dict(later=True),dict(capture=2),dict(opening=False)]:
+            points[0].update(flag)
+            self.assertEqual(plan(),[1,2])
+            points[0].pop(next(iter(flag)))
+        del gear['holders'][2]['unitId']
+        self.assertEqual(plan(),[0,2])
+
     def test_small_crops_only_for_eligible_views(self):
         self.v.connect('a'*64)
         m=self.sample()
@@ -2181,3 +2202,64 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(self.rec.root.size)
         self.v.connect('a'*64)
         self.assertIsNone(self.rec.match(m['id']))
+
+    def test_portrait_key_binds_both_reads_to_one_packet_not_the_review_inputs(self):
+        import hashlib
+        import json
+        import zlib
+        self.v.connect('a'*64)
+        ident='1'*32
+        frames=['opening','opening-alt','opening-late']
+        views=[dict(number=n,view='내 실제 교전') for n in (1,2,3)]
+        group=dict(index=1,stage='3-2',frames=frames,reviewFrames=frames,
+                   frameTimes=dict(zip(frames,[1,2,3])),
+                   review=dict(factors=[dict(captureNumber=1)],perspectives=views))
+        match=dict(id=ident,started='start',ended='end',patch='19.2',groups=[group])
+        key=recognition_key(match)
+        self.v.rows[ident]=dict(id=ident,expires=time.time()+60,evidenceKey=key)
+
+        def packet(capture,x,color):
+            point=dict(team=1,x=x,y=.2)
+            row=dict(index=1,stage='3-2',gear=dict(capture=capture,points=[point]))
+            if capture==2:
+                row['recoveredFrom']=1
+            photo=BytesIO()
+            Image.new('RGB',(48,48),color).save(photo,'JPEG')
+            sample=[1,1,base64.b64encode(photo.getvalue()).decode('ascii'),0]
+            raw=ca.encode(match,dict(groups={'1':row},evidenceKey=key),None,[sample])
+            self.assertNotIn(b'portraitKey',zlib.decompress(raw))
+            return raw
+
+        a=packet(1,.4,'red')
+        b=packet(2,.6,'blue')
+        self.v.transport=Mock(return_value=a)
+        with patch.object(ca,'hashlib',wraps=hashlib) as hashing:
+            status,detail=self.detail(self.rec,ident)
+            self.assertEqual(status,200)
+            first=self.rec.unit_review(ident)
+            self.assertEqual(detail['portraitKey'],hashlib.sha256(a).hexdigest())
+            self.assertEqual(first['portraitKey'],detail['portraitKey'])
+            self.assertNotIn('portraitKey',self.v.cached['record'])
+            self.assertNotIn('portraitKey',self.v.cached['boards'])
+            hashing.sha256.assert_called_once_with(a)
+        # A second pass changes the source frame but keeps index, ordinal
+        # and review evidence. Reading /units first must still use packet B.
+        self.v.cached=None
+        self.v.transport.return_value=b
+        second=self.rec.unit_review(ident)
+        self.assertEqual(second['evidenceKey'],detail['evidenceKey'])
+        self.assertNotEqual(second['portraitKey'],detail['portraitKey'])
+        self.assertEqual(second['portraitKey'],self.detail(self.rec,ident)[1]['portraitKey'])
+        self.assertEqual(second['portraitKey'],hashlib.sha256(b).hexdigest())
+        forged=ca.decode(b,ident)
+        for part in (forged,forged['record'],forged['boards']):
+            part['portraitKey']=detail['portraitKey']
+        for samples,shown in ((forged['samples'],True),([],False),([[99,1,'ignored',0]],False)):
+            raw=zlib.compress(json.dumps(dict(forged,samples=samples)).encode())
+            self.v.cached=None
+            self.v.transport.return_value=raw
+            for response in (self.v.load(ident),self.v.load(ident,boards=True)):
+                if shown:
+                    self.assertEqual(response['portraitKey'],hashlib.sha256(raw).hexdigest())
+                else:
+                    self.assertNotIn('portraitKey',response)

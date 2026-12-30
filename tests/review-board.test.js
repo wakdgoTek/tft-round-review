@@ -20,6 +20,28 @@ test('vault photos stay with their exact starting marker across name edits and l
   assert.equal(savedPortrait([row,row],1,{point:points[3]},points),null);
   assert.equal(savedPortrait([row],1,{point:points[3]},[...points,points[3]]),null);
 });
+test('two unresolved wearers on the same side keep separate original photos',()=>{
+  const {savedPortrait}=require('../review-board.js');
+  const points=[.45,.53,.61].map(x=>({team:1,x,y:.21}));
+  const rows=[[8,1,'/9j/AAAA',0],[8,1,'/9j/BBBB',2]];
+  const read=(i,r=rows,p=points)=>savedPortrait(r,1,{point:p[i]},p,1);
+  assert.equal(read(0),'data:image/jpeg;base64,/9j/AAAA');
+  assert.equal(read(1),null);
+  assert.equal(read(2,rows.slice().reverse()),'data:image/jpeg;base64,/9j/BBBB');
+  assert.equal(read(0,[rows[0],rows[0]]),null);
+  assert.equal(read(0,[rows[0].slice(0,3),rows[1]]),null);
+  assert.equal(read(0,[rows[0],[9,1,'/9j/BBBB',2]]),null);
+  for(const flags of [{later:true},{capture:2},{opening:false},{frame:'opening-alt'}]){
+    const mixed=[{...points[0],...flags},...points.slice(1)];
+    assert.equal(read(0,[rows[0]],mixed),null);
+    assert.equal(read(1,[rows[0].slice(0,3)],mixed),null);
+    const observed={points,capture:1,aspect:2};
+    const h={...points[0],...flags,items:[{id:'rod'}],index:0};
+    const [rack]=infer({row:{},holders:[h],observed,units})[1].unplaced;
+    assert.ok(rack);
+    assert.equal(savedPortrait(rows,1,rack,points,1),null);
+  }
+});
 test('pending checks prioritize wearers across both boards and respect manual skips',()=>{
   const {pendingChecks}=require('../review-board.js');
   const p=(col,n=0)=>({column:col,row:1,items:Array(n).fill('gear')});

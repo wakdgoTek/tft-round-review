@@ -242,12 +242,14 @@ def check_vault_crops(browser, folder):
                              dict(loose,items=ids[:1]),dict(loose,id=unit['id']),None,
                              loose,dict(loose,items=ids[::-1]),dict(loose,items=later['items'])]
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
+        photos=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]]
+        photo_key='a'*64
         p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(
-            meta,groups=groups,samples=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]])))
+            meta,groups=groups,samples=photos,portraitKey=photo_key)))
         unit_requests = []
         def unit_response(route):
             unit_requests.append(route.request.url)
-            route.fulfill(json=dict(groups={'1':row},evidenceKey='first'))
+            route.fulfill(json=dict(groups={'1':row},evidenceKey='first',portraitKey='a'*64))
         p.route('**/api/recordings/saved/units',unit_response)
         p.on('request',lambda r:requests.append(r.url) if '.jpg' in r.url else None)
         p.reload()
@@ -288,6 +290,19 @@ def check_vault_crops(browser, folder):
         assert len(unit_requests)==1
         assert not requests and not errors, (requests, errors)
 
+        # A new board pass can use a different capture even though the
+        # review inputs are unchanged. Keep the grid, hide outdated photos.
+        photos.append([1,1,jpeg,0])
+        for photo_key,expected in [('b'*64,0),('a'*64,2)]:
+            p.reload()
+            p.evaluate("()=>RecordingView.open('saved')")
+            expect(cells).to_have_count(2)
+            expect(cells.locator('.saved-portrait')).to_have_count(expected)
+            cells.first.click()
+            expect(preview).to_have_count(int(expected>0))
+        photos.pop()
+        assert len(unit_requests)==3
+
         # A local link is proof only for this match, round and later frame.
         # The caption must not fetch that image or create a wearer.
         url='/api/recordings/saved/1/opening-alt.jpg'
@@ -327,7 +342,7 @@ def check_vault_crops(browser, folder):
                 aspect=2,sharedItems=1,currentMana=0,openingMana=0)
         def compare_response(route):
             unit_requests.append(route.request.url)
-            route.fulfill(json=dict(groups={'1':row,'2':peer},evidenceKey='first'))
+            route.fulfill(json=dict(groups={'1':row,'2':peer},evidenceKey='first',portraitKey='a'*64))
         p.route('**/api/recordings/saved/units',compare_response)
         choice=p.locator('.piece-choice[data-unit="'+unit['id']+'"] small')
         def check_choice(basis):
