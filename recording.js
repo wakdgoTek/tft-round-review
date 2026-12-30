@@ -366,10 +366,23 @@ const RecordingView = (() => {
       } else {
         const retry=button('기물 다시 확인',async()=>{
           retry.disabled=true;
-          if(!await showMatch())return;
-          if(!notice.isConnected || match?.id!==record.id || activeIndex!==round.index)return;
-          const current=match.groups.find(g=>g.index===round.index);
-          if(current)showRound(current,false);
+          const scope=detailScope;
+          try{
+            const ready=await showMatch();
+            if(!report.contains(notice) || match?.id!==record.id || activeIndex!==round.index ||
+                match.evidenceKey!==record.evidenceKey)return;
+            if(!ready){
+              // A transient detail failure leaves the existing DOM in place.
+              // Keep one user-requested retry on this exact view, never on a
+              // subsequent round, account or revision.
+              if(scope && scope===detailScope && detailRetry?.scope===scope)notice.retryScope=scope;
+              return;
+            }
+            const current=match.groups.find(g=>g.index===round.index);
+            if(current)showRound(current,false);
+          }finally{
+            retry.disabled=false;
+          }
         });
         retry.title='현재 PC에서 저장된 기물 분석 결과를 다시 확인합니다. AI 요청은 하지 않습니다.';
         notice.append(element('small','기물 대조 미완료'),retry);
@@ -628,11 +641,17 @@ const RecordingView = (() => {
       }
       // A game can end without changing this older match's summary. Resume
       // its deferred unit pass once, without dismissing a draft or modal.
+      const notice=report.querySelector('.unit-notice');
+      const resumeRetry=notice?.retryScope && !detailRetry && notice.retryScope===detailScope &&
+        detailScope===reviewScope(summary) && notice.roundKey===match?.id+'.'+activeIndex;
       if(request===refreshId && !data.active && !busy() && match?.id===summary?.id &&
-          report.querySelector('.unit-notice[data-resume=true]') && !document.querySelector('dialog[open]') &&
+          (notice?.dataset.resume==='true' || resumeRetry) && !document.querySelector('dialog[open]') &&
           !report.querySelector('input:focus,select:focus,textarea:focus,.move-name[aria-expanded=true]')){
         const current=match.groups.find(g=>g.index===activeIndex);
-        if(current)showRound(current,false);
+        if(current){
+          delete notice.retryScope;
+          showRound(current,false);
+        }
       }
     } catch {
       if (!panel.hidden && request === refreshId) {

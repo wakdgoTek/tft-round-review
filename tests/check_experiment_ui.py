@@ -373,7 +373,14 @@ def check_detail_retry(browser, folder):
             route.fulfill(json=dict(meta,groups=groups))
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',detail)
-        p.route('**/api/recordings/saved/units',lambda r:r.fulfill(json=dict(groups=rows,evidenceKey=meta['evidenceKey'])))
+        unit_fault=False
+        unit_reads=[]
+        def units(route):
+            unit_reads.append(meta['evidenceKey'])
+            if unit_fault:
+                return route.abort('connectionreset')
+            route.fulfill(json=dict(groups=rows,evidenceKey=meta['evidenceKey']))
+        p.route('**/api/recordings/saved/units',units)
         p.add_init_script("""const set=window.setInterval;
           window.setInterval=(fn,ms,...args)=>{if(ms===7000&&fn.name==='refresh'){window.pollDetail=fn;return 0;}
           return set(fn,ms,...args)}""")
@@ -465,6 +472,50 @@ def check_detail_retry(browser, folder):
         poll()
         assert len(calls)==before+2
         second()
+        # A unit retry refreshes the match first. Keep the button usable if
+        # this refresh fails and consume the user's intent at most once.
+        retry=button(p,'기물 다시 확인')
+        for mode in ('recover','still-offline','navigate','different-session'):
+            meta['evidenceKey']='retry-'+mode
+            unit_fault=True
+            poll()
+            expect(retry).to_be_enabled()
+            before=len(unit_reads)
+            fault=503
+            retry.click()
+            expect(notice).to_contain_text('마지막으로 불러온 복기')
+            expect(retry).to_be_enabled()
+            fault=None
+            unit_fault=mode=='still-offline'
+            if mode=='navigate':
+                loc('#recording-rounds [data-index="1"]').click()
+                expect(cells).to_have_count(1)
+            if mode=='different-session':
+                fault='different-session'
+                poll()
+                expect(selected).to_have_count(0)
+                expect(retry).to_have_count(0)
+                assert len(unit_reads)==before
+                fault=None
+                poll()
+            else:
+                poll()
+                if mode=='still-offline':
+                    expect(retry).to_be_enabled()
+                    poll()
+                    poll()
+                    assert len(unit_reads)==before+1
+                    unit_fault=False
+                    retry.click()
+                    second()
+                elif mode=='navigate':
+                    expect(selected).to_have_attribute('data-index','1')
+                    expect(cells).to_have_count(1)
+                else:
+                    second()
+                assert len(unit_reads)==before+(2 if mode=='still-offline' else 1)
+            loc('#recording-rounds [data-index="2"]').click()
+            second()
         meta['expires']=1000
         fault='abort'
         poll()
