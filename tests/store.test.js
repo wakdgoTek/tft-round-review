@@ -9,6 +9,36 @@ const available = { id: '9NLNQMSBPKJ3', state: 'ready', ready: true };
 const download = 'https://app.hexnote.workers.dev/download/windows';
 const listing = 'https://apps.microsoft.com/detail/9NLNQMSBPKJ3?hl=ko-KR&gl=KR';
 
+test('search engines see the HexNote site name and the canonical homepage without JS', () => {
+  const home = docs('index.html').split('</head>')[0];
+  const sites = [...home.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+    .map(m => JSON.parse(m[1])).filter(s => s['@type'] === 'WebSite');
+  assert.equal(sites.length, 1);
+  assert.equal(sites[0]['@context'], 'https://schema.org');
+  assert.equal(sites[0].name, '헥스노트');
+  assert.equal(sites[0].alternateName, 'HexNote');
+  assert.equal(sites[0].url, new URL('/', download).href);
+  assert.ok(home.includes('<link rel="canonical" href="' + sites[0].url + '">'));
+  assert.match(home, /name="google-site-verification" content="[^"]+"/);
+});
+
+test('every public page uses the same crawlable crown as the Windows app', () => {
+  const asset = name => readFileSync(path.join(__dirname, '../docs', name));
+  const png = asset('favicon.png');
+  const ico = asset('favicon.ico');
+  assert.ok(ico.equals(readFileSync(path.join(__dirname, '../TFT-Round-Review.ico'))));
+  assert.ok(ico.includes(png));
+  assert.equal(png.readUInt32BE(0), 0x89504e47);
+  assert.equal(png.readUInt32BE(16), 128);
+  assert.equal(png.readUInt32BE(20), 128);
+  for (const page of ['index.html', 'policy.html', 'review.html']) {
+    const head = docs(page).split('</head>')[0];
+    assert.match(head, /property="og:site_name" content="헥스노트"/);
+    assert.match(head, /rel="icon" href="\.\/favicon\.png" type="image\/png" sizes="128x128"/);
+  }
+  assert.match(docs('_redirects'), /^\/app\.ico \/favicon\.ico 301/m);
+});
+
 async function simulate(data) {
   const links = [0,1].map(() => {
     const fields = { '[data-label]': {}, '.file-type': {} };
