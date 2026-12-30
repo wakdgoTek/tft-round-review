@@ -12,7 +12,11 @@ AppPublisher=wakdgoTek
 AppPublisherURL=https://app.hexnote.workers.dev/
 AppUpdatesURL=https://github.com/wakdgoTek/tft-round-review/releases/latest
 DefaultDirName={localappdata}\Programs\TFT Round Review
+ShowLanguageDialog=no
+DisableWelcomePage=yes
+DisableDirPage=yes
 DisableProgramGroupPage=yes
+DisableFinishedPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -46,9 +50,23 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Type: files; Name: "{app}\HexNoteWatcher.exe"
 
 [Run]
-Filename: "{app}\TFT-Round-Review.exe"; Description: "헥스노트 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\TFT-Round-Review.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent
 
 [Code]
+var
+  StartedInstall: Boolean;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  { Only advance our own summary page once. Keep progress, cancellation,
+    files-in-use errors and any OS prompts interactive. }
+  if (CurPageID = wpReady) and not WizardSilent and not StartedInstall then
+  begin
+    StartedInstall := True;
+    WizardForm.NextButton.OnClick(WizardForm.NextButton);
+  end;
+end;
+
 procedure NotifyShell(EventId: Integer; Flags: Cardinal; Path: string; Unused: Integer);
   external 'SHChangeNotify@shell32.dll stdcall';
 

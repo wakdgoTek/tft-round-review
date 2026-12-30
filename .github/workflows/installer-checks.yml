@@ -1,0 +1,76 @@
+name: Standalone installer checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/round-experiment-p0]
+    paths:
+      - 'Setup.iss'
+      - '.github/workflows/installer-checks.yml'
+      - 'tests/Check-Standalone.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    outputs:
+      hash: ${{ steps.build.outputs.hash }}
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: tests
+      - name: Build a test installer with the current public release
+        shell: pwsh
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $release = gh release view --json tagName,assets | ConvertFrom-Json
+          if ($release.tagName -notmatch '^v\d+\.\d+\.\d+$') { throw 'Missing public version' }
+          $version = $release.tagName.Substring(1)
+          $dir = (New-Item -ItemType Directory -Path dist).FullName
+          foreach ($name in 'TFT-Round-Review.exe','RUNTIME-LICENSES.txt') {
+            $item = $release.assets | Where-Object name -eq $name
+            gh release download $release.tagName --pattern $name --dir dist
+            if ($LASTEXITCODE -or ('sha256:'+(Get-FileHash "dist/$name").Hash) -ne $item.digest) {
+              throw "Release hash mismatch for $name"
+            }
+          }
+          $hash = (Get-FileHash 'dist/TFT-Round-Review.exe').Hash
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" "/DBuildDir=$dir" "/O$dir" ./Setup.iss
+          if ($LASTEXITCODE) { throw 'Inno compilation failed' }
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: installer-test
+          path: dist/TFT-Round-Review-Setup.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: installer-test
+          path: dist
+      - name: Install with no arguments and check automatic first launch
+        shell: powershell
+        env:
+          EXPECT_SHA: ${{ needs.package.outputs.hash }}
+          EXPECT_VERSION: ${{ needs.package.outputs.version }}
+        run: ./tests/Check-Standalone.ps1 -Installer ./dist/TFT-Round-Review-Setup.exe
