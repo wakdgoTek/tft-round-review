@@ -200,6 +200,15 @@ current response before opening a tile or the unplaced list. A unique bar can
 support a read-only suggestion even if projection onto the grid fails. Never
 promote that suggestion to a name or a simulated unit on navigation.
 
+For an unresolved rack, show a two- or three-star badge only as an estimate
+in the inspection text. Keep it off the piece's rank fields. After recognition
+and study selection, `display_opening_mana` can retain an integer percentage
+for that opponent if the two existing readers agree on the same verified
+opening. Both readers measure the same pixels. An empty bar is a visual clue
+and cannot establish a champion's base mana or identity. Keep the full gauge
+arrays transient. Do not backfill older archives from a later fight or a
+comparison partner. Count newly visible clues separately from identified names.
+
 To compare against revision 3, replay its result through `lineup_review.archived`
 with the saved match and patch dictionary. For a fresh recording also compare
 the full pipeline. Require no lost labels or newly wrong names in

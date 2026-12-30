@@ -56,6 +56,40 @@ test('badge evidence is frame-local and cannot override an identified rank or a 
   assert.equal(read({},[p],1).badgeStars,undefined);
   assert.equal(read({manualStars:true,stars:3}).stars,3);
 });
+test('unidentified wearers expose opening clues without changing a lab or review piece',()=>{
+  const {rankLabel}=require('../review-board.js');
+  const raw={team:1,x:.5,y:.239,items:[{id:'x'}],openingMana:23};
+  const p={team:1,x:.5,y:.239,badge:2};
+  const view={number:1,view:'내 실제 교전',visibleStage:'3-2'};
+  const read=({point={},holder={},piece={},views=[view],another=false,repeated=false}={})=>{
+    const h={...raw,...holder};
+    const observed={aspect:2,capture:1,points:[{...p,...point},...(repeated?[p]:[])],
+      holders:another?[h,{...h,x:.501}]:[h]};
+    const pkt={observed,units,row:{stage:'3-2',teams:[[],[]]},holders:[{...h,index:0,anchorIndex:0}]};
+    const side=infer(pkt)[1];
+    const u={...(side.units.find(x=>x.entry===0)||side.unplaced.find(x=>x.entry===0)),...piece};
+    const before=JSON.stringify([u,pkt]);
+    const label=rankLabel(u,pkt,{perspectives:views});
+    assert.equal(JSON.stringify([u,pkt]),before);
+    assert.equal(u.stars,0);
+    assert.equal(u.badgeStars,undefined);
+    return label;
+  };
+  assert.equal(read(),'표식 2성 추정 · 시작 마나 약 23%');
+  assert.equal(read({holder:{badge:3}}),'성급 미확인 · 시작 마나 약 23%');
+  assert.equal(read({holder:{openingMana:0}}),'표식 2성 추정 · 시작 마나 바가 비어 보여요');
+  for(const mana of [null,undefined,101,-1,23.5,'23']){
+    assert.equal(read({holder:{openingMana:mana,comparison:{openingMana:77}}}),'표식 2성 추정');
+  }
+  for(const opts of [{point:{bannerOverlap:true}},{point:{x:.501}},{holder:{manualGear:true}},
+      {piece:{later:'opening-alt'}},{views:[]},{views:[view,view]},{views:[{...view,view:'정찰'}]},
+      {point:{capture:2}},{point:{opening:false}},{holder:{bannerOverlap:true}},
+      {holder:{items:[{id:'x',frame:'opening-alt'}]}},
+      {views:[{...view,visibleStage:'3-3'}]},{another:true},{repeated:true},
+      {holder:{items:[{id:'x',fromResult:true}]}}])assert.equal(read(opts),'성급 미확인');
+  assert.equal(rankLabel({unitId:'a',badgeStars:3}),'표식 3성 추정');
+  assert.equal(rankLabel({unitId:'a',badgeStars:3,stars:1}),'1성');
+});
 test('both halves count from the frontline, without mirroring the columns',()=>{
   for(const aspect of [16/9, 21/9, 32/9]) {
     assert.deepEqual(project({team:0,x:.5-.113*.5/aspect,y:.313},aspect),{row:1,column:4});

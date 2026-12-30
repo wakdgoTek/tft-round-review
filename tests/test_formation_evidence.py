@@ -7,10 +7,47 @@ from PIL import Image
 import formation_evidence as evidence
 import formation_model as model
 import train_formation
-from unit_evidence import verified_opening
+from unit_evidence import display_opening_mana, verified_opening
 
 
 class TestFormation(unittest.TestCase):
+    def test_display_only_verified_unresolved_rack(self):
+        def run(fill=.25, gauge=.25, slot='opening', view='내 실제 교전',
+                duplicate='', point=None, group=None, match=None, **flags):
+            slots = [slot,'both-bars']
+            g = dict(index=1,stage='3-2',reviewFrames=slots,frames=slots,
+                     frameTimes=dict(zip(slots,[1,3])),review=dict(perspectives=[
+                         dict(number=1,view=view),dict(number=2,view='내 실제 교전')]))
+            g.update(group or {})
+            p = dict(team=1,x=.4,y=.1)
+            h = dict(p,items=[dict(id='gear')],**flags)
+            gear = dict(aspect=1.78,holders=[h],points=[dict(p,**(point or {}))],capture=1)
+            samples = [(.4,.1,fill)]
+            gauges = [(1,.4,.1,gauge)]
+            if duplicate:
+                seq = dict(gear,samples=samples,gauges=gauges)[duplicate]
+                seq.append(seq[0])
+            row = dict(index=1,stage='3-2',gear=gear)
+            display_opening_mana(dict(groups=[g],ended=5,status='complete') | (match or {}),
+                                 dict(groups={'1':row}),{'1':gauges},{'1':(1,samples)})
+            self.assertNotIn('_readings',row)
+            self.assertEqual(h.get('unitId'),flags.get('unitId'))
+            return h.get('openingMana')
+        for f in (0,.25,1):
+            self.assertEqual(run(f,f),round(f*100))
+        self.assertEqual(run(openingMana=13),13)
+        for key in ('holders','points','samples','gauges'):
+            self.assertIsNone(run(duplicate=key))
+        for args in (dict(fill=None),dict(fill=.26),dict(fill=False,gauge=0),dict(gauge=None),
+                     dict(view='정찰'),dict(slot='opening-late'),dict(frame='opening-alt'),
+                     dict(manualGear=True),dict(unitId='known'),dict(point=dict(bannerOverlap=True)),
+                     dict(group=dict(captureGaps=[2])),dict(group=dict(viewBreaks=[2])),
+                     dict(match=dict(recoveredEnd=True)),dict(comparison=dict(currentMana=0)),
+                     dict(match=dict(status='active')),dict(point=dict(x=.401)),
+                     dict(comparison='invalid'),dict(capture=2)):
+            with self.subTest(args=args):
+                self.assertIsNone(run(**args))
+
     def test_season_and_camera_direction(self):
         data = json.loads(model.MODEL.with_name('catalog.json').read_bytes())
         bank = model.load(data['set'],data['dataVersion'])

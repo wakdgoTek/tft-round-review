@@ -258,6 +258,40 @@ const ReviewBoard = (() => {
     return pieces.length===1 ? pieces[0] : null;
   }
 
+  // Read-only clues for the person checking a rack. Never put an unidentified
+  // bar's estimates on the piece: the lab and simulator read its rank fields.
+  function rankLabel(u,context,review) {
+    if(u.stars)return u.stars+'성';
+    const unknown='성급 미확인';
+    if(u.unitId)return [2,3].includes(u.badgeStars)?'표식 '+u.badgeStars+'성 추정':unknown;
+    const gear=context?.observed,h=context?.holders?.[u.entry];
+    if(!u.estimate || u.later || u.frame || !u.point || !u.items?.length || !h || h.frame || h.later ||
+        h.unit || h.manualName || h.manualStars || h.manualGear || !Number.isInteger(h.anchorIndex) ||
+        !gear || !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
+        !Number.isInteger(gear.capture) || gear.capture<1 || ![0,1].includes(h.team) ||
+        !Array.isArray(gear.holders) || !Array.isArray(gear.points) ||
+        review?.viewBlocked || !Array.isArray(review?.perspectives))return unknown;
+    const views=review.perspectives.filter(p=>p?.number===gear.capture);
+    if(views.length!==1 || views[0].view!=='내 실제 교전' ||
+       (views[0].visibleStage && views[0].visibleStage!==context.row?.stage))return unknown;
+    const raw=gear.holders?.[h.anchorIndex];
+    const same=p=>p && !p.frame && !p.later && p.team===h.team &&
+      Math.abs(p.x-h.x)*gear.aspect<.006 && Math.abs(p.y-h.y)<.006;
+    if(!same(raw) || raw.unitId || raw.x!==u.point.x || raw.y!==u.point.y ||
+       raw.x!==h.x || raw.y!==h.y || gear.holders.filter(same).length!==1 ||
+       !Array.isArray(raw.items) || raw.items.length!==u.items.length ||
+       raw.items.some((m,i)=>!m || m.fromResult || m.id!==u.items[i]))return unknown;
+    const points=gear.points.filter(same);
+    if(points.length!==1 || points[0].x!==h.x || points[0].y!==h.y ||
+        [raw,points[0],...raw.items].some(m=>m.frame || m.later || m.bannerOverlap || m.opening===false ||
+          m.manualName || m.manualGear || m.manualStars || (m.capture!=null && m.capture!==gear.capture)))return unknown;
+    const rank=points[0].badge;
+    const label=[2,3].includes(rank) && (raw.badge==null || raw.badge===rank)?'표식 '+rank+'성 추정':unknown;
+    const mana=raw.openingMana;
+    if(h.team!==1 || !Number.isInteger(mana) || mana<0 || mana>100)return label;
+    return label+' · '+(mana?'시작 마나 약 '+mana+'%':'시작 마나 바가 비어 보여요');
+  }
+
   function mount(root,review,{entry,example,source,heading,info,nav,sections}) {
     let context, selected, inferred=false, waiting=false, dragging;
     const links=[];
@@ -367,7 +401,7 @@ const ReviewBoard = (() => {
     }
     function describe(u) {
       const itemNames=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
-      return [u.name,u.stars?u.stars+'성':u.badgeStars?'표식 '+u.badgeStars+'성 추정':'성급 미확인',...(itemNames.length?itemNames:u.itemNames||[]),u.detail].filter(Boolean).join(' · ');
+      return [u.name,rankLabel(u,context,review),...(itemNames.length?itemNames:u.itemNames||[]),u.detail].filter(Boolean).join(' · ');
     }
     function rackIcons(target,u,style){
       if(!u.items?.length)return;
@@ -996,7 +1030,7 @@ const ReviewBoard = (() => {
       const identity=element('div');
       const label=!u.unitId && u.estimate && u.items?.length?'장비 '+u.items.length+'개 · 착용자 미확인':u.name;
       identity.append(element('strong',label),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
-        unit?unit.cost+'코스트':'',u.stars?u.stars+'성':'성급 미확인'].filter(Boolean).join(' · ')));
+        unit?unit.cost+'코스트':'',rankLabel(u,context,review)].filter(Boolean).join(' · ')));
       head.append(identity);
       detail.replaceChildren(head);
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
@@ -1403,6 +1437,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks,savedPortrait,wearerAt};
+  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks,savedPortrait,wearerAt,rankLabel};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

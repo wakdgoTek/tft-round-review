@@ -771,6 +771,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
             study.clear()  # Optional research must never block the primary review.
     textures = {k:r['_textures'] for k,r in groups.items() if r.get('_textures')}
     gauges = {k:r['_formation'] for k,r in groups.items() if r.get('_formation')}
+    readings = {k:(r['gear'].get('capture'), r['_readings']) for k,r in groups.items()
+                if k in gauges and r.get('_readings')}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
                       '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
@@ -791,7 +793,54 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
         # gauges without persisting them or opening another screenshot.
         result = lineup_review.enrich(match, result, roster, paused,
                                       observations=(textures, data, context, gauges))
+    display_opening_mana(match, result, gauges, readings)
     return result
+
+
+def display_opening_mana(match, result, gauges, readings):
+    """Keep a measured percentage only after the last vote and study selection."""
+    import local_parts
+    if match.get('recoveredEnd') or not match.get('ended') or match.get('status') != 'complete':
+        return
+    for group in match.get('groups', ()):
+        try:
+            key = str(group['index'])
+            if key not in readings or group.get('error') or group.get('reviewFailed'):
+                continue
+            number, samples = readings[key]
+            row = result['groups'][key]
+            gear = row['gear']
+            slot = combat_slot(group, number)
+            if (row['index'] != group['index'] or row['stage'] != group['stage']
+                    or gear['capture'] != number or type(number) is not int
+                    or slot not in ('before-bars', 'both-bars', 'opening', 'opening-alt')
+                    or not verified_opening(group, slot)):
+                continue
+            observed = dict(row, _readings=samples)
+            for h in gear['holders']:
+                if h['team'] != 1 or 'openingMana' in h or not h.get('items'):
+                    continue
+                names, racks, points, invalid = local_parts.landmarks(row,h['x'],h['y'])
+                if (invalid or names or len(racks)!=1 or len(points)!=1 or
+                        (points[0]['x'],points[0]['y']) != (h['x'],h['y'])):
+                    continue
+                if any(m.get('capture',number)!=number or m.get('opening') is False or
+                       any(m.get(f) for f in ('frame','later','bannerOverlap','manual','manualName',
+                                             'manualGear','manualStars','unitId','gearConfirmed','fromResult'))
+                       for m in (h,points[0],*h['items'])):
+                    continue
+                values = [v for team,x,y,v in gauges[key] if team==1 and
+                          opening_mana.same_point(h,x,y,gear['aspect'])]
+                fill = reading(observed,h)
+                if (len(values)!=1 or any(type(v) not in (float,int) or not 0<=v<=1 for v in (values[0],fill))
+                        or values[0]!=fill):
+                    continue
+                percent = round(100*fill)
+                if (h.get('comparison') or {}).get('currentMana',percent)==percent:
+                    h['openingMana'] = percent
+        except (KeyError, TypeError, IndexError, AttributeError, ValueError, OverflowError):
+            continue  # A malformed optional diagnostic cannot block the review.
+
 
 def clean_boards(players, data):
     """Keep only the public end-board fields used for matching, never account fields."""
