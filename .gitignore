@@ -10,6 +10,7 @@ dist/
 build/
 *.exe
 *.spec
+!HexNote.spec
 *.zip
 !/item-icons.zip
 SHA256SUMS.txt

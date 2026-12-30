@@ -63,7 +63,8 @@ def smoke_test():
         armory = json.loads(read_route(url, 'api/armory'))
         assert armory['items'] and armory['portraits']
         sample = next(iter(app.bundled_icons().values()))
-        assert read_route(url, sample.lstrip('/')).startswith(b'\x89PNG')
+        icon_data = read_route(url, sample.lstrip('/'))
+        assert icon_data.startswith(b'\x89PNG')
         from PIL import Image
         with Image.open(app.ROOT / 'overlay-portraits.png') as portraits:
             assert portraits.info['set'] == str(data['set'])
@@ -72,6 +73,11 @@ def smoke_test():
         assert json.loads(read_route(url, 'api/recordings')) == {'available': False}
         assert json.loads(read_route(url, 'api/tft/overview?platform=KR'))['examples']['decks']
         if getattr(sys, 'frozen', False):
+            # Exercise the bundled image path without a camera or a live match.
+            import cv2
+            import numpy as np
+            icon = cv2.imdecode(np.frombuffer(icon_data, dtype=np.uint8), cv2.IMREAD_COLOR)
+            assert icon is not None and cv2.resize(icon, (32, 32)).shape == (32, 32, 3)
             # Capture is lazy so the HUD reader can run on its own.
             from windows_capture import WindowsCapture
             assert callable(WindowsCapture)
