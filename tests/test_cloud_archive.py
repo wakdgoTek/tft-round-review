@@ -317,6 +317,51 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(loaded['boards']['groups'],units['groups'])
         self.assertTrue(loaded['record']['groups'][0]['review'])
 
+    def test_dictionary_failure_preserves_board_hints_and_jpeg_on_reopen(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        ident=match['id']
+        point=dict(team=1,x=.5,y=.24,suggestions=[dict(id='A',basis='마나·외형')])
+        holder=dict(team=1,x=.5,y=.24,items=[dict(id='item',similarity=.92)],
+                    comparison=dict(index=2,stage='3-2',sharedItems=1))
+        units['groups']['1']['gear']=dict(capture=1,points=[point],holders=[holder])
+        jpeg=BytesIO()
+        Image.new('RGB',(48,48),'orange').save(jpeg,'JPEG')
+        samples=[[1,1,base64.b64encode(jpeg.getvalue()).decode('ascii'),0]]
+        with patch.object(ca,'dictionary',side_effect=KeyError('missing')), \
+                patch.object(ca,'samples',return_value=samples):
+            self.rec._archive_review(match,units,{'set':19})
+        self.assertEqual(self.v.rows[ident]['sampleCount'],1)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        self.assertEqual(other.match(ident)['samples'],samples)
+        board=other.unit_review(ident)
+        self.assertNotIn('dictionary',board)
+        self.assertEqual(board['groups'],units['groups'])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_packet_size_fallback_tries_each_available_combination_once(self):
+        board={'groups':{'1':{'bars':[6,5]}}}
+        photos=[[1,1,'sample',0]]
+        catalog={'set':19}
+        for reference,crops,expected in [
+                (catalog,photos,[(True,True),(True,False)]),
+                (catalog,photos,[(True,True),(True,False),(False,True)]),
+                (catalog,photos,[(True,True),(True,False),(False,True),(False,False)]),
+                (None,photos,[(False,True),(False,False)]),
+                (catalog,[],[(True,False),(False,False)]),
+                (None,[],[(False,False)])]:
+            with self.subTest(expected=expected):
+                attempts=[]
+                def encode(match,units,labels,images):
+                    self.assertIs(units,board)
+                    attempts.append((bool(labels),bool(images)))
+                    return b'fits' if attempts[-1]==expected[-1] else b'too large'
+                with patch.object(ca,'LIMIT',4),patch.object(ca,'encode',side_effect=encode):
+                    raw,count=ca.server_packet({},board,reference,crops)
+                self.assertEqual((raw,count),(b'fits',int(expected[-1][1])))
+                self.assertEqual(attempts,expected)
+
     def test_stale_server_ack_never_unlocks_next_capture(self):
         self.v.connect('a'*64)
         match,units=self.completed()
@@ -1218,6 +1263,23 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(run())
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_crop_plan_rejects_stale_identity_and_failed_review_without_rejecting_legacy(self):
+        frames=['opening','opening-alt']
+        views=[dict(number=n,view='내 실제 교전',visibleStage='3-2') for n in (1,2)]
+        group=dict(index=1,stage='3-2',frames=frames,reviewFrames=frames,
+                   frameTimes=dict(zip(frames,[2,4])),review=dict(perspectives=views))
+        row=dict(stage='3-2',gear=dict(capture=1,aspect=2,points=[dict(team=1,x=.5,y=.24)]))
+        def plan():
+            return ca.crop_plan({'groups':[group]},{'groups':{'1':row}},lambda:False)
+        self.assertTrue(plan())  # Earlier rows were keyed by index alone.
+        for value in (2,True,None,'1'):
+            row['index']=value
+            self.assertFalse(plan())
+        row['index']=1
+        self.assertTrue(plan())
+        group['reviewFailed']=True
+        self.assertFalse(plan())
+
     def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
         from copy import deepcopy
         self.v.connect('a'*64)
@@ -1249,6 +1311,28 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(ca.crop_plan(dict(m,recoveredEnd=True),units,lambda:False),[])
             m['groups'][7]['compactShopFrames']=['first']
             self.assertNotIn(8,[p[2] for p in ca.crop_plan(m,units,lambda:False)])
+
+    def test_single_unresolved_opponent_wearer_is_not_outranked_by_known_opponents_and_full_allies(self):
+        self.v.connect('a'*64)
+        m=self.sample()
+        groups,boards=[],{}
+        for index,stage in enumerate(('3-1','3-2','3-3','3-5','3-6','4-1','4-2'),1):
+            groups.append(dict(m['groups'][0],index=index,stage=stage))
+            enemy=dict(team=1,x=.52,y=.22)
+            ally=dict(team=0,x=.51,y=.43)
+            gear=dict(capture=1,aspect=2,points=[enemy,ally],
+                      holders=[dict(enemy,items=[dict(id='bow')]*3,unitId='carry'),
+                               dict(ally,items=[dict(id='vest')]*3)])
+            if index==7:
+                gear.update(points=[enemy],holders=[dict(enemy,items=[dict(id='bow')])])
+            boards[str(index)]=dict(stage=stage,index=index,gear=gear)
+        with patch('recordings.combat_slot',return_value='opening'),patch('unit_evidence.verified_opening',return_value=True):
+            choose=lambda:ca.crop_plan(dict(m,groups=groups),dict(groups=boards),lambda:False)
+            plan=choose()
+            self.assertEqual([v[2] for v in plan],[1,2,3,4,5,7])
+            self.assertEqual(sum(len(v[-1]) for v in plan),11)
+            boards['7']['gear']['points'][0]['bannerOverlap']=True
+            self.assertEqual([v[2] for v in choose()],[1,2,3,4,5,6])
 
     def test_expired_and_legacy_records_never_returned(self):
         (self.root/'recordings'/('b'*32)).mkdir(parents=True)

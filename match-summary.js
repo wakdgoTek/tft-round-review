@@ -440,6 +440,7 @@ const MatchSummary = (() => {
   function opponentRecord(groups,rows,hasPhoto=()=>false){
     const tally={rounds:0,held:0,missing:0,sparse:0,bars:0,named:0,racks:0,linked:0,jump:null};
     let priority=-1;
+    const wearers=[];
     const coordinate=x=>Number.isFinite(x) && x>=0 && x<=1;
     const enemy=p=>p?.team===1 && !p.frame && coordinate(p.x) && coordinate(p.y);
     const validId=id=>typeof id==='string' && id.length>0 && id.trim()===id;
@@ -456,7 +457,7 @@ const MatchSummary = (() => {
       // Legacy summaries may contain no camera metadata at all. Never apply
       // that exception to a partial or malformed frame record.
       const views=g.review.perspectives, stage=g.review.state?.stage;
-      if(g.captureUnavailable || (/^[1-9]-[1-9]$/.test(stage) && stage!==g.stage) ||
+      if(g.captureUnavailable || g.reviewFailed || (/^[1-9]-[1-9]$/.test(stage) && stage!==g.stage) ||
           (Object.hasOwn(g.review,'perspectives') && !Array.isArray(views)) ||
           ((views?.length || frames.some(k=>Object.hasOwn(g,k))) && !evidenceFrame(g,gear.capture))){
         tally.held++;continue;
@@ -484,13 +485,21 @@ const MatchSummary = (() => {
         if(named && !at.length)continue;
         const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0)
           -(p.bannerOverlap===true ? .5 : 0);
+        // Navigate by the original observation, never by a rounded hex or a predicted name.
+        const rack=at[0];
+        if(at.length===1 && !ids.size && !rack.unitId && rack.items.length<=3 &&
+           rack.items.every(m=>validId(m?.id)) && Number.isInteger(gear.capture) && gear.capture>0){
+          wearers.push({index:g.index,stage:g.stage,capture:gear.capture,x:rack.x,y:rack.y,
+            ids:rack.items.map(m=>m.id),score});
+        }
         if(score>priority){priority=score;tally.jump=g;}
       }
     }
+    if(wearers.length)tally.wearers=wearers.sort((a,b)=>b.score-a.score);
     return tally;
   }
 
-  function showOpponentRecord(page,tally,open){
+  function showOpponentRecord(page,tally,open,check){
     const {rounds,held,missing,sparse,bars,named,racks,linked,jump}=tally;
     if(!page || !(rounds+held+missing+sparse) || page.querySelector('.mid-opponent'))return;
     const card=element('details','','mid-opponent');
@@ -499,7 +508,13 @@ const MatchSummary = (() => {
       const line=element('div');
       line.append(element('strong','이름 연결 '+named+'/'+bars),
         element('strong',racks?'착용자 연결 '+linked+'/'+racks:'착용 장비 미확인'));
-      if(jump){
+      if(check && tally.wearers?.length){
+        const b=element('button','착용자 확인 '+tally.wearers.length+'곳 ›','secondary');
+        b.type='button';
+        b.title='보관한 사진이 있는 장비부터 한 곳씩 확인해요. 직접 수정한 곳도 포함해요.';
+        b.onclick=()=>check(0);
+        line.append(b);
+      }else if(jump){
         const b=element('button',jump.stage+' 배치 확인 ›','secondary');
         b.type='button';
         b.onclick=()=>open(jump);

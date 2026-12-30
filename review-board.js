@@ -244,6 +244,20 @@ const ReviewBoard = (() => {
     return '후열 장비 기물 '+carry.name+'과 상대 '+lane[0].name+'의 가로 위치가 가깝습니다. 덱 연구실에서 장비를 고정하고 '+
       carry.name+'만 '+carry.row+'열 '+carry.column+'칸에서 '+col+'칸으로 옮겨 첫 스킬 전 생존 여부를 비교하세요.';
   }
+  function wearerAt(target,packet,side) {
+    if(!target || !packet?.row || packet.row.index!==target.index || packet.row.stage!==target.stage ||
+       packet.observed.capture!==target.capture || !Array.isArray(target.ids))return null;
+    const hits=packet.holders.filter(h=>h.team===1 && !h.frame && h.x===target.x && h.y===target.y);
+    if(hits.length!==1)return null;
+    const h=hits[0], raw=packet.observed.holders[h.anchorIndex];
+    if(!raw || !Number.isInteger(h.index) || raw.frame || raw.team!==1 || raw.x!==h.x || raw.y!==h.y ||
+       !core.openingRack(raw,packet.observed) || raw.items.length!==target.ids.length ||
+       raw.items.some((m,i)=>m.id!==target.ids[i]))return null;
+    const pieces=[...side.units,...side.unplaced].filter(u=>!u.later && u.entry===h.index &&
+      u.point?.x===h.x && u.point?.y===h.y);
+    return pieces.length===1 ? pieces[0] : null;
+  }
+
   function mount(root,review,{entry,example,source,heading,info,nav,sections}) {
     let context, selected, inferred=false, waiting=false, dragging;
     const links=[];
@@ -268,6 +282,21 @@ const ReviewBoard = (() => {
     const toolbar=element('div','','arena-tools');
     const legend=element('div','','arena-legend');
     const tray=element('div','','arena-reserve');
+    const reserveButtons=new Map();
+    const check=source?.wearerCheck;
+    const checkBar=element('div','','wearer-nav');
+    if(check){
+      const {position,total,go}=check;
+      const prev=button('‹',()=>go(position-1));
+      const next=button('다음 ›',()=>go(position+1));
+      prev.disabled=position===0;
+      next.disabled=position+1===total;
+      prev.setAttribute('aria-label','이전 착용자');
+      next.setAttribute('aria-label','다음 착용자');
+      checkBar.append(prev,element('strong','중반 상대 장비 '+(position+1)+' / '+total),next);
+      if(total===1){prev.hidden=true;next.hidden=true;}
+      aside.prepend(checkBar);
+    }
     const title=element('h2',compact?'교전 배치':'전투 시작 배치');
     const state=element('small');
     const label=element('div','','arena-title');
@@ -985,7 +1014,22 @@ const ReviewBoard = (() => {
       const clue=holder && GearAdvice.rearNote(holder);
       if(clue)detail.append(element('small',clue));
       if(comparison)detail.append(comparison);
-      const shared=!comparison && !unit && !u.unitId && holder && context.archiveEvidence?.(holder);
+      const hints=!u.row && !unit && holder && context.rackHints?.(team,u) || [];
+      if(hints.length){
+        const clues=element('div','','unit-proof rack-hints');
+        clues.append(element('b','착용자 후보 · 위치 미확인'));
+        for(const hint of hints.slice(0,3)){
+          const candidate=context.units.get(hint.id);
+          const line=element('div');
+          const art=face(candidate);
+          if(art)line.append(art);
+          line.append(element('strong',candidate.label),element('small',hint.basis));
+          clues.append(line);
+        }
+        detail.append(clues);
+      }
+      const shared=!comparison && !unit && !u.unitId && holder && (context.archiveEvidence?.(holder) ||
+        hints.filter(h=>h.peer!=null).map(h=>context.archiveEvidence?.(holder,h)).find(Boolean));
       if(shared){
         const names=Array.from(new Set(shared),id=>{
           const count=shared.filter(item=>item===id).length;
@@ -1050,6 +1094,7 @@ const ReviewBoard = (() => {
       selected=null;
       grid.replaceChildren();
       tray.replaceChildren();
+      reserveButtons.clear();
       if(source?.unitNotice)source.unitNotice.boardCounts=waiting || review.viewBlocked || !teams.some(t=>t.units.length) ? null : BetaCheck.coverage(teams);
       const showDrill=compact || fullOpening(teams,review.perspectives);
       const note=showDrill && !review.viewBlocked && !waiting ? practice(teams,review.perspectives) : '';
@@ -1234,6 +1279,7 @@ const ReviewBoard = (() => {
               };
               b.ondragend=endDrag;
             }
+            reserveButtons.set(u,b);
             band.append(b);
           }
           tray.append(band);
@@ -1259,6 +1305,21 @@ const ReviewBoard = (() => {
         detail.append(open);
       }
       if(context)grid.dataset.ready='1';
+      if(check && inferred && !shell.hidden && !check.opened){
+        check.opened=true;
+        const piece=wearerAt(check.target,context,teams[1]);
+        const target=piece && (piece.row ? tileAt(1,piece) : reserveButtons.get(piece));
+        if(target){
+          inspect(piece,1,target);
+          if(source.archived && !piece.unitId && !detail.querySelector('.saved-portrait')){
+            const note=element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo');
+            detail.querySelector('.inspect-head').after(note);
+          }
+          target.focus({preventScroll:true});
+        }else{
+          detail.append(element('small','이 장비의 현재 위치를 확인할 수 없어요. 다른 기물에 연결하지 않았어요.'));
+        }
+      }
     }
     aside.append(tray);
     waiting=gearEnabled;
@@ -1342,6 +1403,6 @@ const ReviewBoard = (() => {
       });
     }
   }
-  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks,savedPortrait};
+  return {project,infer,linksFor,mount,region,practice,evidenceFor,pendingChecks,savedPortrait,wearerAt};
 })();
 if(typeof module!=='undefined') module.exports=ReviewBoard;

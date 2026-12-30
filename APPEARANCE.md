@@ -187,9 +187,18 @@ holders. Store the index in the original gear points alongside the round,
 side and JPEG. Do not reorder these points. Old three-field samples refer to
 the first eligible central point for that side. Never link a preview to a
 different round, camera cut, delayed marker or manually assigned name.
-If previews overflow the per-match limit, retry encoding without them before
-the single archive upload. Keep these private previews separate from study
-submissions.
+Prefer a visible, unidentified enemy wearer over frames with only identified
+opponents. Keep the per-side limit even when multiple wearers are unknown.
+If previews overflow the per-match limit, first try the patch dictionary alone
+with the boards. If that also fails, try the previews without the dictionary
+and finally the boards alone. Only one packet is uploaded. Keep these
+private previews separate from study submissions.
+
+The opponent review list binds each unresolved rack to its round, opening
+capture, side, exact coordinates and ordered item IDs. Revalidate against the
+current response before opening a tile or the unplaced list. A unique bar can
+support a read-only suggestion even if projection onto the grid fails. Never
+promote that suggestion to a name or a simulated unit on navigation.
 
 To compare against revision 3, replay its result through `lineup_review.archived`
 with the saved match and patch dictionary. For a fresh recording also compare

@@ -200,6 +200,33 @@ def check_vault_crops(browser, folder):
             assert len(unit_requests)==before+1
         check_choice('공통 스킬·장비')
         expect(p.get_by_text('전투 시작 배너와 겹친 위치예요.',exact=False)).to_be_visible()
+        # Follow the archived photo to the exact rack, including an item bar
+        # between hexes. Navigation never edits a piece or requests a JPEG.
+        point['y']=rack['y']=peer['gear']['holders'][0]['comparison']['y']=.29
+        before=len(unit_requests)
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        button(p,'경기 요약').click()
+        card.locator('summary').click()
+        expect(card.locator('button')).to_have_text('착용자 확인 2곳 ›')
+        card.locator('button').click()
+        expect(p.locator('.wearer-nav')).to_contain_text('1 / 2')
+        expect(p.locator('.inspect-head .saved-portrait')).to_be_visible()
+        expect(p.locator('.inspect-head')).to_contain_text('착용자 미확인')
+        expect(p.locator('.wearer-no-photo')).to_have_count(0)
+        p.get_by_role('button',name='다음 착용자',exact=True).click()
+        expect(p.locator('.wearer-nav')).to_contain_text('2 / 2')
+        expect(p.locator('.arena-reserve .reserve-unit[aria-pressed=true]')).to_have_count(1)
+        expect(p.locator('.rack-hints')).to_contain_text(unit['label'])
+        expect(p.locator('.wearer-no-photo')).to_contain_text('사진이 없어요')
+        expect(p.locator('.rack-hints')).to_contain_text('공통 스킬·장비')
+        expect(p.locator('.archived-equipment')).to_contain_text('장비 1개 일치')
+        expect(p.locator('.open-rack')).to_have_count(0)
+        p.get_by_role('button',name='이전 착용자',exact=True).click()
+        expect(p.locator('.inspect-head .saved-portrait')).to_be_visible()
+        assert len(unit_requests)==before+1
+        point['y']=rack['y']=peer['gear']['holders'][0]['comparison']['y']=.239
+        check_choice('공통 스킬·장비')
         p.locator('#recording-rounds [data-index="2"]').click()
         cells.first.click()
         choice.click()

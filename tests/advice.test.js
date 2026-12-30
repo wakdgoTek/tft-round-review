@@ -461,6 +461,87 @@ test('unresolved comparison is invalidated by any local wearer or equipment edit
   }
 });
 
+function hintFixture(){
+  const point={team:1,x:.5,y:.29};
+  const hint={id:'A',basis:'외형·장비 후보'};
+  const observed={aspect:2,capture:1,points:[{...point,suggestions:[hint]}],
+    holders:[{...point,items:[{id:'X'}]}]};
+  const source={archived:true,frameKey:n=>n===1?'opening.7':null};
+  const row={index:1,stage:'3-2',teams:[[],[]],gear:observed};
+  const review={state:{stage:'3-2'},perspectives:[{number:1,view:'내 실제 교전',visibleStage:'3-2'}]};
+  const units=new Map([['A',{id:'A'}]]), items=new Map([['X',{id:'X'}]]);
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  const holders=coach.displayedHolders(anchors,lookup,observed,row,{}, {units,items,gear:{}});
+  const piece=require('../review-board.js').infer({row,observed,units,holders})[1].unplaced[0];
+  const ctx={observed,lookup,holders,changes:{},units,review,row,source};
+  return {ctx,piece,hint};
+}
+test('an opening rack needs a unique bar rather than a projected hex for read-only hints',()=>{
+  const {ctx,piece,hint}=hintFixture();
+  assert.equal(piece.row,undefined);
+  const read=()=>coach.rackHints(1,piece,ctx);
+  const before=JSON.stringify({piece,ctx});
+  const first=read();
+  assert.deepEqual(first,[hint]);
+  first[0].id='changed';
+  assert.deepEqual(read(),[hint]);
+  assert.equal(JSON.stringify({piece,ctx}),before);
+  assert.deepEqual(coach.rackHints(0,piece,ctx),[]);
+  for(const delta of [{entry:1},{entry:undefined},{later:'opening-alt'},{frame:'opening-late'},
+    {capture:2},{items:['Y']},{manualName:true},{gearConfirmed:true},{unitId:'A'}]){
+    assert.deepEqual(coach.rackHints(1,{...piece,...delta},ctx),[]);
+  }
+  for(const changes of [{0:'?'},{0:'A'},{'0-0':true},{'load:0':{ids:['X']}}])
+    assert.deepEqual(coach.rackHints(1,piece,{...ctx,changes}),[]);
+});
+test('reject ambiguous bars, conflicting frames, scouting, and altered rack evidence',()=>{
+  for(const corrupt of [
+    c=>c.observed.points.push({...c.observed.points[0],x:.5001}),
+    c=>c.observed.holders.push({...c.observed.holders[0]}),
+    c=>c.observed.points[0].frame='opening-late', c=>c.observed.points[0].capture=2,
+    c=>c.observed.holders[0].frame='opening-alt', c=>c.holders[0].later=true,
+    c=>c.holders[0].manualGear=true, c=>c.holders[0].manualStars=true,
+    c=>c.holders[0].anchorIndex=1, c=>c.holders[0].items=[],
+    c=>c.review.viewBlocked=true, c=>c.review.perspectives[0].view='정찰',
+    c=>c.review.perspectives[0].visibleStage='4-1', c=>c.review.perspectives=[],
+    c=>c.source.frameKey=()=>null
+  ]){
+    const {ctx,piece}=hintFixture();
+    corrupt(ctx);
+    ctx.lookup=coach.boardAnchors(ctx.observed).lookup;
+    assert.deepEqual(coach.rackHints(1,piece,ctx),[],String(corrupt));
+  }
+});
+test('cross-round choices require the same comparison and its own evidence gate',()=>{
+  const {ctx,piece}=hintFixture();
+  const read=()=>coach.rackHints(1,piece,ctx);
+  const hint={id:'A',basis:'공통 스킬·장비',peer:2};
+  ctx.observed.points[0].suggestions=[hint,{...hint}];
+  ctx.holders[0].comparison={index:2,capture:3};
+  ctx.archiveEvidence=()=>false;
+  ctx.source.image=()=>'/local';
+  assert.deepEqual(read(),[]);
+  ctx.archiveEvidence=(holder,h)=>holder===ctx.holders[0] && h.peer===2 ? ['X'] : false;
+  assert.deepEqual(read(),[hint]);
+  ctx.holders[0].comparison.index=3;
+  assert.deepEqual(read(),[]);
+  ctx.holders[0].comparison.index=2;
+  ctx.source={image:()=>null};
+  assert.deepEqual(read(),[]);
+  ctx.source.image=(n,index)=>n===3 && index===2?'/local':null;
+  assert.deepEqual(read(),[hint]);
+});
+test('a placed marker without gear retains its original same-round candidate',()=>{
+  const {ctx,hint}=hintFixture();
+  ctx.observed.holders=[];
+  ctx.holders=[];
+  ctx.observed.points[0].y=.239;
+  ctx.lookup=coach.boardAnchors(ctx.observed).lookup;
+  const piece={row:1,column:4,items:[],point:{x:.5,y:.239}};
+  assert.deepEqual(coach.rackHints(1,piece,ctx),[hint]);
+  assert.deepEqual(coach.rackHints(1,{...piece,row:null},ctx),[]);
+});
+
 test('explain the isolated rear gauge only while its automatic evidence remains valid',()=>{
   const holder={unit:roster.units[0],rearCheck:{bars:3}};
   assert.match(coach.rearNote(holder),/후열 3곳/);

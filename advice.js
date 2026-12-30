@@ -949,6 +949,64 @@ const GearAdvice = (() => {
     return common.length>=(hint?1:2) && common.length===ref.sharedItems && common;
   }
 
+  // A bar can be unique even when the perspective prevents assigning a hex.
+  // Reading its candidates does not grant the right to edit or move a unit.
+  function rackHints(team,piece,{observed,lookup,holders,changes,units,review,row,source,archiveEvidence}){
+    const {aspect,capture}=observed;
+    const current=p=>p && !p.frame && !p.later && (p.capture==null || p.capture===capture);
+    const valid=p=>current(p) && [p.x,p.y].every(v=>Number.isFinite(v) && v>=0 && v<=1);
+    if(![0,1].includes(team) || !current(piece) || (piece.team!=null && piece.team!==team) ||
+        piece.unitId || piece.manualName || piece.gearConfirmed ||
+        !valid(piece.point) || !Number.isFinite(aspect) || aspect<1.25 || aspect>3.75 ||
+        !Number.isInteger(capture) || capture<1 || !Array.isArray(observed.points) ||
+        review.viewBlocked || source?.lessonHold)return [];
+    const index=lookup(team,piece.point);
+    if(index<0 || changes[index] || changes['load:'+index])return [];
+    const near=p=>p?.team===team && !p.frame && Math.abs(p.x-piece.point.x)*aspect<.006 &&
+      Math.abs(p.y-piece.point.y)<.006;
+    // lookup checks for one anchor, not for two bars pointing at that anchor.
+    const points=observed.points.filter(near), point=points[0];
+    if(points.length!==1 || !valid(point) || lookup(team,point)!==index ||
+        !Array.isArray(point.suggestions) || !point.suggestions.length)return [];
+    const anchor=observed.holders[index], holder=holders[piece.entry];
+    if(anchor){
+      if(!Number.isInteger(piece.entry) || holder?.index!==piece.entry || holder.anchorIndex!==index ||
+          !valid(anchor) || !valid(holder) || holder.team!==team || holder.unit || anchor.unitId || holder.opening===false ||
+          holder.manualName || holder.manualGear || holder.manualStars ||
+          holder.x!==piece.point.x || holder.y!==piece.point.y || anchor.x!==holder.x || anchor.y!==holder.y ||
+          ![piece.items,anchor.items,holder.items].every(Array.isArray) ||
+          !piece.items.length || piece.items.length!==anchor.items.length || piece.items.length!==holder.items.length ||
+          piece.items.some((id,i)=>changes[index+'-'+i] || !current(anchor.items[i]) ||
+            id!==anchor.items[i]?.id || id!==holder.items[i]?.id))return [];
+    }else if(!piece.row || piece.entry!=null || piece.items?.length)return [];
+    const views=review.perspectives;
+    if((source?.archived && (!source.frameKey || !views?.length)) ||
+        (source?.frameKey && !source.frameKey(capture)) ||
+        (row?.stage && review.state?.stage && review.state.stage!==row.stage))return [];
+    if(views!=null && !Array.isArray(views))return [];
+    if(views?.length){
+      const seen=views.filter(v=>v?.number===capture);
+      if(seen.length!==1 || seen[0].view!=='내 실제 교전' ||
+          (seen[0].visibleStage && seen[0].visibleStage!==(row?.stage || review.state?.stage)))return [];
+    }
+    const suggestions=[];
+    for(const hint of point.suggestions){
+      if(!current(hint) || !units.has(hint.id) || typeof hint.basis!=='string' || !hint.basis.trim() ||
+          suggestions.some(v=>v.id===hint.id))continue;
+      const {id,basis,peer}=hint;
+      if(peer==null){
+        if(basis!=='공통 스킬·장비')suggestions.push({id,basis});
+        continue;
+      }
+      const ref=holder?.comparison;
+      if(!Number.isInteger(peer) || peer<1 || peer===row?.index || basis!=='공통 스킬·장비' ||
+          !ref || ref.index!==peer || ref.frame || ref.later || !Number.isInteger(ref.capture) || ref.capture<1)continue;
+      if(source?.archived===true ? archiveEvidence?.(holder,hint) : source?.image?.(ref.capture,peer))
+        suggestions.push({id,basis,peer});
+    }
+    return suggestions;
+  }
+
   async function review(root,review,source) {
     root.textContent=source?.archived?'저장된 배치와 아이템을 불러오는 중…':'녹화 화면에서 기물과 장비 대조 중…';
     try {
@@ -1007,23 +1065,14 @@ const GearAdvice = (() => {
         }
         return {saved:commit(),undo:()=>revert() && commit()};
       }
+      const hints=(team,piece)=>rackHints(team,piece,{observed,lookup,holders,changes,units,review,
+        row:result?.row,source,archiveEvidence});
       function editor(team,piece) {
         const index=editIndex(team,piece);
         if(index<0)return null;
-        const point=(observed.points||[]).find(p=>p.team===team && lookup(team,p)===index);
         const key='load:'+index;
         const load=changes[key]||null;
-        // A cross-round hint is only meaningful while its original
-        // comparison survives the camera checks and this rack's edits.
-        const suggestions=(Array.isArray(point?.suggestions)?point.suggestions:[]).filter(hint=>{
-          if(!hint || !units.has(hint.id))return false;
-          if(hint.peer==null)return hint.basis!=='공통 스킬·장비';
-          const holder=holders.find(h=>h.anchorIndex===index);
-          const ref=holder?.comparison;
-          if(!ref || ref.index!==hint.peer)return false;
-          if(source?.archived===true)return !load && !piece.unitId && archiveEvidence(holder,hint);
-          return source?.image?.(ref.capture,ref.index);
-        });
+        const suggestions=hints(team,piece);
         return {value:changes[index]||'', load, suggestions,
           setLoad(next) {
             if(next!==null && !validLoadout(next,units,items))return;
@@ -1061,7 +1110,7 @@ const GearAdvice = (() => {
         root.replaceChildren();
         const row=correctedRow(result?.row,anchors,lookup,changes,units);
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
-        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence});
+        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence,rackHints:hints});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h))?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
@@ -1184,6 +1233,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits};
+  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits,rackHints};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

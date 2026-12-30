@@ -459,4 +459,10 @@ body .bar {background:#111520;border-color:#262c40}
 .mid-opponent summary {cursor:pointer;font-size:14px;color:#dae4fa;font-weight:700;padding:12px 0}
 .mid-opponent div {display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;color:#91e6d6;font-size:13px}
 .mid-opponent button {min-height:34px;font-size:13px}
+#report .wearer-nav {display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;background:#1b2842;border-radius:10px;color:#b8fae9;font-size:13px;order:-5}
+#report .wearer-nav button {min-height:32px;padding:4px 10px;font-size:12px}
+#report .wearer-no-photo {display:block;margin-top:6px;color:#b8c4df;font-size:12px;line-height:1.5;word-break:keep-all}
+#report .rack-hints>div {display:flex;align-items:center;gap:7px;margin-top:6px}
+#report .rack-hints .board-portrait {position:static;width:30px;height:30px;border-radius:6px;flex:none;opacity:1}
+#report .rack-hints small {margin:0;color:#bdc8e0}
 .mid-opponent small {display:block;margin:6px 0 10px;line-height:1.5;color:#b9c5de;word-break:keep-all}

@@ -107,6 +107,25 @@ test('a follow-up cannot erase a corrected wearer, occupy a starting cell or len
   assert.equal(team.units.length,0);
   assert.deepEqual(team.unplaced.map(u=>u.items),[['x']]);
 });
+test('wearer navigation fails closed after a changed frame, rack, round, coordinate or identity collision',()=>{
+  const {wearerAt}=require('../review-board.js');
+  const p={team:1,x:.5,y:.29};
+  const h={...p,anchorIndex:0,index:0,items:[{id:'x'}]};
+  const packet={units,holders:[h],row:{index:1,stage:'3-1',teams:[[],[]]},
+    observed:{capture:1,aspect:2,points:[p],holders:[h]}};
+  const side=infer(packet)[1];
+  const target={index:1,stage:'3-1',capture:1,x:p.x,y:p.y,ids:['x']};
+  assert.equal(side.unplaced.length,1);
+  assert.equal(wearerAt(target,packet,side),side.unplaced[0]);
+  for(const change of [{index:2},{stage:'3-2'},{capture:2},{x:.501},{ids:['y']},{ids:['x','x']}]){
+    assert.equal(wearerAt({...target,...change},packet,side),null);
+  }
+  packet.observed.points.push({...p,x:.5001});
+  assert.equal(wearerAt(target,packet,side),null);
+  packet.observed.points.pop();
+  h.frame='opening-late';
+  assert.equal(wearerAt(target,packet,side),null);
+});
 test('a collision does not move either unit onto an adjacent tile',()=>{
   const p={team:1,x:.5,y:.239};
   const [,team]=infer({units,row:{teams:[[],[]],bodyMatches:[{...p,id:'a'},{...p,id:'b'}]},

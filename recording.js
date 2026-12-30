@@ -374,7 +374,15 @@ const RecordingView = (() => {
       const hasPhoto=(g,point,points)=>photos.length && ReviewBoard.savedPortrait(
         photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points);
       const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
-      MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g));
+      function checkWearer(position){
+        const target=tally.wearers?.[position];
+        if(!target || match?.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+            (match!==record && !record.evidenceKey))return;
+        const hits=match.groups.filter(g=>g.index===target.index && g.stage===target.stage);
+        if(hits.length!==1 || !hits[0].review || hits[0].review.viewBlocked || hits[0].reviewFailed)return;
+        showRound(hits[0],true,false,{target,position,total:tally.wearers.length,go:checkWearer});
+      }
+      MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g),checkWearer);
     }
     // A saved comparison is evidence for a manual choice only. Reuse this
     // response, with both camera checks bound to the same vault snapshot.
@@ -818,7 +826,7 @@ const RecordingView = (() => {
     return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
 
-  function showRound(round, focus = true, openCoaching = false) {
+  function showRound(round, focus = true, openCoaching = false, wearerCheck = null) {
     activeIndex = round.index;
     displayVersion = roundVersion(round);
     const selectedMatch = match;
@@ -1066,7 +1074,8 @@ const RecordingView = (() => {
           sample=>Array.isArray(sample)&&sample[0]===round.index) : [];
       renderReport(round.review, null, false, {
         savedPortrait:crops.length ? (team,u,points)=>ReviewBoard.savedPortrait(crops,team,u,points) : null,
-        ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
+        ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, wearerCheck,
+        openEvidence:checking && !wearerCheck, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,openCoaching,
         lessonHold:!!(round.captureUnavailable || round.reviewFailed || round.error ||
           [round.viewBreaks,round.captureGaps,round.unreadableFrames,round.compactShopFrames]

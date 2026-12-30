@@ -153,7 +153,8 @@ def crop_plan(match, units, paused):
         if not re.fullmatch('[34]-[12356]', str(g.get('stage',''))):
             continue
         row=units.get('groups',{}).get(str(g['index'])) or {}
-        if (g.get('error') or (g.get('review') or {}).get('viewBlocked')
+        if (g.get('error') or g.get('reviewFailed') or (g.get('review') or {}).get('viewBlocked')
+                or ('index' in row and (type(row['index']) is not int or row['index'] != g['index']))
                 or row.get('stage', g['stage']) != g['stage']):
             continue
         gear=row.get('gear') or {}
@@ -169,6 +170,11 @@ def crop_plan(match, units, paused):
             # when selecting the six frames, even if the banner overlaps it.
             priority = sum(score + 1 + (int(score > 3) + int(score > 4) if team else 0)
                            for team, score, _, _ in choices)
+            # Visible unknown wearers need a portrait more than a fully
+            # identified opponent paired with an equipped ally. Keep the
+            # same six decodes and one original point per side.
+            if any(team == 1 and score >= 5 for team, score, _, _ in choices):
+                priority += 20
             ranked.append((-priority, pos, g['index'], slot, choices))
     return sorted(sorted(ranked)[:6], key=lambda choice:choice[1])
 
@@ -228,12 +234,11 @@ def encode(match,units,catalog,crops):
 
 def server_packet(match,units,catalog,crops):
     """Protect reports and boards from optional previews or unusable patch references."""
-    variants=[]
-    if crops:
-        variants.append((catalog,crops))
-    if units and catalog:
-        variants.append((catalog,[]))
-    variants.append((None,[]))
+    # Prefer the patch dictionary over previews. If the dictionary alone is
+    # unusable, the same verified crops may still fit alongside the boards.
+    references = (catalog, None) if units and catalog else (None,)
+    previews = (crops, []) if crops else ([],)
+    variants = [(reference, images) for reference in references for images in previews]
     for reference,images in variants:
         try:
             raw=encode(match,units,reference,images)

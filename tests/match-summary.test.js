@@ -44,6 +44,26 @@ test('prefer an equally useful clear opponent preview without changing coverage'
   assert.equal(opponentRecord([a],rows).jump,a);
 });
 
+test('wearer checks preserve duplicate items and prefer an exact saved photo over a larger rack',()=>{
+  const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
+  const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};
+  for(const r of Object.values(rows)){
+    r.gear.capture=1;
+    r.gear.holders[1].items=[{id:'bow'}];
+  }
+  rows[1].gear.holders[1].items.push({id:'bow'});
+  const read=()=>opponentRecord([a,b],rows,(g,p)=>g===b && p.x===.5);
+  assert.deepEqual(read().wearers.map(w=>[w.index,w.stage,w.capture,w.x,w.ids]),
+    [[2,'4-6',1,.5,['bow']],[1,'3-1',1,.5,['bow','bow']]]);
+  b.reviewFailed=true;
+  assert.equal(read().wearers.length,1);
+  rows[1].gear.holders.push({...rows[1].gear.holders[1]});
+  assert.equal(read().wearers,undefined);
+  rows[1].gear.holders.pop();
+  rows[1].gear.holders[1].frame='opening-late';
+  assert.equal(read().wearers,undefined);
+});
+
 test('skip scouting, missing boards, duplicate coordinates, incomplete point sets and non-PvP',()=>{
   const groups=['3-1','3-2','3-3','3-4','3-5','3-6','3-7','2-1','5-1','4-1'].map((s,i)=>game(i,s,'승리'));
   const rows=groups.map(g=>enemyRow(g.index,g.stage));
