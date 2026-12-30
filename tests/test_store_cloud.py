@@ -9,11 +9,15 @@ from store import cloud
 
 class StoreSync(unittest.TestCase):
     def setUp(self):
-        self.release = dict(tag_name='v0.66.0', id=10)
+        self.release = dict(tag_name='v0.66.0', id=10, assets=[dict(id=20,name='app',digest='reference')])
         self.app = dict(id=cloud.PRODUCT, packageIdentityName='HexNote', lastPublishedApplicationSubmission={'id':'1'})
         self.published = dict(id='1', status='Published', pricing={'priceId':'Free'}, targetPublishMode='Immediate',
                               applicationPackages=[dict(version='1.0.0.0', fileStatus='Uploaded', architecture='X64')])
-        self.draft = dict(self.published, id='2', status='PendingCommit', fileUploadUrl='https://test.blob.core.windows.net/x?test')
+        self.draft = dict(self.published, id='2', status='PendingCommit',
+                          fileUploadUrl='https://test.blob.core.windows.net/x?se=2099-01-01T00:00:00Z&sig=test')
+        self.pending = dict(self.app,pendingApplicationSubmission={'id':'2'})
+        self.staged = cloud.replacement(self.draft,self.published,'HexNote-1.66.0.0-x64.msix')
+        self.staged['pricing']['isAdvancedPricingModel'] = True
         for p in [patch.dict(os.environ, STORE_IDENTITY='HexNote'), patch('builtins.print'),
                   patch.object(cloud, 'prepare', return_value={'package':'HexNote-1.66.0.0-x64.msix'}),
                   patch.object(cloud, 'api', return_value=self.release), patch.object(cloud, 'upload')]:
@@ -65,7 +69,8 @@ class StoreSync(unittest.TestCase):
                        dict(fileStatus='PendingUpload',fileName='private')])
         call = Mock(side_effect=[pending,dict(status='PendingCommit'),self.published,row])
         with patch('builtins.print') as output:
-            self.assertIn('inspection',cloud.sync(call,self.release,False))
+            with self.assertRaises(ValueError):
+                cloud.sync(call,self.release,False)
             self.assertNotIn('private',str(output.call_args_list))
         self.assertEqual([c.args for c in call.call_args_list],
                          [(),('/submissions/2/status',),('/submissions/1',),('/submissions/2',)])
@@ -89,9 +94,10 @@ class StoreSync(unittest.TestCase):
         cloud.upload.assert_not_called()
 
     def test_commit_after_upload(self):
-        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,self.draft,{},dict(status='CommitStarted')])
+        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,{},self.pending,self.staged,
+                               self.pending,self.staged,{},dict(status='CommitStarted')])
         self.assertIn('CommitStarted',cloud.sync(call,self.release,True))
-        self.assertEqual(call.call_args_list[5].args,('/submissions/2/commit','POST'))
+        self.assertEqual(call.call_args_list[9].args,('/submissions/2/commit','POST'))
         data=call.call_args_list[4].args[2]
         self.assertEqual(data['pricing'],self.published['pricing'])
         self.assertEqual([p['fileStatus'] for p in data['applicationPackages']],['PendingDelete','PendingUpload'])
@@ -99,10 +105,46 @@ class StoreSync(unittest.TestCase):
 
     def test_no_commit_if_upload_failed(self):
         cloud.upload.side_effect=RuntimeError('upload error')
-        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,self.draft])
+        call=Mock(side_effect=[self.app,self.published,self.app,self.draft,{},self.pending,self.staged])
         with self.assertRaises(RuntimeError):
             cloud.sync(call,self.release,True)
-        self.assertEqual(call.call_count,5)
+        self.assertEqual(call.call_count,7)
+
+    def test_only_boolean_price_table_metadata_may_vary(self):
+        for flag in (True,False):
+            cloud.validate_settings(dict(self.draft,pricing=dict(priceId='Free',isAdvancedPricingModel=flag)),self.published)
+        for changes in [dict(isAdvancedPricingModel='true'),dict(priceId='Tier1'),dict(sales=[1]),
+                        dict(marketSpecificPricings={'KR':'NotAvailable'}),dict(marketSpecificPricings=[]),
+                        dict(trialPeriod='TrialNeverExpires'),dict(unknown='value')]:
+            with self.assertRaises(ValueError):
+                cloud.validate_settings(dict(self.draft,pricing=dict(self.published['pricing'],**changes)),self.published)
+
+    def test_pending_verify_cannot_publish(self):
+        call=Mock(side_effect=[self.pending,dict(status='PendingCommit'),self.published,self.staged])
+        with patch.object(cloud,'rehearse') as rehearsal:
+            self.assertIn('inspection',cloud.sync(call,self.release,False))
+            rehearsal.assert_called_once_with(self.published,self.release)
+        self.assertTrue(all(len(c.args)<=1 for c in call.call_args_list))
+        cloud.upload.assert_not_called()
+
+    def test_staged_changes_block_upload(self):
+        old,new = self.staged['applicationPackages']
+        for change in [dict(status='Certification'),dict(id='3'),dict(listings={'changed':1}),
+                       dict(pricing={'priceId':'Tier1'}),dict(targetPublishMode='Manual'),
+                       dict(fileUploadUrl='https://x.blob.core.windows.net/x?se=2000-01-01T00:00:00Z&sig=test'),
+                       dict(applicationPackages=[old,new,new]),dict(applicationPackages=[old,dict(new,fileName='other')]),
+                       dict(applicationPackages=[dict(old,version='2.0.0.0'),new])]:
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                cloud.finish(Mock(side_effect=[self.pending,dict(self.staged,**change)]),
+                             self.release,self.published,'2',Path(new['fileName']),'1.66.0.0')
+        cloud.upload.assert_not_called()
+
+    def test_post_upload_drift_never_commits(self):
+        call=Mock(side_effect=[self.pending,self.staged,self.pending,dict(self.staged,visibility='Private')])
+        with self.assertRaises(ValueError):
+            cloud.finish(call,self.release,self.published,'2',Path('HexNote-1.66.0.0-x64.msix'),'1.66.0.0')
+        cloud.upload.assert_called_once()
+        self.assertTrue(all(len(c.args)<=1 for c in call.call_args_list))
 
     def test_invalid_identity_and_changed_price_blocked(self):
         with self.assertRaises(ValueError):
