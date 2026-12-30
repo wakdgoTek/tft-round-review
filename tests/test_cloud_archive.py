@@ -1029,6 +1029,145 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotIn('previousReview',self.rec.matches()[0])
         self.assertEqual(ca.decode(self.db[m['id']][1],m['id'])['boards']['groups'],revised['groups'])
 
+    def three_rounds(self):
+        self.v.connect('a'*64)
+        match=self.timeline(('3-1','3-2','3-3'))
+        match['autoPending']=False
+        for g in match['groups']:
+            g['review']=dict(verdict='승리',analysisProvider='local')
+        write_json(self.rec.root/match['id']/'match.json',match)
+        return match
+
+    def boards_for(self,match,indices):
+        return dict(evidenceKey=recognition_key(match),
+                    groups={str(i):dict(bars=[i,5],gear={'holders':[{'items':[{'id':'bow'}]}]})
+                            for i in indices})
+
+    def test_reanalysis_cannot_trade_saved_rounds_for_new_boards(self):
+        match=self.three_rounds()
+        ident=match['id']
+        original=self.boards_for(match,[1,2])
+        self.rec._archive_review(match,original)
+        saved=self.db[ident]
+        match['groups'][2]['review']['analysisProvider']='cloud'
+        write_json(self.rec.root/ident/'match.json',match)
+        self.v.transport=Mock(wraps=self.transport)
+        for indices in ([1],[1,3],[2,3]):
+            self.rec._archive_review(match,self.boards_for(match,indices))
+            self.assertEqual(self.db[ident],saved)
+            self.assertFalse(self.v.pending)
+            self.assertTrue(self.v.permitted())
+            self.assertTrue(self.rec.matches()[0]['previousReview'])
+        self.v.transport.assert_not_called()
+        self.assertEqual(self.v.problem,ca.KEPT_BOARDS)
+        full=self.boards_for(match,[1,2,3])
+        self.rec._archive_review(match,full)
+        self.assertEqual(ca.decode(self.db[ident][1],ident)['boards']['groups'],full['groups'])
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],['/save'])
+        self.assertFalse(self.v.problem)
+
+    def test_reanalysis_preserves_pending_rounds_and_retry_backoff(self):
+        match=self.three_rounds()
+        ident=match['id']
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,self.boards_for(match,[1,2]))
+        old=self.v.pending
+        deadline=old.retry_at
+        match['groups'][2]['review']['analysisProvider']='cloud'
+        self.rec._archive_review(match,self.boards_for(match,[1,3]))
+        self.assertIs(self.v.pending,old)
+        self.assertEqual(old.retry_at,deadline)
+        self.assertEqual(self.v.transport.call_count,1)
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(self.db[ident][1],old.raw)
+
+    def test_same_evidence_can_fill_missing_rounds_but_cannot_swap_or_resend_them(self):
+        match=self.three_rounds()
+        self.v.transport=Mock(wraps=self.transport)
+        for indices in ([1,2],[1,3],[1,2],[1,2,3],[1,2,3]):
+            self.rec._archive_review(match,self.boards_for(match,indices))
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],['/save','/save'])
+        ident=match['id']
+        self.assertEqual(set(ca.decode(self.db[ident][1],ident)['boards']['groups']),{'1','2','3'})
+
+    def test_refresh_rejects_different_boards_even_with_same_evidence_and_counts(self):
+        match=self.three_rounds()
+        ident=match['id']
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,self.boards_for(match,[1,3]))
+        old=self.v.pending
+        other=self.restart()
+        other.vault.connect('a'*64)
+        other.root.begin(ident)
+        other._archive_review(match,self.boards_for(match,[1,2]))
+        saved=self.db[ident]
+        self.v.transport=Mock(wraps=self.transport)
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[ident],saved)
+        self.assertIs(self.v.pending,old)
+        self.assertTrue(old.blocked)
+        self.assertFalse(self.v.permitted())
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],['/list','/load'])
+
+    def test_refresh_allows_reanalysis_of_last_acknowledged_server_copy(self):
+        match=self.three_rounds()
+        ident=match['id']
+        self.rec._archive_review(match,self.boards_for(match,[1,2]))
+        self.v.transport=Mock(side_effect=TimeoutError())
+        match['groups'][2]['review']['analysisProvider']='cloud'
+        self.rec._archive_review(match,self.boards_for(match,[1,2,3]))
+        newer=self.v.pending.raw
+        self.v.transport=self.transport
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[ident][1],newer)
+        self.assertFalse(self.v.pending)
+
+    def test_lost_ack_of_pending_board_allows_its_complete_replacement(self):
+        match=self.three_rounds()
+        ident=match['id']
+        def lose_ack(*args,**kwargs):
+            self.transport(*args,**kwargs)
+            raise TimeoutError()
+        self.v.transport=lose_ack
+        self.rec._archive_review(match,self.boards_for(match,[1,2]))
+        first=self.v.pending
+        self.rec._archive_review(match,self.boards_for(match,[1,2,3]))
+        second=self.v.pending
+        self.assertIsNot(first,second)
+        self.assertEqual(second.retry_at,first.retry_at)
+        self.assertEqual(self.db[ident][1],first.raw)
+        self.v.transport=self.transport
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[ident][1],second.raw)
+        self.assertFalse(self.v.pending)
+        self.v.action({'action':'logout'})
+        self.assertIsNone(self.v._receipt)
+
+    def test_refresh_read_failure_cannot_overwrite_or_discard_waiting_boards(self):
+        match=self.three_rounds()
+        ident=match['id']
+        self.rec._archive_review(match,self.boards_for(match,[1,2]))
+        saved=self.db[ident]
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,self.boards_for(match,[1,2,3]))
+        waiting=self.v.pending
+        def interrupted(path,*args,**kwargs):
+            if path=='/load':
+                raise TimeoutError()
+            self.assertEqual(path,'/list')
+            return self.transport(path,*args,**kwargs)
+        self.v.transport=interrupted
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[ident],saved)
+        self.assertIs(self.v.pending,waiting)
+        self.assertFalse(waiting.blocked)
+        self.assertTrue(self.rec.close_warning())
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(self.db[ident][1],waiting.raw)
+        self.assertFalse(self.v.pending)
+
     def test_board_waiting_for_retry_survives_changed_report_only(self):
         self.v.connect('a'*64)
         m,units=self.completed()

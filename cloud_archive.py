@@ -49,6 +49,24 @@ EXPIRED = '기존 경기의 서버 보관 기간이 끝나 추가로 저장할 �
 PARTIAL = '부분 기록 · 분석된 라운드 없음'
 BOARD_FIELDS = 'groups final patch version catalogRevision evidenceKey revision lineupRevision'
 KEPT_BOARDS = '새 배치를 저장하지 못해 이전 복기와 배치를 유지했어요.'
+BOARD_CONFLICT = '서버 기록과 새 복기 내용이 달라 덮어쓰지 않았어요. 새 복기는 메모리에만 남아 있어요.'
+
+
+def board_slots(units):
+    """Round indices, not OCR stage labels. Two different captures may share a label."""
+    rows=(units or {}).get('groups')
+    if not isinstance(rows,dict):
+        return frozenset()
+    return frozenset(k for k,v in rows.items() if isinstance(k,str) and k.isdecimal()
+                     and isinstance(v,dict) and v)
+
+
+@dataclass(frozen=True,repr=False)
+class BoardReceipt:
+    """Only the last acknowledged in-memory match. Never retain the packet itself."""
+    row: dict
+    slots: frozenset
+    digest: bytes
 
 
 @dataclass(repr=False)
@@ -70,6 +88,9 @@ class PendingUpload:
     partial: bool = False
     quota_wait: bool = False
     omitted_digest: bytes = b''
+    slots: frozenset = frozenset()
+    base_digest: bytes = b''
+    previous_digest: bytes = b''
 
 
 def valid_choices(choices):
@@ -300,6 +321,7 @@ class CloudArchive:
         self._probe_at=None
         self.rows={}
         self.saved=self.units_saved=self.cached=None
+        self._receipt=None
         self.omitted_digest=b''
         self.binding=''
         self.pending=None
@@ -330,6 +352,7 @@ class CloudArchive:
         self.rec.beta.reset(0)
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
+        self._receipt=None
         self.omitted_digest=b''
         self.setup_notice=''
         self.notice_id=''
@@ -801,9 +824,14 @@ class CloudArchive:
         if units is not None and units.get('evidenceKey')!=key:
             return
         with self.mutex:
-            if not self.token or self.rec.root.active!=ident or self.rec.active or self.units_saved==(ident,key):
+            if not self.token or self.rec.root.active!=ident or self.rec.active:
                 return
             stored=self.rows.get(ident,{})
+            slots=board_slots(units)
+            receipt=self._receipt if self.saved==ident else None
+            known=receipt.slots if receipt else frozenset()
+            if self.units_saved==(ident,key) and not (receipt and slots > known):
+                return
             if stored and type(stored.get('analyzed')) is int and stored['analyzed']>summary['analyzed']:
                 return
             if partial and (not self.rec.auto_analyze or (stored and not stored.get('partialReview'))):
@@ -816,12 +844,17 @@ class CloudArchive:
             prior=self.pending
             if prior and (prior.ident!=ident or partial or prior.analyzed>summary['analyzed']
                           or (prior.raw and prior.key==key and prior.analyzed==summary['analyzed']
-                              and not prior.partial and (prior.boards or not units))):
+                              and not prior.partial and (prior.boards or not units) and not (slots > prior.slots))):
                 return
-            # /save replaces a whole match. A report-only retry after a
-            # failed reanalysis must not erase a complete board or its items.
+            # /save replaces a whole match. A pass may skip a failed round
+            # and add a different one even when the report count increased.
+            # Keep the intact packet instead of mixing two evidence versions.
             saved_boards=stored.get('hasBoards') is True
-            if (saved_boards or (prior and prior.raw and prior.boards)) and not (units or {}).get('groups'):
+            pending_boards=bool(prior and prior.raw and prior.boards)
+            if (((saved_boards or pending_boards) and not slots) or not known.issubset(slots)
+                    or (pending_boards and not prior.slots.issubset(slots))):
+                if saved_boards and not prior and self.available:
+                    self.problem=KEPT_BOARDS
                 return
             if (units and prior and prior.omitted_digest and prior.key==key and prior.analyzed==summary['analyzed']
                     and prior.omitted_digest==_omitted_digest(match,units)):
@@ -831,10 +864,15 @@ class CloudArchive:
                 return
             # Replace a first, report-only version with the finished board packet.
             # Repeated UI reads must not bypass server backoff or resend a study.
-            item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial)
+            item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial,slots=slots)
+            if receipt:
+                item.base_digest=receipt.digest
             if prior:
                 item.failures,item.retry_at=prior.failures,prior.retry_at
                 item.quota_wait=prior.quota_wait
+                item.base_digest=prior.base_digest
+                if pending_boards:
+                    item.previous_digest=hashlib.sha256(prior.raw).digest()
             # A failed promotion must never replace a sendable packet.
             if not prior:
                 self.pending=item
@@ -867,6 +905,7 @@ class CloudArchive:
                         item.omitted_digest=_omitted_digest(match,units)
                     units=None
                     item.boards=False
+                    item.slots=frozenset()
                     omitted=True
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
                           analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=sample_count)
@@ -918,10 +957,11 @@ class CloudArchive:
                 if (item.boards or existing.get('evidenceKey')!=item.key or type(count) is not int
                         or count!=item.analyzed or existing.get('expires',0)<=time.time()):
                     item.blocked=True
-                    self.problem='서버 기록과 새 복기 내용이 달라 덮어쓰지 않았어요. 새 복기는 메모리에만 남아 있어요.'
+                    self.problem=BOARD_CONFLICT
                     return
                 self.saved=item.ident
                 self.units_saved=(item.ident,existing.get('evidenceKey'))
+                self._receipt=None
                 self.pending=None
                 self.omitted_digest=b''
                 self.cached=None
@@ -939,6 +979,18 @@ class CloudArchive:
                     if self.transport('/check',self.token)['available'] is not True:
                         raise StorageError(FULL)
                     item.quota_wait=False
+                # /list replaces row objects. Only a re-listed board can
+                # require this read. Neither analyzed nor evidenceKey tells
+                # us which round boards made it into a different packet.
+                if (item.boards and existing.get('hasBoards') is True
+                        and (not self._receipt or existing is not self._receipt.row)):
+                    remote=self.transport('/load',self.token,headers={'X-Match':item.ident})
+                    if not isinstance(remote,bytes) or not remote or len(remote)>LIMIT:
+                        raise StorageError(OFFLINE)
+                    if remote!=item.raw and hashlib.sha256(remote).digest() not in (item.base_digest,item.previous_digest):
+                        item.blocked=True
+                        self.problem=BOARD_CONFLICT
+                        return
                 res=self.transport('/save',self.token,item.raw,headers)
                 if (not isinstance(res,dict) or type(res.get('created')) is not int or res['created']<=0
                         or res['created']>253402300799999 or type(res.get('available')) is not bool):
@@ -949,6 +1001,8 @@ class CloudArchive:
                 if 'X-Account-Stats' in headers:
                     self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
+                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,hashlib.sha256(item.raw).digest())
+                               if item.boards else None)
                 self.available=res['available']
                 self.saved=item.ident
                 self.units_saved=(item.ident,item.key) if item.boards else None
