@@ -10,6 +10,13 @@ STATIONARY = '개전 연속 화면·고정 후열 장비 대조 추정'
 CAST = '후열 스킬·시작 마나·동료 착용자 대조 추정'
 
 
+def opening_estimate(source):
+    return source in (STATIONARY, CAST) or (source or '').endswith((
+        ' 반복 스킬·같은 위치·동료 장비 대조 추정',
+        ' 재대결 장비 추가·동료 배치 대조 추정',
+        ' 재대결 상징·동료 장비 대조 추정'))
+
+
 def _visible(slot, minimum=.8):
     # items_of already excludes recovered icons and random gloves.
     return (bool(slot.items) and not slot.holder.get('manualGear')

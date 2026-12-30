@@ -69,7 +69,7 @@ const RecordingView = (() => {
   let lastNotice='',savingOptions=false;
   function offerOptions(data){
     const v=data.vault,id=v?.optionNotice;
-    if(!id || id===lastNotice || !v.connected || v.busy || data.active || data.analysis ||
+    if(!id || id===lastNotice || !v.connected || v.busy || v.pendingUploads || data.active || data.analysis ||
         data.unitPending || data.queued?.length || data.matches?.some(m=>m.status==='recording') ||
         document.hidden || !document.hasFocus() || !panel.getClientRects().length ||
         document.querySelector('dialog[open]') || document.activeElement?.matches('input,textarea,select'))return;
@@ -185,7 +185,8 @@ const RecordingView = (() => {
       try{await account('participation',{terms:'pose-v1',enable:!v.study});}
       finally{button.disabled=false;}
     };
-    byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.connected?
+    byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.pendingUploads?
+      (v.connected?'복기 저장 대기 중':'같은 Google 계정으로 다시 연결하세요'):v.connected?
       (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
     byId('vault-open').disabled=v.busy;
     googleLogin.disabled=customAll.disabled=!agree.checked||v.busy||loginPending;
@@ -225,7 +226,45 @@ const RecordingView = (() => {
     }
   };
   byId('vault-sync').onclick=()=>account('refresh');
-  byId('vault-out').onclick=()=>account('logout');
+  const retryButton=byId('upload-retry'), discardButton=byId('upload-discard');
+  let sendingUpload=false;
+  function showUpload(data){
+    const v=data.vault;
+    const waiting=!!v?.pendingUploads;
+    byId('pending-upload').hidden=!waiting;
+    byId('archive-alert').textContent=waiting?'':data.archiveNotice||'';
+    byId('archive-alert').hidden=waiting||!data.archiveNotice;
+    if(!waiting)return;
+    byId('pending-title').textContent=v.pendingBoards?'배치와 복기 저장 대기 중':'복기 저장 대기 중';
+    byId('pending-message').textContent=data.archiveNotice||'저장할 때까지 앱을 열어 주세요. 새 경기 기록은 잠시 멈춰요.';
+    byId('pending-retry').textContent=!v.connected?'경기를 기록한 Google 계정으로 다시 로그인하세요.':
+      v.uploadBlocked?'자동 저장을 계속할 수 없어요.':sendingUpload||v.retrying?'저장 확인 중…':
+      v.retryAfter>0?v.retryAfter+'초 후 자동으로 다시 시도해요.':'자동으로 다시 시도하고 있어요.';
+    retryButton.hidden=!v.connected||v.uploadBlocked;
+    discardButton.hidden=v.connected&&!v.uploadBlocked;
+    retryButton.disabled=discardButton.disabled=!!(sendingUpload||v.retrying||v.busy);
+  }
+  async function resolveUpload(action){
+    if(sendingUpload||!currentState?.vault?.pendingUploads)return;
+    if(action==='discard'&&!confirm('서버 저장을 확인하지 못한 복기를 삭제할까요? 저장되지 않은 내용은 복구할 수 없어요.'))return;
+    sendingUpload=true;
+    showUpload(currentState);
+    let error='';
+    try{await accountRequest(action,action==='discard'?{confirm:'DISCARD'}:{});}
+    catch(e){error=e.message;}
+    finally{
+      sendingUpload=false;
+      await refresh();
+      if(error && currentState?.vault?.pendingUploads)byId('pending-retry').textContent=error;
+    }
+  }
+  retryButton.onclick=()=>resolveUpload('retry');
+  discardButton.onclick=()=>resolveUpload('discard');
+  byId('vault-out').onclick=()=>{
+    if(!currentState?.vault?.pendingUploads)return account('logout');
+    if(confirm('서버 저장이 끝나지 않았어요. 저장되지 않은 복기를 버리고 로그아웃할까요?'))
+      account('logout',{discardPending:true});
+  };
   byId('vault-delete').onclick=()=>{
     if(confirm('헥스노트 계정과 서버에 보관한 모든 복기를 영구 삭제할까요? 복구할 수 없어요. Google 계정은 유지됩니다.'))
       account('delete',{confirm:'DELETE'});
@@ -289,7 +328,7 @@ const RecordingView = (() => {
     if(unitPending===id)return active?'현재 경기 종료 후 기물·장비 대조 재개':'기물·장비 대조 대기 중';
     return queued?.includes(id)?'분석 대기 중':'';
   }
-  async function recognize(record,round,notice) {
+  async function recognize(record,round,notice,overview) {
     // Keep a single request across rounds, but never reuse another frame
     // selection just because it had the same number of reviewed rounds.
     if (record.status !== 'complete' || !round.review?.factors?.length) return null;
@@ -328,6 +367,13 @@ const RecordingView = (() => {
         notice.append(element('small','기물 대조 미완료'),retry);
       }
       return null;
+    }
+    if(overview && request===unitRequest && activeIndex===round.index && match?.id===record.id){
+      const photos=record.archived && currentState?.vault && Array.isArray(record.samples)?record.samples.slice(0,12):[];
+      const hasPhoto=(g,point,points)=>photos.length && ReviewBoard.savedPortrait(
+        photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points);
+      const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
+      MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g));
     }
     return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary};
   }
@@ -465,8 +511,7 @@ const RecordingView = (() => {
       showAccount(data);
       if(beta.open && !optSaving)optState();
       connected=true;
-      byId('archive-alert').textContent=data.archiveNotice||'';
-      byId('archive-alert').hidden=!data.archiveNotice;
+      showUpload(data);
       if (data.active || data.matches.some(m=>m.status==='recording'))
         window.dispatchEvent(new Event('experiment-recording'));
       panel.hidden = false;
@@ -512,8 +557,10 @@ const RecordingView = (() => {
           const date = Number.isFinite(started) ? savedDate.format(started) : '시간 미확인';
           const captureCount = match.archived ? ` · 복기 ${match.analyzed}개` :
             Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
-          const state = match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
-          const label=match.recoveredEnd ? '종료 복구' : match.archived || match.status==='complete' ? match.rounds+' 라운드' : state;
+          const state = match.uploadPending ? '저장 대기' : match.partialReview ? '부분 기록' :
+            match.boardUnavailable ? '복기만 보관' : match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
+          const label=match.uploadPending || match.partialReview || match.recoveredEnd || match.boardUnavailable ? state :
+            match.archived || match.status==='complete' ? match.rounds+' 라운드' : state;
           const option=new Option(`${date}  ·  ${label}`, match.id);
           option.title=`${date} · ${state} · ${match.rounds}구간${captureCount}`;
           matchSelect.add(option);
@@ -794,9 +841,16 @@ const RecordingView = (() => {
       const notice = element('div', '', 'analysis-notice');
       notice.setAttribute('role', 'status');
       notice.dataset.failed = String(Boolean(round.error && !running));
-      notice.append(element('strong', match.archived ? '이 구간은 분석 결과가 없습니다' : running ? 'AI가 이 라운드를 분석하고 있습니다' : round.error ? '복기를 만들지 못했습니다' : '캡처 저장됨 · 복기 전'));
-      notice.append(element('p', match.archived ? '원본 사진이 없어 재분석할 수 없어요. 복기가 완료된 다른 라운드를 선택하세요.' : running ? '완료되면 이 자리에 승패 요인과 다음 선택이 표시됩니다.' :
-        round.error || '분석하면 승패 요인과 다음 선택을 이 자리에서 볼 수 있어요.'));
+      if(match.archived && match.partialReview){
+        const t=round.elapsedSeconds;
+        const when=Number.isFinite(t)&&t>=0 ? ' · 기록 시작 후 '+Math.floor(t/60)+'분 '+Math.floor(t%60)+'초' : '';
+        notice.append(element('strong','부분 기록'+when),
+          element('p','이 경기의 라운드를 분석하지 못해 확인 가능한 구간 정보만 남겼어요. 원본 사진은 보관하지 않아 다시 분석할 수 없어요.'));
+      }else{
+        notice.append(element('strong', match.archived ? '이 구간은 분석 결과가 없습니다' : running ? 'AI가 이 라운드를 분석하고 있습니다' : round.error ? '복기를 만들지 못했습니다' : '캡처 저장됨 · 복기 전'));
+        notice.append(element('p', match.archived ? '원본 사진이 없어 재분석할 수 없어요. 복기가 완료된 다른 라운드를 선택하세요.' : running ? '완료되면 이 자리에 승패 요인과 다음 선택이 표시됩니다.' :
+          round.error || '분석하면 승패 요인과 다음 선택을 이 자리에서 볼 수 있어요.'));
+      }
       evidence.append(notice);
     }
     const missing = new Set(round.unreadableFrames || []);
@@ -996,7 +1050,7 @@ const RecordingView = (() => {
           if (!selectedMatch.archived && (currentState?.shareStats || currentState?.betaConsent)) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
-        unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice),
+        unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice, overview),
         frameKey: number => {
           const slot=MatchSummary.evidenceFrame(round,number);
           if(!Object.hasOwn(frameLabels,slot))return null;
@@ -1143,7 +1197,8 @@ const RecordingView = (() => {
       }
       const labeled = match.groups.filter(r => r.stage);
       const missing = match.groups.length-labeled.length;
-      const progress = '복기 생성 '+labeled.filter(r => r.review).length + '/' + labeled.length +
+      const progress = match.partialReview ? match.groups.length+'구간 보관' :
+        '복기 생성 '+labeled.filter(r => r.review).length + '/' + labeled.length +
         (missing ? ' · 번호 미확인 '+missing+'구간' : '');
       const pending = workLabel(match.id);
       const waitingForKey = !match.recoveredEnd && match.autoPending && currentState?.provider === 'openai' && !currentState?.keyReady ? '자동 분석이 API 키를 기다리고 있습니다.' : '';
@@ -1151,7 +1206,10 @@ const RecordingView = (() => {
       const savedRow = currentState?.matches.find(r=>r.id===match.id);
       const until = Number.isFinite(savedRow?.expires) ? new Date(savedRow.expires*1000).toLocaleString('ko-KR',
         {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 만료' : '';
-      const saved = currentState?.vault && (match.archived || savedRow?.savedReview) ?
+      const saved = savedRow?.uploadPending ? '서버 저장 확인 전 · 앱을 열어 두세요' :
+        savedRow?.partialReview ? ['부분 기록 보관',until].filter(Boolean).join(' · ') :
+        savedRow?.boardUnavailable ? ['복기만 저장됨 · 배치와 장비 제외',until].filter(Boolean).join(' · ') :
+        currentState?.vault && (match.archived || savedRow?.savedReview) ?
         [savedRow?.hasBoards?'서버 저장 완료':'복기 서버 저장 완료','기물 사진 '+(match.samples?.length??savedRow?.sampleCount??0)+'장',until].filter(Boolean).join(' · ') :
         match.archived ? '보관된 복기 · 사진 제외' :
         savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :

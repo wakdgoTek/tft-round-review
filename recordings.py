@@ -186,6 +186,35 @@ def summarize_match(match):
             'recoveredEnd': match.get('recoveredEnd') is True}
 
 
+def partial_timeline(match, directory):
+    """Keep useful timing when analysis fails, never a lobby or a lone OCR hit."""
+    if match.get('autoPending') or match.get('recoveredEnd'):
+        return None
+    starts={}
+    stages=[]
+    for group in match['groups']:
+        stamps=group.get('captureTimes') or {}
+        times=[t for slot in group['frames'] if type(t:=stamps.get(slot)) in (int,float) and math.isfinite(t)]
+        if not times:
+            continue
+        starts[group['index']]=min(times)
+        stage=group.get('stage') or ''
+        if re.fullmatch('[1-9]-[1-7]',stage):
+            stages.append(int(stage[0])*7+int(stage[2]))
+    if len(starts)<2 or max(starts.values())-min(starts.values())<30:
+        return None
+    if not any(a+1==b and b>=15 for a,b in zip(stages,stages[1:])):
+        # The existing result reader already verifies match time and length.
+        # Use only its presence as evidence, never upload the eight players.
+        boards=read_json(directory/'end-boards.json',[])
+        if not isinstance(boards,list) or not any(isinstance(team,list) and team for team in boards):
+            return None
+    origin=min(starts.values())
+    groups=[dict(g,elapsedSeconds=round(starts[g['index']]-origin)) if g['index'] in starts else g
+            for g in match['groups']]
+    return dict(match,partialReview=True,groups=groups)
+
+
 def opposing_bar_candidate(image):
     # Pixel cues only select evidence. They cannot establish who is fighting.
     from PIL import ImageChops
@@ -951,10 +980,18 @@ class Recorder:
             state = 'receiving' if self.signal_received else 'waiting'
         return {'state': state, 'seconds': age, 'received': self.signal_received}
 
-    def review_busy(self):
+    def review_busy(self,*,include_unclaimed=True,include_upload=True):
         # Called with the recorder lock held. Include work between capture,
         # review and archive writes, even before the worker picks it up.
-        return bool(self.processing or self._unit_resume or self.pending or self._snapshots)
+        if (self.processing or self._unit_resume or self.pending or self._snapshots
+                or (include_upload and getattr(self.vault,'pending',None))):
+            return True
+        if (include_unclaimed and self.vault and isinstance(self.root,session_store.SessionRoot)
+                and self.root.active and self.auto_analyze and (self.provider!='openai' or self.get_key())):
+            record=read_json(self.root / self.root.active / 'match.json',{})
+            return bool(valid_recording(record,self.root.active) and record.get('ended') and record.get('autoPending')
+                        and (not record.get('recoveredEnd') or self.provider=='builtin'))
+        return False
 
     def close_warning(self):
         # Never hold the recorder lock across a dialog. Analysis and the
@@ -962,6 +999,8 @@ class Recorder:
         with self.lock:
             if self.active or self.current_match_id:
                 return '경기를 기록하고 있어요. 지금 종료하면 이 판의 복기가 남지 않을 수 있어요.'
+            if getattr(self.vault,'pending',None):
+                return '서버 저장을 확인하지 못한 복기가 한 판 있어요. 지금 종료하면 메모리에만 남은 복기와 기물 배치가 사라집니다.'
             busy = self.review_busy()
             current = self.root.active if isinstance(self.root, session_store.SessionRoot) else None
             auto = self.auto_analyze
@@ -990,7 +1029,7 @@ class Recorder:
                 if signal and signal['received'] and self.current_match_id:
                     return 'live'
                 return 'waiting'
-            if self.review_busy():
+            if self.review_busy(include_unclaimed=False):
                 return 'review'
             return 'idle' if self.enabled and (not self.vault or self.vault.available) else 'off'
         finally:
@@ -1082,11 +1121,33 @@ class Recorder:
         self.analysis_wake.set()
         return self.status()
 
+    def _archive_after_round(self, match):
+        # Cloud clients have one volatile session. Successful rounds are
+        # committed by the whole-match board pass (including its fallback).
+        if not self.vault or not any(g.get('review') for g in match['groups']):
+            self._archive_review(match)
+
     def _archive_review(self, match, units=None, catalog=None):
         if not self.archive or not match or not match.get('inMemory') or not match.get('ended'):
             return
         try:
-            self.archive.save(match,summarize_match(match),recognition_key(match),units,catalog)
+            if self.vault:
+                # An expired token clears the frame store. Never contact /save
+                # for a provisional round, including a concurrent UI /units read.
+                identifier=match['id']
+                if match.get('autoPending') or identifier in self.pending:
+                    return
+                if (self.processing and self.processing[0]==identifier and self._unit_phase!='units'
+                        and any(g.get('review') for g in match['groups'])):
+                    return
+            summary=summarize_match(match)
+            if self.vault and not summary['analyzed']:
+                if not self.auto_analyze or units or self.root.active!=match['id']:
+                    return
+                match=partial_timeline(match,self.root/match['id'])
+                if not match:
+                    return
+            self.archive.save(match,summary,recognition_key(match),units,catalog)
         except ARCHIVE_ERRORS:
             self.archive.problem = '복기를 보관하지 못했어요. 앱을 닫기 전 저장 공간과 권한을 확인해 주세요.'
 
@@ -1168,13 +1229,22 @@ class Recorder:
             try:
                 active = self.root.active
                 saved,count = self.archive.history(limit,active if active in entries else None)
+                upload = self.vault.pending if self.vault else None
                 for row in rows:
+                    if upload and upload.ident == row['id']:
+                        row['uploadPending'] = True
+                        continue
                     if row['id']==self.archive.saved:
                         if self.vault:
                             stored = self.vault.rows.get(row['id'])
-                            if not stored or stored['expires'] <= time.time():
+                            if (not stored or stored['expires'] <= time.time()
+                                    or (row.get('analyzed') and stored.get('evidenceKey') != row.get('evidenceKey'))):
                                 continue
                             row.update(expires=stored['expires'], sampleCount=stored.get('sampleCount',0))
+                            if stored.get('partialReview'):
+                                row.update(partialReview=True, analysisError=stored.get('analysisError',''))
+                            if stored.get('boardUnavailable'):
+                                row['boardUnavailable'] = True
                         row['savedReview'] = True
                         row['hasBoards'] = self.archive.units_saved == (row['id'],row.get('evidenceKey'))
                 rows = sorted(rows+saved,key=lambda row:row['started'],reverse=True)[:limit]
@@ -1268,6 +1338,13 @@ class Recorder:
     def _run(self):
         backend = None
         while not self.shutdown.is_set():
+            # Retry even when TFT has exited or capture has been switched off.
+            # The next SessionRoot.begin must not erase the unconfirmed game.
+            if self.vault and self.vault.pending:
+                self.vault.retry_if_due()
+                if self.vault.pending:
+                    self._wait(3)
+                    continue
             if self.study_since:
                 self.study.check(self)
             if not self.enabled:
@@ -1299,12 +1376,19 @@ class Recorder:
                 self._wait(8)
 
     def _start_signal(self, stamp, reader):
-        with self.lock:
+        # Do not move into capture between the last round, board analysis and
+        # server ACK. The archive mutex comes first, outside the UI lock.
+        with self.vault.mutex if self.vault else contextlib.nullcontext(), self.lock:
+            if self.vault:
+                if self.review_busy() or not self.vault.token or not self.vault.available:
+                    self.analysis_wake.set()
+                    return False
             self.active = True
             self._capture_generation += 1
             self.signal_since = stamp
             self.signal_received = self.reconnecting = False
             self.message = '' if reader.engine else 'Windows 문자 인식을 사용할 수 없어 내장 숫자 인식으로 기록합니다. 읽기 어려운 장면은 시간 구간으로 남깁니다.'
+            return True
 
     def _capture(self, backend, hwnd):
         if self.vault and not self.vault.permitted():
@@ -1328,8 +1412,8 @@ class Recorder:
             start = time.monotonic()
             last_frame = start
             probing = bool(self.lifecycle and phase is None)
-            if not probing:
-                self._start_signal(start, stage_reader)
+            if not probing and not self._start_signal(start, stage_reader):
+                return
             while self.enabled and not self.shutdown.is_set():
                 if self.vault and not self.vault.token:
                     break
@@ -1344,7 +1428,8 @@ class Recorder:
                         match.manifest['captureSession'] = f'{session}/{observed_start}'
                     game_start = observed_start or game_start
                     if probing and phase == 'game':
-                        self._start_signal(time.monotonic(), stage_reader)
+                        if not self._start_signal(time.monotonic(), stage_reader):
+                            return
                         probing = False
                 self._check_space()
                 sample = source.read(timeout=1)
@@ -1360,7 +1445,8 @@ class Recorder:
                                 if source.closed():
                                     break
                                 continue
-                            self._start_signal(stamp, stage_reader)
+                            if not self._start_signal(stamp, stage_reader):
+                                return
                             probing = False
                         if match is None:
                             record_session = f'{session}/{game_start}' if session and game_start else session
@@ -1589,6 +1675,10 @@ class Recorder:
         # while writing. A stale ticket is checked against the match on read.
         with self.lock:
             self._unit_resume = ticket
+        if self.vault:
+            # This session never resumes across launches. In particular, do
+            # not recreate a ticket after a 401 has purged the frame store.
+            return
         try:
             write_json(self._resume_path, ticket)
         except OSError:
@@ -1613,19 +1703,34 @@ class Recorder:
             self._unit_phase = 'snapshot' if snapshot else 'units'
         result = None
         retry = False
+        board_attempt = False
         try:
             if snapshot:
                 self.unit_review(identifier, snapshot_only=True)
+                if self.vault and self.auto_analyze:
+                    finished=self.match(identifier)
+                    if (finished and not finished.get('autoPending') and not finished.get('archived')
+                            and not any(g.get('stage') for g in finished['groups'])):
+                        self._archive_review(finished)
             else:
                 match = self.match(identifier)
                 if (valid_recording(match, identifier) and match['status'] == 'complete'
                         and not match.get('autoPending') and recognition_key(match) == expected):
+                    board_attempt = True
                     result = self.unit_review(identifier)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             # A malformed or obsolete local reference must not stall later games.
             with self.lock:
                 self.message = '기물 분석을 재개하지 못했습니다. 저장된 경기를 다시 확인해 주세요.'
         finally:
+            # The board pass normally saves the single completed packet.
+            # A missing vision result or an exception must still preserve
+            # every completed review. Do this before releasing the busy gate.
+            if board_attempt and self.vault and not self.active and not self.shutdown.is_set():
+                latest=self.match(identifier)
+                if (latest and not latest.get('archived') and not latest.get('autoPending')
+                        and recognition_key(latest)==expected):
+                    self._archive_review(latest)
             with self.lock:
                 # Empty results can mean either a voluntary yield or a
                 # permanent miss. Never spin on a match with no usable bars.
@@ -1831,7 +1936,7 @@ class Recorder:
             match['autoPending'] = False
         match['analysisError'] = match['analysisError'] or missing_notice(match)
         write_json(directory / 'match.json', match)
-        self._archive_review(match)
+        self._archive_after_round(match)
         write_json(directory / 'summary.json', summarize_match(match))
 
     def _review_saved(self, identifier, index, api_key, *, provider=None):
@@ -1870,5 +1975,5 @@ class Recorder:
             match['autoPending'] = False
         write_json(directory / 'match.json', match)
         if match.get('ended'):
-            self._archive_review(match)
+            self._archive_after_round(match)
             write_json(directory / 'summary.json', summarize_match(match))

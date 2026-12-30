@@ -2,6 +2,7 @@ import base64
 from io import BytesIO
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -9,7 +10,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 import cloud_archive as ca
-from recordings import Recorder, MatchCapture, recognition_key, summarize_match
+from recordings import Recorder, MatchCapture, recognition_key, summarize_match, write_json
 
 
 class ArchiveTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class ArchiveTests(unittest.TestCase):
             self.db.clear()
         return {'available':True}
 
-    def sample(self):
+    def sample(self,*,pending=False):
         game=MatchCapture(self.rec.root,'19.2')
         for t in (100,103,106):
             game.frame('3-1',t,Image.new('RGB',(640,360),'orange'))
@@ -62,6 +63,9 @@ class ArchiveTests(unittest.TestCase):
         row['review']={'verdict':'승리','summary':'테스트','image':'forbidden','factors':[{'captureNumber':1}]}
         row['reviewFrames']=['first']
         row['apiKey']='forbidden'
+        if not pending:
+            m['autoPending']=False
+            write_json(self.rec.root/game.id/'match.json',m)
         return m
 
     def test_no_login_no_network_no_disk(self):
@@ -143,10 +147,13 @@ class ArchiveTests(unittest.TestCase):
             rec._cloud_batch(game.id, targets)
         coach.assert_called_once()
         backend.WindowFrames.assert_not_called()
-        self.assertIn(game.id, self.db)
+        # The real worker hands off to the board pass before the first upload.
+        self.assertNotIn(game.id, self.db)
+        rec.processing=None
         match = rec.match(game.id)
         rec._archive_review(match, {'groups': {str(i): {'bars': [6, 6]} for i in targets},
                                     'evidenceKey': recognition_key(match)})
+        self.assertIn(game.id, self.db)
         reopened = self.restart()
         reopened.vault.connect('a'*64)
         restored = reopened.match(game.id)
@@ -183,6 +190,484 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(self.v.permitted())
             self.assertFalse(list(self.root.iterdir()))
         self.assertFalse(self.v.token)
+
+    def completed(self):
+        m=self.sample()
+        m['autoPending']=False
+        write_json(self.rec.root/m['id']/'match.json',m)
+        return m,{'groups':{'1':{'bars':[6,5]}},'evidenceKey':recognition_key(m)}
+
+    def test_outage_merges_finished_boards_without_retry_storm(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        ident=match['id']
+        self.v.transport=Mock(side_effect=OSError())
+        with patch('cloud_archive.time.monotonic',return_value=100):
+            self.rec._archive_review(match)
+            self.assertFalse(self.v.snapshot()['pendingBoards'])
+            self.rec._archive_review(match,units)
+            self.rec._archive_review(match,units)
+            self.rec._archive_review(match)
+            state=self.rec.status()['vault']
+            self.assertEqual(state['pendingUploads'],1)
+            self.assertTrue(state['pendingBoards'])
+            self.assertEqual(state['retryAfter'],5)
+            self.assertNotIn('bars',str(state))
+            self.assertTrue(self.rec.review_busy())
+            self.assertIn('메모리',self.rec.close_warning())
+            self.assertFalse(self.v.permitted())
+            backend=Mock()
+            self.rec._capture(backend,77)
+            backend.WindowFrames.assert_not_called()
+            self.assertEqual(self.rec.root.active,ident)
+            self.v.retry_if_due()
+            self.assertEqual(self.v.transport.call_count,1)
+        with patch('cloud_archive.time.monotonic',return_value=105):
+            self.v.retry_if_due()
+            self.assertEqual(self.v.transport.call_count,2)
+            self.assertEqual(self.v.snapshot()['retryAfter'],15)
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertFalse(self.rec.review_busy())
+        self.assertFalse(self.rec.close_warning())
+        self.assertEqual(self.rec.status()['vault']['pendingUploads'],0)
+        self.assertTrue(self.rec.history()['matches'][0]['hasBoards'])
+        self.assertEqual(ca.decode(self.db[ident][1],ident)['boards']['groups'],units['groups'])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_failed_board_ack_does_not_mark_older_report_as_complete(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.rec._archive_review(match)
+        self.assertTrue(self.rec.history()['matches'][0]['savedReview'])
+        snapshots=[]
+        def lose_ack(path,token,payload,headers):
+            snapshots.append(self.v.snapshot())
+            self.transport(path,token,payload,headers)
+            raise TimeoutError()
+        self.v.transport=lose_ack
+        self.rec._archive_review(match,units)
+        self.assertTrue(snapshots[0]['retrying'])
+        row=self.rec.history()['matches'][0]
+        self.assertTrue(row['uploadPending'])
+        self.assertFalse(row.get('savedReview') or row.get('hasBoards'))
+        self.v.transport=self.transport
+        self.v.action({'action':'refresh'})
+        self.assertEqual(len(self.db),1)
+        self.assertFalse(self.v.pending)
+        self.assertTrue(self.rec.history()['matches'][0]['hasBoards'])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_quota_suspends_capture_then_recorder_retries_even_with_tft_closed(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock(side_effect=ca.StorageError(ca.FULL))
+        with patch('cloud_archive.time.monotonic',return_value=20):
+            self.rec._archive_review(match,units)
+            self.assertEqual(self.v.snapshot()['retryAfter'],300)
+        with patch('cloud_archive.time.monotonic',return_value=319):
+            self.v.retry_if_due()
+            self.assertFalse(self.v.permitted())
+            self.assertEqual(self.v.transport.call_count,1)
+        self.rec.enabled=False
+        self.v.transport=self.transport
+        with patch('cloud_archive.time.monotonic',return_value=320), \
+                patch.object(self.rec,'_wait',side_effect=lambda _:self.rec.shutdown.set()):
+            self.rec._run()
+        self.assertFalse(self.v.pending)
+        self.assertIn(match['id'],self.db)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_bad_ack_and_logout_require_explicit_discard(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock(return_value={'created':True,'available':'yes'})
+        self.rec._archive_review(match,units)
+        self.assertFalse(self.v.saved)
+        self.assertTrue(self.v.pending)
+        with self.assertRaises(ValueError):
+            self.v.action(dict(action='logout'))
+        with self.assertRaises(ValueError):
+            self.v.action(dict(action='logout',discardPending=1))
+        self.assertEqual(self.v.transport.call_count,1)
+        self.v.action(dict(action='logout',discardPending=True))
+        self.assertFalse(self.v.pending or self.rec.root.size or self.v.token)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_quota_retry_probes_without_resending_bytes_while_full(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock(side_effect=ca.StorageError(ca.FULL))
+        self.rec._archive_review(match,units)
+        self.v.transport=Mock(return_value={'available':False})
+        self.v.action({'action':'retry'})
+        self.v.transport.assert_called_once_with('/check','a'*64)
+        self.assertTrue(self.v.pending)
+        self.assertFalse(self.v.available)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_invalid_catalog_and_preview_cannot_prevent_review_or_board_upload(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        with patch.object(ca,'dictionary',side_effect=KeyError('missing')), \
+                patch.object(ca,'samples',side_effect=ValueError('bad crop')):
+            self.rec._archive_review(match,units,{'set':19})
+        loaded=ca.decode(self.db[match['id']][1],match['id'])
+        self.assertEqual(loaded['samples'],[])
+        self.assertEqual(loaded['boards']['groups'],units['groups'])
+        self.assertTrue(loaded['record']['groups'][0]['review'])
+
+    def test_stale_server_ack_never_unlocks_next_capture(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock(return_value={'created':1,'available':True})
+        self.rec._archive_review(match,units)
+        self.assertFalse(self.v.saved or self.v.permitted())
+        self.assertTrue(self.v.snapshot()['uploadBlocked'])
+        self.assertTrue(self.rec.close_warning())
+        self.assertIn(ca.EXPIRED,self.v.problem)
+
+    def test_expired_token_recovery_requires_server_confirmed_owner(self):
+        sent=[]
+        owners={'a':'1','b':'2','c':'','d':'1'}
+        def send(path,token,payload=None,headers=None):
+            if path=='/list':
+                return dict(rows=[],available=True,vaultBinding=owners[token[0]]*64)
+            self.assertEqual(path,'/save')
+            if token=='a'*64:
+                raise ca.StorageError(ca.NO_AUTH)
+            sent.append(token)
+            return self.transport(path,'a'*64,payload,headers)
+        self.v.transport=send
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.rec._archive_review(match,units)
+        self.assertFalse(self.v.token or self.rec.root.size or self.rec.matches())
+        self.assertTrue(self.v.snapshot()['uploadBlocked'])
+        self.assertNotIn('1'*64,str(self.v.snapshot()))
+        for other in ('b','c'):
+            with self.assertRaises(ca.StorageError):
+                self.v.connect(other*64)
+            self.v.retry_if_due(force=True)
+            self.assertFalse(self.v.token or sent)
+        self.v.connect('d'*64)
+        self.assertEqual(sent,['d'*64])
+        self.assertFalse(self.v.pending)
+        self.assertIn(match['id'],self.db)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_pending_upload_cannot_replay_revoked_statistics_or_study(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        code='B'*12
+        self.v.account_code=code
+        self.v.start_diagnostics(match['id'])
+        self.v.study=True
+        units['_study']=[['sample']]
+        self.v.transport=Mock(side_effect=TimeoutError())
+        with patch.object(self.v,'incident'), patch.object(ca,'dictionary',return_value={}):
+            self.rec._archive_review(match,units,{'set':19,'dataVersion':'1'})
+        self.assertTrue(self.v.pending.diagnostic and self.v.pending.study)
+        def send(path,token,payload=None,headers=None):
+            if path=='/participation':
+                return {'study':False,'accountCode':''}
+            self.assertEqual(path,'/save')
+            self.assertNotIn('X-Account-Stats',headers)
+            self.assertNotIn('sample',str(ca.decode(payload,match['id'])['boards']))
+            return self.transport(path,token,payload,headers)
+        self.v.transport=send
+        for terms in (ca.STUDY,ca.ACCOUNT):
+            self.v.action(dict(action='participation',terms=terms,enable=False))
+        self.assertFalse(self.v.pending.diagnostic or self.v.pending.study)
+        self.v.action({'action':'retry'})
+        self.assertFalse(self.v.pending)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_oversize_does_not_spill_or_spin_and_discard_releases_gate(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock()
+        with patch.object(ca,'encode',return_value=bytes(ca.LIMIT+1)):
+            self.rec._archive_review(match,units)
+        self.assertTrue(self.v.snapshot()['uploadBlocked'])
+        self.assertFalse(self.v.pending.raw)
+        self.v.retry_if_due(force=True)
+        self.v.transport.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.v.action({'action':'discard'})
+        self.v.action({'action':'discard','confirm':'DISCARD'})
+        self.assertFalse(self.v.pending or self.rec.root.size)
+        self.assertTrue(self.v.token)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_next_game_cannot_replace_auto_review_before_worker_or_while_processing(self):
+        self.v.connect('a'*64)
+        self.rec.auto_analyze=True
+        self.rec.provider='builtin'
+        match=self.sample(pending=True)
+        self.assertFalse(self.rec._start_signal(1,Mock()))
+        match['autoPending']=False
+        write_json(self.rec.root/match['id']/'match.json',match)
+        self.rec.processing=(match['id'],1)
+        self.assertFalse(self.rec._start_signal(2,Mock()))
+        self.rec.processing=None
+        self.rec._unit_resume=[match['id'],recognition_key(match)]
+        self.assertFalse(self.rec._start_signal(3,Mock()))
+        self.rec._unit_resume=None
+        self.assertTrue(self.rec._start_signal(4,Mock()))
+
+    def test_updater_waits_for_unclaimed_review_and_retry_of_report_only(self):
+        import desktop
+        self.v.connect('a'*64)
+        self.rec.auto_analyze=True
+        self.rec.provider='builtin'
+        match=self.sample(pending=True)
+        with patch.object(desktop.game_window,'find_tft_window',return_value=None) as find:
+            self.assertTrue(desktop.update_hold(self.rec))
+            match['autoPending']=False
+            write_json(self.rec.root/match['id']/'match.json',match)
+            self.v.transport=Mock(side_effect=TimeoutError())
+            self.rec._archive_review(match)
+            self.assertTrue(desktop.update_hold(self.rec))
+            self.assertFalse(self.v.snapshot()['pendingBoards'])
+            find.assert_not_called()
+            self.v.transport=self.transport
+            self.v.action({'action':'retry'})
+            self.assertFalse(desktop.update_hold(self.rec))
+            self.assertTrue(self.rec.history()['matches'][0]['savedReview'])
+            self.assertFalse(self.rec.history()['matches'][0]['hasBoards'])
+
+    def test_interactive_login_retries_after_browser_callback_finishes(self):
+        sent=[]
+        def send(path,token='',payload=None,headers=None):
+            if path=='/list':
+                return dict(rows=[],available=True,vaultBinding='f'*64)
+            if path=='/challenge':
+                return {}
+            if path=='/login':
+                return {'token':'b'*64}
+            self.assertEqual(path,'/save')
+            if token=='a'*64:
+                raise ca.StorageError(ca.NO_AUTH)
+            self.assertFalse(self.v.busy)
+            sent.append(token)
+            return self.transport(path,'a'*64,payload,headers)
+        self.v.transport=send
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.rec._archive_review(match,units)
+        def finish(challenge,complete,cancel):
+            complete({})
+            self.assertTrue(self.v.busy)
+            self.assertFalse(sent)
+        self.v.busy=True
+        with patch('google_login.authenticate',side_effect=finish):
+            self.v.login(False)
+        self.assertEqual(sent,['b'*64])
+        self.assertFalse(self.v.pending)
+        self.assertTrue(self.rec.matches()[0]['hasBoards'])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def timeline(self,stages):
+        game=MatchCapture(self.rec.root,'19.2')
+        frame=Image.new('RGB',(640,360),'orange')
+        for i,stage in enumerate(stages):
+            for t in (100,103,120,136):
+                game.frame(stage,t+50*i,frame)
+        game.finish(True,True)
+        return self.rec.match(game.id)
+
+    def test_automatic_failure_preserves_timing_and_full_analysis_can_replace_it(self):
+        self.v.connect('a'*64)
+        match=self.timeline(('3-1','3-2'))
+        self.rec._archive_review(match)
+        self.assertFalse(self.db)
+        match['autoPending']=False
+        for group in match['groups']:
+            group['reviewFailed']=True
+        write_json(self.rec.root/match['id']/'match.json',match)
+        self.rec._archive_review(match)
+        row=self.rec.matches()[0]
+        self.assertTrue(row['partialReview'])
+        self.assertEqual(row['analysisError'],ca.PARTIAL)
+        self.assertEqual(row['analyzed'],0)
+        loaded=ca.decode(self.db[match['id']][1],match['id'])['record']
+        self.assertTrue(loaded['partialReview'])
+        self.assertEqual([g['elapsedSeconds'] for g in loaded['groups']],[0,50])
+        self.assertNotIn('captureTimes',str(loaded))
+        self.assertFalse(any(g.get('review') for g in loaded['groups']))
+        match['groups'][0]['review']={'verdict':'승리','summary':'재분석 성공'}
+        self.rec._archive_review(match)
+        loaded=ca.decode(self.db[match['id']][1],match['id'])['record']
+        self.assertNotIn('partialReview',loaded)
+        self.assertEqual(loaded['groups'][0]['review']['summary'],'재분석 성공')
+        self.assertEqual(len(self.db),1)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_unreadable_stages_require_verified_postgame_snapshot_and_no_data_leak(self):
+        self.v.connect('a'*64)
+        match=self.timeline((None,None,None))
+        self.assertFalse(match['autoPending'])
+        self.assertGreaterEqual(len(match['groups']),2)
+        self.rec._archive_review(match)
+        self.assertFalse(self.db)
+        write_json(self.rec.root/match['id']/'end-boards.json',[[{'id':'not-to-send'}]])
+        self.rec.auto_analyze=False
+        self.rec._archive_review(match)
+        self.assertFalse(self.db)
+        self.rec.auto_analyze=True
+        self.rec._snapshots[match['id']]=None
+        with patch.object(self.rec,'unit_review',return_value={}):
+            self.assertTrue(self.rec._run_unit_task())
+        loaded=ca.decode(self.db[match['id']][1],match['id'])
+        self.assertTrue(loaded['record']['partialReview'])
+        self.assertNotIn('not-to-send',str(loaded))
+        self.assertEqual(loaded['samples'],[])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_no_quota_slot_for_pregame_or_short_unconfirmed_recording(self):
+        self.v.connect('a'*64)
+        for stages in (('1-1','1-2'),('2-1',),('2-1','4-2'),(None,None)):
+            match=self.timeline(stages)
+            match['autoPending']=False
+            self.rec._archive_review(match)
+            self.assertFalse(self.db)
+            self.assertFalse(self.v.pending)
+
+    def test_concurrent_retry_and_auto_save_share_one_ack_and_status_never_waits(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        self.v.transport=Mock(side_effect=OSError())
+        self.rec._archive_review(match,units)
+        entered=threading.Event()
+        release=threading.Event()
+        def send(*args,**kwargs):
+            entered.set()
+            release.wait(3)
+            return self.transport(*args,**kwargs)
+        self.v.transport=Mock(side_effect=send)
+        manual=threading.Thread(target=self.v.action,args=({'action':'retry'},))
+        auto=threading.Thread(target=self.v.retry_if_due,kwargs={'force':True})
+        manual.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            auto.start()
+            self.assertTrue(self.rec.status()['vault']['retrying'])
+            self.assertTrue(self.rec.close_warning())
+            self.assertTrue(self.rec.matches()[0]['uploadPending'])
+        finally:
+            release.set()
+            manual.join(3)
+            if auto.ident is not None:
+                auto.join(3)
+        self.assertFalse(manual.is_alive() or auto.is_alive())
+        self.assertEqual(self.v.transport.call_count,1)
+        self.assertFalse(self.v.pending)
+        self.assertIn(match['id'],self.db)
+
+    def test_first_401_only_after_every_round_and_board_pass(self):
+        self.v.connect('a'*64)
+        match=self.timeline(('3-1','3-2','3-3'))
+        rec=self.rec
+        rec.provider='builtin'
+        rec.auto_analyze=True
+        sent=[]
+        def expired(path,token,payload,headers):
+            self.assertEqual(path,'/save')
+            sent.append(ca.decode(payload,match['id']))
+            raise ca.StorageError(ca.NO_AUTH)
+        def boards(_rec,identifier,_data,_snapshot):
+            finished=rec.match(identifier)
+            self.assertFalse(sent or finished['autoPending'])
+            self.assertTrue(all(g['review'] for g in finished['groups']))
+            return {'groups':{str(g['index']):{'bars':[4,5]} for g in finished['groups']},
+                    'evidenceKey':recognition_key(finished)}
+        self.v.transport=expired
+        with patch.object(rec,'_prepare_group',return_value=({'summary':'완료'},['first'])) as analyze, \
+                patch('catalog.load',return_value={}),patch('unit_evidence.cached',side_effect=boards) as detect, \
+                patch.object(rec.analysis_wake,'wait',side_effect=lambda _:rec.shutdown.set()):
+            rec._review_queue()
+        self.assertEqual(analyze.call_count,3)
+        self.assertEqual(detect.call_count,1)
+        self.assertEqual(len(sent),1)
+        self.assertFalse(self.v.token or rec.root.size)
+        self.assertTrue(self.v.pending.boards)
+        self.assertEqual(len(sent[0]['boards']['groups']),3)
+        self.assertTrue(all(g['review'] for g in sent[0]['record']['groups']))
+        self.assertEqual(ca.decode(self.v.pending.raw,match['id']),sent[0])
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_missing_or_failed_board_pass_still_saves_all_reports(self):
+        self.v.connect('a'*64)
+        for error in (None,ValueError('no model')):
+            match,units=self.completed()
+            self.rec._unit_resume=[match['id'],units['evidenceKey']]
+            with patch.object(self.rec,'unit_review',return_value={},side_effect=error):
+                self.assertTrue(self.rec._run_unit_task())
+            loaded=ca.decode(self.db[match['id']][1],match['id'])
+            self.assertTrue(loaded['record']['groups'][0]['review'])
+            self.assertFalse(loaded['boards'])
+            self.assertFalse(self.rec.review_busy())
+
+    def test_manual_and_ui_reads_do_not_send_half_analyzed_records(self):
+        self.v.connect('a'*64)
+        m=self.timeline(('3-1','3-2'))
+        self.rec.queue_builtin(m['id'])
+        self.assertFalse(self.rec.match(m['id'])['autoPending'])
+        m['autoPending']=False
+        m['groups'][0]['review']={'summary':'첫 라운드만 완료'}
+        self.v.transport=Mock(side_effect=ca.StorageError(ca.NO_AUTH))
+        self.rec._archive_review(m,{'groups':{'1':{}},'evidenceKey':recognition_key(m)})
+        self.v.transport.assert_not_called()
+        self.assertTrue(self.rec.root.size)
+
+    def test_401_on_lookup_or_probe_cannot_erase_live_or_unclaimed_frames(self):
+        self.v.connect('a'*64)
+        match=self.sample(pending=True)
+        old='c'*32
+        self.v.rows[old]=dict(id=old,expires=time.time()+60)
+        self.v.transport=Mock(side_effect=ca.StorageError(ca.NO_AUTH))
+        self.v.last_check=-100
+        for active in (True,False):
+            self.rec.active=active
+            self.assertFalse(self.v.permitted())
+            self.assertIsNone(self.v.load(old))
+            for op in ('logout','delete','refresh'):
+                with self.assertRaises(ValueError):
+                    self.v.action({'action':op,'confirm':'DELETE'})
+            self.assertEqual(self.rec.root.active,match['id'])
+            self.assertTrue(self.rec.root.size)
+        self.v.transport.assert_not_called()
+
+    def test_oversized_promotion_keeps_prior_retryable_packet(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(m)
+        prior=self.v.pending
+        with patch.object(ca,'encode',return_value=bytes(ca.LIMIT+1)):
+            self.rec._archive_review(m,units)
+        self.assertIs(self.v.pending,prior)
+        self.assertTrue(prior.raw)
+        self.assertFalse(prior.blocked)
+        self.assertFalse(prior.boards)
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(self.db[m['id']][1],prior.raw)
+        self.assertFalse(self.v.pending)
+
+    def test_first_oversized_board_preserves_report_only(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        encode=ca.encode
+        def oversized(match,board,catalog,crops):
+            return bytes(ca.LIMIT+1) if board else encode(match,board,catalog,crops)
+        with patch.object(ca,'encode',side_effect=oversized):
+            self.rec._archive_review(m,units)
+        restored=ca.decode(self.db[m['id']][1],m['id'])
+        self.assertTrue(restored['record']['groups'][0]['review'])
+        self.assertFalse(restored['boards'] or self.v.pending)
+        self.assertTrue(self.v.rows[m['id']]['boardUnavailable'])
 
     def test_quick_start_requires_explicit_choice_and_fresh_defaults(self):
         choice=dict(action='login',terms=ca.TERMS,agree=True,remember=True,quickStart='personal-v1',autoLaunch=True)

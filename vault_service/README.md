@@ -4,6 +4,8 @@ Windows 앱의 자동 기록만 처리합니다. 계정 보관과 익명 베타 
 
 ## 구성
 
+복기 보관함 서버를 먼저 배포한 뒤 새 Windows 앱을 배포합니다. 로그인한 사용자의 `/list` 응답은 계정별 임의 값 `vaultBinding`을 포함합니다. 앱이 저장을 재시도할 때 같은 계정으로 재로그인했는지 확인하기 위한 값입니다. 접근 권한은 매 요청마다 유효한 세션으로 확인합니다. 계정을 삭제하거나 만료된 계정을 정리할 때 이 값도 삭제합니다. 구버전 서버에서 계정 일치를 확인할 수 없으면 다른 세션으로 전송하지 않습니다.
+
 - Google Auth Platform에서 OpenID 기본 정보만 사용하는 웹 클라이언트를 만듭니다. Google 로그인 버튼을 표시하는 앱의 독립 로그인 페이지에 맞춰 승인된 JavaScript 원본에 `http://localhost` 및 `http://localhost:8747`을 등록합니다. UI는 헥스노트 내부 WebView가 아닌 기본 브라우저에서 열립니다. 외부 베타 사용자는 Google 콘솔의 대상 범위와 테스트 사용자 목록을 확인합니다.
 - `vault_service`에서 `pnpm install --frozen-lockfile` 후 `node --test worker.test.mjs`를 실행합니다. Wrangler 설정의 계정 및 무료 플랜을 확인하고 `wrangler deploy`로 배포합니다. Google 콘솔의 공개 웹 클라이언트 ID만 `wrangler secret put GOOGLE_CLIENT_ID` 입력창에 넣습니다. 클라이언트 비밀키가 필요하지 않습니다.
 - `https://hexnote-vault.hexnote.workers.dev/health`에서 ready가 true인지 확인합니다. 이 값은 설정 유무만 뜻합니다. 실제 Google 로그인, 본인 보관함 재조회, 로그아웃 및 승인된 테스트 계정 삭제까지 별도로 점검합니다. 서비스 설정이 없으면 신규 로그인과 보고서 전송은 차단됩니다.

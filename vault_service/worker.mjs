@@ -113,6 +113,7 @@ export class Vault{
     ops.init(this.sql);
     this.sql.exec('CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY,until INTEGER);'+
       'CREATE TABLE IF NOT EXISTS members(owner TEXT PRIMARY KEY,terms TEXT,agreed INTEGER);'+
+      'CREATE TABLE IF NOT EXISTS recovery_bindings(owner TEXT PRIMARY KEY,binding TEXT);'+
       'CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,owner TEXT,until INTEGER);'+
       'CREATE TABLE IF NOT EXISTS reports(owner TEXT,id TEXT,created INTEGER,info TEXT,data BLOB,PRIMARY KEY(owner,id));'+
       'CREATE INDEX IF NOT EXISTS expiry ON reports(created);'+
@@ -135,6 +136,7 @@ export class Vault{
     this.sql.exec('DELETE FROM members WHERE agreed<=? AND owner NOT IN (SELECT owner FROM sessions) AND owner NOT IN (SELECT owner FROM reports)',now-30*DAY);
     this.sql.exec('DELETE FROM participation WHERE owner NOT IN (SELECT owner FROM members)');
     this.sql.exec('DELETE FROM diagnostics_consent WHERE owner NOT IN (SELECT owner FROM members)');
+    this.sql.exec('DELETE FROM recovery_bindings WHERE owner NOT IN (SELECT owner FROM members)');
     ops.clean(this.sql,now);
     this.sql.exec('DELETE FROM seen_notice WHERE owner NOT IN (SELECT owner FROM members)');
   }
@@ -251,13 +253,20 @@ export class Vault{
       const beta=!!this.one('SELECT 1 FROM diagnostics_consent WHERE owner=? AND terms=?',who,BETA);
       const seen=this.one('SELECT 1 FROM seen_notice WHERE owner=? AND version=?',who,NOTICE);
       if(!seen && consent && beta)this.sql.exec('INSERT OR REPLACE INTO seen_notice VALUES(?,?)',who,NOTICE);
-      return reply(200,{rows,available:enough,...ops.info(this,who),study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA,
+      // Scope the retry of an unsent review to one membership, even across
+      // account deletion. This opaque value cannot authorize any requests.
+      let vaultBinding=this.one('SELECT binding FROM recovery_bindings WHERE owner=?',who)?.binding;
+      if(!vaultBinding){
+        vaultBinding=random();
+        this.sql.exec('INSERT INTO recovery_bindings VALUES(?,?)',who,vaultBinding);
+      }
+      return reply(200,{rows,vaultBinding,available:enough,...ops.info(this,who),study:!!consent,studyTerms:STUDY,beta,betaTerms:BETA,
         pendingNotice:!seen && !(consent && beta)?NOTICE:null});
     }
     if(path==='/logout'){this.sql.exec('DELETE FROM sessions WHERE key=?',key);return reply(200)}
     if(path==='/delete'){
       this.store.transactionSync(()=>{
-        for(const table of ['ops_pref','ops_games','ops_events','sessions','reports','study','participation','diagnostics_consent','seen_notice','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
+        for(const table of ['ops_pref','ops_games','ops_events','sessions','reports','study','participation','diagnostics_consent','seen_notice','recovery_bindings','members'])this.sql.exec('DELETE FROM '+table+' WHERE owner=?',who);
       });
       return reply(200);
     }

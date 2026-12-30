@@ -276,6 +276,13 @@
             </ol>
             <p class="fine">기본 복기는 무료로 PC에서 처리해요. 통계 공유와 연구 참여는 선택이에요.</p>
           </details>
+          <section id="pending-upload" aria-labelledby="pending-title" hidden>
+            <strong id="pending-title">복기 저장 대기 중</strong>
+            <p id="pending-message" role="status"></p>
+            <small id="pending-retry"></small>
+            <button type="button" id="upload-retry" class="secondary">지금 다시 저장</button>
+            <button type="button" id="upload-discard" class="secondary" hidden>대기 중인 복기 삭제</button>
+          </section>
           <p class="fine analysis-failed" id="archive-alert" role="alert" hidden></p>
           <p id="recorder-status" class="fine" role="status"></p>
           <div class="history-heading">

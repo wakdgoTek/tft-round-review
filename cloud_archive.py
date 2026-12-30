@@ -1,9 +1,11 @@
 """Google-scoped server archive. No photo cache, offline DB or retry files."""
 import base64
 import contextlib
+from dataclasses import dataclass
 from http.client import HTTPSConnection, HTTPException
 import io
 import json
+import math
 import re
 import secrets
 import threading
@@ -30,10 +32,38 @@ def account_code(value):
 
 
 LIMIT = 512 * 1024
+DECODE_LIMIT = 8 * 1024 * 1024
+STUDY_LIMIT = 24 * 1024
+RETRY_DELAYS = (5, 15, 60, 180, 300)
 NETWORK = (OSError, HTTPException, ValueError, KeyError, TypeError, zlib.error)
 OFFLINE = '서버에 연결할 수 없어요. PC에 저장하지 않습니다.'
 FULL = '무료 보관 한도에 도달해 새 기록을 중지했어요.'
 NO_AUTH = '로그인이 만료됐어요. Google로 다시 연결하세요.'
+HOLD = '복기 한 판을 메모리에 보관 중이에요. 저장될 때까지 앱을 열어 주세요. 새 기록은 잠시 멈춥니다.'
+TOO_LARGE = '한 경기의 보관 용량을 초과했어요.'
+PACK_FAILED = '복기 데이터를 저장 가능한 형식으로 변환하지 못했어요.'
+EXPIRED = '기존 경기의 서버 보관 기간이 끝나 추가로 저장할 수 없어요.'
+PARTIAL = '부분 기록 · 분석된 라운드 없음'
+
+
+@dataclass(repr=False)
+class PendingUpload:
+    """One replaceable server packet, never full frames, credentials or a disk spool."""
+    ident: str
+    key: str
+    boards: bool
+    binding: str
+    analyzed: int
+    raw: bytes = b''
+    metadata: str = ''
+    diagnostic: str = ''
+    study: bytes = b''
+    failures: int = 0
+    retry_at: float = 0
+    retrying: bool = False
+    blocked: bool = False
+    partial: bool = False
+    quota_wait: bool = False
 
 
 def valid_choices(choices):
@@ -56,7 +86,7 @@ def exchange(path, token='', payload=None, headers=None):
         conn.request('POST',path,body,dict(h,**(headers or {})))
         r=conn.getresponse()
         if r.status!=200:
-            raise StorageError({401:NO_AUTH,403:'약관을 다시 확인하세요.',413:'한 경기의 보관 용량을 초과했어요.',
+            raise StorageError({401:NO_AUTH,403:'약관을 다시 확인하세요.',410:EXPIRED,413:TOO_LARGE,
                 429:'요청이 많아요. 잠시 후 다시 확인하세요.',507:FULL,
                 503:'Google 로그인 서비스가 아직 준비되지 않았어요.'}.get(r.status,OFFLINE))
         raw=r.read(2*1024*1024+1)
@@ -155,20 +185,50 @@ def samples(match,units,folder,paused):
 
 def encode(match,units,catalog,crops):
     record=record_for_storage(match)
+    if match.get('partialReview'):
+        record.update(partialReview=True,analysisError=PARTIAL)
+        for dest,source in zip(record['groups'],match['groups']):
+            if 'elapsedSeconds' in source:
+                dest['elapsedSeconds']=source['elapsedSeconds']
     boards=fields(units or {},'groups final patch version catalogRevision evidenceKey revision lineupRevision')
     if boards and catalog:
         boards['dictionary']=dictionary(catalog)
     # Clean structured reports before attaching the strictly bounded JPEG samples.
     packet=clean({'record':record,'boards':boards})
     packet['samples']=crops
-    return zlib.compress(json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode(),3)
+    payload=json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
+    if len(payload)>DECODE_LIMIT:
+        raise StorageError(TOO_LARGE)
+    return zlib.compress(payload,3)
+
+
+def server_packet(match,units,catalog,crops):
+    """Protect reports and boards from optional previews or unusable patch references."""
+    variants=[]
+    if crops:
+        variants.append((catalog,crops))
+    if units and catalog:
+        variants.append((catalog,[]))
+    variants.append((None,[]))
+    for reference,images in variants:
+        try:
+            raw=encode(match,units,reference,images)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
+            if not reference and not images:
+                if isinstance(exc,StorageError):
+                    raise
+                raise StorageError(PACK_FAILED) from exc
+            continue
+        if len(raw)<=LIMIT:
+            return raw,len(images)
+    raise StorageError(TOO_LARGE)
 
 
 def decode(raw,ident):
     if len(raw)>LIMIT:
         raise StorageError('보관된 경기 크기를 확인하세요.')
     z=zlib.decompressobj()
-    value=z.decompress(raw,8*1024*1024)
+    value=z.decompress(raw,DECODE_LIMIT)
     if not z.eof or z.unused_data:
         raise StorageError('보관된 경기를 읽을 수 없어요.')
     result=json.loads(value)
@@ -200,6 +260,8 @@ class CloudArchive:
         self.last_check=0
         self.rows={}
         self.saved=self.units_saved=self.cached=None
+        self.binding=''
+        self.pending=None
         self.cancel=threading.Event()
 
     def quick_start_available(self):
@@ -207,12 +269,17 @@ class CloudArchive:
                 and not self.rec.settings.exists())
 
     def snapshot(self):
+        item=self.pending
+        blocked=bool(item and (item.blocked or not self.token))
+        after=None if not item or blocked or item.retrying else max(0,math.ceil(item.retry_at-time.monotonic()))
         return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
+                    pendingUploads=int(item is not None),pendingBoards=bool(item and item.boards),
+                    retrying=bool(item and item.retrying),retryAfter=after,uploadBlocked=blocked,
                     accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
                     study=self.study,studyMessage=self.study_message,quickStart=self.quick_start_available(),
                     setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id)
 
-    def reset(self):
+    def reset(self, *, keep_pending=False):
         self.rec.beta.reset(0)
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
@@ -227,6 +294,13 @@ class CloudArchive:
         self.study=False
         self.study_message=''
         self.token=''
+        self.binding=''
+        if not keep_pending:
+            self.pending=None
+        elif self.pending:
+            # Optional uploads never survive sign-out or a revoked grant.
+            self.pending.diagnostic=''
+            self.pending.study=b''
         self.available=False
         self.last_check=0
         self.rec.root.clear()
@@ -238,9 +312,13 @@ class CloudArchive:
         self.problem=str(exc) if isinstance(exc,StorageError) else OFFLINE
         self.available=False
         if self.problem==NO_AUTH:
-            self.reset()
+            # Drop all frames and cached account data. The compact upload
+            # remains sealed off until the server confirms the same owner.
+            self.reset(keep_pending=True)
             with contextlib.suppress(OSError):
                 self.credentials.remove()
+        if self.pending:
+            self.problem+=(' 복기를 메모리에만 보관하고 새 기록을 잠시 멈췄어요.' if self.pending.blocked else ' '+HOLD)
 
     def beta_consent(self, enabled):
         with self.mutex:
@@ -261,6 +339,15 @@ class CloudArchive:
         if not re.fullmatch('[a-f0-9]{64}',token):
             raise StorageError(NO_AUTH)
         data=self.transport('/list',token)
+        if not isinstance(data,dict) or type(data.get('available')) is not bool or not isinstance(data.get('rows'),list):
+            raise StorageError(OFFLINE)
+        binding=data.get('vaultBinding')
+        if not isinstance(binding,str) or not re.fullmatch('[a-f0-9]{64}',binding):
+            binding=''
+        if self.pending:
+            if ((self.token!=token and not (binding and binding==self.pending.binding))
+                    or (binding and self.pending.binding and binding!=self.pending.binding)):
+                raise StorageError('저장 대기 중인 경기를 기록한 Google 계정으로 다시 연결해 주세요.')
         rows={}
         for r in data['rows']:
             info=json.loads(base64.b64decode(r['info'],validate=True))
@@ -269,7 +356,8 @@ class CloudArchive:
         if opt_ins and (self.cancel.is_set() or self.rec.shutdown.is_set()):
             raise StorageError('로그인이 취소됐어요.')
         if self.token!=token:
-            self.reset()
+            self.reset(keep_pending=True)
+        self.binding=binding
         self.rows=rows
         self.study=data.get('study') is True and data.get('studyTerms')==STUDY
         beta=data.get('beta') is True and data.get('betaTerms')==BETA
@@ -302,6 +390,17 @@ class CloudArchive:
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
+        if self.pending:
+            if self.binding and not self.pending.binding:
+                self.pending.binding=self.binding
+            if not self.study:
+                self.pending.study=b''
+            if not self.account_code or self.account_match!=(self.pending.ident,self.account_code):
+                self.pending.diagnostic=''
+            self.available=False
+            self.problem=HOLD
+            self.pending.retry_at=0
+            self.retry_if_due()
         self.last_check=time.monotonic()
         self.rec.wake.set()
 
@@ -324,7 +423,11 @@ class CloudArchive:
                     token=self.transport('/login',payload=dict(data,notice=NOTICE2))['token']
                     if self.cancel.is_set() or self.rec.shutdown.is_set():
                         raise StorageError('로그인이 취소됐어요.')
-                    self.connect(token,opt_ins,interactive=True)
+                    try:
+                        self.connect(token,opt_ins,interactive=True)
+                    except StorageError as exc:
+                        self.fail(exc)
+                        raise
                     try:
                         self.credentials.remove()
                         if remember:
@@ -339,12 +442,17 @@ class CloudArchive:
                         except (OSError, ValueError):
                             self.setup_notice+=' 자동 실행을 켜지 못했어요. 게임 전에 헥스노트를 직접 열어 주세요.'
             google_login.authenticate(challenge,complete,self.cancel)
-            if not self.token:
+            if not self.token and not self.problem:
                 self.problem='로그인이 취소되었거나 시간이 지났어요. 다시 시도하세요.'
         except NETWORK as exc:
             self.fail(exc)
         finally:
             self.busy=False
+            # connect() cannot send inside the interactive login callback.
+            # Finish authentication before retrying the recovered packet.
+            if self.token and self.pending and not self.cancel.is_set():
+                self.retry_if_due()
+                self.rec.wake.set()
 
     def _notice(self, payload):
         # The UI handle is random, local and invalidated on account changes.
@@ -388,6 +496,8 @@ class CloudArchive:
         with self.mutex:
             if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
                 raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
+            if op in ('logout','delete','refresh') and self._review_in_progress():
+                raise ValueError('기록과 복기가 끝나면 다시 시도하세요.')
             if op in ('notice-seen','notice-accept'):
                 try:
                     return self._notice(payload)
@@ -413,7 +523,21 @@ class CloudArchive:
                 self.cancel.clear()
                 self.busy=True
                 threading.Thread(target=self.login,args=(remember,launch,tuple(opt_ins)),daemon=True).start()
+            elif op=='discard' and self.pending and payload.get('confirm')=='DISCARD':
+                self.pending=None
+                self.account_match=None
+                self.rec.root.clear()
+                self.rec._preview.cache_clear()
+                self.rec._listed.cache_clear()
+                self.rec._summaries.clear()
+                self.problem=''
+                self.last_check=-60
+                if self.token:
+                    self.permitted()
+                self.rec.wake.set()
             elif op in ('logout','delete') and self.token:
+                if op=='logout' and self.pending and payload.get('discardPending') is not True:
+                    raise StorageError('저장 전 로그아웃하면 대기 중인 복기가 사라집니다. 먼저 저장을 다시 시도하세요.')
                 if op=='delete' and payload.get('confirm')!='DELETE':
                     raise ValueError('삭제 확인이 필요합니다.')
                 try:
@@ -426,6 +550,8 @@ class CloudArchive:
                 self.problem=''
             elif op=='participation' and self.token and payload.get('terms')==ACCOUNT and type(payload.get('enable')) is bool:
                 enabled=payload['enable']
+                if not enabled and self.pending:
+                    self.pending.diagnostic=''
                 try:
                     res=self.transport('/participation',self.token,{'terms':ACCOUNT,'enable':enabled})
                     if 'accountCode' not in res or bool(account_code(res['accountCode']))!=enabled:
@@ -441,6 +567,8 @@ class CloudArchive:
                     raise StorageError('진단 변경을 확인하지 못했어요. 다시 연결한 뒤 확인해 주세요.') from exc
             elif op=='participation' and self.token and payload.get('terms')==STUDY and type(payload.get('enable')) is bool:
                 enabled=payload['enable']
+                if not enabled and self.pending:
+                    self.pending.study=b''
                 try:
                     res=self.transport('/participation',self.token,{'terms':STUDY,'enable':enabled})
                     if res.get('study') is not enabled:
@@ -457,13 +585,23 @@ class CloudArchive:
                     self.setup_notice=''
                 except NETWORK as exc:
                     self.fail(exc)
+            elif op=='retry' and self.token:
+                self.retry_if_due(force=True)
             else:
                 raise ValueError('로그인 정보와 동의를 확인하세요.')
+
+    def _review_in_progress(self):
+        # Take the recorder lock only for this decision, never over a request.
+        # A 401 from /check or /load would invalidate the current frame store.
+        with self.rec.lock:
+            return self.rec.active or self.rec.review_busy(include_upload=False)
 
     def permitted(self):
         if not self.token or self.busy:
             return False
         with self.mutex:
+            if self.pending or not self.token or self.busy or self._review_in_progress():
+                return False
             now=time.monotonic()
             if now-self.last_check>=60:
                 self.last_check=now
@@ -475,9 +613,10 @@ class CloudArchive:
             return self.available and bool(self.token)
 
     def history(self,limit,exclude):
+        pending=self.pending
         rows=[s for i,s in self.rows.copy().items() if i!=exclude and s['expires']>time.time()]
         rows.sort(key=lambda r:r['started'],reverse=True)
-        return rows[:limit],len(rows)
+        return [dict(s,uploadPending=True) if pending and s['id']==pending.ident else s for s in rows[:limit]],len(rows)
 
     def start_diagnostics(self, identifier):
         # Bind only at capture start, never when an older game is opened or edited.
@@ -515,59 +654,156 @@ class CloudArchive:
 
     def save(self,match,summary,key,units=None,catalog=None):
         ident=match['id']
-        if not self.token or not match.get('inMemory') or not match.get('ended') or not summary['analyzed']:
+        partial=match.get('partialReview') is True and not summary['analyzed']
+        if not self.token or not match.get('inMemory') or not match.get('ended') or not (summary['analyzed'] or partial):
             return
         if units is not None and units.get('evidenceKey')!=key:
             return
         with self.mutex:
             if not self.token or self.rec.root.active!=ident or self.rec.active or self.units_saved==(ident,key):
                 return
-            if units is None and self.saved==ident and self.rows[ident].get('evidenceKey')==key:
+            stored=self.rows.get(ident,{})
+            if stored and type(stored.get('analyzed')) is int and stored['analyzed']>summary['analyzed']:
                 return
+            if partial and (not self.rec.auto_analyze or (stored and not stored.get('partialReview'))):
+                return
+            if (units is None and self.saved==ident and stored.get('evidenceKey')==key
+                    and stored.get('analyzed')==summary['analyzed']
+                    and (partial or not stored.get('partialReview'))):
+                return
+            prior=self.pending
+            if prior and (prior.ident!=ident or partial or prior.analyzed>summary['analyzed']
+                          or (prior.raw and prior.key==key and prior.analyzed==summary['analyzed']
+                              and not prior.partial and (prior.boards or not units))):
+                return
+            # Replace a first, report-only version with the finished board packet.
+            # Repeated UI reads must not bypass server backoff or resend a study.
+            item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial)
+            if prior:
+                item.failures,item.retry_at=prior.failures,prior.retry_at
+                item.quota_wait=prior.quota_wait
+            # A failed promotion must never replace a sendable packet.
+            if not prior:
+                self.pending=item
+            self.available=False
+            self.problem='서버에 복기를 저장하는 중이에요. 저장이 끝날 때까지 앱을 열어 주세요.'
             try:
-                crops=samples(match,units,self.rec.root/ident,lambda:self.rec.active) if units else []
-                raw=encode(match,units,catalog,crops)
-                # An optional preview must never crowd out the board and review.
-                if crops and len(raw)>LIMIT:
-                    crops=[]
-                    raw=encode(match,units,catalog,crops)
-                if len(raw)>LIMIT:
-                    raise StorageError('경기 보관 용량 512 KiB를 초과했어요. PC에는 저장하지 않았어요.')
+                crops=[]
+                if units:
+                    with contextlib.suppress(OSError,TypeError,KeyError,ValueError,IndexError,AttributeError):
+                        crops=samples(match,units,self.rec.root/ident,lambda:self.rec.active)
+                omitted=False
+                try:
+                    raw,sample_count=server_packet(match,units,catalog,crops)
+                except NETWORK:
+                    if not units or (prior and prior.raw):
+                        raise
+                    # No prior report was sent while the game was still
+                    # being analyzed. If the full packet is too large, the
+                    # finished report alone can still be recovered.
+                    raw,sample_count=server_packet(match,None,None,[])
+                    units=None
+                    item.boards=False
+                    omitted=True
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
-                          analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=len(crops))
+                          analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=sample_count)
+                if partial:
+                    info.update(partialReview=True,analysisError=PARTIAL)
+                if omitted:
+                    info.update(boardUnavailable=True)
                 metadata=base64.b64encode(json.dumps(info,separators=(',',':')).encode()).decode()
-                headers={'X-Match':ident,'X-Info':metadata}
-                packet=self.account_header(match,units)
-                if packet:
-                    headers['X-Account-Stats']=packet
-                res=self.transport('/save',self.token,raw,headers)
-                if packet:
-                    self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
-                self.rows[ident]=dict(info,expires=res['created']/1000+7*86400)
-                self.available=bool(res['available'])
-                self.saved=ident
-                self.units_saved=(ident,key) if units else None
-                self.cached=None
-                self.problem='' if self.available else FULL
-                if self.study and units and catalog and not self.rec.active:
-                    rows=units.get('_study')
-                    self.study_message='이번 경기에서 기준에 맞는 표본이 없어요.'
-                    if rows:
-                        try:
-                            packet=dict(terms=STUDY,season=catalog['set'],version=catalog['dataVersion'],rows=rows)
-                            ack=self.transport('/study',self.token,packet,{'X-Match':ident})
-                            self.study_message=f"이번 경기 연구 표본 {int(ack['accepted'])}개 전송 완료"
-                        except NETWORK:
-                            self.study_message='복기는 저장했어요. 연구 표본은 전송을 확인하지 못했어요.'
+                if len(metadata)>4096:
+                    raise StorageError(TOO_LARGE)
+                item.raw,item.metadata=raw,metadata
+                item.diagnostic=self.account_header(match,units)
             except NETWORK as exc:
+                if not prior or not prior.raw:
+                    item.blocked=True
+                    self.pending=item
                 self.incident(1,ident)
                 self.fail(exc)
+                return
+            self.pending=item
+            if self.study and units and catalog:
+                self.study_message='이번 경기에서 기준에 맞는 표본이 없어요.'
+                if units.get('_study'):
+                    with contextlib.suppress(*NETWORK):
+                        packet=dict(terms=STUDY,season=catalog['set'],version=catalog['dataVersion'],rows=units['_study'])
+                        data=json.dumps(packet,separators=(',',':'),allow_nan=False).encode()
+                        if len(data)<=STUDY_LIMIT:
+                            item.study=data
+                            self.study_message='복기 저장 후 연구 표본을 전송합니다.'
+            if prior:
+                self.problem=(FULL+' ' if item.quota_wait else '')+HOLD
+            self.retry_if_due(prepared=True)
+
+    def retry_if_due(self,*,force=False,prepared=False):
+        """Upload the same bytes and match ID so an ambiguous ACK cannot duplicate a game."""
+        with self.mutex:
+            item=self.pending
+            if (not item or item.blocked or not self.token or self.busy or self.rec.active
+                    or self.rec.shutdown.is_set() or (not force and item.retry_at>time.monotonic())):
+                return
+            if not prepared and self._review_in_progress():
+                return
+            item.retrying=True
+            headers={'X-Match':item.ident,'X-Info':item.metadata}
+            if item.diagnostic and self.account_code and self.account_match==(item.ident,self.account_code):
+                headers['X-Account-Stats']=item.diagnostic
+            try:
+                if item.quota_wait:
+                    if self.transport('/check',self.token)['available'] is not True:
+                        raise StorageError(FULL)
+                    item.quota_wait=False
+                res=self.transport('/save',self.token,item.raw,headers)
+                if (not isinstance(res,dict) or type(res.get('created')) is not int or res['created']<=0
+                        or res['created']>253402300799999 or type(res.get('available')) is not bool):
+                    raise StorageError(OFFLINE)
+                if res['created']/1000+7*86400<=time.time():
+                    raise StorageError(EXPIRED)
+                info=json.loads(base64.b64decode(item.metadata))
+                if 'X-Account-Stats' in headers:
+                    self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
+                self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
+                self.available=res['available']
+                self.saved=item.ident
+                self.units_saved=(item.ident,item.key) if item.boards else None
+                self.cached=None
+                self.last_check=time.monotonic()
+                self.problem='' if self.available else FULL
+                if info.get('boardUnavailable') and self.available:
+                    self.problem='복기는 저장했어요. 기물 배치는 저장할 수 없어 이번 기록에서 제외했어요.'
+                self.pending=None
+                self.rec.wake.set()
+            except NETWORK as exc:
+                delay=RETRY_DELAYS[min(item.failures,len(RETRY_DELAYS)-1)]
+                item.failures+=1
+                if isinstance(exc,StorageError) and str(exc)==FULL:
+                    item.quota_wait=True
+                if item.quota_wait:
+                    delay=RETRY_DELAYS[-1]
+                item.blocked=isinstance(exc,StorageError) and str(exc) in (TOO_LARGE,EXPIRED)
+                item.retry_at=time.monotonic()+delay
+                self.incident(1,item.ident)
+                self.fail(exc)
+                return
+            finally:
+                item.retrying=False
+            # Ancillary research is opt-in, bounded, and never a reason to retry a saved match.
+            if item.study and self.study and not self.rec.active and not self.rec.shutdown.is_set():
+                try:
+                    ack=self.transport('/study',self.token,json.loads(item.study),{'X-Match':item.ident})
+                    self.study_message=f"이번 경기 연구 표본 {int(ack['accepted'])}개 전송 완료"
+                except NETWORK:
+                    self.study_message='복기는 저장했어요. 연구 표본은 전송을 확인하지 못했어요.'
 
     def load(self,identifier,*,boards=False):
         with self.mutex:
             if not self.token or self.rows.get(identifier,{}).get('expires',0)<=time.time():
                 return None
             if not self.cached or self.cached['record']['id']!=identifier:
+                if self._review_in_progress():
+                    return None
                 try:
                     payload=self.transport('/load',self.token,headers={'X-Match':identifier})
                     self.cached=decode(payload,identifier)

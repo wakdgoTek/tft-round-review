@@ -6,7 +6,7 @@ import re
 
 from gear_evidence import GLOVES
 
-REVISION = 7
+REVISION = 8
 
 
 @dataclass
@@ -530,7 +530,7 @@ def rematch_holders(rows, roster, paused):
     return True
 
 
-def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False):
+def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False, observations=None):
     """Decorate a copy, never use new suggestions to support another guess."""
     from recordings import combat_slot
     from unit_evidence import verified_opening
@@ -614,13 +614,16 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
         from holder_continuity import complete
         if not complete(rows, roster, final, paused, captures=captures, previous=result.get('lineupRevision', 0)):
             return result
+        from enemy_lineup import complete as complete_enemy
+        if not complete_enemy(rows, roster, paused, captures=captures, observations=observations):
+            return result
     return dict(result,lineupRevision=3 if defer else REVISION,
                 groups={**groups,**{str(r['index']):r for r in rows}})
 
 
-def enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False):
+def enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False, observations=None):
     try:
-        return _enrich(match, result, roster, paused, boards, defer=defer)
+        return _enrich(match, result, roster, paused, boards, defer=defer, observations=observations)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         return result
 

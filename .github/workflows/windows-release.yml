@@ -94,6 +94,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m tests.check_lessons_ui
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m tests.check_pending_upload_ui
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m website.capture_release_previews dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

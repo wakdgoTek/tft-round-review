@@ -52,6 +52,20 @@ test('exact user scope, one-time login, account removal, logout and rotation',as
   assert.equal((await run('logout',b)).status,200);
   assert.equal((await run('list',b)).status,401);
 });
+test('upload recovery follows a membership, never a session, another user or a new registration',async()=>{
+  const {login,run,db}=fixture();
+  const binding=async h=>(await (await run('list',h)).json()).vaultBinding;
+  const first=await binding(await login());
+  assert.match(first,/^[0-9a-f]{64}$/);
+  assert.notEqual(first,owner);
+  assert.notEqual(first,await binding(await login('e'.repeat(64))));
+  assert.equal((await run('list',{'x-session':first})).status,401);
+  const next=await login();
+  assert.equal(first,await binding(next));
+  assert.equal((await run('delete',next)).status,200);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM recovery_bindings WHERE owner=?').get(owner).n,0);
+  assert.notEqual(first,await binding(await login()));
+});
 test('capacity and size caps do not double count updates or extend expiry',async()=>{
   const {login,run,db,vault}=fixture(),a=await login();
   assert.equal((await run('save',a,new Uint8Array(524289))).status,400);

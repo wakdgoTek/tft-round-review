@@ -306,6 +306,7 @@ def _rivals(rows, cells, paused):
 
 
 def complete(rows, roster, final, paused, *, captures, previous=3):
+    from opening_links import opening_estimate
     # Resolve all conflicts before writing any names. Never feed a new name
     # back into this pass, even when an old review is reopened repeatedly.
     for team in ((1,) if previous >= 4 else (0, 1)):
@@ -318,7 +319,8 @@ def complete(rows, roster, final, paused, *, captures, previous=3):
             # estimates as observations. Preserve occupied slots for ties.
             earlier = REV5_ESTIMATES if previous >= 5 else REV4_ESTIMATES
             def estimate(source):
-                return source in earlier or (previous >= 6 and (source or '').endswith(REV6_SUFFIXES))
+                return (source in earlier or (previous >= 6 and (source or '').endswith(REV6_SUFFIXES))
+                        or (previous >= 7 and opening_estimate(source)))
             for row, line in zip(rows, cells):
                 derived = {m['id'] for m in row.get('bodyMatches', ())
                            if m['team'] == team and estimate(m.get('source'))}
@@ -336,7 +338,11 @@ def complete(rows, roster, final, paused, *, captures, previous=3):
             fights = [Fight.read(row, line) for row, line in zip(rows, cells)]
             if previous < 6:
                 votes = chain(votes, proposals(rows, fights, roster, paused))
-            votes = chain(votes, opening_votes(rows, fights, captures, paused))
+            if previous < 7:
+                votes = chain(votes, opening_votes(rows, fights, captures, paused))
+            from holder_witness import proposals as witness_votes
+            if previous < 8:
+                votes = chain(votes, witness_votes(rows, fights, roster, paused, captures=captures))
         pending = defaultdict(dict)
         for i, s, uid, reason in votes:
             row = rows[i]

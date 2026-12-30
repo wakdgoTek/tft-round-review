@@ -738,6 +738,7 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
         except Exception:
             study.clear()  # Optional research must never block the primary review.
     textures = {k:r['_textures'] for k,r in groups.items() if r.get('_textures')}
+    gauges = {k:r['_formation'] for k,r in groups.items() if r.get('_formation')}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
                       '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
@@ -754,7 +755,10 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
         import appearance_bank
         appearance_bank.complete(result,textures,data,roster,paused,context)
         # Inferred holders must never become appearance anchors or training samples.
-        result = lineup_review.enrich(match, result, roster, paused)
+        # Transient references only. Reuse the same verified crops and mana
+        # gauges without persisting them or opening another screenshot.
+        result = lineup_review.enrich(match, result, roster, paused,
+                                      observations=(textures, data, context, gauges))
     return result
 
 def clean_boards(players, data):
@@ -1939,10 +1943,15 @@ def cached(recorder, identifier, data, snapshot_only=False):
                 and existing.get('catalogRevision') == data.get('dataRevision')
                 and existing.get('patch') == data['patchAtSync']
                 and existing.get('indices') == fingerprint):
-            if existing.get('evidenceKey') == key:
-                return existing
-            if 'evidenceKey' not in existing and compatible_cache(existing, record, cache):
-                return dict(existing, evidenceKey=key)
+            if (existing.get('evidenceKey') == key or
+                    ('evidenceKey' not in existing and compatible_cache(existing, record, cache))):
+                import lineup_review
+                # Old disk reviews can reuse structured evidence without
+                # rebuilding the entire match or replacing the saved result.
+                result = dict(existing, evidenceKey=key)
+                if result.get('groups') and result.get('lineupRevision') != lineup_review.REVISION:
+                    return lineup_review.enrich(record, result, {u['id']: u for u in data['units']}, paused)
+                return result
         if paused():
             return {}
         boards = []

@@ -112,14 +112,18 @@ def check_vault_crops(browser, folder):
         groups = [dict(index=1,stage='3-2',frames=['opening'],reviewFrames=['opening'],review=sample)]
         status = dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
                       vault=dict(connected=True,available=True))
-        row = dict(gear=dict(version=version,patch=patch,aspect=2,capture=1,holders=[],
+        row = dict(index=1,stage='3-2',gear=dict(version=version,patch=patch,aspect=2,capture=1,holders=[],
                              points=[dict(x=.5,y=.239,team=1),dict(x=.607,y=.239,team=1),
                                      dict(x=.33,y=.29,team=0)]),
                    teams=[[],[]],bars=[0,2],bodyMatches=[])
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(
             meta,groups=groups,samples=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]])))
-        p.route('**/api/recordings/saved/units',lambda r:r.fulfill(json=dict(groups={'1':row},evidenceKey='first')))
+        unit_requests = []
+        def unit_response(route):
+            unit_requests.append(route.request.url)
+            route.fulfill(json=dict(groups={'1':row},evidenceKey='first'))
+        p.route('**/api/recordings/saved/units',unit_response)
         p.on('request',lambda r:requests.append(r.url) if '.jpg' in r.url else None)
         p.reload()
         p.evaluate("()=>RecordingView.open('saved')")
@@ -135,6 +139,16 @@ def check_vault_crops(browser, folder):
         assert preview.evaluate('async img=>{await img.decode();return img.naturalWidth}')==48
         cells.first.click()
         expect(preview).to_have_count(0)
+        button(p,'경기 요약').click()
+        card = p.locator('.mid-opponent')
+        expect(card).to_be_visible()
+        expect(card).to_have_js_property('open',False)
+        card.locator('summary').click()
+        expect(card).to_contain_text('이름 연결 0/2')
+        expect(card).to_contain_text('착용 장비 미확인')
+        card.locator('button').click()
+        expect(cells.last.locator('.saved-portrait')).to_be_visible()
+        assert len(unit_requests)==1
         assert not requests and not errors, (requests, errors)
 
 

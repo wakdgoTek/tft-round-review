@@ -420,6 +420,73 @@ const MatchSummary = (() => {
     if(missing.length<metrics.length)notes.push('화면에서 읽은 값은 실제와 다를 수 있어요.');
     box.append(element('small',notes.join(' · ')));
   }
+  // Count only unambiguous links at opening markers. A skill, later portrait,
+  // match-end roster or an edited board cannot locate a champion here.
+  function opponentRecord(groups,rows,hasPhoto=()=>false){
+    const tally={rounds:0,held:0,missing:0,sparse:0,bars:0,named:0,racks:0,linked:0,jump:null};
+    let priority=-1;
+    const enemy=p=>p?.team===1 && !p.frame && Number.isFinite(p.x) && Number.isFinite(p.y);
+    const list=a=>Array.isArray(a)?a.filter(enemy):[];
+    for(const g of groups){
+      if(!combat(g) || !/^[34]-/.test(g.stage))continue;
+      if(g.review?.viewBlocked){tally.held++;continue;}
+      const row=rows?.[g.index], gear=row?.gear;
+      if(!g.review || g.error || !gear || row.stage!==g.stage || (row.index!=null && row.index!==g.index)){
+        tally.missing++;continue;
+      }
+      if(g.captureUnavailable || (g.review.perspectives?.length && !evidenceFrame(g,gear.capture))){
+        tally.held++;continue;
+      }
+      const bars=row.bars?.[1],points=list(gear.points);
+      const near=(a,b)=>Math.abs(a.x-b.x)*gear.aspect<.006 && Math.abs(a.y-b.y)<.006;
+      if(!Number.isInteger(bars) || bars<1 || bars>16 || bars!==points.length ||
+          !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
+          points.some(p=>points.filter(q=>near(p,q)).length!==1)){
+        tally.sparse++;continue;
+      }
+      const racks=list(gear.holders).filter(h=>Array.isArray(h.items)&&h.items.length);
+      const marks=[...list(row.bodyMatches),...list(row.positionMatches)];
+      tally.rounds++;
+      tally.bars+=bars;
+      tally.racks+=racks.length;
+      for(const p of points){
+        const onPoint=v=>near(v,p)&&points.filter(q=>near(v,q)).length===1;
+        const at=racks.filter(onPoint);
+        const ids=new Set([...marks.filter(onPoint).map(m=>m.id),...at.map(h=>h.unitId)]
+          .filter(id=>typeof id==='string'&&id.length));
+        const named=ids.size===1 && at.length<=1;
+        if(named)tally.named++;
+        if(named && at[0]?.unitId){tally.linked++;continue;}
+        if(named && !at.length)continue;
+        const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0);
+        if(score>priority){priority=score;tally.jump=g;}
+      }
+    }
+    return tally;
+  }
+
+  function showOpponentRecord(page,tally,open){
+    const {rounds,held,missing,sparse,bars,named,racks,linked,jump}=tally;
+    if(!page || !(rounds+held+missing+sparse) || page.querySelector('.mid-opponent'))return;
+    const card=element('details','','mid-opponent');
+    card.append(element('summary','중반 상대 기록 · '+(rounds?rounds+'개 교전':'확인 자료 부족')));
+    if(rounds){
+      const line=element('div');
+      line.append(element('strong','이름 연결 '+named+'/'+bars),
+        element('strong',racks?'착용자 연결 '+linked+'/'+racks:'착용 장비 미확인'));
+      if(jump){
+        const b=element('button',jump.stage+' 배치 확인 ›','secondary');
+        b.type='button';
+        b.onclick=()=>open(jump);
+        line.append(b);
+      }
+      card.append(line,element('small','3~4단계 교전 시작 화면에서 자동으로 연결한 수예요. 실제 정답률과 다를 수 있어요.'));
+    }
+    const skipped=[held&&'시점 보류 '+held,missing&&'배치 기록 없음 '+missing,sparse&&'위치 자료 부족 '+sparse].filter(Boolean);
+    if(skipped.length)card.append(element('small','제외한 교전 · '+skipped.join(' · ')));
+    page.querySelector('.round-map')?.before(card);
+  }
+
   function make(groups,active,open,inspect,history,preview,readTurn,flowCard){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
@@ -514,6 +581,7 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview};
+  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
+    opponentRecord,showOpponentRecord};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

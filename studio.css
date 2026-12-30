@@ -294,6 +294,12 @@ body .bar {background:#111520;border-color:#262c40}
 #review-view #recorder-panel {display:grid;gap:9px;padding:15px}
 #review-view #recorder-panel.needs-login {background:transparent;border:none;padding:0}
 #recorder-panel.needs-login #vault {padding:18px}
+#pending-upload {padding:12px;border:1px solid #795637;background:#292328;border-radius:12px;color:#f8d092;overflow-wrap:anywhere}
+#pending-upload strong {font-size:14px}
+#pending-upload p {font-size:13px;color:#eee5dc;line-height:1.55;margin:5px 0}
+#pending-upload small {display:block;font-size:12px;font-variant-numeric:tabular-nums}
+#pending-upload button {margin-top:9px;width:100%;font-size:13px;background:#453729;border-color:#845f39;color:#ffe0b4}
+#pending-upload #upload-discard {background:transparent;border-color:#764b4d;color:#ffbdba}
 #vault-quick button {white-space:normal;word-break:keep-all;font-size:14px}
 @media(min-width:861px) {
   #review-view .layout:has(.needs-login) {grid-template-columns:clamp(335px,31vw,392px) minmax(0,1fr)}
@@ -449,3 +455,8 @@ body .bar {background:#111520;border-color:#262c40}
   #review-view aside:has(#recording-rounds button) {gap:4px}
   #review-view aside:has(#recording-rounds button) #manual-entry:not([open]) {font-size:11px}
 }
+.match-overview .mid-opponent {min-width:0;padding:0 12px;border:1px solid #364363;border-radius:12px;background:#141f34}
+.mid-opponent summary {cursor:pointer;font-size:14px;color:#dae4fa;font-weight:700;padding:12px 0}
+.mid-opponent div {display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;color:#91e6d6;font-size:13px}
+.mid-opponent button {min-height:34px;font-size:13px}
+.mid-opponent small {display:block;margin:6px 0 10px;line-height:1.5;color:#b9c5de;word-break:keep-all}

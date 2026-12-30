@@ -2,11 +2,59 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {result,analyze,turningPoints,changes,previousReview}=require('../match-summary.js');
+const {result,analyze,turningPoints,changes,previousReview,opponentRecord}=require('../match-summary.js');
 
 function game(index,stage,verdict,streak) {
   return {index,stage,review:verdict?{verdict,streak}:null};
 }
+
+function enemyRow(index,stage) {
+  const p=(x,team=1)=>({team,x,y:.239});
+  return {index,stage,bars:[1,3],teams:[[],[{id:'caster'}]],
+    gear:{aspect:2,points:[p(.3,0),p(.4),p(.5),p(.6)],
+      holders:[{...p(.4),unitId:'tank',items:['a']},{...p(.5),items:['b','c']},
+        {...p(.6),unitId:'late',frame:'last',items:['d']}]},
+    bodyMatches:[{...p(.4),id:'tank'},{...p(.5),id:'late',frame:'last'},{...p(.6,0),id:'ally'}],
+    positionMatches:[{...p(.6),id:'carry'}]};
+}
+
+test('mid opponent summary counts one opening position once and ignores delayed gear and casts',()=>{
+  const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
+  const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};
+  rows[2].gear.holders[1].items=['b'];
+  const frozen=JSON.stringify(rows);
+  const tally=opponentRecord([a,b],rows);
+  assert.deepEqual(tally,{rounds:2,held:0,missing:0,sparse:0,bars:6,named:4,racks:4,linked:2,jump:a});
+  assert.equal(opponentRecord([a,b],rows,(g,p)=>g===b&&p.x===.5).jump,b);
+  assert.equal(JSON.stringify(rows),frozen);
+  rows[1].bodyMatches.push({x:.4001,y:.239,team:1,id:'other'});
+  const conflict=opponentRecord([a],rows);
+  assert.equal(conflict.named,1);
+  assert.equal(conflict.linked,0);
+});
+
+test('skip scouting, missing boards, duplicate coordinates, incomplete point sets and non-PvP',()=>{
+  const groups=['3-1','3-2','3-3','3-4','3-5','3-6','3-7','2-1','5-1','4-1'].map((s,i)=>game(i,s,'승리'));
+  const rows=groups.map(g=>enemyRow(g.index,g.stage));
+  groups[0].review.viewBlocked=true;
+  rows[1].stage='4-2';
+  rows[2].gear.points.pop();
+  rows[4].gear.points[1].x=.5;
+  delete rows[5];
+  rows[9].gear.aspect=null;
+  assert.deepEqual(opponentRecord(groups,rows,()=>assert.fail('no preview expected')),
+    {rounds:0,held:1,missing:2,sparse:3,bars:0,named:0,racks:0,linked:0,jump:null});
+});
+
+test('opponent summary validates the selected frame and allows scouting at other moments',()=>{
+  const g=game(1,'3-1','승리'), row=enemyRow(1,g.stage);
+  g.frames=g.reviewFrames=['opening','last'];
+  g.review.perspectives=[{number:1,view:'내 실제 교전'},{number:2,view:'정찰'}];
+  row.gear.capture=2;
+  assert.equal(opponentRecord([g],{1:row}).held,1);
+  row.gear.capture=1;
+  assert.equal(opponentRecord([g],{1:row}).rounds,1);
+});
 
 test('count only recorded PvP rounds and distinguish missing reports from undecided verdicts',()=>{
   const groups=[game(1,'1-2','승리'),game(2,'2-1','승리'),game(3,'2-4','패배'),
