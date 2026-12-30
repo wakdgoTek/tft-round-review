@@ -3,31 +3,22 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = readFileSync(path.join(__dirname, '../docs/store.js'), 'utf8');
+const docs = file => readFileSync(path.join(__dirname, '../docs', file), 'utf8');
+const source = docs('store.js');
 const available = { id: '9NLNQMSBPKJ3', state: 'ready', ready: true };
+const download = 'https://app.hexnote.workers.dev/download/windows';
+const listing = 'https://apps.microsoft.com/detail/9NLNQMSBPKJ3?hl=ko-KR&gl=KR';
 
 async function simulate(data) {
-  const images = [], slots = {};
-  const top = { replaceWith(el) { slots.top = el; } };
-  const setup = {
-    className: 'button primary',
-    before(el) { slots.bottom = el; },
-    cloneNode() { return { ...this, childNodes: ['icon', 'Windows 설치 파일'] }; },
-    replaceChildren(...children) { this.children = children; }
-  };
-  const fields = {
-    '.actions .primary': top, '.download-options .primary': setup,
-    '.download-note': { textContent: '설치 전 보안 안내 · 친구 베타 테스트' },
-    '.download-options small': { textContent: '서명 안내' },
-    '#install-guide': { textContent: '설치 안내' }, '#update-guide': { textContent: 'GitHub' }
-  };
+  const links = [0,1].map(() => {
+    const fields = { '[data-label]': {}, '.file-type': {} };
+    return { href: download, querySelector: key => fields[key] };
+  });
+  const status = {};
   let tick, wake;
   const document = {
-    querySelector: s => fields[s],
-    createElement: () => ({
-      replaceWith(el) { slots.top = el; },
-      replaceChildren(img) { this.img = img; }, remove() { delete slots.bottom; }
-    }),
+    querySelector: s => s === '[data-install-status]' ? status : null,
+    querySelectorAll: s => s === '[data-installer]' ? links : [],
     addEventListener(event, f) { assert.equal(event, 'visibilitychange'); wake = f; }
   };
   const requests = [];
@@ -38,56 +29,49 @@ async function simulate(data) {
       requests.push(url);
       if (data instanceof Error) throw data;
       return { ok: true, json: async () => data };
-    },
-    Image: class { constructor() { images.push(this); } }
+    }
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, ['/api/store-status']);
-  return { slots, fields, setup, top, images, requests, wake, document,
-    refresh: async next => { data = next; await tick(); } };
+  return { links, status, requests, wake, document, refresh: async next => { data = next; await tick(); } };
 }
 
-test('unavailable or untrusted status keeps classic downloads', async () => {
-  for (const data of [null, {}, new Error(), { ...available, ready: false },
-    { ...available, state: 'pending' }, { ...available, id: '9TEST1234567' }]) {
-    const { slots, images } = await simulate(data);
-    assert.deepEqual(slots, {});
-    assert.equal(images.length, 0);
-  }
+test('both defaults use the signed route without JS and unsigned choices stay separate', () => {
+  const html = docs('index.html');
+  const buttons = [...html.matchAll(/<a [^>]*data-installer[^>]*href="([^"]+)"/g)];
+  assert.deepEqual(buttons.map(m=>m[1]), [download, download]);
+  assert.match(html, /<details class="other-downloads">[\s\S]*공인 서명[\s\S]*download\/classic[\s\S]*download\/portable[\s\S]*<\/details>/);
+  const redirects = docs('_redirects');
+  assert.doesNotMatch(redirects, /^\/download\/windows\s/m);
+  assert.match(redirects, /^\/download\/classic .*\/HexNote-Setup\.exe 302/m);
+  assert.match(redirects, /^\/download\/portable .*\/TFT-Round-Review\.exe 302/m);
 });
 
-test('open page can switch on and off, preserves beta and EXE fallback even on badge failure', async () => {
-  const s = await simulate({state: 'pending'});
-  await s.refresh({ ...available, href: 'https://invalid.example/' });
-  for (const link of [s.slots.top, s.slots.bottom]) {
-    assert.equal(link.href, 'https://get.microsoft.com/installer/download/9NLNQMSBPKJ3?referrer=appbadge');
-    assert.match(link.textContent, /Microsoft Store/);
+test('untrusted, offline or pending status never offers the unsigned file as a substitute', async () => {
+  const page = await simulate(available);
+  for (const value of [null, {}, new Error(), { ...available, ready: false },
+    { ...available, state: 'pending' }, { ...available, id: '9TEST1234567' }]) {
+    await page.refresh(value);
+    for (const link of page.links) {
+      assert.equal(link.href, listing);
+      assert.equal(link.querySelector('.file-type').hidden, true);
+    }
   }
-  assert.equal(s.images.length, 2);
-  assert.equal(s.images[0].src, 'https://get.microsoft.com/images/ko%20dark.svg');
-  s.images[0].onload();
-  assert.equal(s.slots.top.img, s.images[0]);
-  assert.equal(s.setup.className, 'classic-setup');
-  assert.match(s.fields['.download-note'].textContent, /친구 베타 테스트/);
-  assert.match(s.fields['.download-options small'].textContent, /GitHub 배포 EXE/);
-  assert.match(s.fields['#update-guide'].textContent, /Microsoft Store/);
-  await s.refresh(available);
-  assert.equal(s.images.length, 2);
-  await s.refresh(new Error('offline'));
-  assert.equal(s.slots.top, s.top);
-  assert.equal(s.slots.bottom, undefined);
-  assert.deepEqual(s.setup.children, ['icon', 'Windows 설치 파일']);
-  assert.equal(s.fields['#update-guide'].textContent, 'GitHub');
-  assert.equal(s.fields['.download-options small'].textContent, '서명 안내');
+  await page.refresh({ ...available, href: 'https://invalid.example/' });
+  assert.match(page.status.textContent, /Microsoft 서명/);
+  for (const link of page.links) {
+    assert.equal(link.href, download);
+    assert.equal(link.querySelector('.file-type').hidden, false);
+  }
 });
 
 test('hidden tabs wait for visibility before updating', async () => {
-  const s = await simulate({});
-  s.document.hidden = true;
-  await s.refresh(available);
-  assert.equal(s.requests.length, 1);
-  s.document.hidden = false;
-  await s.wake();
-  assert.equal(s.requests.length, 2);
-  assert.ok(s.slots.top);
+  const page = await simulate({});
+  page.document.hidden = true;
+  await page.refresh(available);
+  assert.equal(page.requests.length, 1);
+  page.document.hidden = false;
+  await page.wake();
+  assert.equal(page.requests.length, 2);
+  assert.equal(page.links[0].href, download);
 });

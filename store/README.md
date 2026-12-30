@@ -41,7 +41,11 @@ Windows x64의 Python 3.12.10, PowerShell 7, Windows SDK를 사용합니다. req
 
 Cloudflare의 app Worker가 5분마다 한국 공개 카탈로그에서 제품 ID, 패키지 이름, 게시자, 제품명, 무료 정식판 여부를 확인합니다. Microsoft 웹 설치 주소가 실행 파일을 반환할 때만 `ready`가 됩니다. 설치 파일을 실행하지 않고 헤더와 첫 두 바이트를 확인합니다. 심사 승인과 실제 설치 가능 시점은 다를 수 있습니다.
 
-[상태 확인](https://app.hexnote.workers.dev/api/store-status)에서 `checkedAt`은 마지막 검사 시각의 유닉스 밀리초입니다. Worker는 공개 상태 한 건만 KV에 덮어씁니다. 저장된 결과는 15분 후 만료되며 Microsoft 관리자 키는 사용하지 않습니다. 사이트는 페이지 로드와 탭 복귀 시, 열린 탭에서 5분마다 결과를 갱신합니다. `ready`일 때 상단과 다운로드 섹션에 공식 설치 버튼을 표시합니다. 설치 파일은 Microsoft에서 제공하며 환경에 따라 스토어 앱이 열릴 수 있습니다. 상태를 확인할 수 없을 때와 JavaScript가 꺼진 경우 기존 EXE 경로를 유지합니다.
+[상태 확인](https://app.hexnote.workers.dev/api/store-status)에서 `checkedAt`은 마지막 검사 시각의 유닉스 밀리초입니다. Worker는 공개 상태 한 건만 KV에 덮어씁니다. 저장된 결과는 15분 후 만료되며 Microsoft 관리자 키는 사용하지 않습니다. 사이트는 페이지 로드와 탭 복귀 시, 열린 탭에서 5분마다 결과를 갱신합니다.
+
+상단과 다운로드 영역은 [Windows 설치 파일](https://app.hexnote.workers.dev/download/windows)로 연결됩니다. 이 주소는 Worker가 직접 확인하며 `ready`일 때만 Microsoft가 제공하는 스토어판 웹 설치 EXE로 연결합니다. 확인 실패, 상태 만료 시에는 공식 스토어 제품 페이지로 연결합니다. JavaScript가 꺼져 있어도 동일하게 동작합니다. `docs/_redirects`에 이 주소를 추가하면 Worker 검사를 거치지 않을 수 있습니다.
+
+독립 설치판은 `/download/classic`, 포터블은 `/download/portable`을 사용합니다. 이 두 파일에는 Microsoft Store 서명이 적용되지 않습니다.
 
 웹사이트 변경 시 `node --test website/store-status.test.mjs tests/store.test.js`로 검사한 뒤 `npx wrangler@4 deploy --config website/wrangler.jsonc`로 정적 파일과 예약 작업을 함께 배포합니다. 정적 파일만 단독으로 다시 배포하면 자동 확인이 중지될 수 있습니다. `catalog-error`, `check-error`, `unverified`가 반복되면 Microsoft 공개 응답의 형식과 등록 정보를 대조합니다. `installer-unavailable`이면 공식 설치 주소가 실제 EXE를 반환하는지 확인합니다.
 

@@ -110,9 +110,13 @@ a { color: var(--brand); text-underline-offset: .24em; }
 .download p { max-width: 520px; margin-top: 12px; color: var(--muted); }
 .download-options { display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: .9rem; font-weight: 650; }
 .download-options .button { width: 100%; font-size: 1rem; }
-.store-direct { display: inline-flex; align-items: center; border-radius: 7px; }
-.store-direct img { width: 180px; height: auto; }
-.classic-setup { text-decoration: underline; text-underline-offset: 3px; }
+.button [data-label] { font-size: 1em; line-height: 1.35; }
+.button .file-type { padding: 4px 5px; border: 1px solid currentColor; border-radius: 5px; font-size: .69em; letter-spacing: .04em; }
+.download .install-status { color: #365d52; font-size: .88rem; font-weight: 700; }
+.other-downloads { width: min(100%, 262px); text-align: center; }
+.other-downloads summary { color: var(--brand); cursor: pointer; padding: 4px; }
+.other-downloads[open] { background: #ffffffac; border-radius: 12px; padding: 8px 12px; }
+.other-downloads a, .other-downloads small { display: block; padding: 5px 0; }
 .faq { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.8fr); gap: 32px; }
 .answers { border-top: 1px solid var(--line); }
 .answers details { border-bottom: 1px solid var(--line); }
@@ -158,13 +162,18 @@ a { color: var(--brand); text-underline-offset: .24em; }
   .preview-picker button { min-height: 39px; padding: 5px 7px; font-size: .81rem; }
   .tab-mark { width: 23px; height: 23px; }
   .download, .faq, .guide-steps, .round-example { grid-template-columns: 1fr; gap: 15px; }
-  .download-options { align-items: flex-start; }
-  .download-options .button { width: auto; }
+  .download-options { align-items: center; }
+  .button[data-installer] { padding-inline: 10px; white-space: nowrap; }
   .faq .section-intro { margin-bottom: 0; }
 }
 
 #beta{scroll-margin-top:16px}
 #beta .beta-label{display:block;color:var(--brand);font-size:.75rem;letter-spacing:.12em;margin-bottom:10px}
-#beta .download-options small{max-width:262px;font-size:.81rem;color:#754036;word-break:keep-all;text-align:center}
+#beta .download-options small{font-size:.81rem;color:#754036;word-break:keep-all;text-align:left}
+@media (max-width: 390px) {
+  .download-options .button[data-installer] { font-size: .87rem; gap: 5px; }
+  .download-options { min-width: 0; }
+  .other-downloads a { overflow-wrap: anywhere; }
+}
 .beta-steps{margin-top:14px}
 .beta-steps>p{margin:14px 0;font-size:.91rem;color:var(--muted)}

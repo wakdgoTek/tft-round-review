@@ -3,6 +3,7 @@ const id = '9NLNQMSBPKJ3';
 const key = 'kr:' + id;
 const catalog = 'https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=' + id + '&market=KR&languages=ko-kr';
 const installer = 'https://get.microsoft.com/installer/download/' + id + '?referrer=appbadge';
+const listing = 'https://apps.microsoft.com/detail/' + id + '?hl=ko-KR&gl=KR';
 const maxAge = 15 * 60;
 
 export function isFreeProduct(product) {
@@ -64,12 +65,24 @@ export default {
     console.log('Korean Store check', await refresh(env));
   },
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== '/api/store-status') return env.ASSETS.fetch(request);
-    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+    const path = new URL(request.url).pathname;
+    const download = path === '/download/windows';
+    if (!download && path !== '/api/store-status') return env.ASSETS.fetch(request);
+    if (request.method !== 'GET' && !(download && request.method === 'HEAD')) {
+      return new Response(null, { status: 405, headers: { Allow: download ? 'GET, HEAD' : 'GET' } });
+    }
     const data = await env.STORE_STATUS.get(key, { type: 'json', cacheTtl: 60 }).catch(() => null);
     const age = Date.now() - data?.checkedAt;
     const fresh = data?.id === id && age >= 0 && age < maxAge * 1000;
-    return Response.json({ id, ready: fresh && data.state === 'ready',
+    const ready = fresh && data.state === 'ready';
+    if (download) {
+      // Keep the publisher's signed file intact. Never substitute an unsigned build,
+      // even if the status check is stale, offline or the visitor has disabled JS.
+      return new Response(null, { status: 302, headers: {
+        Location: ready ? installer : listing, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'
+      } });
+    }
+    return Response.json({ id, ready,
       state: fresh ? data.state : 'unknown', checkedAt: fresh ? data.checkedAt : null },
       { headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
   }

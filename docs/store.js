@@ -2,52 +2,22 @@
 
 (() => {
   const id = '9NLNQMSBPKJ3';
-  const top = document.querySelector('.actions .primary');
-  const setup = document.querySelector('.download-options .primary');
-  const warning = document.querySelector('.download-options small');
-  const install = document.querySelector('#install-guide');
-  const update = document.querySelector('#update-guide');
-  if (!top || !setup || !warning || !install || !update) return;
-  const original = [warning, install, update].map(el => el.textContent);
-  const setupCopy = setup.cloneNode(true);
-  let buttons = [];
+  const links = document.querySelectorAll('[data-installer]');
+  const status = document.querySelector('[data-install-status]');
+  if (!links.length || !status) return;
   let checking = false;
 
-  function storeButton() {
-    const link = document.createElement('a');
-    link.href = 'https://get.microsoft.com/installer/download/' + id + '?referrer=appbadge';
-    link.className = 'button primary';
-    link.textContent = 'Microsoft Store에서 설치';
-    const badge = new Image();
-    badge.alt = 'Microsoft Store에서 헥스노트 설치';
-    badge.width = 180;
-    badge.onload = () => {
-      link.className = 'store-direct';
-      link.replaceChildren(badge);
-    };
-    badge.src = 'https://get.microsoft.com/images/ko%20dark.svg';
-    return link;
-  }
-
   function showStore(ready) {
-    if (ready === Boolean(buttons.length)) return;
-    if (ready) {
-      buttons = [storeButton(), storeButton()];
-      top.replaceWith(buttons[0]);
-      setup.before(buttons[1]);
-      setup.className = 'classic-setup';
-      setup.textContent = '기존 Windows 설치 파일 받기 (EXE)';
-      warning.textContent = 'GitHub 배포 EXE는 공인 서명이 없습니다. 차단 시 실행을 중단하세요.';
-      install.textContent = 'Microsoft 설치 파일을 실행한 뒤 시작 메뉴에서 헥스노트를 여세요. 기존 EXE 사용자는 같은 설치 방식을 유지하면 중복 설치를 피할 수 있어요.';
-      update.textContent = '스토어판은 Microsoft Store에서 업데이트를 관리합니다. 기존 EXE 버전은 앱을 열 때 GitHub에서 새 버전을 확인합니다.';
-    } else {
-      buttons[0].replaceWith(top);
-      buttons[1].remove();
-      buttons = [];
-      setup.className = setupCopy.className;
-      setup.replaceChildren(...setupCopy.cloneNode(true).childNodes);
-      [warning.textContent, install.textContent, update.textContent] = original;
+    // The Worker also checks the route on every click, including without JS.
+    // Never accept a download URL from a status response.
+    for (const link of links) {
+      link.href = ready ? 'https://app.hexnote.workers.dev/download/windows'
+        : 'https://apps.microsoft.com/detail/' + id + '?hl=ko-KR&gl=KR';
+      link.querySelector('[data-label]').textContent = ready ? 'Windows 설치 파일 받기' : 'Microsoft Store에서 보기';
+      link.querySelector('.file-type').hidden = !ready;
     }
+    status.textContent = ready ? 'Microsoft 서명 설치 파일 · 무료'
+      : '지금은 직접 다운로드를 확인할 수 없어 공식 스토어 페이지로 연결합니다.';
   }
 
   async function check() {

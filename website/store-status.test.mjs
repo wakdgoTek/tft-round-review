@@ -53,7 +53,7 @@ test('installer needs binary response, never follows redirects or accepts HTML',
   assert.equal(await probe(async () => new Response(null, {status: 503})), 'catalog-error');
 });
 
-test('only scheduler updates availability, expiry and outages disable the badge', async () => {
+test('only scheduler updates availability, expiry and outages disable direct downloads', async () => {
   let row, writes = 0;
   const env = { STORE_STATUS: {
     async put(k, v, options) {
@@ -75,4 +75,28 @@ test('only scheduler updates availability, expiry and outages disable the badge'
   assert.equal(await ready(), false);
   assert.equal((await worker.fetch(new Request(url, {method: 'POST'}), env)).status, 405);
   assert.equal(writes, 2);
+});
+
+test('Windows link serves only the official web installer or its listing, never a GitHub fallback', async () => {
+  const target = 'https://app.hexnote.workers.dev/download/windows?next=https://invalid.example/';
+  const fresh = { id, checkedAt: Date.now(), state: 'ready' };
+  const check = async (record, method = 'GET') => worker.fetch(new Request(target, {method}), {
+    STORE_STATUS: { async get() {
+      if (record instanceof Error) throw record;
+      return record;
+    } }
+  });
+  for (const method of ['GET', 'HEAD']) {
+    const response = await check(fresh, method);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), 'https://get.microsoft.com/installer/download/' + id + '?referrer=appbadge');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.body, null);
+  }
+  for (const info of [null, {}, new Error(), {...fresh, checkedAt: Date.now()-901000},
+    {...fresh, id:'invalid'}, {...fresh, state:'pending'}, {...fresh, checkedAt:Date.now()+900000}]) {
+    const response = await check(info);
+    assert.equal(response.headers.get('location'), 'https://apps.microsoft.com/detail/' + id + '?hl=ko-KR&gl=KR');
+  }
+  assert.equal((await check(fresh, 'POST')).status, 405);
 });
