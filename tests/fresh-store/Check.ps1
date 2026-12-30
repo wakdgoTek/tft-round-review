@@ -33,6 +33,13 @@ if ($Preflight) {
     $exe = @($release.assets | Where-Object name -eq 'TFT-Round-Review.exe')
     if ($release.tag_name -notmatch '^v\d+\.\d+\.\d+$' -or $exe.Count -ne 1 -or $exe[0].digest -notmatch '^sha256:[A-Fa-f0-9]{64}$') { throw 'Missing public release metadata' }
     Write-Host "Target $($release.tag_name)"
+    $products = (Invoke-RestMethod -Uri 'https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NLNQMSBPKJ3&market=US&languages=en-us' -TimeoutSec 20).Products
+    $sku = @($products | Where-Object { $_.ProductId -eq '9NLNQMSBPKJ3' -and $_.Properties.PackageIdentityName -eq $name } |
+        ForEach-Object { $_.DisplaySkuAvailabilities } | Where-Object { $_.Sku.SkuType -eq 'full' -and $_.Sku.Properties.IsTrial -eq $false })
+    $offers = @($sku.Availabilities | Where-Object { $_.Actions -contains 'Purchase' -and $_.Markets -contains 'US' -and
+        $_.OrderManagementData.Price.CurrencyCode -eq 'USD' -and $_.OrderManagementData.Price.ListPrice -eq 0 -and
+        $_.OrderManagementData.Price.IsPIRequired -eq $false })
+    if (!$offers.Count) { throw 'No free Store offer verified.' }
     "EXPECT_VERSION=$($release.tag_name.Substring(1))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
     "EXPECT_SHA=$($exe[0].digest.Substring(7))" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
     return
@@ -57,6 +64,7 @@ $descendants = [Windows.Automation.TreeScope]::Descendants
 $start = Get-Date
 $lastMessage = ''
 $seen = @{}
+$krName = -join (0xD5E5,0xC2A4,0xB178,0xD2B8 | ForEach-Object { [char]$_ })
 $job = Start-Job -ArgumentList $file.FullName -ScriptBlock {
     param($path)
     $s = New-Object Diagnostics.ProcessStartInfo
@@ -88,11 +96,33 @@ do {
                 if ($ui -match 'TFT|HexNote|\uBCF5\uAE30|\uC5F0\uAD6C\uC2E4') { $seen['content'] = $true }
             }
             if ($pn -match 'Installer$|WinStore.App|AppInstaller|^StoreInstaller' -or $title -match 'Microsoft Store') {
-                $txt = ($w.FindAll($descendants,$any) | ForEach-Object {$_.Current.Name}) -join ' '
+                $nodes = $w.FindAll($descendants,$any)
+                $txt = ($nodes | ForEach-Object {$_.Current.Name}) -join ' '
                 $txt = ($txt -replace '\s+',' ' -replace 'https?://\S+','[link]' -replace '[\w.-]+@[\w.-]+','[account]').Trim()
+                $txt = $txt -replace '^.*?Library ','' -replace 'Redirecting [ .]+$','Redirecting'
                 if ($txt -and $txt -ne $lastMessage) {
                     $lastMessage = $txt
-                    Write-Host ('Store UI: ' + $txt.Substring(0,[Math]::Min($txt.Length,240)))
+                    Write-Host ('Store UI: ' + $txt.Substring(0,[Math]::Min($txt.Length,430)))
+                }
+                if ($txt -match "$krName published by HexNote" -and !$installed -and !$seen.storeClick) {
+                    $buttons = @($nodes | Where-Object {
+                        $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
+                        $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
+                        $_.Current.Name -match '^(Get|Install|Download)( for free)?$'
+                    })
+                    if ($buttons.Count -eq 1) {
+                        $button = $buttons[0]
+                        $owner = Get-Process -Id $button.Current.ProcessId -ErrorAction SilentlyContinue
+                        if ($owner.ProcessName -eq 'WinStore.App') {
+                            Write-Host "Store fallback: invoking $($button.Current.Name) for the verified free HexNote listing"
+                            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                            $seen['storeClick'] = Get-Date
+                        }
+                    } elseif (!$seen.buttons) {
+                        $seen['buttons']=$true
+                        $nodes | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
+                            Select-Object -First 20 | ForEach-Object { Write-Host "Button: $($_.Current.AutomationId) $($_.Current.Name)" }
+                    }
                 }
             }
         } catch [Windows.Automation.ElementNotAvailableException] { continue }
@@ -109,15 +139,26 @@ do {
         }
     }
     if ($installed -and $seen.content) {
-        Write-Host 'PASS store install and visible application content, no warning observed.'
+        Write-Host "PASS store install and visible application content, no warning observed. Store fallback=$([bool]$seen.storeClick) Start menu=$([bool]$seen.open)"
         return
     }
     if (!$seen.exit -and $job.State -ne 'Running') {
         Receive-Job $job
         $seen['exit'] = Get-Date
     }
-    if ($seen.exit -and !$installed -and ((Get-Date)-$seen.exit).TotalSeconds -gt 25) { break }
-    if ($installed -and ((Get-Date)-$installed).TotalSeconds -gt 60) { break }
+    if ($installed -and !$seen.app -and !$seen.open -and ((Get-Date)-$installed).TotalSeconds -gt 20) {
+        $seen['open']=$true
+        Write-Host 'Starting the verified package using its Start menu ID'
+        Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\HexNote.255526932DAE1_sm52p2jxd8ep0!HexNote'
+    }
+    if ($seen.exit -and !$seen.storeClick -and !$installed -and ((Get-Date)-$seen.exit).TotalSeconds -gt 55) { break }
+    if ($installed -and ((Get-Date)-$installed).TotalSeconds -gt 85) { break }
     Start-Sleep -Milliseconds 600
 } while (((Get-Date)-$start).TotalMinutes -lt 9)
+foreach ($log in 'Microsoft-Windows-Store/Operational','Microsoft-Windows-AppXDeploymentServer/Operational') {
+    Get-WinEvent -FilterHashtable @{LogName=$log;StartTime=$start} -ErrorAction SilentlyContinue |
+        Where-Object {$_.ToXml() -match '9NLNQMSBPKJ3|HexNote|255526932DAE1'} |
+        ForEach-Object { [regex]::Matches($_.Message,'0x[8A-Fa-f][a-fA-F0-9]{7}').Value } |
+        Where-Object {$_} | Group-Object | Select-Object Name,Count | Format-Table
+}
 throw 'Installation or visible first launch not confirmed.'

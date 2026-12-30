@@ -13,11 +13,8 @@ permissions:
 jobs:
   first-install:
     if: github.repository == 'wakdgoTek/tft-round-review'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-11-arm, windows-2025]
-    runs-on: ${{ matrix.os }}
+    # Windows Server runners do not ship the Store client.
+    runs-on: windows-11-arm
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
