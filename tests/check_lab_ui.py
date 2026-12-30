@@ -19,9 +19,50 @@ def check_opening_import(p):
     expect(p.locator('#lab-import')).to_contain_text('시작 배치에서 제외')
 
 
+def check_delayed_open(p):
+    # Keep the old shelf response pending until the newer import has rendered.
+    # A previous study can already have eight pieces, so a count of eight
+    # alone does not establish that a shelf restore has finished.
+    L = p.locator
+    L('#deck-shelf-open').click()
+    button(p,'열기').evaluate("""button => {
+      const fetchNow=window.fetch;
+      const gate=new Promise(resolve=>{window.releaseDeckOpen=resolve;});
+      window.fetch=async (url,options)=>{
+        if(url!=='/api/decks'||JSON.parse(options.body).action!=='open')
+          return fetchNow(url,options);
+        window.fetch=fetchNow;
+        const [response]=await Promise.all([fetchNow(url,options),gate]);
+        return response;
+      };
+      window.deckOpenDone=button.onclick();
+      if(window.fetch!==fetchNow)throw Error('Expected a shelf open request');
+    }""")
+    season = p.evaluate("""async () => {
+      const roster=await (await fetch('/api/catalog')).json();
+      const team={coverage:'일부 확인',units:[1,2].map(column=>({
+        column,row:1,unitId:'DA_Sett19',stars:0,items:column===1?['DA_EdgeOfNight','DA_BlueBuff','DA_ThiefsGloves']:[],badgeStars:column===1?2:undefined
+      }))};
+      await Lab.importReview({boards:{own:team,opponent:team},catalogRevision:roster.dataRevision});
+      return roster.set;
+    }""")
+    expect(L('#lab-boards .occupied')).to_have_count(4)
+    expect(L('#lab-import')).to_contain_text('부분 모의전')
+    p.evaluate('()=>{window.releaseDeckOpen();return window.deckOpenDone;}')
+    expect(L('#deck-dialog')).to_be_hidden()
+    expect(L('#lab-boards .occupied')).to_have_count(4,timeout=1500)
+    expect(L('#deck-status')).to_contain_text('저장됨')
+    current = p.evaluate("""async season => (await (await fetch('/api/decks',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({season,action:'resume'})
+    })).json()).data.current""",season)
+    assert current['partial'] and list(map(len,current['boards'])) == [2,2]
+
+
 def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
+        p.evaluate("()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}})")
         L = p.locator
         p.set_viewport_size({'width': 1366, 'height': 768})
         L('#lab-tab').click()
@@ -107,14 +148,9 @@ def check(browser, folder):
         button(p,'전체 이력 삭제').click()
         expect(L('.deck-entry')).to_have_count(1)
         button(p,'열기').click()
+        expect(L('#deck-dialog')).to_be_hidden()
         expect(L('#lab-boards .occupied')).to_have_count(8)
-        p.evaluate("""async () => {
-          const roster=await (await fetch('/api/catalog')).json();
-          const team={coverage:'일부 확인',units:[1,2].map(column=>({
-            column,row:1,unitId:'DA_Sett19',stars:0,items:column===1?['DA_EdgeOfNight','DA_BlueBuff','DA_ThiefsGloves']:[],badgeStars:column===1?2:undefined
-          }))};
-          await Lab.importReview({boards:{own:team,opponent:team},catalogRevision:roster.dataRevision});
-        }""")
+        check_delayed_open(p)
         L('#deck-study-open').click()
         button(p,'비교 시작').click()
         expect(L('.coach-trust')).to_contain_text('추천 보류',timeout=20000)

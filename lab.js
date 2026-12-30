@@ -1702,6 +1702,7 @@ const Lab = (() => {
   }
 
   async function importReview(review) {
+    library.dismiss();
     updateView(true);
     await ready;
     checkpoint();
@@ -2283,6 +2284,7 @@ const Lab = (() => {
   setInterval(() => refresh(false), 6 * 60 * 60 * 1000);
 
   async function loadDeck(deck) {
+    library.dismiss();
     updateView(true);
     await ready;
     checkpoint();

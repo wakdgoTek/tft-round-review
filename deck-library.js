@@ -122,7 +122,11 @@ function deckLibrary({context, capture, restore, experiment}) {
         $('name').value=record.name;
         dialog.close();
       }
-      actions.append(button('열기',async()=>{const r=await get();open(r,r.versions.at(-1));},'primary'),
+      actions.append(button('열기',async()=>{
+        const ticket=++tabRequest;
+        const r=await get();
+        if(ticket===tabRequest && dialog.open)open(r,r.versions.at(-1));
+      },'primary'),
         button('이력',async()=>{
           const r=await get(),versions=element('div','','deck-versions');
           for(const v of r.versions.reverse())versions.append(button('v'+v.version+' · '+date(v.updated),()=>open(r,v)));
@@ -159,6 +163,11 @@ function deckLibrary({context, capture, restore, experiment}) {
     if(id!=='study')experiment.stop();
   }
   let tabRequest=0;
+  function dismiss(){
+    // A newer import can replace the draft before the dialog's close event.
+    tabRequest++;
+    if(dialog.open)dialog.close();
+  }
   async function showTab(id){
     if(!context().season)throw Error('기물 데이터를 불러오는 중입니다.');
     const ticket=++tabRequest;
@@ -214,5 +223,5 @@ function deckLibrary({context, capture, restore, experiment}) {
     $('apply').disabled=false;
   });
   $('apply').onclick=guard(()=>{restore(preview,true);active=null;$('name').value='';dialog.close();});
-  return {start,changed};
+  return {start,changed,dismiss};
 }
