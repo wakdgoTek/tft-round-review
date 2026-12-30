@@ -753,7 +753,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     try:
                         match = recorder.match(identifier,detail=True)
                     except DetailUnavailable as error:
-                        return self.send_json(503, {'error': str(error), 'viewSession': error.view_session})
+                        body = {'error': str(error), 'viewSession': error.view_session}
+                        if error.archive_entry:
+                            body['archiveEntry'] = error.archive_entry
+                        return self.send_json(503, body)
                     if match:
                         import board_cues
                         from game_lifecycle import capture_delay_seconds

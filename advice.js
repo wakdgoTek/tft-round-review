@@ -122,7 +122,7 @@ const GearAdvice = (() => {
         other && h.slot && other.b.slot ? {item:item.id,from:h.slot,to:other.b.slot} : null);
     }
     for (const {h,item} of pairs) {
-      if (h.unit || item.kind!=='normal') continue;
+      if (h.unit || h.manualName || item.kind!=='normal') continue;
       if (h.back && item.classes?.length===1 && item.classes[0]==='Tank') {
         add('M',holderTitle(h)+' · '+item.name+'의 착용자 확인',item.passive,
           '후열에서 공격받지 않은 기물이라면 먼저 공격받는 탱커에게 주는 안과 비교해 보세요.',
@@ -818,11 +818,12 @@ const GearAdvice = (() => {
       const visible=manualGear?[]:h.items.filter((m,j)=>!changes[i+'-'+j] && (!m.fromResult || resultEligible));
       const recovered=visible.filter(m=>m.recovered).map(m=>items.get(m.id)?.name).filter(Boolean);
       const fromResult=visible.filter(m=>m.fromResult).map(m=>items.get(m.id)?.name).filter(Boolean);
-      const reason=(changes[i]?'직접 선택':manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
+      const reason=(changes[i]==='?'?'이름 미확인으로 남김':changes[i]?'직접 선택':
+        manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : visible.map(m=>m.id);
-      const opening=core.openingRack({...h,manualName:!!changes[i],manualGear,manualStars},observed);
+      const opening=core.openingRack({...h,unit,manualName:!!changes[i],manualGear,manualStars},observed);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
         manualGear,manualStars,resultEligible,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
         ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});

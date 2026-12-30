@@ -107,9 +107,10 @@ class StorageError(ValueError):
 
 class DetailUnavailable(Exception):
     """Request-scoped signal for a temporarily unreadable, still authorized review."""
-    def __init__(self,view_session):
+    def __init__(self,view_session,archive_entry=None):
         super().__init__('복기를 일시적으로 불러올 수 없습니다.')
         self.view_session=view_session
+        self.archive_entry=archive_entry
 
 
 def exchange(path, token='', payload=None, headers=None):
@@ -1055,6 +1056,21 @@ class CloudArchive:
     def load(self,identifier,*,boards=False,detail=False):
         with self.mutex:
             view=self._view_session
+            def archive_entry(record=None):
+                row=self.rows.get(identifier,{})
+                if record is not None and (row.get('started')!=record.get('started')
+                        or row.get('patch')!=record.get('patch')
+                        or row.get('rounds')!=len(record['groups'])):
+                    return None
+                if (row.get('archived') is True and row.get('status')=='complete'
+                        and row.get('hasBoards') is True and not row.get('boardUnavailable')
+                        and not row.get('partialReview') and not row.get('previousReview')
+                        and not row.get('uploadPending') and not row.get('recoveredEnd')
+                        and not (self.pending and self.pending.ident==identifier)
+                        and isinstance(row.get('started'),str) and row['started']
+                        and isinstance(row.get('evidenceKey'),str)
+                        and re.fullmatch('[0-9a-f]{64}',row['evidenceKey'])):
+                    return fields(row,'id started evidenceKey expires')
             def authorized():
                 row=self.rows.get(identifier,{})
                 expires=row.get('expires')
@@ -1065,7 +1081,7 @@ class CloudArchive:
             if not self.cached or self.cached['record']['id']!=identifier:
                 if self._review_in_progress():
                     if detail and authorized():
-                        raise DetailUnavailable(view)
+                        raise DetailUnavailable(view,archive_entry())
                     return None
                 try:
                     payload=self.transport('/load',self.token,headers={'X-Match':identifier})
@@ -1074,7 +1090,7 @@ class CloudArchive:
                     temporary=(isinstance(exc,(OSError,HTTPException))
                                or isinstance(exc,StorageError) and exc.retryable)
                     if detail and temporary and authorized():
-                        raise DetailUnavailable(view) from None
+                        raise DetailUnavailable(view,archive_entry()) from None
                     return None
                 try:
                     loaded=decode(payload,identifier)
@@ -1090,4 +1106,14 @@ class CloudArchive:
             eligible=_unique_capture_indices(record)
             samples=[s for s in self.cached.get('samples',[])[:12]
                      if isinstance(s,list) and s and type(s[0]) is int and s[0] in eligible]
-            return dict(record,samples=samples)
+            result=dict(record,samples=samples)
+            # Never trust a compatibility signal from storage. The display
+            # scope belongs only to this one local, authorized HTTP response.
+            result.pop('legacyEvidence',None)
+            if detail and (entry:=archive_entry(record)):
+                from recordings import verified_jump_detail
+                with contextlib.suppress(KeyError,TypeError,ValueError,IndexError,AttributeError):
+                    if verified_jump_detail(record,self.cached.get('boards'),entry['evidenceKey'],samples):
+                        result['legacyEvidence']=dict(evidenceKey=entry['evidenceKey'],viewSession=view,
+                                                      expires=entry['expires'])
+            return result if authorized() else None

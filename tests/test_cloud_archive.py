@@ -1889,11 +1889,10 @@ class ArchiveTests(unittest.TestCase):
             for n in (1,2):
                 self.assertEqual(self.detail(other,match['id']+f'/{n}/gear'),(200,{}))
 
-    def test_legacy_isolated_jump_keeps_only_independent_verified_boards(self):
+    def legacy_jump_packet(self):
         import lineup_review
         self.v.connect('a'*64)
         match=self.sample()
-        ident=match['id']
         stages=['2-6','4-1',None,'3-1','3-2','3-3','3-5','3-6','3-7','4-1','4-2']
         groups=match['groups']=[]
         for i,stage in enumerate(stages,1):
@@ -1912,6 +1911,12 @@ class ArchiveTests(unittest.TestCase):
             units=dict(evidenceKey=prior,lineupRevision=lineup_review.REVISION,groups=rows)
             self.rec._archive_review(match,units)
         self.assertNotEqual(prior,current)
+        return match,units,current
+
+    def test_legacy_isolated_jump_keeps_only_independent_verified_boards(self):
+        match,units,current=self.legacy_jump_packet()
+        ident,groups=match['id'],match['groups']
+        prior,rows=units['evidenceKey'],units['groups']
         meta,raw=self.db[ident]
         def reopen():
             other=self.restart()
@@ -1933,6 +1938,133 @@ class ArchiveTests(unittest.TestCase):
         groups[3]['reviewFrames']=['last']
         self.db[ident]=(meta,ca.encode(match,units,None,[]))
         self.assertFalse(reopen().get('groups'))
+
+    def test_blank_intermission_does_not_drop_unrelated_boards_on_legacy_retry(self):
+        from recordings import verified_jump_detail
+        match,units,_=self.legacy_jump_packet()
+        match.update(status='complete',archived=True)
+        blank=match['groups'][8]
+        self.assertNotIn(str(blank['index']),units['groups'])
+        blank['review']=dict(viewBlocked=True,factors=[],perspectives=[],
+                             boards={t:dict(coverage='미확인',units=[]) for t in ('own','opponent')})
+        def valid(samples=()):
+            with patch('recordings.isolated_jump',return_value=None):
+                original=recognition_key(match)
+            return verified_jump_detail(match,dict(units,evidenceKey=original),original,samples)
+        self.assertTrue(valid())
+        blank['review']['boards']['own'].update(captureNumber=0,source='원본에서 배치를 확인하세요.')
+        self.assertTrue(valid())
+        with patch.dict(blank['review']['boards']['own'],captureNumber=1):
+            self.assertFalse(valid())
+        self.assertFalse(valid([[blank['index'],1,'sample']]))
+        for change in [dict(perspectives=[dict(number=1,view='정찰')]),dict(gear={'capture':1}),
+                       dict(boards={'own':{'units':[{}]}}),dict(factors=[dict(captureNumber=1)])]:
+            with patch.dict(blank['review'],change):
+                self.assertFalse(valid())
+
+    def test_legacy_detail_scope_matches_only_verified_authorized_archive(self):
+        match,units,current=self.legacy_jump_packet()
+        ident=match['id']
+        rec=self.restart()
+        v=rec.vault
+        v.connect('a'*64)
+        row=v.rows[ident]
+        scope=v.snapshot()['viewSession']
+        original=units['evidenceKey']
+        status,body=self.detail(rec,ident)
+        self.assertEqual((status,body['evidenceKey']),(200,current))
+        self.assertEqual(body.get('legacyEvidence'),
+                         dict(evidenceKey=original,viewSession=scope,expires=row['expires']))
+        self.assertNotIn('legacyEvidence',rec.match(ident))
+        self.assertNotIn(scope,str(v.cached))
+        self.assertNotIn(scope,str(v.rows))
+        v.cached=None
+        v.transport=Mock(side_effect=TimeoutError())
+        status,error=self.detail(rec,ident)
+        self.assertEqual((status,error['viewSession']),(503,scope))
+        self.assertEqual(error.get('archiveEntry'),dict(id=ident,started=match['started'],
+                                                       expires=row['expires'],evidenceKey=original))
+        self.assertNotIn(scope,str(v.transport.call_args_list))
+        with patch.dict(row,expires=time.time()-1):
+            self.assertEqual(self.detail(rec,ident)[0],404)
+        with patch.dict(row,hasBoards=False):
+            self.assertNotIn('archiveEntry',self.detail(rec,ident)[1])
+        with patch.dict(row,evidenceKey='1'*64):
+            self.assertNotEqual(self.detail(rec,ident)[1]['archiveEntry']['evidenceKey'],original)
+        v.transport=self.transport
+        v.reset()
+        self.assertEqual(self.detail(rec,ident)[0],404)
+        v.connect('a'*64)
+        self.assertNotEqual(self.detail(rec,ident)[1]['legacyEvidence']['viewSession'],scope)
+
+    def test_rotated_scope_while_loading_a_legacy_board_never_validates_a_retry(self):
+        match,_,_=self.legacy_jump_packet()
+        rec=self.restart()
+        v=rec.vault
+        v.connect('a'*64)
+        for timeout in (True,False):
+            view=v.snapshot()['viewSession']
+            def switch(path,*args,**kwargs):
+                if path!='/load':
+                    return self.transport(path,*args,**kwargs)
+                v.reset()
+                v.connect('a'*64)
+                if timeout:
+                    raise TimeoutError()
+                return self.db[match['id']][1]
+            v.transport=switch
+            self.assertEqual(self.detail(rec,match['id'])[0],404)
+            self.assertNotEqual(v.snapshot()['viewSession'],view)
+            self.assertIsNone(v.cached)
+
+    def test_invalid_legacy_jump_cannot_renew_detail_scope(self):
+        match,units,current=self.legacy_jump_packet()
+        ident=match['id']
+        rec=self.restart()
+        v=rec.vault
+        v.connect('a'*64)
+        row=v.rows[ident]
+        for change in [dict(evidenceKey='1'*64),dict(started='other'),dict(boardUnavailable=True),
+                       dict(hasBoards=False),dict(archived=False),dict(patch='other'),dict(rounds=3)]:
+            with self.subTest(change=change),patch.dict(row,change):
+                self.assertNotIn('legacyEvidence',self.detail(rec,ident)[1])
+        def rejected(m,u,**changes):
+            v.cached=ca.decode(ca.encode(m,u,None,[]),ident)
+            v.cached['record'].update(changes)
+            v.cached['record']['legacyEvidence']={'evidenceKey':'untrusted'}
+            status,body=self.detail(rec,ident)
+            self.assertEqual(status,200)
+            self.assertNotIn('legacyEvidence',body)
+        rejected(match,dict(units,evidenceKey=current))
+        rejected(match,dict(units,groups={}))
+        rejected(match,dict(units,evidenceKey='2'*64))
+        bad=dict(units['groups'])
+        bad['4']=dict(bad['4'],gear=dict(capture=2))
+        rejected(match,dict(units,groups=bad))
+        bad=dict(units['groups'])
+        bad['10']=dict(bad['10'],gear=dict(capture=2))
+        rejected(match,dict(units,groups=bad))
+        rejected(dict(match,partialReview=True),units)
+        rejected(match,units,status='recording')
+        # Even two separately verified frames cannot be swapped just because
+        # the archive's old evidence key predates the isolated-jump check.
+        g=match['groups'][3]
+        with patch.dict(g,reviewFrames=['opening','last']),patch.dict(g['review'],
+                perspectives=[dict(number=i,view='내 실제 교전') for i in (1,2)]):
+            with patch('recordings.isolated_jump',return_value=None):
+                two_slots=recognition_key(match)
+            with patch.dict(row,evidenceKey=two_slots):
+                bad=dict(units['groups'])
+                bad['4']=dict(bad['4'],gear=dict(capture=2))
+                rejected(match,dict(units,groups=bad,evidenceKey=two_slots))
+        match['groups'][3]['reviewFrames']=['last']
+        rejected(match,units)
+        match['groups'][3]['reviewFrames']=['opening']
+        match['groups'][3]['review']['perspectives'][0]['view']='정찰'
+        with patch('recordings.isolated_jump',return_value=None):
+            scout_key=recognition_key(match)
+        with patch.dict(row,evidenceKey=scout_key):
+            rejected(match,dict(units,evidenceKey=scout_key))
 
     def test_archived_board_from_an_older_frame_selection_is_never_rebound(self):
         self.v.connect('a'*64)

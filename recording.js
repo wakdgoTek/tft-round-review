@@ -1317,6 +1317,25 @@ const RecordingView = (() => {
       row.expires,row.rounds,row.analyzed,!!row.previousReview,!!row.boardUnavailable]);
   }
 
+  // A verified migration changes the detail key, never the vault's original
+  // key. Require both the previous detail proof and a fresh 503 confirmation
+  // from the same vault. This exception never applies to /units or to edits.
+  function sameDetailEvidence(row,entry){
+    if(entry!==undefined && (!entry || row.id!==entry.id || row.started!==entry.started ||
+        row.expires!==entry.expires || row.evidenceKey!==entry.evidenceKey))return false;
+    if(row.evidenceKey===match.evidenceKey)return true;
+    const proof=match.legacyEvidence;
+    return !!proof && !!entry && row.archived===true && match.archived===true &&
+      row.hasBoards===true && !row.boardUnavailable && !row.previousReview && !row.uploadPending &&
+      !row.partialReview && !match.partialReview &&
+      typeof row.started==='string' && !!row.started && row.started===match.started &&
+      row.patch===match.patch && row.rounds===match.groups.length &&
+      row.expires===proof.expires && proof.viewSession===currentState.vault.viewSession &&
+      typeof match.evidenceKey==='string' && /^[a-f0-9]{64}$/.test(match.evidenceKey) &&
+      typeof row.evidenceKey==='string' && /^[a-f0-9]{64}$/.test(row.evidenceKey) &&
+      row.evidenceKey===proof.evidenceKey;
+  }
+
   function clearDetail(message) {
     if(report.querySelector('.recording-evidence,.archive-navigation')){
       if(dialog.open)dialog.close();
@@ -1362,7 +1381,7 @@ const RecordingView = (() => {
       clearDetail('저장된 경기를 선택해 주세요.');
       return;
     }
-    let transient=false;
+    let transient=false, archiveEntry;
     try {
       const response = await fetch(`/api/recordings/${matchId}`).catch(error=>{
         transient=true;
@@ -1371,6 +1390,7 @@ const RecordingView = (() => {
       if(response.status===503){
         const error=await response.json();
         transient=!!currentState?.vault && error?.viewSession===currentState.vault.viewSession;
+        if(transient)archiveEntry=error.archiveEntry;
       }
       if (!response.ok) throw new Error();
       const data = await response.json();
@@ -1494,7 +1514,8 @@ const RecordingView = (() => {
       const row=currentState?.matches.find(r=>r.id===matchId);
       if(transient && scope && scope===reviewScope(row)){
         const keep=scope===detailScope && match?.id===matchId && match.status==='complete' &&
-          row.evidenceKey===match.evidenceKey && !!row.archived===!!match.archived && activeIndex &&
+          sameDetailEvidence(row,archiveEntry) &&
+          !!row.archived===!!match.archived && activeIndex &&
           report.querySelector('.recording-evidence,.archive-navigation');
         const wait=detailRetry?.scope===scope ? Math.min(300000,Math.max(14000,detailRetry.wait*2)) : 0;
         if(!keep)clearDetail('경기 기록을 다시 확인하고 있어요.');

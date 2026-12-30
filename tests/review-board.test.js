@@ -359,3 +359,17 @@ test('front-row practice requires one complete opening and a stable one-hex gap'
     assert.equal(practice([boards[0],enemy],views),'');
   }
 });
+
+test('a consciously unknown wearer is not requested a second time or used as a verified opening',()=>{
+  const {practice}=require('../review-board.js');
+  const unit=(name,column)=>({name,unitId:name,row:4,column,items:['a','b']});
+  const unknown={...unit('',3),items:['a','b','c'],manualName:true};
+  const other=unit('',6);
+  const boards=[{units:[unit('carry',1),unit('tank',2),unknown]},
+    {units:[unit('foe',1),unit('tank',2),other]}];
+  assert.match(practice(boards),/상대 4열 6칸/);
+  other.manualName=true;
+  assert.equal(practice(boards),'');
+  delete unknown.manualName;
+  assert.match(practice(boards),/내 덱 4열 3칸/);
+});

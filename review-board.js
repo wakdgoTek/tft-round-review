@@ -31,11 +31,10 @@ const ReviewBoard = (() => {
   // from the opening evidence before a name edit hides a matching mana hint
   // or an empty loadout makes two occupants appear identical.
   function overlappingRacks(row,observed,units) {
-    const {aspect,capture,points,holders}=observed;
+    const {aspect,points,holders}=observed;
     const overlaps=new Set();
     if(!Array.isArray(holders) || !holders.length || !Array.isArray(points))return overlaps;
-    const opening=p=>p?.team===1 && !p.frame && !p.later && p.opening!==false &&
-      (p.capture==null || p.capture===capture);
+    const opening=p=>p?.team===1 && core.openingPoint(p,observed);
     const markers=new Map();
     for(const p of points){
       if(!opening(p))continue;
@@ -126,7 +125,7 @@ const ReviewBoard = (() => {
         add(m,m.id,[],m.source+' · 시작 마나 '+m.openingMana+'%');
       }
       for (const p of observed.points||[]) {
-        if (p.team!==team || p.frame) continue;
+        if (!core.openingPoint(p,observed) || p.team!==team) continue;
         const pos=project(p,observed.aspect);
         if (!pos) continue;
         const key=pos.row*10+pos.column;
@@ -266,18 +265,27 @@ const ReviewBoard = (() => {
       where+'의 '+pick.name+'만 '+(pick.column+step)+'칸으로 옮겨 원래 배치와 비교하세요. 후열이 첫 스킬을 쓰기 전에 공격받는지 살펴보세요.';
   }
 
-  function practice(teams,views){
+  function nextWearer(teams){
+    let next;
+    for(const [team,side] of teams.entries())for(const piece of side.units){
+      if(piece.unitId || piece.manualName || !piece.items?.length)continue;
+      if(!next || piece.items.length>next.piece.items.length)next={team,piece};
+    }
+    return next;
+  }
+  function practice(teams,views,todo=nextWearer(teams)){
     const own=teams[0].units, enemy=teams[1].units;
     if(!own.length || !enemy.length)return '';
-    const unknown=[...own,...enemy].filter(u=>!u.unitId && u.items?.length)
-      .sort((a,b)=>b.items.length-a.items.length);
-    const unresolved=unknown[0];
+    const unresolved=todo?.piece;
     if(unresolved){
       const team=own.includes(unresolved)?'내 덱':'상대';
       return team+' '+unresolved.row+'열 '+unresolved.column+'칸의 장비 '+unresolved.items.length+
         '개는 착용자가 미확인입니다. 이 칸의 이름과 장비를 먼저 확인한 뒤 배분을 비교하세요.';
     }
-    if([own,enemy].some(side=>side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
+    // Leave a deliberately unknown rack unresolved, without prompting for
+    // it again or treating the opening as fully verified.
+    if([own,enemy].some(side=>side.some(u=>!u.unitId && u.items?.length) ||
+        side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
     const verified=fullOpening(teams,views);
     const threats=enemy.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
     const focus=own.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
@@ -1034,7 +1042,7 @@ const ReviewBoard = (() => {
       }
       if(edit.value)head.append(button('자동 복원',()=>apply('')));
       if(u.unitId)head.append(button('미확인',()=>apply('?')));
-      else if(!edit.value && check && team===1 && wearerAt(check.target,context,teams[team])===u){
+      else if(!edit.value && u.items?.length && !u.later && Number.isInteger(u.entry)){
         const leave=button('미확인으로 남기기',()=>apply('?'));
         leave.title='이름을 추측하지 않고 검토를 마쳐요. 자동 복원하면 다시 확인할 수 있어요.';
         head.append(leave);
@@ -1145,14 +1153,15 @@ const ReviewBoard = (() => {
       const evidence=!comparison && unit && crop(u,team);
       if(evidence)head.append(evidence);
       const identity=element('div');
-      const label=!u.unitId && u.estimate && u.items?.length?'장비 '+u.items.length+'개 · 착용자 미확인':u.name;
+      const label=!u.unitId && u.estimate && u.items?.length?
+        '장비 '+u.items.length+'개 · 착용자 미확인'+(u.manualName?' · 검토함':''):u.name;
       identity.append(element('strong',label),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
         unit?unit.cost+'코스트':'',rankLabel(u,context,review)].filter(Boolean).join(' · ')));
       head.append(identity);
       detail.replaceChildren(head);
       if(u.overlappingBars)detail.append(element('small',
         '서로 다른 체력 막대가 한 칸에 겹쳐 보여요. 이름이나 장비를 고쳐도 보드에 자동으로 놓지 않아요.','overlap-note'));
-      if(check && team===1 && inferred && source?.archived && !u.unitId &&
+      if(check && team===1 && inferred && source?.archived && !u.unitId && !u.manualName &&
           !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
         detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
@@ -1254,13 +1263,12 @@ const ReviewBoard = (() => {
       reserveButtons.clear();
       if(source?.unitNotice)source.unitNotice.boardCounts=waiting || review.viewBlocked || !teams.some(t=>t.units.length) ? null : BetaCheck.coverage(teams);
       const showDrill=compact || fullOpening(teams,review.perspectives);
-      const note=showDrill && !review.viewBlocked && !waiting ? practice(teams,review.perspectives) : '';
+      const ready=showDrill && !review.viewBlocked && !waiting;
+      const todo=ready ? nextWearer(teams) : null;
+      const note=ready ? practice(teams,review.perspectives,todo) : '';
       drill.hidden=!note;
       drill.replaceChildren();
       if(note){
-        const todo=teams.flatMap((side,team)=>side.units.map(piece=>({team,piece})))
-          .filter(({piece})=>!piece.unitId && piece.items?.length)
-          .sort((a,b)=>b.piece.items.length-a.piece.items.length)[0];
         if(todo && inferred){
           const {team,piece}=todo;
           const check=button('',()=>inspectTarget(team,piece),'coach-check');

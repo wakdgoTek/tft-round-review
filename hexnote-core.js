@@ -16,12 +16,16 @@ const HexNoteCore = (() => {
     return {row: Math.floor((n - 1) / columns) + 1, column: (n - 1) % columns + 1};
   }
 
-  // A later observation can explain a name, never the opening location.
-  // A user can resolve an uncertain bar, but only within the same capture.
+  function openingPoint(p,observed) {
+    return !!p && !p.frame && !p.later && p.opening!==false &&
+      (p.capture==null || p.capture===observed?.capture);
+  }
+  // "Leave unknown" is a review decision, not evidence for the location.
+  // The raw unitId may still contain the name the user just rejected.
   function openingRack(h, observed) {
-    if(h.frame || h.later)return false;
-    if(h.manualName || h.manualGear || h.manualStars)return true;
-    return (observed?.points||[]).filter(p=>p.team===h.team && !p.frame &&
+    if(!openingPoint(h,observed))return false;
+    if((h.manualName && h.unit?.id) || h.manualGear || h.manualStars)return true;
+    return (observed?.points||[]).filter(p=>openingPoint(p,observed) && p.team===h.team &&
       Math.abs(p.x-h.x)*observed.aspect<.006 && Math.abs(p.y-h.y)<.006).length===1;
   }
 
@@ -100,7 +104,7 @@ const HexNoteCore = (() => {
     return 'HN1.'+btoa(String.fromCharCode(...new TextEncoder().encode(body))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   }
   return Object.freeze({schema:1,rows,columns,capacity,slots,validCell,validStars,validCode,
-    cell,position,openingRack,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
+    cell,position,openingPoint,openingRack,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
     sameCohort,equipmentConflict,encodeDeck});
 })();
 if (typeof module !== 'undefined') module.exports = HexNoteCore;

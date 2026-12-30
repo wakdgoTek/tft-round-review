@@ -485,6 +485,56 @@ def _restored_boards(match, stored):
     return result
 
 
+def verified_jump_detail(match, stored, original, samples=()):
+    """Allow a detail/list key difference only for a proven pre-jump packet."""
+    groups = match['groups']
+    jump = isolated_jump(groups)
+    if (not jump or not isinstance(stored, dict) or stored.get('evidenceKey') != original
+            or not isinstance(stored.get('groups'), dict) or match.get('recoveredEnd')
+            or match.get('archived') is not True or match.get('status') != 'complete'
+            or not match.get('ended') or match.get('partialReview') or match.get('autoPending')):
+        return False
+    checked = _restored_boards(match, stored)
+    if not checked.get('groups') or checked.get('evidenceKey') == original:
+        return False
+    # A partly salvageable board may still be opened, but it cannot extend
+    # display during an outage. Only the ambiguous stage may be absent.
+    ignored = {str(g['index']) for g in groups if g.get('stage') == jump}
+    if set(stored['groups']) - set(checked['groups']) - ignored:
+        return False
+    for group in groups:
+        report = group.get('review') or {}
+        slot = combat_slot(group)
+        key = str(group['index'])
+        if (group.get('reviewFailed') or group.get('captureUnavailable')
+                or any(p.get('view') == '정찰' for p in report.get('perspectives', ()))
+                or blocked_followup(group, slot)):
+            return False
+        if report.get('viewBlocked'):
+            # A blank placeholder has no combat information to carry over.
+            # Any actual observation on a blocked round disqualifies the retry.
+            boards = report.get('boards') or {}
+            def placeholder(board):
+                return (isinstance(board, dict) and board.get('coverage') == '미확인'
+                        and board.get('units') == [] and board.get('captureNumber', 0) == 0
+                        and isinstance(board.get('source', ''), str)
+                        and not set(board) - {'coverage', 'units', 'source', 'captureNumber'})
+            if (report.get('viewBlocked') is not True or key in stored['groups']
+                    or set(boards) != {'own', 'opponent'} or not all(map(placeholder, boards.values()))
+                    or any(s[0] == group['index'] for s in samples)
+                    or any(report.get(field) for field in ('perspectives','factors','gear','followup'))):
+                return False
+            continue
+        if key in stored['groups']:
+            row = stored['groups'][key]
+            capture = row.get('gear', {}).get('capture')
+            if (not slot or type(row.get('index')) is not int or row['index'] != group['index']
+                    or row.get('stage') != group['stage'] or type(capture) is not int
+                    or capture != report['factors'][0]['captureNumber']):
+                return False
+    return True
+
+
 def _check_coach_focus(groups):
     """The cloud only sees a batch of numbers. Check its pick against the full match."""
     stages = Counter(g['stage'] for g in groups)

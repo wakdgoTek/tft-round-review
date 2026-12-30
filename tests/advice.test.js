@@ -1075,3 +1075,52 @@ test('a second projected name at the same raw bar never unlocks a conflicting ra
   const piece=opponent.unplaced.find(p=>p.entry===0);
   assert.equal(coach.editIndex(1,piece,ctx),-1);
 });
+
+test('declining a wearer never moves detached gear onto the board or creates a counter-build',()=>{
+  const rv=require('../review-board.js');
+  const foe=wearer('DA_Draven19','Deathblade','InfinityEdge');
+  const units=new Map([[foe.unit.id,foe.unit]]);
+  const point={team:1,x:.5,y:.239};
+  const raw={...point,items:foe.items.map(m=>({id:m.id})),unitId:foe.unit.id};
+  const row={bars:[1,1],teams:[[],[]]}, review={factors:[{}]};
+  const read=(points,id)=>{
+    const observed={aspect:2,capture:1,points,holders:[raw]};
+    const {anchors,lookup}=coach.boardAnchors(observed);
+    const edits=coach.bindEdits(anchors,null,units,items);
+    if(id)edits.changes[0]=id;
+    const {changes}=coach.bindEdits(anchors,edits.snapshot().data,units,items);
+    const holders=coach.displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear:armory});
+    const packet={row,observed,holders,units,items};
+    return {rack:holders[0],count:coach.allocation(holders,1),side:rv.infer(packet)[1],
+      plan:coach.roundPlan(packet,review)};
+  };
+  for(const points of [[],[{...point,x:.393}],[point,{...point,x:.5002}],
+      [{...point,later:true}],[{...point,opening:false}],[{...point,capture:2}]]){
+    const blocked=read(points,'?');
+    assert.equal(blocked.rack.manualName,true);
+    assert.equal(blocked.rack.opening,false);
+    assert.equal(blocked.count.total,0);
+    assert.match(blocked.plan.title,/판단 보류/);
+    assert.doesNotMatch(JSON.stringify(blocked.plan),/드레이븐|물리 피해/);
+    assert.equal(blocked.side.units.some(u=>u.items.length),false);
+    assert.equal(blocked.side.unplaced[0].items.length,2);
+  }
+  const kept=read([point],'?');
+  assert.equal(kept.count.total,2);
+  assert.equal(kept.count.linked,0);
+  assert.equal(kept.side.units[0].unitId,'');
+  assert.doesNotMatch(JSON.stringify(kept.plan),/드레이븐/);
+  assert.equal(read([],foe.unit.id).count.linked,2);
+  assert.equal(read([point],'').side.units[0].unitId,foe.unit.id);
+});
+
+test('unknown backline armor still counts, but a deliberate skip ends the identity prompt',()=>{
+  const tank=[...items.values()].find(i=>i.kind==='normal' && i.classes?.join()==='Tank');
+  const h={team:0,location:'아군 후열',back:true,items:[tank]};
+  assert.match(coach.buildPlan([h],items)[0].title,/착용자 확인/);
+  const marked={...h,manualName:true};
+  const plans=coach.buildPlan([marked],items);
+  assert.doesNotMatch(JSON.stringify(plans),/착용자 확인|이름을 지정/);
+  assert.ok(plans.some(p=>p.proof.includes('완성템 1개')));
+  assert.equal(coach.allocation([marked],0).linked,0);
+});

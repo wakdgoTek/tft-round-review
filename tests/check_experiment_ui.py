@@ -74,7 +74,7 @@ def check_wearer_progress(browser,folder):
             rows[str(index)]=dict(index=index,stage=stage,teams=[[],[]],bars=[1,1],bodyMatches=[],
                 gear=dict(version=version,patch=patch,aspect=2,capture=1,
                     holders=[dict(point,items=[dict(id=item['id'],similarity=.91)])],
-                    points=[point,dict(team=0,x=.5,y=.32)]))
+                    points=[point,dict(team=0,x=.47175,y=.32)]))
         # Two independent bars project to one hex. The rack may be reviewed,
         # but must not enter the simulator as a located unit after a correction.
         second=dict(team=1,x=.51,y=.239)
@@ -109,6 +109,13 @@ def check_wearer_progress(browser,folder):
             card.locator('button').click()
         start('착용자 확인 2곳 ›')
         expect(p.locator('.round-navigation')).to_contain_text('1 / 4')
+        expect(p.locator('.coach-check')).to_be_visible()
+        button(p,'미확인으로 남기기').click()
+        expect(p.locator('.coach-check')).to_have_count(0)
+        expect(p.locator('.wearer-no-photo')).to_have_count(0)
+        expect(p.locator('.inspect-head')).to_contain_text('검토함')
+        button(p,'자동 복원').click()
+        expect(p.locator('.coach-check')).to_be_visible()
         p.locator('.piece-choice[data-unit="'+unit['id']+'"]').click()
         expect(p.locator('.edit-feedback')).to_be_visible()
         p.locator('#recording-rounds [data-index="3"]').click()
@@ -506,6 +513,9 @@ def check_detail_retry(browser, folder):
         status=dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
                     vault=dict(connected=True,available=True,viewSession=session_id))
         fault=None
+        old_key,new_key='3'*64,'4'*64
+        legacy=None
+        archive_entry=None
         def detail(route):
             calls.append(fault)
             if fault=='abort':
@@ -514,13 +524,20 @@ def check_detail_retry(browser, folder):
                 return route.fulfill(json=dict(meta,id='other',groups=groups))
             if fault:
                 code=503 if fault=='different-session' else fault
-                return route.fulfill(status=code,json=dict(viewSession='b'*32 if fault=='different-session' else session_id))
+                error=dict(viewSession='b'*32 if fault=='different-session' else session_id)
+                if archive_entry is not None:
+                    error['archiveEntry']=archive_entry
+                return route.fulfill(status=code,json=error)
             # The vault stores board availability on the list, not in the report.
             record=dict(meta,groups=groups)
             record.pop('boardUnavailable',None)
             record.pop('hasBoards',None)
             if record['evidenceKey']=='older-list':
                 record['evidenceKey']='newer-detail'
+            if record['evidenceKey']==old_key:
+                record['evidenceKey']=new_key
+                if legacy is not None:
+                    record['legacyEvidence']=legacy
             route.fulfill(json=record)
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',detail)
@@ -532,7 +549,8 @@ def check_detail_retry(browser, folder):
                 return route.abort('connectionreset')
             if meta.get('boardUnavailable'):
                 return route.fulfill(json=dict(groups={}))
-            route.fulfill(json=dict(groups=rows,evidenceKey=meta['evidenceKey']))
+            key=meta['evidenceKey']
+            route.fulfill(json=dict(groups=rows,evidenceKey=new_key if key==old_key else key))
         p.route('**/api/recordings/saved/units',units)
         p.add_init_script("""const set=window.setInterval;
           window.setInterval=(fn,ms,...args)=>{if(ms===7000&&fn.name==='refresh'){window.pollDetail=fn;return 0;}
@@ -563,6 +581,62 @@ def check_detail_retry(browser, folder):
             expect(notice).not_to_contain_text('마지막으로 불러온 복기')
             poll()
             assert len(calls)==before+2, calls
+        # A migrated archive keeps the original key on the list. The
+        # independently verified detail and board use the current key.
+        meta['evidenceKey']=old_key
+        legacy=dict(evidenceKey=old_key,viewSession=session_id,expires=meta['expires'])
+        archive_entry={k:meta[k] for k in ('id','started','evidenceKey','expires')}
+        poll()
+        second()
+        before=len(unit_reads)
+        fault=503
+        meta['revision']+=1
+        poll()
+        expect(notice).to_contain_text('마지막으로 불러온 복기',timeout=1200)
+        second()
+        fault=None
+        poll()
+        second()
+        assert len(unit_reads)==before
+        # A network error alone, changed server row or stale detail cannot
+        # authorize displaying a board with a different evidence key.
+        marker,entry=legacy,archive_entry
+        for legacy,archive_entry,problem in (
+            (marker,entry,'abort'), (marker,entry,'different-session'),
+            (marker,None,503), (marker,dict(entry,evidenceKey='5'*64),503),
+            (marker,dict(entry,id='other'),503), (marker,dict(entry,started='other'),503),
+            (marker,dict(entry,expires=entry['expires']+1),503), (None,entry,503),
+            (dict(marker,viewSession='b'*32),entry,503),
+            (dict(marker,evidenceKey='5'*64),entry,503),
+            (dict(marker,expires=entry['expires']+1),entry,503),
+        ):
+            fault=None
+            meta['revision']+=1
+            poll()
+            loc('#recording-rounds [data-index="2"]').click()
+            second()
+            fault=problem
+            meta['revision']+=1
+            poll()
+            expect(cells).to_have_count(0)
+            expect(selected).to_have_count(0)
+        # A confirmed replacement in the vault also invalidates the usual
+        # same-key fallback if the local listing has not caught up yet.
+        fault=legacy=None
+        meta['evidenceKey']='first'
+        poll()
+        loc('#recording-rounds [data-index="2"]').click()
+        second()
+        fault=503
+        archive_entry=entry
+        meta['revision']+=1
+        poll()
+        expect(cells).to_have_count(0)
+        expect(selected).to_have_count(0)
+        fault=archive_entry=None
+        poll()
+        loc('#recording-rounds [data-index="2"]').click()
+        second()
         # Two overlapping poll callbacks share just one slow read.
         meta['revision']+=1
         before=len(calls)
