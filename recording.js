@@ -350,6 +350,46 @@ const RecordingView = (() => {
     const time=round.frameTimes?.[slot];
     return slot+'.'+(Number.isFinite(time)?time:'legacy');
   }
+  // Reuse only the dictionary maps actually checked by GearAdvice for
+  // this response. A round without equipment never calls its draw callback.
+  let wearerContext;
+  function currentWearers(record){
+    const ref=wearerContext;
+    if(!ref || ref.request!==unitRequest || ref.session!==currentState?.vault?.viewSession ||
+       ref.scope!==detailScope || ref.id!==record.id || ref.started!==record.started ||
+       ref.key!==record.evidenceKey || (!ref.key && ref.record!==record) || reportOnly(record))return null;
+    if(ref.scope && reviewScope(currentState?.matches.find(r=>r.id===record.id))!==ref.scope)return null;
+    return ref;
+  }
+  function showWearers(record,overview,notice,request,summary){
+    const photos=record.archived && currentState?.vault && Array.isArray(record.samples)?record.samples.slice(0,12):[];
+    const hasPhoto=(g,point,points)=>photos.length && ReviewBoard.savedPortrait(
+      photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points);
+    const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
+    function checkWearer(position,order){
+      const target=order?.[position];
+      if(!target || match?.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+          (match!==record && !record.evidenceKey))return;
+      const hits=match.groups.filter(g=>g.index===target.index && g.stage===target.stage);
+      if(hits.length!==1 || !hits[0].review || hits[0].review.viewBlocked || hits[0].reviewFailed)return;
+      // Keep this pass stable. Opening the summary again can reorder it.
+      showRound(hits[0],true,false,{target,position,total:order.length,go:n=>checkWearer(n,order)});
+    }
+    const update=MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g),checkWearer);
+    if(!update)return;
+    const session=currentState?.vault?.viewSession, scope=detailScope;
+    const refresh=(units,items)=>update(GearAdvice.reviewedWearers(tally.wearers,record,
+      summary.groups,editFrame,units,items,currentState?.vault?editStore:null));
+    const cached=currentWearers(record);
+    if(cached)refresh(cached.units,cached.items);
+    if(notice)notice.wearerEdits=(units,items)=>{
+      if(request!==unitRequest || match?.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+         scope!==detailScope || session!==currentState?.vault?.viewSession || !report.contains(notice))return;
+      wearerContext={request,summary,session,scope,id:record.id,started:record.started,
+        key:record.evidenceKey,record:record.evidenceKey?null:record,units,items};
+      refresh(units,items);
+    };
+  }
   async function recognize(record,round,notice,overview) {
     // Keep a single request across rounds, but never reuse another frame
     // selection just because it had the same number of reviewed rounds.
@@ -357,7 +397,7 @@ const RecordingView = (() => {
     // The archive explicitly omitted the board. A retry cannot rebuild it
     // without images, but the report can still contain direct gear readings.
     if(reportOnly(record)){
-      unitKey=unitRequest=null;
+      unitKey=unitRequest=wearerContext=null;
       notice.textContent='복기만 저장됐어요. 경기 요약과 코칭을 확인하세요.';
       return null;
     }
@@ -374,6 +414,7 @@ const RecordingView = (() => {
         return null;
       }
       unitKey = key;
+      wearerContext=null;
       unitRequest = fetch('/api/recordings/' + record.id + '/units')
         .then(r => r.ok ? r.json() : null).catch(()=>null);
     }
@@ -411,25 +452,7 @@ const RecordingView = (() => {
       return null;
     }
     if(overview && request===unitRequest && activeIndex===round.index && match?.id===record.id){
-      const photos=record.archived && currentState?.vault && Array.isArray(record.samples)?record.samples.slice(0,12):[];
-      const hasPhoto=(g,point,points)=>photos.length && ReviewBoard.savedPortrait(
-        photos.filter(s=>Array.isArray(s)&&s[0]===g.index),1,{point},points);
-      const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
-      function checkWearer(position,order){
-        const target=order?.[position];
-        if(!target || match?.id!==record.id || match.evidenceKey!==record.evidenceKey ||
-            (match!==record && !record.evidenceKey))return;
-        const hits=match.groups.filter(g=>g.index===target.index && g.stage===target.stage);
-        if(hits.length!==1 || !hits[0].review || hits[0].review.viewBlocked || hits[0].reviewFailed)return;
-        // Keep this pass stable. Opening the summary again can reorder it.
-        showRound(hits[0],true,false,{target,position,total:order.length,go:n=>checkWearer(n,order)});
-      }
-      const update=MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g),checkWearer);
-      if(update)notice.wearerEdits=(units,items)=>{
-        if(request!==unitRequest || match?.id!==record.id || match.evidenceKey!==record.evidenceKey)return;
-        update(GearAdvice.reviewedWearers(tally.wearers,record,summary.groups,editFrame,units,items,
-          currentState?.vault?editStore:null));
-      };
+      showWearers(record,overview,notice,request,summary);
     }
     // A saved comparison is evidence for a manual choice only. Reuse this
     // response, with both camera checks bound to the same vault snapshot.
@@ -923,6 +946,12 @@ const RecordingView = (() => {
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
           MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn,flow,
           captureWindow(selectedMatch)) : null;
+    // Some rounds have no gear panel and never enter recognize().
+    if(overview && (!round.review?.factors?.length || round.review.viewBlocked ||
+        !['cloud','local'].includes(round.review.analysisProvider))){
+      const cached=currentWearers(selectedMatch);
+      if(cached)showWearers(selectedMatch,overview,null,cached.request,cached.summary);
+    }
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){
@@ -1297,7 +1326,7 @@ const RecordingView = (() => {
     match=null;
     repeatedRounds.clear();
     stayOnRound();
-    unitKey=unitRequest=activeIndex=detailScope=detailRetry=null;
+    unitKey=unitRequest=wearerContext=activeIndex=detailScope=detailRetry=null;
     displayVersion=listVersion='';
     resetFilter();
     byId('recording-rounds').replaceChildren();

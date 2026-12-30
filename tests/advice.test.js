@@ -1017,3 +1017,61 @@ test('wearer queue respects explicit unknown, exact saved frame, rack and unique
   for(const stale of [{stage:'4-1'},{x:.51},{ids:['stale']},{capture:2}])
     assert.equal(check({...target,...stale}),false);
 });
+
+test('different bars projected to one hex stay out of combat after naming or clearing the rack',()=>{
+  const rv=require('../review-board.js');
+  const {ctx}=hintFixture();
+  const {units,observed,row}=ctx;
+  const items=new Map([['X',{id:'X',equipable:true}]]);
+  observed.aspect=2.3881;
+  const first={team:1,x:.6031,y:.0721},second={team:1,x:.6167,y:.1119};
+  observed.points=[first,second];
+  observed.holders=[{...first,items:[{id:'X'}]}];
+  assert.deepEqual(rv.project(first,observed.aspect),rv.project(second,observed.aspect));
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  const target={index:1,stage:row.stage,capture:1,x:first.x,y:first.y,ids:['X']};
+  const read=(changes)=>{
+    const shown=coach.correctedRow(row,anchors,lookup,changes,units);
+    const holders=coach.displayedHolders(anchors,lookup,observed,shown,changes,{units,items,gear:{}});
+    const pkt={row:shown,holders,observed,units};
+    const [own,opponent]=rv.infer(pkt);
+    assert.deepEqual(opponent.units,[]);
+    assert.deepEqual(require('../experiment-core.js').reviewDraft({boards:{own,opponent}})[1],[]);
+    const piece=rv.wearerAt(target,pkt,opponent);
+    assert.ok(piece);
+    assert.equal(piece.row,null);
+    assert.equal(piece.column,null);
+    return {piece,opponent,context:{...ctx,holders,changes,lookup}};
+  };
+  for(const source of ['bodyMatches','positionMatches']){
+    delete row.bodyMatches;
+    delete row.positionMatches;
+    row[source]=[{...second,id:'A',source:'기물 외형 추정'}];
+    const before=read({});
+    const snapshot=structuredClone(row);
+    const after=read({0:'A','load:0':{unit:'A',stars:2,ids:[]}});
+    for(const {piece,context} of [before,after,read({0:'?'})]){
+      assert.equal(coach.editIndex(1,piece,context),0);
+      assert.equal(coach.editIndex(1,piece,{...context,review:{viewBlocked:true}}),-1);
+      assert.equal(coach.editIndex(1,{...piece,entry:1},context),-1);
+      assert.equal(coach.editIndex(1,{...piece,point:second},context),-1);
+      assert.equal(coach.editIndex(1,{...piece,items:['stale']},context),-1);
+    }
+    assert.equal(after.piece.unitId,'A');
+    assert.equal(after.piece.stars,2);
+    assert.deepEqual(after.piece.items,[]);
+    assert.deepEqual(read({}).opponent,before.opponent);
+    assert.deepEqual(row,snapshot);
+  }
+});
+
+test('a second projected name at the same raw bar never unlocks a conflicting rack',()=>{
+  const {ctx}=hintFixture();
+  const {observed,row,holders,units}=ctx;
+  for(const p of [observed.points[0],observed.holders[0],holders[0]])p.y=.239;
+  row.bodyMatches=[{...observed.points[0],id:'A'}];
+  const opponent=require('../review-board.js').infer({row,observed,holders,units})[1];
+  assert.equal(opponent.units.length,0);
+  const piece=opponent.unplaced.find(p=>p.entry===0);
+  assert.equal(coach.editIndex(1,piece,ctx),-1);
+});

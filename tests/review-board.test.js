@@ -201,6 +201,39 @@ test('a collision does not move either unit onto an adjacent tile',()=>{
   assert.equal(team.unplaced.length,2);
 });
 
+test('two matching racks keep distinct targets when one is cleared, including reversed order',()=>{
+  const {wearerAt}=require('../review-board.js');
+  const points=[.49,.51].map(x=>({team:1,x,y:.239}));
+  const row={index:1,stage:'3-1',teams:[[],[]]};
+  const racks=points.map((p,i)=>({...p,anchorIndex:i,index:i,unit:units.get('a'),items:[{id:'x'}]}));
+  const observed={aspect:2,capture:1,points,holders:racks};
+  for(const cleared of [0,1]) {
+    const holders=racks.map((h,i)=>i===cleared?{...h,manualGear:true,items:[]}:h);
+    const ctx={units,row,observed,holders};
+    const [,side]=infer(ctx);
+    assert.equal(side.units.length,0);
+    assert.equal(side.unplaced.length,2);
+    for(const [i,p] of points.entries()){
+      const target={...p,index:1,stage:'3-1',capture:1,ids:['x']};
+      const piece=wearerAt(target,ctx,side);
+      assert.equal(piece.entry,i);
+      assert.equal(piece.overlappingBars,true);
+      assert.deepEqual(piece.items,i===cleared?[]:['x']);
+    }
+  }
+});
+
+test('a stray marker or a later sighting cannot displace an opening rack',()=>{
+  const p={team:1,x:.49,y:.239}, q={team:1,x:.51,y:.239};
+  const holders=[{...p,index:0,unit:units.get('a'),items:[{id:'x'}]}];
+  const observed={aspect:2,capture:1,points:[p,q],holders};
+  for(const bodyMatches of [[],[{...q,id:'b',frame:'opening-alt'}]]){
+    const side=infer({units,observed,holders,row:{teams:[[],[]],bodyMatches}})[1];
+    assert.deepEqual(side.units.map(u=>u.unitId),['a']);
+    assert.ok(!side.unplaced.some(u=>u.overlappingBars));
+  }
+});
+
 
 test('automatic racks stay off the opening hex when their bar is missing or ambiguous',()=>{
   const p={team:1,x:.5,y:.239};

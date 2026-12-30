@@ -1093,12 +1093,14 @@ const GearAdvice = (() => {
       const index=lookup(team,piece.point);
       return piece.entry!=null && holders[piece.entry]?.anchorIndex!==index ? -1 : index;
     }
-    // A projection failure has no coordinates. A collision has explicit
-    // null coordinates and must not turn into an editable board position.
-    if(team!==1 || !piece.estimate || 'row' in piece || 'column' in piece)return -1;
+    // An unresolved identity at one bar is not editable. Independently
+    // observed racks may share a projected hex, but never a correction.
+    const separate=piece.overlappingBars===true && piece.row===null && piece.column===null;
+    if(team!==1 || !piece.estimate || (!separate && ('row' in piece || 'column' in piece)))return -1;
     const marker=openingMarker(team,piece,ctx);
     if(!marker?.anchor || !marker.views?.length)return -1;
     const {index,anchor,holder}=marker;
+    if(separate && (marker.point.x!==anchor.x || marker.point.y!==anchor.y))return -1;
     if(!core.openingRack(anchor,ctx.observed) || (holder.unit?.id||'')!==piece.unitId ||
         anchor.items.some(m=>typeof m.id!=='string' || !m.id.trim()) ||
         (anchor.items.some(m=>m.fromResult) && !resultItem(anchor)))return -1;

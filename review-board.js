@@ -27,11 +27,45 @@ const ReviewBoard = (() => {
     return candidates.length===1 ? candidates[0] : null;
   }
 
+  // The camera can map two separate bars to the same cell. Establish this
+  // from the opening evidence before a name edit hides a matching mana hint
+  // or an empty loadout makes two occupants appear identical.
+  function overlappingRacks(row,observed,units) {
+    const {aspect,capture,points,holders}=observed;
+    const overlaps=new Set();
+    if(!Array.isArray(holders) || !holders.length || !Array.isArray(points))return overlaps;
+    const opening=p=>p?.team===1 && !p.frame && !p.later && p.opening!==false &&
+      (p.capture==null || p.capture===capture);
+    const markers=new Map();
+    for(const p of points){
+      if(!opening(p))continue;
+      const pos=project(p,aspect);
+      if(!pos)continue;
+      const key=pos.row*10+pos.column;
+      if(!markers.has(key))markers.set(key,[]);
+      markers.get(key).push(p);
+    }
+    for(const [key,bars] of markers){
+      if(bars.length<2)continue;
+      const at=(p,m)=>opening(m) && m.x===p.x && m.y===p.y;
+      const rack=p=>holders.some(h=>at(p,h) && h.items?.length);
+      const identified=p=>[row?.bodyMatches,row?.positionMatches].some(list=>
+        list?.some(m=>at(p,m) && units.has(m.id)));
+      // A second bare detection alone is insufficient. Require separate
+      // observations at both points and at least one real rack.
+      if(bars.some(a=>rack(a) && bars.some(b=>
+          (Math.abs(a.x-b.x)*aspect>=.006 || Math.abs(a.y-b.y)>=.006) &&
+          (rack(b) || identified(b)))))overlaps.add(key);
+    }
+    return overlaps;
+  }
+
   // Never substitute the match-end roster for a round or attach a skill-only
   // identification to the nearest open square. Keep those candidates separate.
   function infer({row,holders,observed,units}) {
     return sides.map((side,team)=>{
-      const found = new Map(), conflicts = new Set();
+      const overlapping=team===1 ? overlappingRacks(row,observed,units) : new Set();
+      const found = new Map(), conflicts = new Set(overlapping);
       const unplaced = [];
       const entries = row?.teams?.[team] || [];
       function add(point,id,items,detail,entry,holder) {
@@ -72,6 +106,7 @@ const ReviewBoard = (() => {
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
         if (conflicts.has(k)) {
           if (old) unplaced.push({...old,row:null,column:null});
+          if(overlapping.has(k))piece.overlappingBars=true;
           unplaced.push({...piece,row:null,column:null});
           found.delete(k);
         } else if (!old || items.length) found.set(k,piece);
@@ -578,7 +613,8 @@ const ReviewBoard = (() => {
     function applyName(team,u,edit,id,undo=false) {
       const saved=edit.apply(id);
       jumpTo(team,u);
-      const note=element('p',saved?(id?(source?.editStore?'이 창에서만 이름 수정됨':'이 기기에 저장됨'):
+      const note=element('p',saved?(id==='?'?(source?.editStore?'이 창에서만 미확인으로 남겼어요':'이 기기에서 미확인으로 남겼어요'):
+        id?(source?.editStore?'이 창에서만 이름 수정됨':'이 기기에 저장됨'):
         '자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
       note.setAttribute('role','status');
       if(!undo && id!==edit.value)note.append(button('되돌리기',()=>applyName(team,u,edit,edit.value,true)));
@@ -998,6 +1034,11 @@ const ReviewBoard = (() => {
       }
       if(edit.value)head.append(button('자동 복원',()=>apply('')));
       if(u.unitId)head.append(button('미확인',()=>apply('?')));
+      else if(!edit.value && check && team===1 && wearerAt(check.target,context,teams[team])===u){
+        const leave=button('미확인으로 남기기',()=>apply('?'));
+        leave.title='이름을 추측하지 않고 검토를 마쳐요. 자동 복원하면 다시 확인할 수 있어요.';
+        head.append(leave);
+      }
       const search=element('input');
       search.type='search';
       search.placeholder='이름 · 초성 · 특성 · 스킬 검색';
@@ -1109,6 +1150,8 @@ const ReviewBoard = (() => {
         unit?unit.cost+'코스트':'',rankLabel(u,context,review)].filter(Boolean).join(' · ')));
       head.append(identity);
       detail.replaceChildren(head);
+      if(u.overlappingBars)detail.append(element('small',
+        '서로 다른 체력 막대가 한 칸에 겹쳐 보여요. 이름이나 장비를 고쳐도 보드에 자동으로 놓지 않아요.','overlap-note'));
       if(check && team===1 && inferred && source?.archived && !u.unitId &&
           !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
         detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));

@@ -54,12 +54,18 @@ def check_wearer_progress(browser,folder):
                       boards={k:dict(coverage='미확인',units=[]) for k in ('own','opponent')})
         sample.pop('catalogRevision',None)
         sample.pop('gear',None)
-        version,patch,unit,item=p.evaluate("""async()=>{
+        unit,item=p.evaluate("""async()=>{
           const {roster,gear}=await GearAdvice.data();
-          return [gear.version,roster.patchAtSync,roster.units[0],gear.items.find(i=>i.kind==='normal')];
+          return [roster.units[0],gear.items.find(i=>i.kind==='normal')];
         }""")
+        # This unit no longer exists in the current catalog. The queue must
+        # validate manual edits with the dictionary used by the archived board.
+        unit=dict(unit,id='ArchivedUnit')
+        version,patch='archived-version','18.1'
+        dictionary=dict(roster=dict(units=[unit],patchAtSync=patch,dataRevision='old'),
+                        gear=dict(items=[item],version=version,portraits={}))
         meta=dict(id='queue',started='2026-01-02T00:00:00Z',status='complete',archived=True,
-                  rounds=2,evidenceKey='first',patch=patch,hasBoards=True)
+                  rounds=4,evidenceKey='first',patch=patch,hasBoards=True,expires=2100000000)
         groups,rows=[],{}
         for index,stage in enumerate(['3-1','3-2'],1):
             point=dict(team=1,x=.5,y=.239)
@@ -69,42 +75,76 @@ def check_wearer_progress(browser,folder):
                 gear=dict(version=version,patch=patch,aspect=2,capture=1,
                     holders=[dict(point,items=[dict(id=item['id'],similarity=.91)])],
                     points=[point,dict(team=0,x=.5,y=.32)]))
+        # Two independent bars project to one hex. The rack may be reviewed,
+        # but must not enter the simulator as a located unit after a correction.
+        second=dict(team=1,x=.51,y=.239)
+        rows['2']['bars'][1]=2
+        rows['2']['gear']['points'].append(second)
+        rows['2']['bodyMatches'].append(dict(second,id=unit['id']))
+        groups.append(dict(index=3,stage='3-3',frames=['opening'],reviewFrames=['opening'],
+                           review=dict(sample,state=dict(sample['state'],stage='3-3'))))
+        groups.append(dict(index=4,stage='3-4',frames=[]))
         state=dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
                    vault=dict(connected=True,available=True,viewSession='queue-test'))
         p.route('**/api/recordings',lambda r:r.fulfill(json=state))
         p.route('**/api/recordings/queue',lambda r:r.fulfill(json=dict(meta,groups=groups)))
         def boards(route):
             unit_requests.append(route.request.url)
-            route.fulfill(json=dict(groups=rows,evidenceKey='first'))
+            route.fulfill(json=dict(groups=rows,evidenceKey='first',dictionary=dictionary))
         p.route('**/api/recordings/queue/units',boards)
         p.on('request',lambda r:photos.append(r.url) if '.jpg' in r.url else None)
         p.reload()
         p.evaluate("()=>RecordingView.open('queue')")
         card=p.locator('.mid-opponent')
-        def start(title):
-            button(p,'경기 요약').click()
+        def start(title,pending=False):
+            if pending:
+                p.locator('.pending-overview > summary').click()
+            else:
+                button(p,'경기 요약').click()
+            expect(card).to_have_count(1,timeout=1200)
             if not card.evaluate('s=>s.open'):
                 card.locator('summary').click()
             expect(card.locator('button')).to_have_text(title,timeout=1200)
             expect(card).to_contain_text('착용자 연결 0/2')
             card.locator('button').click()
         start('착용자 확인 2곳 ›')
-        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 4')
         p.locator('.piece-choice[data-unit="'+unit['id']+'"]').click()
         expect(p.locator('.edit-feedback')).to_be_visible()
+        p.locator('#recording-rounds [data-index="3"]').click()
         start('남은 착용자 1곳 ›')
-        expect(p.locator('.round-navigation')).to_contain_text('2 / 2')
+        expect(p.locator('.round-navigation')).to_contain_text('2 / 4')
         expect(p.locator('.wearer-nav')).to_contain_text('1 / 2')
+        expect(p.locator('.overlap-note')).to_be_visible()
+        selected=p.locator('.arena-reserve .reserve-unit[aria-pressed=true]')
         p.locator('.piece-choice[data-unit="'+unit['id']+'"]').click()
-        start('검토한 착용자 2곳 ›')
-        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        expect(selected).to_be_focused()
+        expect(p.locator('.inspect-head')).to_contain_text('위치 미확인')
+        button(p,'자동 복원').click()
+        expect(selected).to_be_focused()
+        button(p,'미확인으로 남기기').click(timeout=1400)
+        expect(p.locator('.edit-feedback')).to_contain_text('미확인')
+        expect(selected).to_be_focused()
+        p.locator('#recording-rounds [data-index="4"]').click()
+        start('검토한 착용자 2곳 ›',pending=True)
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 4')
         button(p,'자동 복원').click()
         start('남은 착용자 1곳 ›')
-        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 4')
         button(p,'다음 착용자').click()
-        expect(p.locator('.round-navigation')).to_contain_text('2 / 2')
+        expect(p.locator('.round-navigation')).to_contain_text('2 / 4')
+        expect(p.locator('.overlap-note')).to_be_visible()
+        expect(p.locator('.piece-tools')).to_contain_text('자동 복원')
         assert len(unit_requests)==1 and not photos and not errors, (len(unit_requests),photos,errors)
         assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('hexnote.gear.queue.'))")
+        # Account changes reload the page. Identical match and evidence IDs
+        # must not bring another session's manual confirmations along.
+        state['vault']['viewSession']='other-session'
+        p.reload()
+        p.evaluate("()=>RecordingView.open('queue')")
+        start('착용자 확인 2곳 ›')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 4')
+        assert len(unit_requests)==2 and not photos and not errors
 
 
 def check_capture_signal(browser, folder):
