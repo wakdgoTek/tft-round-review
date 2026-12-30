@@ -33,6 +33,17 @@ test('mid opponent summary counts one opening position once and ignores delayed 
   assert.equal(conflict.linked,0);
 });
 
+test('prefer an equally useful clear opponent preview without changing coverage',()=>{
+  const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
+  const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};
+  const tally=()=>opponentRecord([a,b],rows,()=>true);
+  const before=tally();
+  assert.equal(before.jump,a);
+  rows[1].gear.points[2].bannerOverlap=true;
+  assert.deepEqual(tally(),{...before,jump:b});
+  assert.equal(opponentRecord([a],rows).jump,a);
+});
+
 test('skip scouting, missing boards, duplicate coordinates, incomplete point sets and non-PvP',()=>{
   const groups=['3-1','3-2','3-3','3-4','3-5','3-6','3-7','2-1','5-1','4-1'].map((s,i)=>game(i,s,'승리'));
   const rows=groups.map(g=>enemyRow(g.index,g.stage));

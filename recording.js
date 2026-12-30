@@ -173,7 +173,7 @@ const RecordingView = (() => {
     byId('setup-notice').textContent=v.setupNotice||'';
     openLogin.hidden=v.connected || v.busy;
     openLogin.classList.toggle('custom-login',personal);
-    openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':'Google로 계속하기';
+    openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':v.restoring?'직접 로그인':'Google로 계속하기';
     byId('vault-account').hidden=!v.connected;
     byId('study-panel').hidden=!v.connected || v.busy;
     byId('study-state').textContent=v.study?'참여 중':'꺼짐';
@@ -185,12 +185,13 @@ const RecordingView = (() => {
       try{await account('participation',{terms:'pose-v1',enable:!v.study});}
       finally{button.disabled=false;}
     };
-    byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.pendingUploads?
+    byId('vault-state').textContent=v.busy?'브라우저에서 로그인 중':v.restoring?'보관함 다시 연결 중':v.pendingUploads?
       (v.connected?'복기 저장 대기 중':'같은 Google 계정으로 다시 연결하세요'):v.connected?
       (v.available?'연결됨 · 7일 보관':'서버 보관 중지'):'로그인 후 자동 기록';
     byId('vault-open').disabled=v.busy;
     googleLogin.disabled=customAll.disabled=!agree.checked||v.busy||loginPending;
-    vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||'');
+    vaultStatus(v.busy?'기본 브라우저에서 Google 계정을 선택하세요.':data.archiveNotice||
+      (v.restoring?'저장된 로그인 정보를 확인하고 있어요. 연결 후 자동 기록이 시작돼요.':''));
     if(v.connected && !v.busy && vaultDialog.open)vaultDialog.close();
   }
   quickAll.onclick=quickGoogle.onclick=async event=>{

@@ -467,7 +467,8 @@ const MatchSummary = (() => {
         if(named)tally.named++;
         if(named && validId(at[0]?.unitId)){tally.linked++;continue;}
         if(named && !at.length)continue;
-        const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0);
+        const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0)
+          -(p.bannerOverlap===true ? .5 : 0);
         if(score>priority){priority=score;tally.jump=g;}
       }
     }

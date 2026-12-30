@@ -360,6 +360,15 @@ def verified_opening(group, slot):
         and not any(t <= b <= s for b in interruptions) for s in stamps)
 
 
+def mark_banner(points, covered, aspect):
+    """Keep the same exclusion region used by the opening texture reader."""
+    for p in points:
+        p.pop('bannerOverlap', None)
+        if (covered and p['team'] == 1 and not p.get('frame')
+                and abs(p['x']-.5)*aspect <= .196 and p['y'] < .18):
+            p['bannerOverlap'] = True
+
+
 def inspect_group(directory, group, roster, events, previous, data, bounds, *, retry=None):
     report = group.get('review') or {}
     if report.get('analysisProvider') not in ('local', 'cloud') or not report.get('factors'):
@@ -438,6 +447,7 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             row['_legacyPoints'] = [dict(team=t,x=round(x/image.width,4),y=round(y/image.height,4))
                                     for t,side in enumerate(bars) for x,y in side[:15]]
         covered = (slot in enemy_vision.OPENINGS or slot == 'planning') and enemy_vision.banner(image)
+        mark_banner(gear.get('points') or row.get('_legacyPoints', ()), covered, image.width/image.height)
         row['_opponents'] = enemy_vision.scan(image, bars, covered)
         if covered:
             row['_openingScene'] = (slot, image.size, bars)

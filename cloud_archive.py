@@ -76,7 +76,9 @@ def valid_choices(choices):
 
 
 class StorageError(ValueError):
-    pass
+    def __init__(self,message,*,retryable=False):
+        super().__init__(message)
+        self.retryable=retryable
 
 
 def exchange(path, token='', payload=None, headers=None):
@@ -92,7 +94,8 @@ def exchange(path, token='', payload=None, headers=None):
         if r.status!=200:
             raise StorageError({401:NO_AUTH,403:'약관을 다시 확인하세요.',410:EXPIRED,413:TOO_LARGE,
                 429:'요청이 많아요. 잠시 후 다시 확인하세요.',507:FULL,
-                503:'Google 로그인 서비스가 아직 준비되지 않았어요.'}.get(r.status,OFFLINE))
+                503:'Google 로그인 서비스가 아직 준비되지 않았어요.'}.get(r.status,OFFLINE),
+                retryable=r.status in (408,429,500,502,503,504,520,521,522,523,524))
         raw=r.read(2*1024*1024+1)
         if len(raw)>2*1024*1024:
             raise StorageError(OFFLINE)
@@ -126,6 +129,11 @@ def _crop_target(gear, row, team):
         items = min(3, len(h.get('items', ())))
         # Preserve a useful image where a correction would otherwise be blind.
         priority = (4 if not named else 0) + items
+        # The opening reader already detected the combat banner. Prefer a
+        # visible unknown over obscured sprites, without decoding or sending
+        # another image. A covered unknown still outranks a named unit.
+        if team == 1 and point.get('bannerOverlap') is True:
+            priority = (3.5 if not named else 0) + items / 10
         choices.append((priority, -index, point))
     if choices:
         priority, negative, point = max(choices)
@@ -157,7 +165,9 @@ def crop_plan(match, units, paused):
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
         if choices:
-            priority = sum(score + 1 + (2 if team and score > 4 else 0)
+            # Keep an unidentified opponent ahead of a fully named rack
+            # when selecting the six frames, even if the banner overlaps it.
+            priority = sum(score + 1 + (int(score > 3) + int(score > 4) if team else 0)
                            for team, score, _, _ in choices)
             ranked.append((-priority, pos, g['index'], slot, choices))
     return sorted(sorted(ranked)[:6], key=lambda choice:choice[1])
@@ -278,6 +288,8 @@ class CloudArchive:
         self.binding=''
         self.pending=None
         self.cancel=threading.Event()
+        self.restore_stop=threading.Event()
+        self.restoring=False
 
     def quick_start_available(self):
         return (not self.token and self.rec.enabled and self.rec.auto_analyze and self.rec.provider=='builtin'
@@ -285,13 +297,14 @@ class CloudArchive:
 
     def snapshot(self):
         item=self.pending
+        restoring=self.restoring and not self._restore_stopped()
         blocked=bool(item and (item.blocked or not self.token))
         after=None if not item or blocked or item.retrying else max(0,math.ceil(item.retry_at-time.monotonic()))
-        return dict(connected=bool(self.token),busy=self.busy,available=self.available,terms=TERMS,
+        return dict(connected=bool(self.token),busy=self.busy,restoring=restoring,available=self.available,terms=TERMS,
                     pendingUploads=int(item is not None),pendingBoards=bool(item and item.boards),
                     retrying=bool(item and item.retrying),retryAfter=after,uploadBlocked=blocked,
                     accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
-                    study=self.study,studyMessage=self.study_message,quickStart=self.quick_start_available(),
+                    study=self.study,studyMessage=self.study_message,quickStart=not restoring and self.quick_start_available(),
                     setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id)
 
     def reset(self, *, keep_pending=False):
@@ -355,6 +368,9 @@ class CloudArchive:
         if not re.fullmatch('[a-f0-9]{64}',token):
             raise StorageError(NO_AUTH)
         data=self.transport('/list',token)
+        self._apply_listing(token,data,opt_ins,interactive=interactive)
+
+    def _apply_listing(self,token,data,opt_ins=(),*,interactive=False):
         if not isinstance(data,dict) or type(data.get('available')) is not bool or not isinstance(data.get('rows'),list):
             raise StorageError(OFFLINE)
         binding=data.get('vaultBinding')
@@ -420,14 +436,60 @@ class CloudArchive:
             self.retry_if_due()
         self.rec.wake.set()
 
-    def restore(self):
+    def _restore_stopped(self):
+        return (self.restore_stop.is_set() or self.rec.shutdown.is_set() or self.cancel.is_set()
+                or self.busy or self.token or self.pending or self.rec.active)
+
+    def _restore_once(self):
+        # Never hold the account mutex over network I/O. A late response
+        # must not sign an old user back in after a manual account change.
+        requesting=False
         try:
+            token=self.credentials.load()
+            if self._restore_stopped():
+                return False
+            if not token:
+                with self.mutex:
+                    if not self._restore_stopped():
+                        self.problem=''
+                return False
+            if not isinstance(token,str) or not re.fullmatch('[a-f0-9]{64}',token):
+                raise StorageError(NO_AUTH)
+            requesting=True
+            data=self.transport('/list',token)
+            requesting=False
             with self.mutex:
-                token=self.credentials.load()
-                if token:
-                    self.connect(token)
+                if not self._restore_stopped():
+                    self._apply_listing(token,data)
         except NETWORK as exc:
-            self.fail(exc)
+            with self.mutex:
+                if self._restore_stopped():
+                    return False
+                self.fail(exc)
+                return requesting and (isinstance(exc,(OSError,HTTPException))
+                                       or isinstance(exc,StorageError) and exc.retryable)
+        return False
+
+    def restore(self):
+        # Existing startup daemon only. Re-read the saved session on each
+        # attempt so no credential or response is retained during backoff.
+        with self.mutex:
+            if self.restoring or self._restore_stopped():
+                return
+            self.restoring=True
+        try:
+            attempt=0
+            while not self._restore_stopped() and self._restore_once():
+                delay=RETRY_DELAYS[min(attempt,len(RETRY_DELAYS)-1)]
+                attempt+=1
+                with self.mutex:
+                    if self._restore_stopped():
+                        return
+                    self.problem=f'보관함에 연결하지 못했어요. {delay}초 후 자동으로 다시 시도합니다.'
+                if self.restore_stop.wait(delay):
+                    return
+        finally:
+            self.restoring=False
 
     def login(self,remember,launch=None,opt_ins=()):
         try:
@@ -507,7 +569,10 @@ class CloudArchive:
     def action(self,payload,*,startup=None):
         op=payload.get('action')
         if op=='cancel':
+            self.restore_stop.set()
             self.cancel.set()
+            if self.restoring and not self.busy and not self.token:
+                self.problem=''
             return
         with self.mutex:
             if self.busy or self.rec.active or self.rec.pending or self.rec.processing or self.rec._unit_resume or self.rec._snapshots:
@@ -536,6 +601,7 @@ class CloudArchive:
                             raise ValueError('TFT 자동 실행은 Windows 설치판에서만 지원합니다.')
                         launch=startup
                 self.problem=self.setup_notice=''
+                self.restore_stop.set()
                 self.cancel.clear()
                 self.busy=True
                 threading.Thread(target=self.login,args=(remember,launch,tuple(opt_ins)),daemon=True).start()
@@ -551,11 +617,16 @@ class CloudArchive:
                 if self.token:
                     self.permitted()
                 self.rec.wake.set()
+            elif op=='logout' and self.restoring and not self.token:
+                self.restore_stop.set()
+                self.credentials.remove()
+                self.problem=''
             elif op in ('logout','delete') and self.token:
                 if op=='logout' and self.pending and payload.get('discardPending') is not True:
                     raise StorageError('저장 전 로그아웃하면 대기 중인 복기가 사라집니다. 먼저 저장을 다시 시도하세요.')
                 if op=='delete' and payload.get('confirm')!='DELETE':
                     raise ValueError('삭제 확인이 필요합니다.')
+                self.restore_stop.set()
                 try:
                     self.transport('/'+op,self.token)
                 except NETWORK as exc:

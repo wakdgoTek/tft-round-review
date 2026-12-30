@@ -42,6 +42,51 @@ class OpponentTest(unittest.TestCase):
         self.assertFalse(ev.stable(bars, [bars[0], [(430, 122), (437, 122)]], 1))
         self.assertFalse(ev.stable(bars, [[], bars[1]], 1))
 
+    def test_reject_unreadable_alias_and_interrupted_secondary_scene(self):
+        group=dict(frames=['opening','opening-alt','both-bars'],
+                   frameTimes={'opening':1,'opening-alt':2.5,'both-bars':2.5})
+        self.assertIsNotNone(ev.following(group,'opening'))
+        for bad in (dict(unreadableFrames=['both-bars']),dict(captureUnavailable=True),
+                    dict(captureGaps=[dict(after=1.5)])):
+            self.assertIsNone(ev.following(dict(group,**bad),'opening'))
+
+    def test_same_background_cannot_join_different_stages(self):
+        import opening_tracks
+        bars=[[(400,350),(500,345)],[(430,122),(557,110)]]
+        group=dict(stage='3-1',frames=['opening','opening-alt'],frameTimes={'opening':1,'opening-alt':2.6})
+        strip=np.random.default_rng(31).integers(0,256,(40,150),dtype=np.uint8)
+        with TemporaryDirectory() as tmp, patch('round_hud.stage_number',return_value='3-2'), \
+                patch.object(ev.board_cues,'markers',side_effect=AssertionError('wrong round')):
+            path=Path(tmp)/'frame.png'
+            Image.new('RGB',(1440,804)).save(path)
+            row=dict(_openingScene=('opening',(1440,804),bars),_strip=strip)
+            ev.supplement(tmp, group, row, lambda *_:path, lambda _:strip)
+            self.assertNotIn('_uncovered',row)
+            scene=opening_tracks.Scene((1440,804),bars,strip,{},['opening-alt'])
+            self.assertEqual(opening_tracks.follow(scene,tmp,group,lambda *_:path,
+                             lambda _:strip,{(430,122)},lambda:False),{})
+
+    def test_preview_prefers_unobstructed_unknown_within_existing_frame(self):
+        import cloud_archive
+        from unit_evidence import mark_banner
+        covered=dict(team=1,x=.56,y=.12)
+        clear=dict(team=1,x=.38,y=.12)
+        own=dict(team=0,x=.56,y=.12,bannerOverlap=True)
+        later=dict(team=1,x=.54,y=.12,frame='opening-alt')
+        gear=dict(points=[covered,clear,own,later],aspect=2,holders=[])
+        def pick():
+            return cloud_archive._crop_target(gear,{},1)[1]
+        self.assertEqual(pick(),0)
+        mark_banner(gear['points'],True,2)
+        self.assertEqual([p.get('bannerOverlap',False) for p in gear['points']],[True,False,False,False])
+        self.assertEqual(pick(),1)
+        gear['holders']=[dict(clear,unitId='known',items=[dict(id='x')]*3)]
+        self.assertEqual(pick(),0)
+        mark_banner(gear['points'],False,2)
+        self.assertNotIn('bannerOverlap',covered)
+        mark_banner(gear['points'],True,3.5)
+        self.assertNotIn('bannerOverlap',covered)
+
     def test_supplement_rejects_changed_scene(self):
         bars = [[(400, 350), (500, 345)], [(430, 122), (557, 110)]]
         group = dict(frames=['opening', 'opening-alt'], frameTimes={'opening':1, 'opening-alt':2.6})

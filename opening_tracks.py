@@ -118,7 +118,7 @@ def follow(scene, directory, group, captured, strip, targets, paused):
             continue
         try:
             with Image.open(path) as image:
-                if image.size != scene.size or compact_shop_button(image):
+                if image.size != scene.size or compact_shop_button(image) or not enemy.same_stage(image, group):
                     continue
                 z, cx = image.height/804, image.width/2
                 if correlation(scene.strip, strip(image)) < .90:

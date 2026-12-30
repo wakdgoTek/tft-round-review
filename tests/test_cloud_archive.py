@@ -847,6 +847,142 @@ class ArchiveTests(unittest.TestCase):
         self.creds.save.assert_not_called()
         start.configure.assert_not_called()
 
+    def test_startup_offline_then_recovers_without_reopening_or_signing_in(self):
+        self.creds.load.return_value='a'*64
+        self.v.transport=Mock(side_effect=[TimeoutError(),dict(rows=[],available=True)])
+        with patch.object(ca,'RETRY_DELAYS',(0,)), patch('google_login.authenticate') as browser:
+            self.v.restore()
+        self.assertTrue(self.v.permitted())
+        self.assertEqual(self.v.transport.call_count,2)
+        self.assertEqual(self.creds.load.call_count,2)
+        self.creds.remove.assert_not_called()
+        self.creds.save.assert_not_called()
+        browser.assert_not_called()
+        self.assertFalse(self.v.problem or list(self.root.iterdir()))
+
+    def test_startup_backoff_rechecks_credentials_and_stops_if_removed(self):
+        self.creds.load.side_effect=['a'*64]*6+['']
+        self.v.transport=Mock(side_effect=TimeoutError())
+        delays=[]
+        def wait(delay):
+            self.assertFalse(self.v.token or self.v.permitted())
+            self.assertNotIn('a'*64,str(self.v.snapshot()))
+            self.assertNotIn('a'*64,self.v.problem)
+            self.assertFalse(self.rec.review_busy())
+            delays.append(delay)
+            return False
+        with patch.object(self.v.restore_stop,'wait',side_effect=wait):
+            self.v.restore()
+        self.assertEqual(delays,[5,15,60,180,300,300])
+        self.assertEqual(self.v.transport.call_count,6)
+        self.assertFalse(self.v.token or self.v.problem or self.v.restoring)
+        self.creds.remove.assert_not_called()
+
+    def test_startup_retries_transient_statuses_only(self):
+        self.creds.load.return_value='a'*64
+        self.v.transport=ca.exchange
+        with patch.object(ca,'HTTPSConnection') as network, \
+                patch.object(self.v.restore_stop,'wait',return_value=False) as delay:
+            http=network.return_value
+            http.getresponse.side_effect=[Mock(status=x) for x in (408,429,503,403)]
+            self.v.restore()
+            self.assertEqual(http.request.call_count,4)
+            self.assertEqual([entry.args[0] for entry in delay.call_args_list],[5,15,60])
+            self.assertFalse(self.v.token or self.v.restoring)
+            self.creds.remove.assert_not_called()
+
+    def test_startup_no_retry_when_server_refuses_storage_or_credentials_unavailable(self):
+        self.creds.load.side_effect=['a'*64,OSError('credential store unavailable')]
+        self.v.transport=ca.exchange
+        with patch.object(ca,'HTTPSConnection') as network, \
+                patch.object(self.v.restore_stop,'wait',side_effect=AssertionError('unexpected retry')):
+            network.return_value.getresponse.return_value=Mock(status=507)
+            self.v.restore()
+            self.assertEqual(self.v.problem,ca.FULL)
+            self.v.restore()
+            self.assertFalse(self.v.permitted())
+            self.assertEqual(network.return_value.request.call_count,1)
+            self.creds.remove.assert_not_called()
+
+    def test_startup_no_loop_after_auth_rejection_or_malformed_response(self):
+        self.creds.load.return_value='a'*64
+        for reply in (ca.StorageError(ca.NO_AUTH),dict(available=True),{'rows':[],'available':'yes'}):
+            self.creds.remove.reset_mock()
+            self.v.transport=Mock(side_effect=[reply])
+            with patch.object(self.v.restore_stop,'wait',side_effect=AssertionError('unexpected retry')):
+                self.v.restore()
+            self.assertFalse(self.v.token or self.v.restoring)
+            self.assertTrue(self.v.problem)
+            self.v.transport.assert_called_once_with('/list','a'*64)
+            self.assertEqual(self.creds.remove.called,isinstance(reply,ca.StorageError))
+
+    def test_startup_backoff_wakes_on_capture_service_shutdown(self):
+        self.creds.load.return_value='a'*64
+        self.v.transport=Mock(side_effect=TimeoutError())
+        entered=threading.Event()
+        original=self.v.restore_stop.wait
+        def wait(delay):
+            entered.set()
+            return original(delay)
+        with patch.object(self.v.restore_stop,'wait',side_effect=wait):
+            thread=threading.Thread(target=self.v.restore,daemon=True)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+            finally:
+                self.rec.stop()
+                thread.join(2)
+        self.assertFalse(thread.is_alive() or self.v.token)
+        self.v.transport.assert_called_once_with('/list','a'*64)
+
+    def test_late_startup_response_cannot_override_cancel_logout_or_new_login(self):
+        for op in ('cancel','logout','login'):
+            with self.subTest(op=op):
+                rec=self.restart()
+                v=rec.vault
+                self.creds.reset_mock()
+                self.creds.load.return_value='a'*64
+                entered,release=threading.Event(),threading.Event()
+                def send(path,token='',payload=None,headers=None):
+                    if path=='/challenge':
+                        return {}
+                    if path=='/login':
+                        return {'token':'b'*64}
+                    self.assertEqual(path,'/list')
+                    if token=='a'*64:
+                        entered.set()
+                        release.wait(3)
+                        if op=='login':
+                            raise ca.StorageError(ca.NO_AUTH)
+                        return dict(rows=[],available=True,study=True,studyTerms=ca.STUDY)
+                    return dict(rows=[],available=True)
+                v.transport=send
+                worker=threading.Thread(target=v.restore,daemon=True)
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(2))
+                    acquired=v.mutex.acquire(blocking=False)
+                    self.assertTrue(acquired)
+                    if acquired:
+                        v.mutex.release()
+                    self.assertFalse(v.permitted() or rec.status()['vault']['connected'])
+                    if op=='login':
+                        with patch.object(ca.threading,'Thread'):
+                            v.action(dict(action='login',terms=ca.TERMS,agree=True,remember=True))
+                        with patch('google_login.authenticate',side_effect=lambda _c,finish,_s:finish({})):
+                            v.login(True)
+                    else:
+                        v.action(dict(action=op))
+                finally:
+                    release.set()
+                    worker.join(2)
+                self.assertFalse(worker.is_alive() or v.restoring or v.study)
+                self.assertEqual(v.token,'b'*64 if op=='login' else '')
+                self.assertEqual(self.creds.remove.call_count,0 if op=='cancel' else 1)
+                if op=='login':
+                    self.creds.save.assert_called_once_with('b'*64)
+                self.assertFalse(v.problem or list(self.root.iterdir()))
+
     def test_restore_notice_is_not_permission_and_cannot_cross_accounts(self):
         v=self.v
         seen=set()

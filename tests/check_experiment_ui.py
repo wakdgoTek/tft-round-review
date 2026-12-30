@@ -174,6 +174,7 @@ def check_vault_crops(browser, folder):
         row.pop('followup')
         row['teams'][1]=[dict(id=unit['id'],source='교전 스킬 추정')]
         point=row['gear']['points'][0]
+        point['bannerOverlap']=True
         rack=dict(point,items=[dict(id=gear[0]['id'],similarity=.94)])
         row['gear']['holders']=[rack]
         peer=dict(deepcopy(row),index=2,stage='4-2')
@@ -198,6 +199,7 @@ def check_vault_crops(browser, folder):
             expect(cells.first).to_have_attribute('data-unidentified', 'true')
             assert len(unit_requests)==before+1
         check_choice('공통 스킬·장비')
+        expect(p.get_by_text('전투 시작 배너와 겹친 위치예요.',exact=False)).to_be_visible()
         p.locator('#recording-rounds [data-index="2"]').click()
         cells.first.click()
         choice.click()
@@ -815,9 +817,16 @@ def check_quick_start(browser, folder):
         done({'credential':'offline-test'})
     startup=Mock()
     startup.status.side_effect=lambda: startup.configure.called
+    rec.vault.restoring=True
     with session(browser,folder,errors,rec,startup) as page,patch.object(cloud_archive.google_login,'authenticate',authenticate):
         loc=page.locator
         page.set_viewport_size({'width':1280,'height':720})
+        expect(loc('#vault-state')).to_have_text('보관함 다시 연결 중')
+        expect(loc('#quick-google')).not_to_be_visible()
+        expect(loc('#vault-open')).to_have_text('직접 로그인')
+        assert not seen
+        rec.vault.restoring=False
+        page.reload()
         expect(loc('#quick-all')).to_be_in_viewport()
         expect(loc('#quick-google')).to_be_in_viewport(ratio=1)
         expect(loc('#recording-match')).not_to_be_visible()

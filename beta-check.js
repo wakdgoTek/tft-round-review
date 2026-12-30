@@ -23,6 +23,7 @@ const BetaCheck = (() => {
     if(!state)add(false,'연결 확인 중','앱 연결이 돌아오면 다시 열어 주세요.');
     else {
       if(!d.enabled)add(false,'자동 기록 꺼짐','자동 경기 기록에서 TFT 게임 창 자동 기록을 켜세요.');
+      else if(d.vault?.restoring)add(false,'보관함 다시 연결 중','자동 기록을 시작하려면 보관함 연결이 완료될 때까지 기다려 주세요.');
       else if(d.vault && !d.vault.connected)add(false,d.vault.busy?'로그인 진행 중':'Google 로그인 필요','내 복기 보관함에서 로그인과 자동 보관 동의를 완료하세요.');
       else if(d.vault && !d.vault.available && !live)add(false,'자동 기록 대기','서버 연결과 무료 보관 한도를 확인하세요.');
       else if(d.captureError){

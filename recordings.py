@@ -938,6 +938,7 @@ class Recorder:
     def stop(self):
         self.shutdown.set()
         if self.vault:
+            self.vault.restore_stop.set()
             self.vault.cancel.set()
         self.wake.set()
         self.analysis_wake.set()

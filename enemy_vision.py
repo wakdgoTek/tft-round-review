@@ -79,6 +79,8 @@ def scan(image, bars, covered=False, later=False):
 
 def following(group, slot):
     """Use the recorded timeline. Never cross a possible scout switch."""
+    if group.get('captureUnavailable') or group.get('captureGaps') or group.get('unreadableFrames'):
+        return None
     times = group.get('frameTimes', {})
     if not isinstance(times, dict):
         return None
@@ -121,6 +123,13 @@ def stable(before, after, scale):
     return True
 
 
+def same_stage(image, group):
+    """A matching board background does not rule out a new round."""
+    import round_hud
+    stage = group.get('stage')
+    return not stage or round_hud.stage_number(image) in (None, stage)
+
+
 def supplement(directory, group, row, captured, strip):
     geometry = row.pop('_openingScene', None)
     if not geometry:
@@ -134,7 +143,7 @@ def supplement(directory, group, row, captured, strip):
         return
     try:
         with Image.open(path) as image:
-            if image.size != size or compact_shop_button(image) or banner(image):
+            if image.size != size or compact_shop_button(image) or banner(image) or not same_stage(image, group):
                 return
             a, b = row['_strip'], strip(image)
             if min(a.std(), b.std()) < 20 or cv2.matchTemplate(
