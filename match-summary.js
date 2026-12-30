@@ -588,6 +588,7 @@ const MatchSummary = (() => {
     const conflicts=tally.conflicts||0;
     if(!page || !(rounds+held+missing+sparse+conflicts) || page.querySelector('.mid-opponent'))return;
     const card=element('details','','mid-opponent');
+    let update;
     card.append(element('summary','중반 상대 기록 · '+(rounds?rounds+'개 교전':'확인 자료 부족')));
     if(rounds){
       const line=element('div');
@@ -597,7 +598,16 @@ const MatchSummary = (() => {
         const b=element('button','착용자 확인 '+tally.wearers.length+'곳 ›','secondary');
         b.type='button';
         b.title='보관한 사진이 있는 장비부터 한 곳씩 확인해요. 직접 수정한 곳도 포함해요.';
-        b.onclick=()=>check(0);
+        const original=tally.wearers;
+        let order=original;
+        update=done=>{
+          const pending=original.filter(t=>!done.has(t));
+          order=pending.concat(original.filter(t=>done.has(t)));
+          b.textContent=pending.length===original.length?'착용자 확인 '+original.length+'곳 ›':
+            pending.length?'남은 착용자 '+pending.length+'곳 ›':'검토한 착용자 '+original.length+'곳 ›';
+          b.title='이름을 지정하거나 미확인으로 표시한 곳은 뒤에서 다시 볼 수 있어요. 자동 연결 수는 그대로예요.';
+        };
+        b.onclick=()=>check(0,order);
         line.append(b);
       }else if(jump){
         const b=element('button',jump.stage+' 배치 확인 ›','secondary');
@@ -611,6 +621,7 @@ const MatchSummary = (() => {
       missing&&'배치 기록 없음 '+missing,sparse&&'위치 자료 부족 '+sparse].filter(Boolean);
     if(skipped.length)card.append(element('small','제외한 교전 · '+skipped.join(' · ')));
     page.querySelector('.round-map')?.before(card);
+    return update;
   }
 
   function make(groups,active,open,inspect,history,preview,readTurn,flowCard,captureWindow){

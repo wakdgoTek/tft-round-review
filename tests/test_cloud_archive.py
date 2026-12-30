@@ -1834,6 +1834,77 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(reopened['groups']),3)
         self.assertEqual(reopened['samples'],[legacy[1]])
 
+    def test_gear_endpoint_does_not_pick_the_first_of_two_conflicting_rounds(self):
+        self.v.connect('a'*64)
+        match=self.sample()
+        first=match['groups'][0]
+        def row(index,stage,x):
+            gear=dict(capture=1,holders=[dict(team=1,x=x,y=.24,items=[dict(id='bow')])])
+            return dict(first,index=index,stage=stage,review=dict(first['review'],gear=gear))
+        match['groups']=[row(1,'3-1',.41),row(1,'3-2',.54),row(2,'3-2',.58)]
+        self.rec._archive_review(match)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        with patch.object(other,'image',side_effect=AssertionError('no raw captures')):
+            self.assertEqual(self.detail(other,match['id']+'/1/gear'),(200,{}))
+            self.assertEqual(self.detail(other,match['id']+'/2/gear'),(200,match['groups'][2]['review']['gear']))
+        self.assertEqual(len(other.match(match['id'])['groups']),3)
+
+    def test_archived_racks_require_a_unique_round_and_a_matching_capture(self):
+        import lineup_review
+        self.v.connect('a'*64)
+        match=self.sample()
+        first=match['groups'][0]
+        match['groups']=[dict(first,index=i) for i in (1,1,2,3,4,5,6,7,8)]
+        row=dict(stage='3-1',gear=dict(capture=1,holders=[dict(team=1,x=.44,y=.25,items=[dict(id='bow')])]))
+        rows={'1':dict(row,index=1), '2':dict(row,index=5), '3':dict(row,index=3,stage='3-2'),
+              '4':dict(row,index=4,gear=dict(row['gear'],capture=2)), '5':dict(row,index=5),
+              '6':dict(row,index=6,gear=dict(row['gear'],capture=True)),
+              '7':dict(gear=row['gear']), '8':dict(gear={'holders':row['gear']['holders']}),
+              '9':dict(row,index=9)}
+        units=dict(evidenceKey=recognition_key(match),lineupRevision=lineup_review.REVISION,groups=rows)
+        with patch.object(ca,'samples',return_value=[]):
+            self.rec._archive_review(match,units)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        with patch('unit_evidence.cached',side_effect=AssertionError('no new recognition')):
+            restored=other.unit_review(match['id'])
+        # A repeated OCR label with a distinct frame index remains usable.
+        # Legacy rows with no duplicate identity fields are still readable.
+        self.assertEqual(restored['groups'],{k:rows[k] for k in ('5','7','8')})
+        self.assertEqual(len(other.match(match['id'])['groups']),9)
+        self.assertEqual(ca.decode(self.db[match['id']][1],match['id'])['boards']['groups'],rows)
+
+    def test_archived_gear_rejects_boolean_or_changed_frame_without_probing_live_data(self):
+        self.v.connect('a'*64)
+        match=self.sample()
+        first=match['groups'][0]
+        match['groups']=[dict(first,index=i,review=dict(first['review'],gear=dict(
+            capture=n,holders=[dict(team=1,x=.41,y=.2)]))) for i,n in enumerate((True,2),1)]
+        self.rec._archive_review(match)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        with patch('app.catalog_for',side_effect=AssertionError('no current catalog')), \
+                patch.object(other,'image',side_effect=AssertionError('no raw captures')):
+            for n in (1,2):
+                self.assertEqual(self.detail(other,match['id']+f'/{n}/gear'),(200,{}))
+
+    def test_archived_board_from_an_older_frame_selection_is_never_rebound(self):
+        self.v.connect('a'*64)
+        match,units=self.completed()
+        ident=match['id']
+        units['groups']['1']['gear']=dict(capture=1,holders=[dict(team=1,x=.36,y=.2)])
+        self.rec._archive_review(match,units)
+        # Emulate a previously interrupted update. Same round and ordinal,
+        # but ordinal 1 now names a different slot.
+        match['groups'][0]['reviewFrames']=['last']
+        self.assertNotEqual(recognition_key(match),units['evidenceKey'])
+        self.db[ident]=(self.db[ident][0],ca.encode(match,units,None,[]))
+        other=self.restart()
+        other.vault.connect('a'*64)
+        self.assertFalse(other.unit_review(ident).get('groups'))
+        self.assertEqual(other.match(ident)['groups'][0]['reviewFrames'],['last'])
+
     def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
         from copy import deepcopy
         self.v.connect('a'*64)

@@ -61,7 +61,13 @@ const ReviewBoard = (() => {
           }
         }
         if(holder?.manualGear)piece.gearConfirmed=true;
-        if (!pos) {if (unit || items.length) unplaced.push(piece);return;}
+        if(!pos){
+          // An explicit empty loadout still belongs to its original rack.
+          // Keep its control available for undo without assigning a hex.
+          if(unit || items.length || (holder?.manualGear && !point.frame && Number.isInteger(entry)))
+            unplaced.push(piece);
+          return;
+        }
         const k=pos.row*10+pos.column, old=found.get(k);
         if (old && (old.unitId!==piece.unitId || (old.items.length && items.length))) conflicts.add(k);
         if (conflicts.has(k)) {
@@ -526,7 +532,15 @@ const ReviewBoard = (() => {
       return grid.querySelector('.'+(team?'enemy':'ally')+' button[data-row="'+u.row+'"][data-column="'+u.column+'"]');
     }
     function jumpTo(team,piece) {
-      const tile=tileAt(team,piece);
+      let tile;
+      if(piece.row)tile=tileAt(team,piece);
+      else if(!piece.later && Number.isInteger(piece.entry) && piece.point){
+        // The editor redraws the board and replaces the reserve buttons.
+        // A name or item may have changed; neither identifies this marker.
+        const hits=teams[team].unplaced.filter(u=>!u.later && u.entry===piece.entry &&
+          u.point?.x===piece.point.x && u.point?.y===piece.point.y);
+        if(hits.length===1)tile=reserveButtons.get(hits[0]);
+      }
       if(tile) {
         tile.focus({preventScroll:true});
         tile.click();
@@ -738,7 +752,8 @@ const ReviewBoard = (() => {
       if(portrait)heading.append(portrait);
       if(evidence)heading.append(evidence);
       const title=element('div');
-      title.append(element('strong',u.name),element('small',titles[team]+' · '+u.row+'열 '+u.column+'칸 · 이 라운드만 수정'));
+      const position=u.row?u.row+'열 '+u.column+'칸':'위치 미확인';
+      title.append(element('strong',u.name),element('small',titles[team]+' · '+position+' · 이 라운드만 수정'));
       heading.append(title,button('닫기',close));
 
       const {items}=context;
@@ -991,7 +1006,9 @@ const ReviewBoard = (() => {
       const placed=new Set(teams[team].units.map(p=>p.unitId));
       const suggested=new Map();
       for(const hint of edit.suggestions)if(!placed.has(hint.id))suggested.set(hint.id,hint.basis);
-      for(const p of teams[team].unplaced)if(p.unitId && !placed.has(p.unitId) && !suggested.has(p.unitId))
+      // A reserve rack may use its own validated hints. Do not suggest its
+      // current label or promote a later sighting as an alternative wearer.
+      if(u.row)for(const p of teams[team].unplaced)if(p.unitId && !placed.has(p.unitId) && !suggested.has(p.unitId))
         suggested.set(p.unitId,p.later?'추가 장면 · 위치 미확인':'위치 미확인');
       const related=new Map();
       for(const p of remaining){
@@ -1092,6 +1109,9 @@ const ReviewBoard = (() => {
         unit?unit.cost+'코스트':'',rankLabel(u,context,review)].filter(Boolean).join(' · ')));
       head.append(identity);
       detail.replaceChildren(head);
+      if(check && team===1 && inferred && source?.archived && !u.unitId &&
+          !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
+        detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
       const names=u.itemNames?.length ? u.itemNames : known;
       const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
@@ -1405,10 +1425,6 @@ const ReviewBoard = (() => {
         const target=piece && (piece.row ? tileAt(1,piece) : reserveButtons.get(piece));
         if(target){
           inspect(piece,1,target);
-          if(source.archived && !piece.unitId && !detail.querySelector('.saved-portrait')){
-            const note=element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo');
-            detail.querySelector('.inspect-head').after(note);
-          }
           target.focus({preventScroll:true});
         }else{
           detail.append(element('small','이 장비의 현재 위치를 확인할 수 없어요. 다른 기물에 연결하지 않았어요.'));

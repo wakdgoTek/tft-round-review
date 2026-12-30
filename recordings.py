@@ -436,6 +436,38 @@ def combat_slot(group, number=None):
     return slot
 
 
+def unique_rounds(groups):
+    """A correction refers to one frame index. OCR stages may legitimately repeat."""
+    result = {}
+    for group in groups:
+        index = group.get('index') if isinstance(group, dict) else None
+        if type(index) is int and index > 0:
+            result[index] = None if index in result else group
+    return {index: group for index, group in result.items() if group is not None}
+
+
+def _restored_boards(match, stored):
+    # Older boards only carried the map key. Explicit references must agree
+    # with that key and the selected capture before exposing edit anchors.
+    rows = stored['groups']
+    verified = {}
+    for index, group in unique_rounds(match['groups']).items():
+        key = str(index)
+        row = rows.get(key)
+        if (not isinstance(row, dict) or group.get('captureUnavailable') or group.get('reviewFailed')
+                or (group.get('review') or {}).get('viewBlocked')
+                or type(row.get('index', index)) is not int or row.get('index', index) != index
+                or row.get('stage', group.get('stage')) != group.get('stage')):
+            continue
+        gear = row.get('gear')
+        if isinstance(gear, dict) and 'capture' in gear:
+            number = gear['capture']
+            if type(number) is not int or not combat_slot(group, number):
+                continue
+        verified[key] = row
+    return dict(stored, groups=verified)
+
+
 def _check_coach_focus(groups):
     """The cloud only sees a batch of numbers. Check its pick against the full match."""
     stages = Counter(g['stage'] for g in groups)
@@ -1697,8 +1729,13 @@ class Recorder:
                 stored = self._stored(identifier,boards=True)
                 if stored is not None:
                     import lineup_review
-                    if stored.get('groups') and stored.get('lineupRevision') != lineup_review.REVISION:
-                        return lineup_review.archived(self.match(identifier), stored)
+                    if stored.get('groups'):
+                        match = self.match(identifier)
+                        if not match or (stored.get('evidenceKey') and stored['evidenceKey'] != recognition_key(match)):
+                            return {}
+                        stored = _restored_boards(match, stored)
+                        if stored['groups'] and stored.get('lineupRevision') != lineup_review.REVISION:
+                            return lineup_review.archived(match, stored)
                     return stored
             import catalog
             import unit_evidence

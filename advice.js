@@ -938,6 +938,48 @@ const GearAdvice = (() => {
     };
   }
 
+  function editKeys(sourceKey,observed,frame) {
+    const base=sourceKey && 'hexnote.gear.'+sourceKey+'.'+observed.version+'.';
+    const key=base && base+observed.capture;
+    const oldKey=key && key+'.racks.v2';
+    return {key,oldKey,editKey:base && frame ? base+frame+'.racks.v3' : oldKey};
+  }
+
+  // Read only corrections already bound to the exact observation. Browsing
+  // a summary must never migrate a legacy edit or change recognition totals.
+  function reviewedWearers(targets,record,rows,frameOf,units,items,storage) {
+    const done=new Set(), rounds=new Map();
+    for(const target of targets){
+      try{
+        const {index,stage,capture,x,y,ids}=target;
+        if(!rounds.has(index)){
+          rounds.set(index,null);
+          const matches=record.groups.filter(g=>g.index===index);
+          const g=matches[0], row=rows[index], gear=row?.gear;
+          if(matches.length!==1 || !gear || row.index!==index || row.stage!==g.stage ||
+             g.error || g.reviewFailed || g.captureUnavailable || g.review?.viewBlocked)continue;
+          const frame=frameOf(g,gear.capture);
+          if(!frame)continue;
+          const {editKey}=editKeys(record.id+'.'+index,gear,frame);
+          const raw=(storage||localStorage).getItem(editKey);
+          if(!raw)continue;
+          const {anchors,lookup}=boardAnchors(gear);
+          const {changes}=bindEdits(anchors,JSON.parse(raw),units,items);
+          rounds.set(index,{gear,lookup,changes,stage:g.stage});
+        }
+        const entry=rounds.get(index);
+        if(!entry || entry.stage!==stage || entry.gear.capture!==capture)continue;
+        const i=entry.lookup(1,{x,y}), h=entry.gear.holders[i];
+        if(!h || h.frame || h.x!==x || h.y!==y || !core.openingRack(h,entry.gear) ||
+            h.items.length!==ids.length || h.items.some((m,j)=>m.id!==ids[j]))continue;
+        if(entry.changes[i])done.add(target);
+      }catch{
+        // Missing, unreadable or ambiguous edits remain in the review queue.
+      }
+    }
+    return done;
+  }
+
   function readEdits(storage,editKey,oldKey) {
     const saved=storage.getItem(editKey);
     if(saved!==null || editKey===oldKey)return JSON.parse(saved);
@@ -1006,48 +1048,79 @@ const GearAdvice = (() => {
   }
 
   // A bar can be unique even when the perspective prevents assigning a hex.
-  // Reading its candidates does not grant the right to edit or move a unit.
-  function rackHints(team,piece,{observed,lookup,holders,changes,units,review,row,source,archiveEvidence}){
+  // Validate the original observation separately from the edited display.
+  function openingMarker(team,piece,{observed,lookup,holders,review,row,source}){
     const {aspect,capture}=observed;
-    const current=p=>p && !p.frame && !p.later && (p.capture==null || p.capture===capture);
+    const current=p=>p && p.opening!==false && !p.frame && !p.later && (p.capture==null || p.capture===capture);
     const valid=p=>current(p) && [p.x,p.y].every(v=>Number.isFinite(v) && v>=0 && v<=1);
     if(![0,1].includes(team) || !current(piece) || (piece.team!=null && piece.team!==team) ||
-        piece.unitId || piece.manualName || piece.gearConfirmed ||
         !valid(piece.point) || !Number.isFinite(aspect) || aspect<1.25 || aspect>3.75 ||
         !Number.isInteger(capture) || capture<1 || !Array.isArray(observed.points) ||
-        review.viewBlocked || source?.lessonHold)return [];
+        review.viewBlocked || source?.lessonHold)return;
     const index=lookup(team,piece.point);
-    if(index<0 || changes[index] || changes['load:'+index])return [];
+    if(index<0)return;
     const near=p=>p?.team===team && !p.frame && Math.abs(p.x-piece.point.x)*aspect<.006 &&
       Math.abs(p.y-piece.point.y)<.006;
     // lookup checks for one anchor, not for two bars pointing at that anchor.
     const points=observed.points.filter(near), point=points[0];
-    if(points.length!==1 || !valid(point) || lookup(team,point)!==index)return [];
+    if(points.length!==1 || !valid(point) || lookup(team,point)!==index)return;
+    const anchor=observed.holders[index], holder=holders[piece.entry];
+    if(anchor){
+      if(!Number.isInteger(piece.entry) || holder?.index!==piece.entry || holder.anchorIndex!==index ||
+          !valid(anchor) || !valid(holder) || holder.team!==team || anchor.team!==team ||
+          holder.x!==piece.point.x || holder.y!==piece.point.y || anchor.x!==holder.x || anchor.y!==holder.y ||
+          ![piece.items,anchor.items,holder.items].every(Array.isArray) ||
+          !anchor.items.length || anchor.items.length>3 || !anchor.items.every(current) ||
+          piece.items.length!==holder.items.length || piece.items.some((id,i)=>id!==holder.items[i]?.id))return;
+    }else if(!piece.row || piece.entry!=null || piece.items?.length)return;
+    const views=review.perspectives;
+    if((source?.archived && (!source.frameKey || !views?.length)) ||
+        (source?.frameKey && !source.frameKey(capture)) ||
+        (row?.stage && review.state?.stage && review.state.stage!==row.stage))return;
+    if(views!=null && !Array.isArray(views))return;
+    if(views?.length){
+      const seen=views.filter(v=>v?.number===capture);
+      if(seen.length!==1 || seen[0].view!=='내 실제 교전' ||
+          (seen[0].visibleStage && seen[0].visibleStage!==(row?.stage || review.state?.stage)))return;
+    }
+    return {index,point,anchor,holder,views,current};
+  }
+
+  function editIndex(team,piece,ctx) {
+    if(!piece?.point || piece.frame || piece.later)return -1;
+    const {lookup,holders,changes}=ctx;
+    if(piece.row){
+      const index=lookup(team,piece.point);
+      return piece.entry!=null && holders[piece.entry]?.anchorIndex!==index ? -1 : index;
+    }
+    // A projection failure has no coordinates. A collision has explicit
+    // null coordinates and must not turn into an editable board position.
+    if(team!==1 || !piece.estimate || 'row' in piece || 'column' in piece)return -1;
+    const marker=openingMarker(team,piece,ctx);
+    if(!marker?.anchor || !marker.views?.length)return -1;
+    const {index,anchor,holder}=marker;
+    if(!core.openingRack(anchor,ctx.observed) || (holder.unit?.id||'')!==piece.unitId ||
+        anchor.items.some(m=>typeof m.id!=='string' || !m.id.trim()) ||
+        (anchor.items.some(m=>m.fromResult) && !resultItem(anchor)))return -1;
+    const ids=changes['load:'+index]?.ids ?? anchor.items.filter((m,j)=>
+      !changes[index+'-'+j] && (!m.fromResult || holder.resultEligible)).map(m=>m.id);
+    return ids.length===piece.items.length && ids.every((id,j)=>piece.items[j]===id) ? index : -1;
+  }
+
+  function rackHints(team,piece,ctx){
+    if(!piece || piece.unitId || piece.manualName || piece.gearConfirmed)return [];
+    const marker=openingMarker(team,piece,ctx);
+    if(!marker)return [];
+    const {observed,holders,changes,units,row,source,archiveEvidence}=ctx;
+    const {index,point,anchor,holder,views,current}=marker;
+    if(changes[index] || changes['load:'+index])return [];
+    if(anchor && (holder.unit || anchor.unitId || holder.manualName || holder.manualGear || holder.manualStars ||
+        piece.items.length!==anchor.items.length ||
+        piece.items.some((id,i)=>changes[index+'-'+i] || id!==anchor.items[i]?.id)))return [];
     const hints=Array.isArray(point.suggestions)?point.suggestions:[];
     const prior=team===1 && !hints.length && !point.bannerOverlap && Array.isArray(point.reviewCandidates)
       && point.reviewCandidates.length<=3 ? point.reviewCandidates : [];
     if(!hints.length && !prior.length)return [];
-    const anchor=observed.holders[index], holder=holders[piece.entry];
-    if(anchor){
-      if(!Number.isInteger(piece.entry) || holder?.index!==piece.entry || holder.anchorIndex!==index ||
-          !valid(anchor) || !valid(holder) || holder.team!==team || holder.unit || anchor.unitId || holder.opening===false ||
-          holder.manualName || holder.manualGear || holder.manualStars ||
-          holder.x!==piece.point.x || holder.y!==piece.point.y || anchor.x!==holder.x || anchor.y!==holder.y ||
-          ![piece.items,anchor.items,holder.items].every(Array.isArray) ||
-          !piece.items.length || piece.items.length!==anchor.items.length || piece.items.length!==holder.items.length ||
-          piece.items.some((id,i)=>changes[index+'-'+i] || !current(anchor.items[i]) ||
-            id!==anchor.items[i]?.id || id!==holder.items[i]?.id))return [];
-    }else if(!piece.row || piece.entry!=null || piece.items?.length)return [];
-    const views=review.perspectives;
-    if((source?.archived && (!source.frameKey || !views?.length)) ||
-        (source?.frameKey && !source.frameKey(capture)) ||
-        (row?.stage && review.state?.stage && review.state.stage!==row.stage))return [];
-    if(views!=null && !Array.isArray(views))return [];
-    if(views?.length){
-      const seen=views.filter(v=>v?.number===capture);
-      if(seen.length!==1 || seen[0].view!=='내 실제 교전' ||
-          (seen[0].visibleStage && seen[0].visibleStage!==(row?.stage || review.state?.stage)))return [];
-    }
     const suggestions=[];
     if(prior.length && anchor && holder && views?.length && !Object.keys(changes).length &&
        Number.isInteger(anchor.openingMana) && anchor.openingMana>=0 && anchor.openingMana<=100){
@@ -1104,10 +1177,7 @@ const GearAdvice = (() => {
         root.textContent='실제 교전 장면인지 확인할 수 없어 기물과 장비 표시를 보류했어요. 원본 캡처를 확인하세요.';
         return;
       }
-      const base=source?.key && 'hexnote.gear.'+source.key+'.'+observed.version+'.';
-      const key=base && base+observed.capture;
-      const oldKey=key && key+'.racks.v2';
-      const editKey=base && frame ? base+frame+'.racks.v3' : oldKey;
+      const {key,oldKey,editKey}=editKeys(source?.key,observed,frame);
       let saved, legacy=false, volatile=!editKey;
       try {
         if(editKey){
@@ -1119,13 +1189,10 @@ const GearAdvice = (() => {
       const {anchors,lookup}=boardAnchors(observed);
       const {changes,snapshot,reset:resetRack}=bindEdits(anchors,saved,units,items);
       let holders;
-      function editIndex(team,piece) {
-        const index=lookup(team,piece.point);
-        if(index<0 || !piece.row || piece.later || (piece.entry!=null && holders[piece.entry]?.anchorIndex!==index))return -1;
-        return index;
-      }
+      const editContext=()=>({observed,lookup,holders,changes,units,review,row:result?.row,source,archiveEvidence});
       function exchange(team,from,to) {
-        const identify=piece=>({index:editIndex(team,piece),id:piece.unitId});
+        if(!from.row || !to.row)return null;
+        const identify=piece=>({index:editIndex(team,piece,editContext()),id:piece.unitId});
         const revert=exchangeNames(anchors,changes,units,identify(from),identify(to));
         if(!revert)return null;
         function commit(){
@@ -1135,10 +1202,9 @@ const GearAdvice = (() => {
         }
         return {saved:commit(),undo:()=>revert() && commit()};
       }
-      const hints=(team,piece)=>rackHints(team,piece,{observed,lookup,holders,changes,units,review,
-        row:result?.row,source,archiveEvidence});
+      const hints=(team,piece)=>rackHints(team,piece,editContext());
       function editor(team,piece) {
-        const index=editIndex(team,piece);
+        const index=editIndex(team,piece,editContext());
         if(index<0)return null;
         const key='load:'+index;
         const load=changes[key]||null;
@@ -1180,6 +1246,7 @@ const GearAdvice = (() => {
         root.replaceChildren();
         const row=correctedRow(result?.row,anchors,lookup,changes,units);
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
+        source?.onWearerEdits?.(units,items);
         source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence,rackHints:hints});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h))?null:observed.priority;
@@ -1318,6 +1385,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits,rackHints};
+  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits,rackHints,editIndex,reviewedWearers};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

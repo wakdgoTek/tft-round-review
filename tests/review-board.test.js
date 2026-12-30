@@ -175,6 +175,15 @@ test('wearer navigation fails closed after a changed frame, rack, round, coordin
   const target={index:1,stage:'3-1',capture:1,x:p.x,y:p.y,ids:['x']};
   assert.equal(side.unplaced.length,1);
   assert.equal(wearerAt(target,packet,side),side.unplaced[0]);
+  for(const manualName of [false,true]){
+    const corrected={...packet,holders:[{...h,items:[],manualGear:true,manualName}]};
+    const after=infer(corrected)[1];
+    assert.equal(after.units.length,0);
+    assert.equal(after.unplaced.length,1);
+    assert.equal(after.unplaced[0].gearConfirmed,true);
+    assert.equal(wearerAt(target,corrected,after),after.unplaced[0]);
+    assert.equal(infer({...corrected,holders:[{...corrected.holders[0],frame:'opening-alt'}]})[1].unplaced.length,0);
+  }
   for(const change of [{index:2},{stage:'3-2'},{capture:2},{x:.501},{ids:['y']},{ids:['x','x']}]){
     assert.equal(wearerAt({...target,...change},packet,side),null);
   }

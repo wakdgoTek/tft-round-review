@@ -603,6 +603,81 @@ test('an opening rack needs a unique bar rather than a projected hex for read-on
   for(const changes of [{0:'?'},{0:'A'},{'0-0':true},{'load:0':{ids:['X']}}])
     assert.deepEqual(coach.rackHints(1,piece,{...ctx,changes}),[]);
 });
+
+test('unprojected wearer keeps the same edit anchor after a save, rename, gear change and reset',()=>{
+  const {ctx,hint}=hintFixture();
+  const {row,observed,units}=ctx;
+  const comparison={index:2,stage:'4-1',capture:1};
+  observed.holders[0].comparison=comparison;
+  row.teams[1].push({id:'A',source:'교전 스킬 추정'});
+  units.set('B',{id:'B'});
+  const original=structuredClone(row);
+  const items=new Map(['X','DA_InfinityEdge'].map(id=>[id,{id,equipable:true}]));
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  const read=saved=>{
+    const binding=coach.bindEdits(anchors,saved,units,items);
+    const {changes}=binding;
+    const shown=coach.correctedRow(row,anchors,lookup,changes,units);
+    const holders=coach.displayedHolders(anchors,lookup,observed,shown,changes,{units,items,gear:{}});
+    const side=require('../review-board.js').infer({row:shown,observed,units,holders})[1];
+    const piece=side.unplaced.find(u=>u.entry===0);
+    const context={...ctx,changes,holders};
+    assert.equal(side.units.length,0);
+    assert.equal(coach.editIndex(1,piece,context),0);
+    assert.ok(shown.teams[1].some(u=>u.id==='A' && u.source==='교전 스킬 추정'));
+    return {binding,piece,holder:holders[0],hints:coach.rackHints(1,piece,context)};
+  };
+  const first=read();
+  assert.deepEqual(first.hints,[hint]);
+  assert.deepEqual(first.holder.comparison,comparison);
+  const load={unit:'B',stars:2,ids:['DA_InfinityEdge','DA_InfinityEdge']};
+  Object.assign(first.binding.changes,{0:'B','load:0':load});
+  const again=read(first.binding.snapshot().data);
+  assert.equal(again.piece.unitId,'B');
+  assert.equal(again.piece.stars,2);
+  assert.deepEqual(again.piece.items,load.ids);
+  assert.equal(again.holder.comparison,null);
+  assert.deepEqual(again.hints,[]);
+  again.binding.changes[0]='?';
+  const unknown=read(again.binding.snapshot().data);
+  assert.equal(unknown.piece.unitId,'');
+  assert.equal(unknown.piece.stars,0);
+  unknown.binding.changes['load:0']={unit:null,stars:null,ids:[]};
+  const empty=read(unknown.binding.snapshot().data);
+  assert.deepEqual(empty.piece.items,[]);
+  assert.equal(empty.piece.gearConfirmed,true);
+  empty.binding.reset(0);
+  const reset=read(empty.binding.snapshot().data);
+  assert.deepEqual(reset.piece,first.piece);
+  assert.deepEqual(reset.holder.comparison,comparison);
+  assert.deepEqual(row,original);
+});
+
+test('unprojected wearer never edits another frame, scout, collision, or stale rack',()=>{
+  const {ctx,piece}=hintFixture();
+  assert.equal(coach.editIndex(1,piece,ctx),0);
+  for(const change of [{entry:1},{unitId:'B'},{row:null,column:null},{items:['Y']},
+    {frame:'opening-alt'},{later:true},{point:{...piece.point,x:.5001}}])
+    assert.equal(coach.editIndex(1,{...piece,...change},ctx),-1,JSON.stringify(change));
+  assert.equal(coach.editIndex(0,piece,ctx),-1);
+  for(const corrupt of [
+    c=>c.observed.points.push({...c.observed.points[0],x:.5001}),
+    c=>c.observed.holders.push({...c.observed.holders[0]}),
+    c=>c.observed.holders[0].items[0].frame='opening-alt',
+    c=>c.observed.holders[0].items[0].later=true,
+    c=>c.observed.holders[0].opening=false,
+    c=>c.observed.holders[0].items[0].id='Y',
+    c=>c.observed.points[0].capture=2, c=>c.holders[0].later=true,
+    c=>c.holders[0].opening=false, c=>c.holders[0].anchorIndex=1,
+    c=>c.review.viewBlocked=true,c=>c.review.perspectives[0].view='정찰',
+    c=>c.review.state.stage='4-2',c=>c.source.frameKey=()=>null
+  ]){
+    const {ctx,piece}=hintFixture();
+    corrupt(ctx);
+    ctx.lookup=coach.boardAnchors(ctx.observed).lookup;
+    assert.equal(coach.editIndex(1,piece,ctx),-1,String(corrupt));
+  }
+});
 test('reject ambiguous bars, conflicting frames, scouting, and altered rack evidence',()=>{
   for(const corrupt of [
     c=>c.observed.points.push({...c.observed.points[0],x:.5001}),
@@ -922,4 +997,23 @@ test('legacy full racks require the exact three items before migration; observed
   }
   const both={format:2,records:saved.records.concat(prior.snapshot().data.records)};
   assert.deepEqual(read(full,both).changes,{});
+});
+
+test('wearer queue respects explicit unknown, exact saved frame, rack and unique round',()=>{
+  const id=armory.items.find(i=>i.kind==='normal').id;
+  const point={x:.5,y:.4,team:1};
+  const gear={version:'v',aspect:2,capture:1,points:[point],holders:[rack(1,.5,id)]};
+  const g={index:1,stage:'3-1'}, rows={1:{...g,gear}};
+  const target={...g,...point,capture:1,ids:[id]};
+  const binding=coach.bindEdits(coach.boardAnchors(gear).anchors,null,names,items);
+  binding.changes[0]='?';
+  const saved=JSON.stringify(binding.snapshot().data);
+  const storage={getItem:k=>k==='hexnote.gear.demo.1.v.opening.10.racks.v3'?saved:null};
+  const check=(t=target,groups=[g],frame='opening.10')=>coach.reviewedWearers([t],
+    {id:'demo',groups},rows,()=>frame,names,items,storage).has(t);
+  assert.equal(check(),true);
+  assert.equal(check(target,[g,g]),false);
+  assert.equal(check(target,[g],'opening.11'),false);
+  for(const stale of [{stage:'4-1'},{x:.51},{ids:['stale']},{capture:2}])
+    assert.equal(check({...target,...stale}),false);
 });

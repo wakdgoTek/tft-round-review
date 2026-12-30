@@ -22,7 +22,7 @@ import cloud_coach
 import gear_evidence
 from tft_stats import RiotError
 from public_data import create_tft_stats
-from recordings import FRAME_NAMES, MAX_GROUPS, MAX_IMAGE_BYTES, analysis_error, combat_slot, recognition_key
+from recordings import FRAME_NAMES, MAX_GROUPS, MAX_IMAGE_BYTES, analysis_error, combat_slot, recognition_key, unique_rounds
 
 
 class ThreadingHTTPServer(_HTTPServer):
@@ -719,14 +719,17 @@ class ReviewHandler(BaseHTTPRequestHandler):
             match = recorder.match(identifier) if recorder else None
             if not match or match['status'] == 'recording' or recorder.active:
                 return self.send_json(409, {'error': '경기가 끝난 뒤 아이템을 확인하세요.'})
-            group = next((g for g in match['groups'] if g['index'] == int(index)), None)
+            group = unique_rounds(match['groups']).get(int(index))
             review = (group or {}).get('review') or {}
             slot = combat_slot(group) if group else None
             if not slot:
                 return self.send_json(200, {})
             number = review['factors'][0]['captureNumber']
-            if isinstance(review.get('gear'), dict) and review['gear'].get('capture') == number:
-                return self.send_json(200, review['gear'])
+            gear = review.get('gear')
+            if isinstance(gear, dict) and type(gear.get('capture')) is int and gear['capture'] == number:
+                return self.send_json(200, gear)
+            if match.get('archived'):
+                return self.send_json(200, {})
             data = catalog_for({'details': {'patch': match.get('patch', '')}})
             raw = recorder.image(identifier, int(index), slot)
             if not data or not raw:

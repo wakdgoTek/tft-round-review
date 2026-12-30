@@ -45,6 +45,68 @@ def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
 
 
+def check_wearer_progress(browser,folder):
+    errors,unit_requests,photos=[],[],[]
+    with session(browser,folder,errors) as p:
+        sample=p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        sample.update(analysisProvider='local',factors=[dict(sample['factors'][0],captureNumber=1)],
+                      perspectives=[dict(number=1,view='내 실제 교전')],
+                      boards={k:dict(coverage='미확인',units=[]) for k in ('own','opponent')})
+        sample.pop('catalogRevision',None)
+        sample.pop('gear',None)
+        version,patch,unit,item=p.evaluate("""async()=>{
+          const {roster,gear}=await GearAdvice.data();
+          return [gear.version,roster.patchAtSync,roster.units[0],gear.items.find(i=>i.kind==='normal')];
+        }""")
+        meta=dict(id='queue',started='2026-01-02T00:00:00Z',status='complete',archived=True,
+                  rounds=2,evidenceKey='first',patch=patch,hasBoards=True)
+        groups,rows=[],{}
+        for index,stage in enumerate(['3-1','3-2'],1):
+            point=dict(team=1,x=.5,y=.239)
+            groups.append(dict(index=index,stage=stage,frames=['opening'],reviewFrames=['opening'],
+                frameTimes={'opening':10},review=dict(sample,state=dict(sample['state'],stage=stage))))
+            rows[str(index)]=dict(index=index,stage=stage,teams=[[],[]],bars=[1,1],bodyMatches=[],
+                gear=dict(version=version,patch=patch,aspect=2,capture=1,
+                    holders=[dict(point,items=[dict(id=item['id'],similarity=.91)])],
+                    points=[point,dict(team=0,x=.5,y=.32)]))
+        state=dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
+                   vault=dict(connected=True,available=True,viewSession='queue-test'))
+        p.route('**/api/recordings',lambda r:r.fulfill(json=state))
+        p.route('**/api/recordings/queue',lambda r:r.fulfill(json=dict(meta,groups=groups)))
+        def boards(route):
+            unit_requests.append(route.request.url)
+            route.fulfill(json=dict(groups=rows,evidenceKey='first'))
+        p.route('**/api/recordings/queue/units',boards)
+        p.on('request',lambda r:photos.append(r.url) if '.jpg' in r.url else None)
+        p.reload()
+        p.evaluate("()=>RecordingView.open('queue')")
+        card=p.locator('.mid-opponent')
+        def start(title):
+            button(p,'경기 요약').click()
+            if not card.evaluate('s=>s.open'):
+                card.locator('summary').click()
+            expect(card.locator('button')).to_have_text(title,timeout=1200)
+            expect(card).to_contain_text('착용자 연결 0/2')
+            card.locator('button').click()
+        start('착용자 확인 2곳 ›')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        p.locator('.piece-choice[data-unit="'+unit['id']+'"]').click()
+        expect(p.locator('.edit-feedback')).to_be_visible()
+        start('남은 착용자 1곳 ›')
+        expect(p.locator('.round-navigation')).to_contain_text('2 / 2')
+        expect(p.locator('.wearer-nav')).to_contain_text('1 / 2')
+        p.locator('.piece-choice[data-unit="'+unit['id']+'"]').click()
+        start('검토한 착용자 2곳 ›')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        button(p,'자동 복원').click()
+        start('남은 착용자 1곳 ›')
+        expect(p.locator('.round-navigation')).to_contain_text('1 / 2')
+        button(p,'다음 착용자').click()
+        expect(p.locator('.round-navigation')).to_contain_text('2 / 2')
+        assert len(unit_requests)==1 and not photos and not errors, (len(unit_requests),photos,errors)
+        assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('hexnote.gear.queue.'))")
+
+
 def check_capture_signal(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -262,7 +324,50 @@ def check_vault_crops(browser, folder):
         expect(p.locator('.wearer-no-photo')).to_contain_text('사진이 없어요')
         expect(p.locator('.rack-hints')).to_contain_text('공통 스킬·장비')
         expect(p.locator('.archived-equipment')).to_contain_text('장비 1개 일치')
-        expect(p.locator('.open-rack')).to_have_count(0)
+        # The original rack is uniquely anchored even though it cannot be
+        # projected onto a hex. Changing it must not select the nearby cell.
+        selected=p.locator('.arena-reserve .reserve-unit[aria-pressed=true]')
+        def same_unplaced():
+            expect(selected).to_be_focused()
+            expect(p.locator('.inspect-head')).to_contain_text('위치 미확인')
+            expect(p.locator('.arena-grid .enemy .gear-icon,.move-name')).to_have_count(0)
+        same_unplaced()
+        p.locator('.open-rack').click()
+        expect(p.locator('.rack-dialog[open] header')).to_contain_text('상대 덱 · 위치 미확인')
+        button(p,'장비 없음').click()
+        button(p,'이 라운드에 적용').click()
+        same_unplaced()
+        expect(p.locator('.arena-detail')).to_contain_text('장비 없음 · 직접 확인')
+        p.locator('.edit-feedback button').click()
+        same_unplaced()
+        expect(selected.locator('.gear-icon')).to_have_count(1)
+        expect(p.locator('.wearer-no-photo')).to_contain_text('사진이 없어요')
+        choice.click()
+        same_unplaced()
+        expect(p.locator('.inspect-head')).to_contain_text(unit['label'])
+        expect(p.locator('.piece-pages')).not_to_contain_text('후보 1명')
+        p.locator('.edit-feedback button').click()
+        same_unplaced()
+        expect(p.locator('.inspect-head')).to_contain_text('착용자 미확인')
+        choice.click()
+        p.locator('.open-rack').click()
+        button(p,'3성').click()
+        button(p,'이 라운드에 적용').click()
+        same_unplaced()
+        expect(p.locator('.inspect-head')).to_contain_text('3성')
+        p.locator('.edit-feedback button').click()
+        p.locator('.piece-tools').get_by_role('button',name='미확인',exact=True).click()
+        p.locator('.open-rack').click()
+        button(p,'장비 없음').click()
+        button(p,'이 라운드에 적용').click()
+        same_unplaced()
+        p.locator('.open-rack').click()
+        button(p,'장비·성급 복원').click()
+        same_unplaced()
+        expect(selected.locator('.gear-icon')).to_have_count(1)
+        button(p,'자동 복원').click()
+        same_unplaced()
+        expect(p.locator('.inspect-head')).to_contain_text('착용자 미확인')
         # The same read-only candidate survives the handoff to the gear tab
         # without a photo, a projected hex, or an automatic selection.
         wearer = p.locator('.gear-review .advice-edit select').first
@@ -2317,6 +2422,7 @@ if __name__ == '__main__':
             check_detail_retry(browser,folder/'detail-retry')
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
+            check_wearer_progress(browser, folder / 'wearer-progress')
             check_archived_coaching_origin(browser, folder / 'coaching-origin')
             check_first_fight(browser, folder / 'first-fight')
             check_duplicate_rounds(browser, folder / 'duplicates')
