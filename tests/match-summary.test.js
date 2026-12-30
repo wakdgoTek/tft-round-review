@@ -224,9 +224,65 @@ test('recording checks group multiple issues once, without changing results',()=
 test('local and cloud fights without evidence can be inspected, including older recordings',()=>{
   const {checks}=require('../match-summary.js');
   const groups=['local','cloud','local','cloud','openai'].map((analysisProvider,i)=>({
-    index:i+1,stage:i===2?'3-7':'3-1',review:{analysisProvider,verdict:'판단 보류',factors:i===3?[{}]:[]}
+    index:i+1,stage:['3-1','3-2','3-7','3-5','3-6'][i],review:{analysisProvider,verdict:'판단 보류',factors:i===3?[{}]:[]}
   }));
   assert.deepEqual([...checks(groups)],[[1,['교전 미확인']],[2,['교전 미확인']]]);
+});
+
+test('a wrong early stage and a real later fight share one score, but both remain accessible',()=>{
+  const {checks,duplicateLabels,reviewStart}=require('../match-summary.js');
+  const early=game(2,'3-3','판단 보류'), late=fight(9,'3-3','패배');
+  Object.assign(early.review,{analysisProvider:'local',factors:[]});
+  Object.assign(late.review,{analysisProvider:'cloud',coachFocus:true});
+  const groups=[game(1,'1-1'),early,game(3,null),game(4,'1-3'),game(5,'1-4'),
+    game(6,'2-1','승리'),game(7,'3-1'),game(8,'3-2'),late,game(10,'3-4')];
+  const saved=JSON.stringify(groups), data=analyze(groups);
+  assert.deepEqual([data.wins,data.losses,data.unknown],[1,1,2]);
+  assert.deepEqual(data.rounds.map(g=>g.index),[2,6,7,8,9]);
+  assert.deepEqual(data.key.map(k=>k.g.index),[6]);
+  assert.equal(reviewStart(groups).highlight,undefined);
+  assert.deepEqual([...duplicateLabels(groups)],[
+    [2,{number:1,label:'1/2',counted:false}],[9,{number:2,label:'2/2',counted:true}]]);
+  assert.deepEqual(checks(groups).get(2),['번호 중복 1/2 · 집계 제외','교전 미확인']);
+  assert.deepEqual(checks(groups).get(9),['번호 중복 2/2 · 결과 반영']);
+
+  // Render the real timeline with a minimal offline element factory.
+  const vm=require('node:vm'), fs=require('node:fs'), opened=[], nodes=[];
+  function element(tag,text,css){
+    const node={tag,text,css,children:[],style:{},dataset:{},classList:{add(){}},
+      setAttribute(k,v){this[k]=v;},append(...items){this.children.push(...items);}};
+    nodes.push(node);
+    return node;
+  }
+  const context=vm.createContext({element});
+  vm.runInContext(fs.readFileSync(require.resolve('../match-summary.js'),'utf8'),context);
+  vm.runInContext('MatchSummary.make',context)(groups,9,g=>opened.push(g));
+  const rows=nodes.filter(n=>n.css==='map-row');
+  assert.deepEqual(rows.map(n=>n.children[0].text),['2단계','3단계']);
+  const buttons=rows[1].children.slice(1);
+  assert.deepEqual(buttons.map(n=>n.text),['3-1','3-2','3-3 (1/2)','3-3 (2/2)']);
+  assert.deepEqual(buttons.slice(2).map(b=>[b.style.gridRow,b.dataset.result]),[['1','unknown'],['2','패배']]);
+  buttons.slice(2).forEach(b=>b.onclick());
+  assert.deepEqual(opened,[early,late]);
+  assert.equal(JSON.stringify(groups),saved);
+});
+
+test('conflicting or repeated verdicts cannot multiply wins, losses or recommendations',()=>{
+  const {duplicateLabels}=require('../match-summary.js');
+  for(const verdict of ['승리','패배']){
+    const a=fight(1,'3-3',verdict), b=fight(2,'3-3','패배');
+    a.review.coachFocus=true;
+    const data=analyze([a,b]);
+    for(const tally of [data,data.segments[1]])assert.deepEqual([tally.wins,tally.losses,tally.unknown],[0,0,1]);
+    assert.deepEqual(data.key,[]);
+    a.review.perspectives[0].view='정찰';
+    assert.equal(analyze([a,b]).losses,1);
+  }
+  const legacy=game(2,'3-3','패배');
+  assert.equal(analyze([game(1,'3-3'),legacy]).losses,1);
+  assert.equal(duplicateLabels([{stage:'3-3'},{stage:'3-3'}]).size,0);
+  assert.equal(duplicateLabels([game(2,'3-3'),legacy]).size,0);
+  assert.equal(duplicateLabels([game(1,'1-1'),game(2,'1-1')]).size,0);
 });
 
 test('normal scouting, sparse saves, non-PvP holds and pregame do not trigger false warnings',()=>{

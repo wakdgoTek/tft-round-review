@@ -614,6 +614,45 @@ def check_first_fight(browser, folder):
         assert not errors, errors
 
 
+def check_duplicate_rounds(browser, folder):
+    """An early wrong stage must not conceal a later fight or inflate the score."""
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='repeats',started='2026-01-02T00:00:00Z',status='complete',rounds=3,archived=True)
+        groups = []
+        for i, stage in enumerate(['3-3','2-1','3-3'],1):
+            review = dict(sample, state=dict(sample['state'],stage=stage),analysisProvider='local',
+                          verdict='승리' if i==2 else '패배',coachFocus=i==1,
+                          perspectives=[dict(number=1,view='정찰' if i==1 else '내 실제 교전',visibleStage=stage)],
+                          factors=[dict(sample['factors'][0],captureNumber=1)])
+            groups.append(dict(index=i,stage=stage,frames=['opening'],reviewFrames=['opening'],review=review))
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True,matches=[meta],enabled=True,autoAnalyze=True,provider='local')))
+        p.route('**/api/recordings/repeats', lambda route: route.fulfill(json=dict(meta,groups=groups)))
+        p.evaluate("()=>RecordingView.open('repeats')")
+        sidebar = p.locator('#recording-rounds')
+        active = sidebar.locator('[aria-pressed=true]')
+        expect(active).to_have_attribute('data-index','2')
+        expect(sidebar.locator('[data-index="1"]')).to_contain_text('3-3 (1/2)')
+        expect(sidebar.locator('[data-index="3"]')).to_contain_text('3-3 (2/2)')
+        button(p,'경기 요약').click()
+        expect(p.locator('.match-heading')).to_contain_text('1승 1패')
+        expect(p.locator('.map-row > strong')).to_have_text(['2단계','3단계'])
+        early = p.locator('.map-jump[data-index="1"]')
+        late = p.locator('.map-jump[data-index="3"]')
+        expect(early).to_contain_text('집계 제외')
+        expect(late).to_contain_text('패배')
+        assert early.bounding_box()['y'] < late.bounding_box()['y']
+        early.click()
+        expect(active).to_have_attribute('data-index','1')
+        p.locator('#round-filter [data-filter="패배"]').click()
+        expect(sidebar.locator('button:visible')).to_have_count(1)
+        expect(active).to_have_attribute('data-index','3')
+        expect(p.get_by_role('button',name='이전 라운드',exact=True)).to_be_disabled()
+        assert not errors, errors
+
+
 def check_ready_fight(browser, folder):
     """An untouched placeholder can follow completion. A user's pick stays put."""
     errors = []
@@ -2143,6 +2182,7 @@ if __name__ == '__main__':
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
             check_first_fight(browser, folder / 'first-fight')
+            check_duplicate_rounds(browser, folder / 'duplicates')
             check_ready_fight(browser, folder / 'ready-fight')
             check_growth_comparison(browser, folder / 'growth')
             check_turn_comparison(browser, folder / 'turn')

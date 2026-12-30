@@ -90,14 +90,44 @@ const MatchSummary = (() => {
     const verdict=g.review.verdict==='판단 보류' ? g.streakEstimate?.verdict : g.review.verdict;
     return ['승리','패배'].includes(verdict)?verdict:'unknown';
   }
+  // Retain every source segment for navigation. A repeated round number
+  // represents one scoring slot, never several separate wins or losses.
+  function duplicateInfo(groups){
+    const slots=new Map(), info=new Map();
+    for(const g of groups){
+      if(!combat(g))continue;
+      if(!slots.has(g.stage))slots.set(g.stage,[]);
+      slots.get(g.stage).push(g);
+    }
+    for(const rows of slots.values()){
+      if(rows.length<2)continue;
+      const verified=rows.filter(g=>['승리','패배'].includes(g.review?.verdict) && usableRecord(groups,g,true));
+      rows.forEach((g,i)=>info.set(g,{number:i+1,label:(i+1)+'/'+rows.length,
+        counted:verified.length===1 && verified[0]===g}));
+    }
+    return info;
+  }
+  function uniqueIndex(groups,g){
+    return Number.isSafeInteger(g.index) && g.index>0 && groups.filter(row=>row.index===g.index).length===1;
+  }
+  function duplicateLabels(groups){
+    const labels=new Map();
+    for(const [g,info] of duplicateInfo(groups)){
+      if(uniqueIndex(groups,g))labels.set(g.index,info);
+    }
+    return labels;
+  }
   // Report only observed problems. Sparse JPEGs, normal scouting during
   // planning and unrecorded turns do not establish a capture outage.
-  function checks(groups) {
+  function checks(groups,duplicates=duplicateInfo(groups)) {
     const issues=new Map();
     const first=groups.findIndex(g=>g.stage);
     const last=groups.findLastIndex(g=>g.stage);
     groups.forEach((g,i)=>{
       const reasons=[];
+      const repeated=duplicates.get(g);
+      if(repeated && uniqueIndex(groups,g))
+        reasons.push('번호 중복 '+repeated.label+' · '+(repeated.counted?'결과 반영':'집계 제외'));
       const gaps=Array.isArray(g.captureGaps) ? g.captureGaps.filter(gap=>
         Number.isFinite(gap?.after) && gap.after>=0 && Number.isFinite(gap.seconds) && gap.seconds>0) : [];
       if(gaps.length)reasons.push('수신 공백 '+(gaps.length===1?gaps[0].seconds+'초':gaps.length+'회'));
@@ -115,21 +145,23 @@ const MatchSummary = (() => {
     });
     return issues;
   }
-  function count(list){
-    const wins=list.filter(g=>result(g)==='승리').length;
-    const losses=list.filter(g=>result(g)==='패배').length;
-    return {wins,losses,unknown:list.length-wins-losses};
+  function count(list,duplicates){
+    const scored=list.filter(g=>duplicates.get(g)?.counted!==false);
+    const wins=scored.filter(g=>result(g)==='승리').length;
+    const losses=scored.filter(g=>result(g)==='패배').length;
+    return {wins,losses,unknown:new Set(list.map(g=>g.stage)).size-wins-losses};
   }
   // A saved coach flag only ranks usable evidence. It cannot certify a
   // viewpoint, undo a failed reanalysis or resolve a reused round number.
   function usableFight(groups,g,forHighlight=false){
+    return groups.filter(other=>other.stage===g.stage).length===1 && usableRecord(groups,g,forHighlight);
+  }
+  function usableRecord(groups,g,forHighlight){
     const r=g.review;
     if(!r || !/^[2-9]-[12356]$/.test(g.stage) || r.viewBlocked || g.captureUnavailable ||
        g.error || g.reviewFailed || g.streakEstimate ||
-       (g.captureGaps!=null && (!Array.isArray(g.captureGaps) || g.captureGaps.length)) ||
-       groups.filter(other=>other.stage===g.stage).length!==1)return false;
-    if(g.index!=null && (!Number.isSafeInteger(g.index) || g.index<1 ||
-       groups.filter(other=>other.index===g.index).length!==1))return false;
+       (g.captureGaps!=null && (!Array.isArray(g.captureGaps) || g.captureGaps.length)))return false;
+    if(g.index!=null && !uniqueIndex(groups,g))return false;
     if(/^[1-9]-[1-9]$/.test(r.state?.stage) && r.state.stage!==g.stage)return false;
     const modern=['local','cloud'].includes(r.analysisProvider);
     // Old outcome-only summaries have no frame references to validate.
@@ -143,13 +175,14 @@ const MatchSummary = (() => {
   }
   function analyze(groups){
     const rounds=groups.filter(combat);
+    const duplicates=duplicateInfo(groups);
     const observed=rounds.filter(g=>['승리','패배'].includes(g.review?.verdict) && usableFight(groups,g,true));
     const segments=['초반','중반','후반'].map((title,i)=>{
       const list=rounds.filter(g=>{
         const stage=Number(g.stage.split('-')[0]);
         return (stage===2 ? 0 : stage<=4 ? 1 : 2)===i;
       });
-      return {title,range:['2단계','3~4단계','5단계 이후'][i],list,...count(list)};
+      return {title,range:['2단계','3~4단계','5단계 이후'][i],list,...count(list,duplicates)};
     });
     const key=[];
     function choose(g,title){
@@ -178,7 +211,7 @@ const MatchSummary = (() => {
     choose(focus,['전열 조정','첫 타깃 확인','후열 분산','측면 보호'].includes(drill)?drill:'코칭 추천');
     choose(observed.find(g=>result(g)==='패배'),'첫 패배 기록');
     choose(observed.at(-1),'마지막 승패 기록');
-    return {rounds,segments,key,...count(rounds)};
+    return {rounds,segments,key,duplicates,...count(rounds,duplicates)};
   }
   function reviewStart(groups){
     const {rounds,key}=analyze(groups);
@@ -564,9 +597,10 @@ const MatchSummary = (() => {
     head.append(element('h2','경기 요약'),element('strong',data.wins+'승 '+data.losses+'패'),
       element('span','결과 미확인 '+data.unknown+'개'));
     if(captureWindow)head.append(element('small','기록된 구간만 집계','streak-note'));
-    const estimates=data.rounds.filter(g=>g.streakEstimate).length;
+    const estimates=data.rounds.filter(g=>g.streakEstimate && !data.duplicates.has(g)).length;
     if(estimates)head.append(element('small','다음 라운드로 추정한 '+estimates+'건 포함','streak-note'));
-    const issues=checks(groups);
+    if(data.duplicates.size)head.append(element('small','번호 중복 · 확인된 승패가 하나일 때만 집계해요.','streak-note'));
+    const issues=checks(groups,data.duplicates);
     if(issues.size && inspect){
       const check=element('button','기록 점검 '+issues.size,'check-recording');
       check.type='button';
@@ -614,16 +648,22 @@ const MatchSummary = (() => {
       b.onclick=()=>open(g);
       return b;
     }
-    for(const [stage,entries] of stages){
+    // Sort display copies only. Navigation and consecutive-round checks
+    // must continue to use the original capture order.
+    for(const [stage,entries] of [...stages].sort(([a],[b])=>Number(a)-Number(b))){
       const row=element('div','','map-row');
       row.append(element('strong',stage+'단계'));
-      for(const g of entries){
-        const b=jump(g,g.stage,'map-jump');
+      for(const g of entries.sort((a,b)=>Number(a.stage.split('-')[1])-Number(b.stage.split('-')[1]))){
+        const repeated=data.duplicates.get(g);
+        const b=jump(g,repeated?g.stage+' ('+repeated.label+')':g.stage,'map-jump');
         b.style.gridColumn=String(pvpSlots.indexOf(Number(g.stage.split('-')[1]))+2);
-        const tone=result(g);
-        const label=g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':g.streakEstimate?tone+' 추정':tone;
+        b.style.gridRow=String(repeated?.number??1);
+        const excluded=repeated?.counted===false;
+        if(excluded)b.dataset.result='unknown';
+        const tone=b.dataset.result;
+        const label=excluded?'집계 제외':g.review?.viewBlocked?'시점 보류':tone==='pending'?'미분석':tone==='unknown'?'보류':g.streakEstimate?tone+' 추정':tone;
         b.append(element('small',label));
-        b.title=[g.stage,label,g.streakEstimate?.streak||g.review?.endStreak].filter(Boolean).join(' · ');
+        b.title=[g.stage,!excluded && label,!excluded && (g.streakEstimate?.streak||g.review?.endStreak)].filter(Boolean).join(' · ');
         if(issues.has(g.index)){
           b.classList.add('has-issue');
           b.title+=' · '+issues.get(g.index).join(' · ');
@@ -651,7 +691,7 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
+  return {analyze,make,result,checks,duplicateLabels,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
     opponentRecord,showOpponentRecord};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

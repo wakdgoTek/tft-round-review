@@ -323,6 +323,7 @@ const RecordingView = (() => {
   report.addEventListener('pointerdown',stayOnRound,true);
   report.addEventListener('keydown',stayOnRound,true);
   let issues=new Map();
+  let repeatedRounds=new Map();
   let unitKey, unitRequest;
   function workLabel(id) {
     if(!id || !currentState)return '';
@@ -1172,9 +1173,13 @@ const RecordingView = (() => {
   // A narrow window uses a horizontal timeline. Keep the same round in view
   // when switching between the vertical and horizontal lists.
   new ResizeObserver(listSelection).observe(byId('recording-rounds'));
+  function listedResult(round){
+    return round.review && repeatedRounds.get(round.index)?.counted===false ?
+      'unknown' : MatchSummary.result(round);
+  }
   function inFilter(round) {
     return activeFilter==='check' ? issues.has(round.index) :
-      !activeFilter || MatchSummary.result(round)===activeFilter;
+      !activeFilter || listedResult(round)===activeFilter;
   }
   function filterRounds(filter,select=false) {
     if(select)stayOnRound();
@@ -1245,6 +1250,7 @@ const RecordingView = (() => {
       report.replaceChildren(element('p',message,'empty'));
     }
     match=null;
+    repeatedRounds.clear();
     stayOnRound();
     unitKey=unitRequest=activeIndex=detailScope=detailRetry=null;
     displayVersion=listVersion='';
@@ -1360,18 +1366,23 @@ const RecordingView = (() => {
         currentState?.provider === 'builtin' || !(match.analysisError || missingKey || labeled.some(r=>r.error && !r.review));
       recoverBuiltin.textContent = '남은 '+labeled.filter(r=>!r.review).length+'개 구간 기본 복기';
       list.replaceChildren();
+      repeatedRounds = MatchSummary.duplicateLabels(match.groups);
       for (const round of match.groups) {
-        const name = round.stage || '구간 ' + round.index;
+        const occurrence = repeatedRounds.get(round.index);
+        const name = occurrence ? round.stage + ' (' + occurrence.label + ')' : round.stage || '구간 ' + round.index;
         const chip = button(name, () => showRound(round));
         chip.dataset.index = round.index;
-        chip.dataset.result = MatchSummary.result(round);
+        chip.dataset.result = listedResult(round);
         chip.title = name + ' · ' + (round.review ? '복기 열기' : match.archived ? '미분석' : '캡처 보기');
         chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('aria-pressed', String(round.index === activeIndex));
         if (round.review) {
-          const streak = round.streakEstimate?.streak || round.review.endStreak;
+          const excluded = occurrence?.counted===false;
+          const streak = !excluded && (round.streakEstimate?.streak || round.review.endStreak);
           const verdict=chip.dataset.result;
-          chip.append(element('span', [round.review.viewBlocked?'시점 보류':verdict==='unknown'?'보류':verdict==='other'?'복기':round.streakEstimate?verdict+' 추정':verdict,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
+          const label = excluded?'집계 제외':round.review.viewBlocked?'시점 보류':verdict==='unknown'?'보류':
+            verdict==='other'?'복기':round.streakEstimate?verdict+' 추정':verdict;
+          chip.append(element('span', [label,streak && streak!=='미확인'?streak:''].filter(Boolean).join(' · ')));
           chip.title = [name,chip.lastChild.textContent,'복기 열기'].join(' · ');
           chip.setAttribute('aria-label', chip.title);
         }
