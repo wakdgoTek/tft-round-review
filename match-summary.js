@@ -285,6 +285,13 @@ const MatchSummary = (() => {
           !views.some((v,i)=>v?.view==='내 실제 교전' && g.reviewFrames[i]!=='last') ||
           views.some((v,i)=>v?.number!==i+1 || v.view==='정찰' || (v.visibleStage && v.visibleStage!==g.stage)) ||
           groups.some(other=>other!==g && (other.index===g.index || other.stage===g.stage)))return;
+      // A different combat view cannot validate the selected capture.
+      // Older reports without a frame reference retain the checks above.
+      if(['local','cloud'].includes(g.review.analysisProvider) || Object.hasOwn(g.review,'factors')){
+        const factors=g.review.factors;
+        const slot=Array.isArray(factors) && evidenceFrame(g,factors[0]?.captureNumber);
+        if(!slot || slot==='last')return;
+      }
     }
     return previous.review;
   }

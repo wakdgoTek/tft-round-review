@@ -93,6 +93,36 @@ test('only two explicit pre-combat readings confirm HP loss in coaching and the 
     }
   }
 });
+test('damage coaching needs the selected fight in both rounds, not just another valid perspective',()=>{
+  for(const provider of ['local','cloud']){
+    const pair=[group(1,'3-1',{gold:51,health:'82 · 전투 전'},'','패배'),
+      group(2,'3-2',{gold:37,health:'68 · 전투 전'})];
+    for(const g of pair){
+      g.frames=['first','opening'];
+      g.reviewFrames=['first','opening'];
+      Object.assign(g.review,{analysisProvider:provider,factors:[{captureNumber:2}],
+        perspectives:[{number:1,view:'내 준비 화면'},{number:2,view:'내 실제 교전',visibleStage:g.stage}]});
+    }
+    const pick=rows=>lessons.highlight(rows,summary.previousReview);
+    assert.match(pick(pair).lesson.reason,/직전 패배 전후로 체력이 14 줄었어요/);
+    for(const i of [0,1])for(const change of [
+      g=>{g.frames=['first'];},
+      g=>{delete g.review.factors;},
+      g=>{g.review.factors=[];},
+      g=>{g.review.factors[0].captureNumber=3;},
+      g=>{g.review.factors[0].captureNumber=1;},
+      g=>{
+        g.frames[1]=g.reviewFrames[1]='last';
+        g.review.perspectives[0].view='내 실제 교전';
+      }
+    ]){
+      const rows=structuredClone(pair);
+      change(rows[i]);
+      assert.equal(summary.previousReview(rows,rows[1]),undefined);
+      assert.equal(pick(rows),undefined);
+    }
+  }
+});
 test('missing HP leaves level comparisons intact without estimating a health change',()=>{
   for(const [from,to] of [[undefined,65],[80,'확인 필요'],[null,null]]){
     const a=group(1,'3-1',{health:from,level:5},'','패배'), b=group(2,'3-2',{health:to,level:6});
