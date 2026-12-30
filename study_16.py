@@ -56,7 +56,7 @@ def main():
                if x['status']['privacyStatus']=='public'}
     output={}
     spent=0
-    queue=IDS[:]
+    queue=['rhATLGLr9QQ']
     while queue:
         uid=queue.pop(0)
         seconds=durations.get(uid,0)
@@ -73,7 +73,7 @@ def main():
         except HTTPError as ex:
             print(uid,ex.code,flush=True)
             if ex.code in (401,403,429):break
-            if ex.code in (503,502) and spent<sum(durations.values()) and len(queue)<18:
+            if ex.code in (503,502) and spent < seconds * 2:
                 queue.append(uid)
         except Exception as ex:
             print(uid,type(ex).__name__,flush=True)
