@@ -127,6 +127,82 @@ class OpponentEvidenceTests(unittest.TestCase):
                     self.assertEqual('unitSource' in focus, bool(expected))
                     self.assertEqual([i['id'] for i in focus['items']], ['g'])
 
+    def test_later_pair_needs_direct_unique_cast_before_result_substitution(self):
+        # Enough other racks to confirm the last opponent independently.
+        anchors = self.board[:2] + [piece('E','j','k','l'),piece('F','m','n','o')]
+        for final in (False,True):
+            for case in ('direct','unclaimed','tie','two actors','no spell','inferred','mirror','matching'):
+                with self.subTest(final=final,case=case):
+                    ally = 'C' if case=='mirror' else 'Y'
+                    own = [piece('X','x1','x2'),piece(ally,'y1','y2','y3')]
+                    board = anchors + [piece('C','g','h')]
+                    if case=='tie':
+                        board.append(piece('D','g','h'))
+                    racks = [rack(*p['items'],team=0) for p in own] + [rack(*p['items']) for p in anchors]
+                    names = ['A','B','E','F']
+                    if case not in ('unclaimed','matching'):
+                        names.append('C')
+                    row = fight(names,racks)
+                    row['teams'][0] = [dict(id=p['id']) for p in own]
+                    for p in row['teams'][1]:
+                        p['source'] = '교전 스킬 추정'
+                    if case=='inferred':
+                        row['teams'][1][-1]['source']='교전 스킬·상대 덱 대조'
+                    spells = {(uid,uid) for uid in 'ABEF'}
+                    if case not in ('no spell','matching'):
+                        spells.add(('1','C'))
+                    if case=='two actors':
+                        spells.add(('2','C'))
+                    later = rack('g','h') if case in ('matching','mirror') else rack('g','h','z')
+                    row.update(index=1,stage='3-5',bars=[2,len(board)],_casts=spells,
+                               _later=('opening-alt',[later]))
+                    if case=='unclaimed':
+                        row['teams'][0].append(dict(id='C',source='특성 조합'))
+                        row['bars'][0]+=1
+                    units.reconcile({'1':row},[own,board],{},eligible_last=final)
+                    self.assertEqual(1 in row.get('confirmed',()),final)
+                    self.assertNotIn('_later',row)
+                    self.assertNotIn('_casts',row)
+                    self.assertEqual(len(row['gear']['holders']),len(racks))
+                    if case in ('direct','matching','mirror'):
+                        self.assertEqual(row.get('followup'),[dict(id='C',items=['g','h'],frame='opening-alt')])
+                    else:
+                        self.assertNotIn('followup',row)
+
+    def test_later_gear_preserves_duplicates_and_rejects_competing_wearers(self):
+        def later(racks, opening=()):
+            row=fight([],list(opening))
+            row['_later']=('opening-late',racks)
+            units.resolve_hidden(row,[piece('C','g','g','i')])
+            return row.get('followup')
+        expected=[dict(id='C',items=['g','g'],frame='opening-late')]
+        self.assertEqual(later([rack('g','g')]),expected)
+        self.assertEqual(later([rack('g','g')],[dict(team=0,unitId='C')]),expected)
+        self.assertIsNone(later([rack('g','g')],[dict(team=1,unitId='C')]))
+        for pair in (['g','g'],['g','i']):
+            self.assertIsNone(later([rack(*pair),rack(*reversed(pair))]))
+        self.assertIsNone(later([rack('DA_ThiefsGloves','g','g')]))
+
+    def test_unknown_later_racks_are_review_only_and_preserve_no_coordinates(self):
+        def clues(*extras):
+            row=fight(['A'],[])
+            row['_later']=('opening-alt',extras)
+            units.resolve_hidden(row,None)
+            self.assertNotIn('_later',row)
+            self.assertNotIn('followup',row)
+            self.assertEqual(row['gear']['holders'],[])
+            self.assertEqual(row['teams'],[[],[dict(id='A')]])
+            return row.get('followupGear',[])
+        observed=rack('g','g','k')
+        self.assertEqual(clues(observed,rack('g','k','g'),rack('x','y'),rack('w','z')),[
+            dict(frame='opening-alt',items=['g','g','k']),dict(frame='opening-alt',items=['x','y'])])
+        for update in (dict(similarity=.79),dict(recovered=True),dict(fromResult=True)):
+            weak=rack('g','h')
+            weak['items'][0].update(update)
+            self.assertFalse(clues(weak))
+        self.assertFalse(clues(rack('g','h',team=0),rack('DA_Component_A','h','j'),
+                               rack('DA_ThiefsGloves','g','h'),dict(observed,bannerOverlap=True)))
+
     def test_glove_rolls_never_identify_another_unit(self):
         row = fight(['A','B'], [rack('a','b','c'), rack('d','e'), rack('a','b','DA_ThiefsGloves')])
         self.assertEqual(units.overlap(row, 1, self.board), (2, 6, 2))

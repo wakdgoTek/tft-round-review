@@ -604,29 +604,45 @@ def check_adjacent(directory, group, row, data, paused):
             continue
 
 
-def resolve_hidden(row, board):
+def resolve_hidden(row, board, *, final_casts=frozenset()):
+    """Keep verified later items separate from opening positions and training labels."""
     later = row.pop('_later', None)
-    if not later or not board:
+    if not later:
         return
     name, extra = later
+    loadouts = [(p['id'], stable_items(p['items'])) for p in board or ()]
+    witnesses = final_casts if 1 in row.get('confirmed', ()) else (
+        {uid for _, uid in unique_casts(row)} &
+        {u['id'] for u in row.get('teams', [[], []])[1] if u.get('source') == '교전 스킬 추정'})
+    claimed = {a.get('unitId') for a in row['gear']['holders'] if a.get('team') == 1}
+    claimed.update(a['id'] for a in row.get('followup', ()))
+    proposals = []
     for h in extra:
         items = finished(h)
-        match = [u for u in board if shared(items, stable_items(u['items'])) >= 2
-                 and equipment_fits([m['id'] for m in h['items']], stable_items(u['items']))]
-        if not match:
-            # A completed pair may survive a third-slot replacement. Require
-            # a cast in this fight as well, and do not attribute the third item.
-            spells = {uid for _, uid in row.get('_casts', ())}
-            match = [u for u in board if u['id'] in spells and shared(items,stable_items(u['items'])) >= 2]
-            if len(match)==1:
-                items = list((Counter(items) & Counter(match[0]['items'])).elements())
-        if len(match) != 1 or any(a.get('unitId') == match[0]['id'] for a in row['gear']['holders']):
+        if h.get('team') != 1 or h.get('bannerOverlap') or not 2 <= len(items) <= 3:
             continue
-        uid = match[0]['id']
-        if any(a['id']==uid for a in row.get('followup', ())):
+        seen = [m['id'] for m in h['items']]
+        pairs = [(uid, gear) for uid, gear in loadouts if shared(items, gear) >= 2]
+        exact = [uid for uid, gear in pairs if equipment_fits(seen, gear)]
+        if len(exact) == 1:
+            proposals.append((exact[0], items))
+        elif not exact and len(pairs) == 1 and pairs[0][0] in witnesses:
+            # A third slot can change later. A cast cannot break a pair tie
+            # or establish its own side from the substituted final team.
+            uid, gear = pairs[0]
+            proposals.append((uid, list((Counter(items) & Counter(gear)).elements())))
+        elif (items == seen and all(.80 <= m['similarity'] <= 1 and not m.get('recovered')
+                                   and not m.get('fromResult') for m in h['items'])):
+            # Same-fight comparison already verified this strip. No wearer,
+            # coordinates or synthetic piece enter the board or its statistics.
+            clues = row.setdefault('followupGear', [])
+            if len(clues) < 2 and not any(Counter(a['items']) == Counter(items) for a in clues):
+                clues.append(dict(frame=name, items=items))
+    counts = Counter(uid for uid, _ in proposals)
+    for uid, items in proposals:
+        if uid in claimed or counts[uid] != 1:
             continue
         row.setdefault('followup', []).append(dict(id=uid, items=items, frame=name))
-        # Keep these separate from opening coordinates and correction indices.
 
 
 def repeated_lineup(rows, targets, boards, roster):
@@ -2048,7 +2064,7 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                     row['teams'][1].extend(dict(id=uid, source='교전 스킬·상대 덱 대조') for uid in sorted(extra))
         board = boards[target] if target is not None else None
         assign_opening_gear(row, roster, board, boards, final_casts)
-        resolve_hidden(row, board)
+        resolve_hidden(row, board, final_casts=final_casts)
         row.pop('_opening', None)
         row.pop('_size', None)
         row.pop('_strip', None)

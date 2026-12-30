@@ -103,10 +103,11 @@ def check_vault_crops(browser, folder):
         sample.pop('catalogRevision', None)
         sample.pop('gear', None)
         sample['state']['stage']='3-2'
-        version,patch,unit,gear = p.evaluate("""async()=>{
+        version,patch,unit,gear,extra = p.evaluate("""async()=>{
             const {roster,gear}=await GearAdvice.data();
             return [gear.version,roster.patchAtSync,roster.units[0],
-                    gear.items.filter(i=>i.kind==='normal').slice(0,2)];
+                    gear.items.filter(i=>i.kind==='normal').slice(0,2),
+                    gear.items.filter(i=>['DA_InfinityEdge','DA_Deathblade'].includes(i.id))];
         }""")
         meta = dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',archived=True,
                     rounds=1,evidenceKey='first',patch=patch,hasBoards=True)
@@ -123,6 +124,14 @@ def check_vault_crops(browser, folder):
         later=dict(id=unit['id'],items=[i['id'] for i in gear],frame='opening-alt')
         row['followup']=[later,dict(later,frame='opening-late'),dict(later,frame='both-bars'),
                          dict(later,items=['unknown',gear[0]['id']]),dict(later,items=[]),None]
+        ids=[i['id'] for i in extra]
+        assert len(ids)==2
+        loose=dict(frame='opening-alt',items=ids)
+        row['followupGear']=[dict(loose,frame='opening-late',items=[ids[0],gear[0]['id']]),
+                             dict(loose,frame='both-bars',items=[ids[1],gear[0]['id']]),
+                             dict(loose,items=[*ids,'DA_ThiefsGloves']),dict(loose,items=['unknown',ids[0]]),
+                             dict(loose,items=ids[:1]),dict(loose,id=unit['id']),None,
+                             loose,dict(loose,items=ids[::-1]),dict(loose,items=later['items'])]
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(
             meta,groups=groups,samples=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]])))
@@ -136,11 +145,17 @@ def check_vault_crops(browser, folder):
         p.evaluate("()=>RecordingView.open('saved')")
         cells=p.locator('.arena-grid .enemy .occupied')
         expect(cells).to_have_count(2)
-        later_note=p.locator('[data-round-advice] .round-later')
+        later_note=p.locator('[data-round-advice] .round-later:not(.later-gear)')
         expect(later_note).to_have_count(1)
         expect(later_note).to_have_text('배너 이후 · 상대 '+unit['label']+' 착용 추정 · '+
                                          ' · '.join(i['name'] for i in gear)+' · 시작 위치 미확인')
         expect(p.locator('a.round-later')).to_have_count(0)
+        caption='배너 이후 · 상대 장비 추정 · '+' · '.join(i['name'] for i in extra)+' · 착용자 미확인'
+        expect(p.locator('.later-gear')).to_have_count(1)
+        expect(p.locator('[data-round-advice] .coach-more .later-gear')).to_have_text(caption)
+        expect(p.locator('.later-gear')).to_be_hidden()
+        expect(p.locator('.arena-grid .gear-icon,.advice-entry')).to_have_count(0)
+        expect(p.locator('.arena-grid .enemy [data-unidentified]')).to_have_count(2)
         expect(p.locator('.arena-grid')).not_to_contain_text(unit['label'])
         expect(cells.first.locator('.saved-portrait')).to_have_count(0)
         expect(cells.last.locator('.saved-portrait')).to_be_visible()
@@ -164,6 +179,23 @@ def check_vault_crops(browser, folder):
         assert len(unit_requests)==1
         assert not requests and not errors, (requests, errors)
 
+        # A local link is proof only for this match, round and later frame.
+        # The caption must not fetch that image or create a wearer.
+        url='/api/recordings/saved/1/opening-alt.jpg'
+        for path in [url,url.replace('/1/','/2/'),url.replace('/saved/','/other/'),None]:
+            p.evaluate("""([review,row,url])=>renderReport(review,null,false,{
+                key:'saved.1',status:'complete',frames:[],recognize:async()=>({row}),
+                image:(n,index,slot)=>slot==='opening-alt'?url:null
+            })""",[sample,dict(row,followup=[],followupGear=[loose]),path])
+            expect(cells).to_have_count(2)
+            expect(p.locator('.later-gear')).to_have_count(1 if path==url else 0)
+            if path==url:
+                p.locator('[data-round-advice] .coach-more summary').click()
+                expect(p.locator('.later-gear')).to_be_visible()
+                expect(p.locator('.later-gear')).to_have_text(caption)
+                expect(p.locator('.arena-grid .gear-icon,.advice-entry')).to_have_count(0)
+        assert not requests and not errors, (requests, errors)
+
         # Two archived, separately reviewed openings share a caster and an
         # item. This permits a manual suggestion, never a wearer assignment.
         from copy import deepcopy
@@ -172,6 +204,7 @@ def check_vault_crops(browser, folder):
         groups[1]['review']['state']['stage']='4-2'
         meta['rounds']=2
         row.pop('followup')
+        row.pop('followupGear')
         row['teams'][1]=[dict(id=unit['id'],source='교전 스킬 추정')]
         point=row['gear']['points'][0]
         point['bannerOverlap']=True

@@ -429,6 +429,55 @@ const ReviewBoard = (() => {
       return icon;
     }
     const localFrame=url=>/^\/api\/recordings\/[a-z0-9]+\/\d+\/[a-z-]+\.jpg$/.test(url);
+    // A second image can establish an inventory without establishing a
+    // wearer or an opening hex. Keep this caption out of every board model.
+    function laterGear(body,{row,items,observed}){
+      const n=observed.capture;
+      if(!Array.isArray(row.followupGear) || !Number.isInteger(n) || n<1 ||
+         !Number.isInteger(row.index) || row.index<1 || row.gear?.capture!==n ||
+         !/^[2-9]-[12356]$/.test(row.stage) || review.viewBlocked || source?.lessonHold ||
+         source?.status!=='complete' || !Array.isArray(review.perspectives) ||
+         (review.state?.stage && review.state.stage!==row.stage))return;
+      const views=review.perspectives.filter(v=>v?.number===n);
+      if(views.length!==1 || views[0].view!=='내 실제 교전' ||
+         (views[0].visibleStage && views[0].visibleStage!==row.stage))return;
+      const key=ids=>JSON.stringify([...ids].sort());
+      const seen=new Set((Array.isArray(row.followup)?row.followup:[])
+        .filter(m=>Array.isArray(m?.items)).map(m=>key(m.items)));
+      let displayed=0;
+      for(const entry of row.followupGear){
+        const ids=entry?.items,slot=entry?.frame;
+        if(!Array.isArray(ids) || ids.length<2 || ids.length>3 ||
+           !['opening','opening-alt','opening-late','both-bars'].includes(slot) ||
+           Object.keys(entry).some(k=>k!=='frame' && k!=='items') ||
+           ids.some(id=>typeof id!=='string' || !items.get(id)?.name || id.startsWith('DA_Component_') ||
+             Gear19.isGlove(id)) || !GearAdvice.validEquipment(ids,items) || seen.has(key(ids)))continue;
+        if(source.archived===true){
+          if(!source.archivedFollowup?.(row,slot))continue;
+        }else{
+          const url=source.image?.(n,null,slot);
+          if(typeof url!=='string' || !localFrame(url) || !url.endsWith('/'+row.index+'/'+slot+'.jpg') ||
+             source.key!==url.split('/')[3]+'.'+row.index)continue;
+        }
+        seen.add(key(ids));
+        const line=element('small','배너 이후 · 상대 장비 추정 · ','round-later later-gear');
+        ids.forEach((id,i)=>{
+          const item=items.get(id);
+          if(i)line.append(' · ');
+          if(typeof item.icon==='string' && item.icon.startsWith('/item-art/')){
+            const img=element('img');
+            img.width=img.height=16;img.alt='';img.loading='lazy';
+            img.onerror=()=>img.remove();
+            img.src=item.icon;
+            line.append(img);
+          }
+          line.append(item.name);
+        });
+        line.append(' · 착용자 미확인');
+        body.append(line);
+        if(++displayed===2)break;
+      }
+    }
     function crop(u,team) {
       if(!u.point || !inferred) return null;
       if(source?.archived){
@@ -1399,6 +1448,7 @@ const ReviewBoard = (() => {
             (plan.test?body:target).append(element('p',plan.proof));
             if(plan.augments.length)body.append(element('small','내 증강 추정　'+plan.augments.join(' · '),'round-augments'));
             for(const line of plan.economics)body.append(element('p',line,'round-economy'));
+            if(target===box)laterGear(body,packet);
             for(const extra of Array.isArray(packet.row.followup)?packet.row.followup:[]){
               if(!extra?.frame || !Array.isArray(extra.items))continue;
               const unit=packet.units.get(extra.id);
