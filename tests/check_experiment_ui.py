@@ -164,6 +164,93 @@ def check_vault_crops(browser, folder):
         assert len(unit_requests)==1
         assert not requests and not errors, (requests, errors)
 
+        # Two archived, separately reviewed openings share a caster and an
+        # item. This permits a manual suggestion, never a wearer assignment.
+        from copy import deepcopy
+        groups.append(deepcopy(groups[0]))
+        groups[1].update(index=2,stage='4-2')
+        groups[1]['review']['state']['stage']='4-2'
+        meta['rounds']=2
+        row.pop('followup')
+        row['teams'][1]=[dict(id=unit['id'],source='교전 스킬 추정')]
+        point=row['gear']['points'][0]
+        rack=dict(point,items=[dict(id=gear[0]['id'],similarity=.94)])
+        row['gear']['holders']=[rack]
+        peer=dict(deepcopy(row),index=2,stage='4-2')
+        point['suggestions']=[dict(id=unit['id'],basis='공통 스킬·장비',peer=2)]
+        for here,there in ((row,peer),(peer,row)):
+            here['gear']['holders'][0]['comparison']=dict(
+                index=there['index'],stage=there['stage'],x=.5,y=.239,capture=1,
+                aspect=2,sharedItems=1,currentMana=0,openingMana=0)
+        def compare_response(route):
+            unit_requests.append(route.request.url)
+            route.fulfill(json=dict(groups={'1':row,'2':peer},evidenceKey='first'))
+        p.route('**/api/recordings/saved/units',compare_response)
+        choice=p.locator('.piece-choice[data-unit="'+unit['id']+'"] small')
+        def check_choice(basis):
+            before=len(unit_requests)
+            p.reload()
+            p.evaluate("()=>RecordingView.open('saved')")
+            cells.first.click()
+            expect(choice).to_be_visible()
+            expect(choice).to_have_text(basis)
+            expect(p.locator('.inspect-head')).to_contain_text('착용자 미확인')
+            expect(cells.first).to_have_attribute('data-unidentified', 'true')
+            assert len(unit_requests)==before+1
+        check_choice('공통 스킬·장비')
+        p.locator('#recording-rounds [data-index="2"]').click()
+        cells.first.click()
+        choice.click()
+        p.locator('#recording-rounds [data-index="1"]').click()
+        cells.first.click()
+        expect(choice).to_have_text('위치 미확인')
+        groups[1]['review']['perspectives'][0]['view']='정찰'
+        check_choice('위치 미확인')
+        groups[1]['review']['perspectives'][0]['view']='내 실제 교전'
+        peer['gear']['holders'][0]['comparison']['capture']=2
+        check_choice('위치 미확인')
+        peer['gear']['holders'][0]['comparison']['capture']=1
+        peer['gear']['points'][0]['badge']=2
+        point['badge']=3
+        check_choice('위치 미확인')
+        point['badge']=2
+        peer['gear']['holders'][0]['items'][0]['id']=gear[1]['id']
+        check_choice('위치 미확인')
+        peer['gear']['holders'][0]['items'][0]['id']=gear[0]['id']
+        check_choice('공통 스킬·장비')
+        # A one-way comparison cannot identify a wearer. A repeated
+        # loadout can be described, provided both items really appeared.
+        other=peer['gear']['holders'][0]
+        other.pop('comparison')
+        other['unitId']=unit['id']
+        rack['comparison']['sharedItems']=2
+        rack['items']*=2
+        note=p.locator('.archived-equipment')
+        check_choice('위치 미확인')
+        expect(note).to_have_count(0)
+        other['items']*=2
+        check_choice('위치 미확인')
+        expect(note).to_contain_text('4-2 상대')
+        expect(note).to_contain_text(gear[0]['name']+' ×2')
+        expect(note).not_to_contain_text(unit['label'])
+        other['items'][0]['fromResult']=True
+        check_choice('위치 미확인')
+        expect(note).to_have_count(0)
+        other['items'][0].pop('fromResult')
+        other['comparison']=dict(index=1,stage='3-2',capture=1,aspect=2,x=.5,y=.239,
+                                 currentMana=0,openingMana=0,sharedItems=2)
+        other.pop('unitId')
+        rack['comparison']['openingMana']=25
+        check_choice('위치 미확인')
+        expect(note).to_have_count(0)
+        rack['comparison']['openingMana']=0
+        check_choice('공통 스킬·장비')
+        expect(note).to_be_visible()
+        groups[1]['review']['perspectives'][0]['view']='정찰'
+        check_choice('위치 미확인')
+        expect(note).to_have_count(0)
+        assert not requests and not errors, (requests, errors)
+
 
 def check_recognition_refresh(browser, folder):
     errors, calls = [], []

@@ -887,6 +887,59 @@ const GearAdvice = (() => {
     return prior;
   }
 
+  // Validate the two stored observations, not just a matching stage or
+  // champion name. Never create an identity, training vote or item link here.
+  function archivedPair(row,peer,holder,items,hint) {
+    if(!row?.gear || !peer?.gear || holder?.team!==1 || holder.unit || holder.manualName ||
+        holder.manualGear || !Array.isArray(holder.items) || !holder.comparison ||
+        !row.gear.version || !row.gear.patch ||
+        row.gear.patch!==peer.gear.patch || row.gear.version!==peer.gear.version ||
+        (hint && (hint.basis!=='공통 스킬·장비' || hint.peer!==peer.index)))return false;
+    const ref=holder.comparison;
+    if(![ref.currentMana,ref.openingMana].every(n=>Number.isInteger(n)&&n>=0&&n<=100) ||
+        Math.abs(ref.currentMana-ref.openingMana)>4)return false;
+    function rackAt(r,link){
+      const gear=r.gear;
+      if(!link || link.frame || link.index!==r.index || link.stage!==r.stage ||
+          link.capture!==gear.capture || link.aspect!==gear.aspect ||
+          !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
+          ![link.x,link.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
+          ![gear.holders,gear.points,r.teams?.[1],r.bodyMatches??[],r.positionMatches??[]].every(Array.isArray))return null;
+      const at=p=>p?.team===1 && !p.frame && Math.abs(p.x-link.x)*gear.aspect<.006 && Math.abs(p.y-link.y)<.006;
+      const racks=gear.holders.filter(at), points=gear.points.filter(at);
+      const h=racks[0], spells=hint?r.teams[1].filter(u=>u?.id===hint.id):[];
+      if(racks.length!==1 || points.length!==1 || h.x!==link.x || h.y!==link.y ||
+          !Array.isArray(h.items) || !h.items.length || h.items.length>3 ||
+          h.items.some(m=>!items.has(m?.id) || m.id.endsWith('_Emblem')) || hasGloves(h))return null;
+      const marks=[...(r.bodyMatches||[]),...(r.positionMatches||[])];
+      if(r===row && (h.unitId || marks.some(at)))return null;
+      if(hint && (h.unitId || spells.length!==1 || spells[0].source!=='교전 스킬 추정' ||
+          gear.holders.some(a=>a?.team===1 && a.unitId===hint.id) ||
+          marks.some(m=>m?.team===1 && (m.id===hint.id || at(m)))))return null;
+      const ranks=[h.badge,points[0].badge,spells[0]?.stars].filter(v=>v!=null && v!==0);
+      if(ranks.some(v=>![1,2,3,4].includes(v) || v!==ranks[0]))return null;
+      const ids=h.items.filter(m=>!m.id.startsWith('DA_Component_') &&
+        Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1 && !m.fromResult).map(m=>m.id);
+      return {h,ids,rank:ranks[0]};
+    }
+    const other=rackAt(peer,ref), back=other?.h.comparison;
+    if(!other)return false;
+    // Only a two-way reference can support a caster hint. One-way pairs
+    // can describe shared items, without showing the other wearer's name.
+    if(hint && (!back || back.sharedItems!==ref.sharedItems || back.openingMana!==ref.currentMana ||
+        back.currentMana!==ref.openingMana))return false;
+    const here=rackAt(row,hint?back:{index:row.index,stage:row.stage,capture:row.gear.capture,
+      aspect:row.gear.aspect,x:holder.x,y:holder.y});
+    if(!here || here.h.comparison!==ref || (here.rank && other.rank && here.rank!==other.rank) ||
+        holder.items.length!==here.h.items.length || holder.items.some((m,i)=>m.id!==here.h.items[i].id))return false;
+    const common=[];
+    for(const id of here.ids){
+      const i=other.ids.indexOf(id);
+      if(i>=0){other.ids.splice(i,1);common.push(id);}
+    }
+    return common.length>=(hint?1:2) && common.length===ref.sharedItems && common;
+  }
+
   async function review(root,review,source) {
     root.textContent=source?.archived?'저장된 배치와 아이템을 불러오는 중…':'녹화 화면에서 기물과 장비 대조 중…';
     try {
@@ -953,10 +1006,14 @@ const GearAdvice = (() => {
         const load=changes[key]||null;
         // A cross-round hint is only meaningful while its original
         // comparison survives the camera checks and this rack's edits.
-        const suggestions=(point?.suggestions||[]).filter(hint=>{
-          if(hint.peer==null)return true;
-          const ref=holders.find(h=>h.anchorIndex===index)?.comparison;
-          return ref?.index===hint.peer && source?.image?.(ref.capture,ref.index);
+        const suggestions=(Array.isArray(point?.suggestions)?point.suggestions:[]).filter(hint=>{
+          if(!hint || !units.has(hint.id))return false;
+          if(hint.peer==null)return hint.basis!=='공통 스킬·장비';
+          const holder=holders.find(h=>h.anchorIndex===index);
+          const ref=holder?.comparison;
+          if(!ref || ref.index!==hint.peer)return false;
+          if(source?.archived===true)return !load && !piece.unitId && archiveEvidence(holder,hint);
+          return source?.image?.(ref.capture,ref.index);
         });
         return {value:changes[index]||'', load, suggestions,
           setLoad(next) {
@@ -977,6 +1034,11 @@ const GearAdvice = (() => {
           }
         };
       }
+      function archiveEvidence(holder,hint){
+        if(source?.archived!==true || volatile || legacy || !holder?.comparison || holder.unit ||
+            Object.keys(changes).length)return false;
+        return archivedPair(result?.row,result?.archivedPeer?.(holder.comparison),holder,items,hint);
+      }
       function store(){
         if(!editKey)return;
         try {
@@ -990,7 +1052,7 @@ const GearAdvice = (() => {
         root.replaceChildren();
         const row=correctedRow(result?.row,anchors,lookup,changes,units);
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
-        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange});
+        source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
         const priority=Object.keys(changes).length||holders.some(hasGloves)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);

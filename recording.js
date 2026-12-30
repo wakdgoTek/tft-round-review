@@ -375,7 +375,32 @@ const RecordingView = (() => {
       const tally=MatchSummary.opponentRecord(record.groups,summary.groups,hasPhoto);
       MatchSummary.showOpponentRecord(overview,tally,g=>showRound(g));
     }
-    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary};
+    // A saved comparison is evidence for a manual choice only. Reuse this
+    // response, with both camera checks bound to the same vault snapshot.
+    function archivedPeer(ref){
+      if(record.archived!==true || !currentState?.vault?.connected || request!==unitRequest ||
+          !record.evidenceKey || match?.archived!==true || match.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+          activeIndex!==round.index || !Number.isInteger(ref?.index) || ref.index===round.index ||
+          Math.abs(ref.index-round.index)>12 ||
+          ref.stage===round.stage || record.previousReview || record.boardUnavailable)return null;
+      for(const index of [round.index,ref.index]){
+        const groups=record.groups.filter(g=>g.index===index);
+        const g=groups[0], row=summary.groups[index];
+        if(groups.length!==1 || g.error || g.reviewFailed || !row?.gear || row.index!==index ||
+            row.stage!==g.stage || !/^[2-9]-[12356]$/.test(g.stage) ||
+            !Array.isArray(g.review?.perspectives) || !g.review.perspectives.length ||
+            !MatchSummary.evidenceFrame(g,row.gear.capture))return null;
+        // An edited comparison is no longer the pair that produced the hint.
+        const prefix='hexnote.gear.'+record.id+'.'+index+'.';
+        for(const [key,value] of editMemory){
+          if(!key.startsWith(prefix))continue;
+          try{if(JSON.parse(value)?.records?.length!==0)return null;}
+          catch{return null;}
+        }
+      }
+      return summary.groups[ref.index];
+    }
+    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary,archivedPeer};
   }
   let currentState, connected=false;
   const beta=byId('beta-check'), topic=byId('beta-topic'), preview=byId('beta-preview');

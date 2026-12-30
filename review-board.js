@@ -964,6 +964,15 @@ const ReviewBoard = (() => {
       const clue=holder && GearAdvice.rearNote(holder);
       if(clue)detail.append(element('small',clue));
       if(comparison)detail.append(comparison);
+      const shared=!comparison && !unit && !u.unitId && holder && context.archiveEvidence?.(holder);
+      if(shared){
+        const names=Array.from(new Set(shared),id=>{
+          const count=shared.filter(item=>item===id).length;
+          return context.items.get(id).name+(count>1?' ×'+count:'');
+        });
+        detail.append(element('small',holder.comparison.stage+' 상대와 장비 '+shared.length+'개 일치 · '+
+          names.join(' · ')+'. 같은 상대나 기물인지는 알 수 없어요.','archived-equipment'));
+      }
       const tools=element('div','','arena-buttons');
       if(unit)tools.append(button('능력치 보기',()=>Lab.openUnit(unit.name,unit.id)));
       if(u.entry!=null && gearEnabled)tools.append(button('착용자 확인',()=>{
