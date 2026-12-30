@@ -168,11 +168,16 @@ const MatchSummary = (() => {
     const rows=groups.filter(g=>g.stage===stage);
     if(rows.length!==1 || outcome==='-')return null;
     const g=rows[0], review=g.review;
-    if(!review || review.viewBlocked || g.captureGaps?.length || g.captureUnavailable ||
+    if(!review || review.viewBlocked || g.error || g.reviewFailed || g.captureGaps?.length || g.captureUnavailable ||
        g.streakEstimate || review.verdict!==(outcome==='W'?'승리':'패배'))return null;
+    // The growth card opens a round by index. A reused index can point at a
+    // different fight even when the cached stage and verdict still agree.
+    if(g.index!=null && (!Number.isSafeInteger(g.index) || g.index<1 ||
+       groups.some(other=>other!==g && other.index===g.index)))return null;
     const capture=review.factors?.[0]?.captureNumber;
-    if(capture && (['local','cloud'].includes(review.analysisProvider)?
-        !evidenceFrame(g,capture):frameWarnings(g).has(g.reviewFrames?.[capture-1])))return null;
+    if(['local','cloud'].includes(review.analysisProvider)){
+      if(!Array.isArray(review.factors) || !evidenceFrame(g,capture))return null;
+    }else if(capture && frameWarnings(g).has(g.reviewFrames?.[capture-1]))return null;
     return g;
   }
   // A comparison needs two real fight views. Never filter or sort the

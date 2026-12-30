@@ -85,6 +85,21 @@ class ReviewSafety(unittest.TestCase):
         self.assertEqual(recordings.midgame_results([dict(group,streakEstimate={'verdict':'패배'})]),'----------')
         self.assertEqual(recordings.midgame_results([dict(group,captureUnavailable=True)]),'----------')
 
+    def test_failed_growth_round_cannot_reappear_in_history_as_a_repeat_loss(self):
+        for provider in ('local', 'cloud'):
+            report = dict(analysisProvider=provider, verdict='패배', factors=[dict(captureNumber=1)],
+                          perspectives=[dict(number=1,view='내 실제 교전')])
+            loss = dict(index=10,stage='3-1',frames=['opening'],reviewFrames=['opening'],review=report)
+            win = dict(loss,index=11,stage='3-2',review=dict(report,verdict='승리'))
+            self.assertEqual(recordings.midgame_results([loss,win]),'LW--------')
+            for bad in [
+                    [dict(loss,reviewFailed=True)], [dict(loss,error='분석 실패')],
+                    [dict(loss,stage='2-6'),loss], [dict(loss,review=dict(report,factors=[]))],
+                    [dict(loss,review=dict(report,factors=[{}]))],
+                    [dict(loss,review=dict(report,factors=[],perspectives=[dict(number=1,view='정찰')]))]]:
+                with self.subTest(provider=provider, bad=bad):
+                    self.assertEqual(recordings.midgame_results([*bad,win]),'-W--------')
+
     def test_restrict_api_to_local_app(self):
         with app.ThreadingHTTPServer(('127.0.0.1',0),app.ReviewHandler) as server:
             worker=threading.Thread(target=server.serve_forever,daemon=True)

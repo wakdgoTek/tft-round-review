@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from functools import lru_cache
 from io import BytesIO
@@ -159,15 +160,18 @@ def _turn_pair(groups, index):
 def midgame_results(groups):
     # Count only unambiguous PvP slots, once. Do not estimate wins from streaks.
     outcomes = {}
+    indices = Counter(g['index'] for g in groups if type(g.get('index')) is int)
     for group in groups:
         stage = group.get('stage') or ''
         if not re.fullmatch(r'[34]-[12356]', stage):
             continue
         report = group.get('review') or {}
+        index = group.get('index')
         if (stage in outcomes or report.get('viewBlocked') or group.get('captureGaps')
+                or group.get('error') or group.get('reviewFailed')
+                or (index is not None and (type(index) is not int or index < 1 or indices[index] != 1))
                 or group.get('captureUnavailable') or group.get('streakEstimate')
-                or (report.get('analysisProvider') in ('local','cloud') and report.get('factors')
-                    and not combat_slot(group))):
+                or (report.get('analysisProvider') in ('local','cloud') and not combat_slot(group))):
             outcomes[stage] = None
         else:
             outcomes[stage] = report.get('verdict')

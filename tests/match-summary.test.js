@@ -408,6 +408,32 @@ function fight(index,stage,verdict,state={}){
       perspectives:[{number:1,view:'내 실제 교전',visibleStage:stage}]}};
 }
 
+test('growth drills require an unambiguous, usable fight even when a cached loss matches',()=>{
+  const {progress}=require('../match-summary.js');
+  const rows=[3,2,1].map(id=>({id,patch:'19.2',status:'complete',midgame:'LWW-------'}));
+  for(const provider of ['local','cloud']){
+    const loss=fight(10,'3-1','패배'), win=fight(11,'3-2','승리');
+    loss.review.analysisProvider=win.review.analysisProvider=provider;
+    const report=loss.review;
+    const healthy=progress(rows,3,[loss,win]);
+    assert.equal(healthy.focus.stage,'3-1');
+    assert.deepEqual(healthy.series.at(-1),{wins:1,total:2});
+    for(const bad of [
+      [{...loss,reviewFailed:true}],
+      [{...loss,error:'분석 실패'}],
+      [fight(10,'2-6','승리'),loss],
+      [{...loss,review:{...report,factors:[]}}],
+      [{...loss,review:{...report,factors:[{}]}}],
+      [{...loss,review:{...report,factors:[],perspectives:[{number:1,view:'정찰'}]}}]
+    ]){
+      const view=progress(rows,3,[...bad,win]);
+      assert.equal(view.focus,undefined);
+      assert.deepEqual(view.rounds[0],{stage:'3-1',seen:2,losses:2,now:'-',trend:''});
+      assert.deepEqual(view.series.at(-1),{wins:1,total:1});
+    }
+  }
+});
+
 test('compare direct reversals within the first game, in original order without changing key rounds',()=>{
   const groups=[fight(8,'3-1','승리'),fight(9,'3-2','패배'),fight(10,'3-3','승리'),
     fight(11,'3-5','패배'),fight(12,'3-6','패배'),fight(13,'4-1','승리')];
