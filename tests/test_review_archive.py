@@ -93,6 +93,42 @@ class ArchivedReviews(unittest.TestCase):
                 self.rec._review_saved(self.key,1,'',provider='builtin')
         self.assertTrue(self.rec.status()['archiveNotice'])
         self.assertEqual(self.rec.match(self.key)['groups'][0]['review']['summary'],'결과')
+
+    def test_report_only_reanalysis_cannot_relabel_an_older_enemy_holder(self):
+        self.analyze()
+        match=self.rec.match(self.key)
+        old_key=recordings.recognition_key(match)
+        holder=dict(team=1,unitId='X',unitSource='교전 간 외형·장비 대조',items=[dict(id='bow')])
+        row=dict(gear=dict(capture=1,holders=[holder]))
+        units=dict(groups={'1':row},evidenceKey=old_key)
+        with patch('review_archive.dictionary',return_value=None):
+            self.rec._archive_review(match,units,dict(dataVersion='19.2'))
+        match['groups'][0]['review']['analysisProvider']='cloud'
+        new_key=recordings.recognition_key(match)
+        self.assertNotEqual(old_key,new_key)
+        self.rec._archive_review(match)
+        reopened=self.restart()
+        restored=reopened.archive.load(self.key,boards=True)
+        self.assertEqual(restored['evidenceKey'],old_key)
+        self.assertEqual(recordings.recognition_key(reopened.match(self.key)),old_key)
+        self.assertEqual(restored['groups']['1'],row)
+        # Once the matching board is ready, the complete update is allowed.
+        revised=dict(gear=dict(capture=1,holders=[dict(holder,unitId='Y')]))
+        with patch('review_archive.dictionary',return_value=None):
+            self.rec._archive_review(match,dict(groups={'1':revised},evidenceKey=new_key),dict(dataVersion='19.2'))
+        self.assertEqual(reopened.archive.load(self.key,boards=True)['groups']['1'],revised)
+        self.assertEqual(recordings.recognition_key(reopened.match(self.key)),new_key)
+
+    def test_legacy_board_with_mismatched_evidence_is_not_returned_as_current(self):
+        self.analyze()
+        with closing(sqlite3.connect(self.rec.archive.path)) as db, db:
+            from review_archive import pack
+            blob=pack(dict(evidenceKey='stale',groups={'1':dict(gear=dict(holders=[
+                dict(team=1,unitId='wrong',items=[dict(id='bow')])]))}))
+            db.execute('UPDATE reviews SET boards=? WHERE id=?',(blob,self.key))
+        restored=self.restart()
+        self.assertFalse(restored.archive.load(self.key,boards=True)['groups'])
+        self.assertEqual(restored.match(self.key)['groups'][0]['review']['verdict'],'승리')
         self.assertTrue(self.rec.image(self.key,1,'first'))
 
     def test_no_automatic_deletion_or_limit(self):

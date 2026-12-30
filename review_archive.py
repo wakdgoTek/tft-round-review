@@ -110,6 +110,14 @@ class Archive:
                     if old['analyzed']>info['analyzed']:
                         return
                     boards, revision = prior[1:]
+                    # A newly analysed round can change the combat frames
+                    # before its board pass runs. Keep the last intact pair
+                    # until the report and board refer to the same evidence.
+                    if boards and units is None and old.get('evidenceKey') != evidence_key:
+                        if self.saved == identifier:
+                            self.saved = None
+                        self.problem = '새 배치를 확인할 때까지 이전 복기와 배치를 유지합니다.'
+                        return
                 if units is not None:
                     boards = pack(fields(units,'groups final patch version catalogRevision evidenceKey revision lineupRevision'))
                     revision = str(catalog.get('dataRevision') or catalog['dataVersion'])
@@ -148,8 +156,12 @@ class Archive:
                              'WHERE id=?',(identifier,)).fetchone()
             if not row:
                 return None
-            result = unpack(row[0]) if row[0] else {'groups':{}}
-            result['evidenceKey'] = json.loads(row[2])['evidenceKey']
+            key = json.loads(row[2])['evidenceKey']
+            result = unpack(row[0]) if row[0] else {}
+            # Older interrupted updates may already contain a newer report
+            # and a stale board. Do not assign its item holders to new frames.
+            if not key or result.get('evidenceKey') != key:
+                return {'groups':{},'evidenceKey':key}
             if row[1]:
                 result['dictionary'] = unpack(row[1])
             return result

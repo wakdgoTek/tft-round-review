@@ -1,5 +1,6 @@
 """Google-scoped server archive. No photo cache, offline DB or retry files."""
 import base64
+from collections import Counter
 import contextlib
 from dataclasses import dataclass
 import hashlib
@@ -170,6 +171,12 @@ def _crop_target(gear, row, team):
         return priority, -negative, point
 
 
+def _unique_capture_indices(match):
+    # Portraits are keyed by the frame index, never by the OCR stage label.
+    counts=Counter(g.get('index') for g in match['groups'] if type(g.get('index')) is int)
+    return {index for index,n in counts.items() if index>0 and n==1}
+
+
 def crop_plan(match, units, paused):
     """Rank metadata only. Never decode more than six two-sided game frames."""
     from recordings import combat_slot
@@ -177,9 +184,12 @@ def crop_plan(match, units, paused):
     ranked = []
     if match.get('recoveredEnd'):
         return []
+    eligible = _unique_capture_indices(match)
     for pos, g in enumerate(match['groups']):
         if paused():
             return []
+        if type(g.get('index')) is not int or g['index'] not in eligible:
+            continue
         if not re.fullmatch('[34]-[12356]', str(g.get('stage',''))):
             continue
         row=units.get('groups',{}).get(str(g['index'])) or {}
@@ -259,7 +269,12 @@ def encode(match,units,catalog,crops):
     payload=json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
     if len(payload)>DECODE_LIMIT:
         raise StorageError(TOO_LARGE)
-    return zlib.compress(payload,3)
+    raw=zlib.compress(payload,3)
+    # Only the final board-only variant needs a second compression pass.
+    # Keep every holder and its proof together, with both byte caps unchanged.
+    if len(raw)>LIMIT and units and not catalog and not crops:
+        return zlib.compress(payload,6)
+    return raw
 
 
 def server_packet(match,units,catalog,crops):
@@ -1071,4 +1086,8 @@ class CloudArchive:
                 self.cached=loaded
             if boards:
                 return self.cached['boards'] or {'groups':{}}
-            return dict(self.cached['record'],samples=self.cached.get('samples',[])[:12])
+            record=self.cached['record']
+            eligible=_unique_capture_indices(record)
+            samples=[s for s in self.cached.get('samples',[])[:12]
+                     if isinstance(s,list) and s and type(s[0]) is int and s[0] in eligible]
+            return dict(record,samples=samples)

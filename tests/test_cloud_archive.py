@@ -1078,6 +1078,32 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(restored['boards'] or self.v.pending)
         self.assertTrue(self.v.rows[m['id']]['boardUnavailable'])
 
+    def test_tight_packet_keeps_enemy_holder_proofs_before_report_only_fallback(self):
+        import zlib
+        match=self.three_rounds()
+        ident=match['id']
+        units=self.boards_for(match,[1,2,3])
+        for idx,row in units['groups'].items():
+            row['gear']=dict(capture=1,holders=[
+                dict(team=1,unitId='unit'+str(n),x=round(.3+.021*n,3),y=.16,
+                     unitSource='교전 간 외형·장비 대조',openingMana=n,
+                     items=[dict(id='item'+str((i+n)%7),similarity=.91) for i in range(2)],
+                     comparison=dict(index=int(idx),capture=1,sharedItems=2))
+                for n in range(10)])
+        # Use a reduced byte limit so this fixture exercises real zlib
+        # compression without allocating a full match of artificial data.
+        ordinary=ca.encode(match,units,None,[])
+        tight=len(zlib.compress(zlib.decompress(ordinary),6))
+        self.assertLess(tight,len(ordinary))
+        with patch.object(ca,'LIMIT',tight),patch.object(ca,'samples',return_value=[]):
+            self.rec._archive_review(match,units)
+            self.assertLessEqual(len(self.db[ident][1]),tight)
+            other=self.restart()
+            other.vault.connect('a'*64)
+            self.assertEqual(other.vault.load(ident,boards=True)['groups'],units['groups'])
+            self.assertFalse(other.vault.rows[ident].get('boardUnavailable'))
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_reopening_oversized_board_does_not_reupload_or_block_next_match(self):
         self.v.connect('a'*64)
         m,units=self.completed()
@@ -1782,6 +1808,31 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue(plan())
         group['reviewFailed']=True
         self.assertFalse(plan())
+
+    def test_ambiguous_frame_numbers_never_link_enemy_portraits_to_the_wrong_round(self):
+        self.v.connect('a'*64)
+        match=self.sample()
+        first=match['groups'][0]
+        first.update(stage='3-2',frames=['opening','opening-alt'],reviewFrames=['opening','opening-alt'],
+                     frameTimes={'opening':2,'opening-alt':4},review=dict(
+                         perspectives=[dict(number=n,view='내 실제 교전',visibleStage='3-2') for n in (1,2)]))
+        # Different rounds can legitimately have the same OCR label. A
+        # duplicated index, however, aliases both the JPG and its holder row.
+        match['groups']=[first,dict(first),dict(first,index=2)]
+        gear=dict(capture=1,aspect=2,points=[dict(team=1,x=.5,y=.24)])
+        units=dict(evidenceKey=recognition_key(match),groups={
+            str(i):dict(index=i,stage='3-2',gear=gear) for i in (1,2)})
+        planned=ca.crop_plan(match,units,lambda:False)
+        self.assertEqual([p[2] for p in planned],[2])
+        # Simulate a previously archived packet with both portraits.
+        legacy=[[1,1,'ambiguous',0],[2,1,'verified',0]]
+        with patch.object(ca,'samples',return_value=legacy):
+            self.rec._archive_review(match,units)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        reopened=other.match(match['id'])
+        self.assertEqual(len(reopened['groups']),3)
+        self.assertEqual(reopened['samples'],[legacy[1]])
 
     def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
         from copy import deepcopy
