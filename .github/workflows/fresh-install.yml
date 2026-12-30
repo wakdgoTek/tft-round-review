@@ -33,4 +33,4 @@ jobs:
           node edge.cjs
       - name: Verify the signed web installer, open it in Windows, and observe first launch
         shell: powershell
-        run: ./tests/fresh-store/Check.ps1
+        run: ./tests/fresh-store/Check.ps1 -UseExplorer -DirectOnly

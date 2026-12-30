@@ -1,4 +1,4 @@
-param([switch]$Preflight)
+param([switch]$Preflight, [switch]$UseExplorer, [switch]$DirectOnly)
 # Disposable VM only. Do not handle or dismiss any security prompts.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -65,6 +65,12 @@ $start = Get-Date
 $lastMessage = ''
 $seen = @{}
 $krName = -join (0xD5E5,0xC2A4,0xB178,0xD2B8 | ForEach-Object { [char]$_ })
+$job = $null
+if ($UseExplorer) {
+    # Open the marked file through the logged-in desktop, as a Downloads double click.
+    Write-Host 'Opening downloaded EXE through the Windows desktop shell.'
+    Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList ('"' + $file.FullName + '"')
+} else {
 $job = Start-Job -ArgumentList $file.FullName -ScriptBlock {
     param($path)
     $s = New-Object Diagnostics.ProcessStartInfo
@@ -73,6 +79,7 @@ $job = Start-Job -ArgumentList $file.FullName -ScriptBlock {
     $s.Verb = 'open'
     $launch = [Diagnostics.Process]::Start($s)
     if ($launch) { $launch.WaitForExit(); "Installer exited $($launch.ExitCode)" }
+}
 }
 $installed = $false
 do {
@@ -103,11 +110,15 @@ do {
                 $txt = ($nodes | ForEach-Object {$_.Current.Name}) -join ' '
                 $txt = ($txt -replace '\s+',' ' -replace 'https?://\S+','[link]' -replace '[\w.-]+@[\w.-]+','[account]').Trim()
                 $txt = $txt -replace '^.*?Library ','' -replace 'Redirecting [ .]+$','Redirecting'
+                if ($txt -match 'taking you to the Microsoft Store|Redirecting' -or
+                    ($pn -eq 'WinStore.App' -and $txt -match "$krName published by HexNote")) {
+                    if (!$seen.redirect) { $seen['redirect'] = Get-Date; Write-Host 'Redirect to Store observed' }
+                }
                 if ($txt -and $txt -ne $lastMessage) {
                     $lastMessage = $txt
                     Write-Host ('Store UI: ' + $txt.Substring(0,[Math]::Min($txt.Length,600)))
                 }
-                if ($txt -match "$krName published by HexNote" -and !$installed -and !$seen.storeClick) {
+                if (!$DirectOnly -and $txt -match "$krName published by HexNote" -and !$installed -and !$seen.storeClick) {
                     $buttons = @($nodes | Where-Object {
                         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
                         $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
@@ -149,19 +160,22 @@ do {
         }
     }
     if ($installed -and $seen.content) {
+        if ($DirectOnly -and $seen.redirect) { throw 'Unexpected Store handoff.' }
         Write-Host "PASS store install and visible application content, no warning observed. Store fallback=$([bool]$seen.storeClick) Start menu=$([bool]$seen.open)"
         return
     }
-    if (!$seen.exit -and $job.State -ne 'Running') {
+    if ($job -and !$seen.exit -and $job.State -ne 'Running') {
         Receive-Job $job
         $seen['exit'] = Get-Date
     }
-    if ($installed -and !$seen.app -and !$seen.open -and ((Get-Date)-$installed).TotalSeconds -gt 20) {
+    if (!$DirectOnly -and $installed -and !$seen.app -and !$seen.open -and ((Get-Date)-$installed).TotalSeconds -gt 20) {
         $seen['open']=$true
         Write-Host 'Starting the verified package using its Start menu ID'
         Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\HexNote.255526932DAE1_sm52p2jxd8ep0!HexNote'
     }
     if ($seen.exit -and !$seen.storeClick -and !$installed -and ((Get-Date)-$seen.exit).TotalSeconds -gt 36) { break }
+    if ($DirectOnly -and $seen.redirect -and ((Get-Date)-$seen.redirect).TotalSeconds -gt 12) { break }
+    if ($UseExplorer -and !$seen.redirect -and !$lastMessage -and !$installed -and ((Get-Date)-$start).TotalSeconds -gt 70) { break }
     if ($seen.storeClick -and !$installed -and ((Get-Date)-$seen.storeClick).TotalSeconds -gt 95) {
         $activity = Get-DeliveryOptimizationStatus -ErrorAction SilentlyContinue | Where-Object Status -eq 'Downloading'
         if (!$activity -and $lastMessage -notmatch 'Installing|Downloading|Acquiring|Pending') {break}
@@ -175,4 +189,5 @@ foreach ($log in 'Microsoft-Windows-Store/Operational','Microsoft-Windows-AppXDe
         ForEach-Object { [regex]::Matches($_.Message,'0x[8A-Fa-f][a-fA-F0-9]{7}').Value } |
         Where-Object {$_} | Group-Object | Select-Object Name,Count | Format-Table
 }
+if ($seen.redirect) { throw 'Web installer redirected to Microsoft Store.' }
 throw 'Installation or visible first launch not confirmed.'
