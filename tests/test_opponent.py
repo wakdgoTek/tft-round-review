@@ -220,6 +220,9 @@ class OpponentEvidenceTests(unittest.TestCase):
             first['_casts'] = {('112','A')}
             last['_casts'] = {('113' if wrong_actor else '112','A')}
             rows = [first, middle, last]
+            for i, row in enumerate(rows, 1):
+                row.update(index=i, stage=f'3-{i}')
+                row['gear'].update(capture=1, aspect=1.8)
             boards = [[], self.board]
             targets = units.rival_boards(rows, boards, 0)
             units.bind_rival(last, self.board)

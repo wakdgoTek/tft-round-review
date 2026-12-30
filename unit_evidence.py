@@ -782,8 +782,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
     tracks = {}
     linked = {}
     end_boards = result_boards(logs, match, data) if boards is None else boards
-    final = reconcile(groups, end_boards,
-                      roster, eligible_last=eligible_last, tracks=tracks, paused=paused, linked=linked)
+    final = reconcile(groups, end_boards, roster, timeline=match['groups'],
+                      eligible_last=eligible_last, tracks=tracks, paused=paused, linked=linked)
     if paused():
         return {}
     samples = body_vision.load(catalog.DATA_DIR / 'body-library.json', data, roster)
@@ -1017,7 +1017,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 40
+CACHE_REVISION = 41
 
 
 def stable_items(items):
@@ -1050,19 +1050,53 @@ def rematch(left, right):
     return bool(len(actors) >= 2 or (actors and (common or crest)) or (crest and common >= 2))
 
 
-def rival_boards(rows, boards, own):
+def independent_fights(rows, timeline=None):
+    """Return positions that can corroborate a different fight, in capture order.
+
+    After a long HUD gap an old round can reappear under a new index. Keep
+    both views for their own reviews, but don't choose a winner between two
+    conflicting readings. Missing intervals and skipped stages are fine.
+    """
+    if timeline is not None:
+        # An unreadable or scouted duplicate can be absent from analyzed rows.
+        allowed = {(timeline[i]['index'], timeline[i]['stage']) for i in independent_fights(timeline)}
+        return {i for i, row in enumerate(rows) if (row.get('index'), row.get('stage')) in allowed}
+    valid = set()
+    keys = []
+    for i, row in enumerate(rows):
+        index, stage = row.get('index'), row.get('stage')
+        if (type(index) is int and index > 0 and isinstance(stage, str)
+                and re.fullmatch('[2-9]-[12356]', stage)):
+            keys.append((i, index, int(stage[0])*10 + int(stage[2])))
+    # Two passes exclude both ends of a tie or inversion, not just the later one.
+    last_index = last_round = 0
+    for i, index, number in keys:
+        if index > last_index and number > last_round:
+            valid.add(i)
+        last_index, last_round = max(last_index, index), max(last_round, number)
+    next_index = next_round = math.inf
+    for i, index, number in reversed(keys):
+        if index >= next_index or number >= next_round:
+            valid.discard(i)
+        next_index, next_round = min(next_index, index), min(next_round, number)
+    return valid
+
+
+def rival_boards(rows, boards, own, *, independent=None):
     """Associate only with independently resolved fights. Never propagate guesses."""
     direct = [match_board(r, 1, boards, own) if own is not None else None for r in rows]
     if own is not None:
         direct = [target if target is not None else exact_loadout(row, boards, own)
                   for row, target in zip(rows, direct)]
     resolved = direct.copy()
+    if independent is None:
+        independent = independent_fights(rows)
     for j, row in enumerate(rows):
-        if direct[j] is not None:
+        if direct[j] is not None or j not in independent:
             continue
         candidates = set()
-        for other, target in zip(rows, direct):
-            if target is None or not rematch(row, other):
+        for k, (other, target) in enumerate(zip(rows, direct)):
+            if k not in independent or target is None or not rematch(row, other):
                 continue
             hits, items, pairs = overlap(row, 1, boards[target])
             if (hits and items) or pairs or items >= 3:
@@ -1103,10 +1137,12 @@ def exact_loadout(row, boards, excluded):
         return i
 
 
-def restore_casts(rows, targets, boards, *, final_casts=frozenset()):
+def restore_casts(rows, targets, boards, *, final_casts=frozenset(), independent=None):
     # Collect from original spell observations only. Never chain guesses.
     proposals = []
-    unique = [unique_casts(row) for row in rows]
+    if independent is None:
+        independent = independent_fights(rows)
+    unique = [unique_casts(row) if i in independent else set() for i, row in enumerate(rows)]
     for row, target, actors in zip(rows, targets, unique):
         if 1 in row.get('confirmed', ()):
             continue
@@ -1135,15 +1171,17 @@ def restore_casts(rows, targets, boards, *, final_casts=frozenset()):
         row['teams'][1].extend(dict(id=uid, source='재대결 스킬·장비 추정') for uid in sorted(missing))
 
 
-def trace_backline(rows, targets, roster):
+def trace_backline(rows, targets, roster, *, independent=None):
     """
     Without a final board, require three independent opening observations.
     One fight must isolate a single backline bar and a single ranged caster.
     """
     tracks = {}
-    for row, target in zip(rows, targets):
+    if independent is None:
+        independent = independent_fights(rows)
+    for i, (row, target) in enumerate(zip(rows, targets)):
         slots = row.get('_opening')
-        if target is not None or not slots or not row.get('_size'):
+        if i not in independent or target is not None or not slots or not row.get('_size'):
             continue
         casters = [(actor, uid) for actor, uid in row.get('_casts', ())
                    if (roster.get(uid, {}).get('stats', {}).get('range') or 0) >= 4]
@@ -1160,11 +1198,15 @@ def trace_backline(rows, targets, roster):
             continue
         h = racks[0]
         stats = roster[uid]['stats']
-        if h.get('unitId') or not finished(h) or not stats.get('maxMana') or stats.get('startMana') is None:
+        expected = opening_mana.expected(stats)
+        if h.get('unitId') or not finished(h) or expected is None:
             continue
         width, height = row['_size']
         values = [v for x, y, v in slots if abs(x-width*h['x']) <= 2 and abs(y-height*h['y']) <= 2]
-        if len(values) != 1 or values[0] is None or abs(values[0]-stats['startMana']/stats['maxMana']) > .045:
+        if len(values) != 1 or values[0] is None or abs(values[0]-expected) > .045:
+            continue
+        # A second matching or unreadable gauge can be the caster instead.
+        if sum(v is None or abs(v-expected) <= .045 for _, _, v in slots) != 1:
             continue
         unique = set(finished(h))
         for other in enemies:
@@ -1474,18 +1516,19 @@ def bind_equipment(row, side, roster, board=None, previous=(), *, final_casts=fr
 TRACK_SOURCE = '재대결 기물 추적'
 
 
-def track_pairs(rows, targets, paused=lambda: False):
+def track_pairs(rows, targets, paused=lambda: False, *, independent=None):
     '''Snapshot only independently supported matches before removing spell data.'''
     links = {}
     unique = [unique_casts(r) for r in rows]
-    stages = Counter(r.get('stage') for r in rows)
+    if independent is None:
+        independent = independent_fights(rows)
     inventory = [{k for h in r['gear']['holders'] if h['team'] for k in finished(h)} for r in rows]
     for i, row in enumerate(rows):
         if paused():
             return {}
         for j in range(i+1, min(len(rows), i+13)):
             other = rows[j]
-            if stages[row.get('stage')] != 1 or stages[other.get('stage')] != 1:
+            if i not in independent or j not in independent:
                 continue
             left, right = targets[i], targets[j]
             both = left is not None and right is not None
@@ -1993,7 +2036,8 @@ def shared_caster_hints(groups, links, casts, roster, paused):
                 point['suggestions'] = [dict(id=uid, basis='공통 스킬·장비', peer=index)]
 
 
-def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False, linked=None):
+def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False, linked=None,
+              timeline=None):
     if not rows:
         return {}
     recent = list(rows.values())[-3:]
@@ -2007,14 +2051,19 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
     previous = []
     prior = None
     ordered = list(rows.values())
-    targets = rival_boards(ordered, boards, own)
+    independent = independent_fights(ordered, timeline)
+    targets = rival_boards(ordered, boards, own, independent=independent)
+    # Keep direct board matches for the fight itself. Never use a conflicting
+    # round as an equipment or lineup witness for a different fight.
+    peer_targets = [target if i in independent else None for i, target in enumerate(targets)]
     if tracks is not None:
-        tracks.update(track_pairs(ordered, targets, paused))
+        tracks.update(track_pairs(ordered, targets, paused, independent=independent))
     if linked is not None:
         for i,r in enumerate(ordered):
             for j in range(i+1, min(i+13,len(ordered))):
                 s = ordered[j]
-                if (not r.get('_trackable') or not s.get('_trackable') or r['stage']==s['stage']
+                if (i not in independent or j not in independent
+                        or not r.get('_trackable') or not s.get('_trackable')
                         or (None not in (targets[i],targets[j]) and targets[i]!=targets[j])):
                     continue
                 if r['_casts'] & s['_casts'] and rematch(r,s):
@@ -2048,10 +2097,10 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
         previous = row['gear']['holders']
         row.pop('badgeCounts', None)
         row.pop('ranks', None)
-    restore_casts(ordered, targets, boards, final_casts=final_casts)
-    corroborate_gloves(ordered, targets)
-    revisit_opponents(ordered, targets, boards)
-    trace_backline(ordered, targets, roster)
+    restore_casts(ordered, targets, boards, final_casts=final_casts, independent=independent)
+    corroborate_gloves(ordered, peer_targets)
+    revisit_opponents(ordered, peer_targets, boards)
+    trace_backline(ordered, targets, roster, independent=independent)
     for row, target in zip(ordered, targets):
         if target is not None and 1 not in row.get('confirmed', ()):
             # A second witness for the shared spell is the independently
@@ -2070,7 +2119,7 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
         row.pop('_strip', None)
         row.pop('_augment', None)
         row.pop('_casts', None)
-    repeated_lineup(ordered, targets, boards, roster)
+    repeated_lineup(ordered, peer_targets, boards, roster)
     carry_links(rows)
     final = {}
     if own is not None:

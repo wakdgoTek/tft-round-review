@@ -114,6 +114,7 @@ class HolderHistory(unittest.TestCase):
                      'same_stage', 'unknown_stage', 'two_actors_here', 'two_actors_there'):
             with self.subTest(case=case):
                 a, b = [fight(stage, rack('sword', team=1)) for stage in ('2-6', '3-6')]
+                a['index'], b['index'] = 4, 9
                 a['_casts'] = b['_casts'] = {('1', 'X')}
                 a['teams'][1].append(dict(id='X', source='교전 스킬 추정'))
                 if case == 'actor':
@@ -178,7 +179,7 @@ class HolderHistory(unittest.TestCase):
                     h = rack('bow', team=1)
                     h['y'] = .1
                     r = fight(f'{i+2}-3', h)
-                    r.update(_size=(1000,800), _opening=[(450,80,0)], _casts={('1','X')})
+                    r.update(index=2*i+1, _size=(1000,800), _opening=[(450,80,0)], _casts={('1','X')})
                     r['teams'][1] = [dict(id='X', source='교전 스킬 추정')]
                     rows.append(r)
                 if case == 'moved':
@@ -198,6 +199,69 @@ class HolderHistory(unittest.TestCase):
                     h['badge'] = 2
                 units.trace_backline(rows, [None]*3, roster)
                 self.assertEqual(bool(h.get('unitId')), case == 'clean')
+
+    def test_backline_needs_distinct_ordered_fights_and_unambiguous_gauges(self):
+        roster = {'X': dict(stats=dict(range=4, startMana=0, maxMana=50))}
+        for case, stages, expected in [
+                ('skips', '3-2 3-3 3-5', [1,3,5]),
+                ('same', '3-2 3-2 3-2', []),
+                ('repeat', '3-2 3-2 3-5', []),
+                ('reverse', '3-2 3-1 2-6', []),
+                ('same index', '2-6 3-3 4-3', []),
+                ('non combat', '3-2 3-4 3-6', []),
+                ('unrelated repeat', '2-3 3-3 3-3 4-3 5-3', [1,7,9]),
+                ('same mana', '2-3 3-3 4-3 5-3', [1,5,7]),
+                ('unreadable', '2-3 3-3 4-3 5-3', [1,5,7]),
+                ('different mana', '2-3 3-3 4-3 5-3', [1,3,5,7])]:
+            with self.subTest(case=case):
+                rows = []
+                for i, stage in enumerate(stages.split()):
+                    h = rack('bow', team=1)
+                    h['y'] = .1
+                    r = fight(stage, h)
+                    r.update(index=1 if case == 'same index' else 2*i+1,
+                             _size=(1000,800), _opening=[(450,80,0)], _casts={('1','X')})
+                    r['teams'][1] = [dict(id='X', source='교전 스킬 추정')]
+                    rows.append(r)
+                other = {'same mana':0, 'unreadable':None, 'different mana':.4}
+                if case in other:
+                    rows[1]['_opening'].append((550,80,other[case]))
+                units.trace_backline(rows, [None]*len(rows), roster)
+                linked = [(r['index'], h['witness']['index']) for r in rows
+                          for h in r['gear']['holders'] if h.get('unitId')]
+                self.assertEqual([i for i, _ in linked], expected)
+                self.assertTrue(all(i != j and j in expected for i, j in linked))
+
+    def test_conflicting_rounds_cannot_supply_cross_fight_names_or_witnesses(self):
+        for stages, supported in [('3-2 3-3 3-5', True), ('3-2 3-2 3-5', False), ('3-3 3-2 3-5', False)]:
+            with self.subTest(stages=stages):
+                rows = {}
+                for i, stage in enumerate(stages.split()):
+                    row = fight(stage, rack('bow', team=1))
+                    row.update(index=2*i+1, _casts={('1','X')}, _trackable=True)
+                    if i == 0:
+                        row['teams'][1] = [dict(id='X', source='교전 스킬 추정')]
+                    rows[i] = row
+                tracks, linked = {}, {}
+                units.reconcile(rows, [], {}, tracks=tracks, linked=linked)
+                self.assertEqual(bool(tracks), supported)
+                self.assertEqual(bool(linked), supported)
+                self.assertEqual(bool(rows[2]['teams'][1]), supported)
+                self.assertEqual(rows[0]['teams'][1], [dict(id='X', source='교전 스킬 추정')])
+
+    def test_unreadable_duplicate_still_blocks_a_rematch_but_an_unknown_gap_does_not(self):
+        for stage, supported in [(None, True), ('3-2', False), ('3-1', False), ('3-3', True)]:
+            with self.subTest(stage=stage):
+                first, last = [fight(s, rack('bow', team=1)) for s in ('3-2', '3-5')]
+                for index, r in [(1, first), (3, last)]:
+                    r.update(index=index, _casts={('1','X')}, _trackable=True)
+                first['teams'][1] = [dict(id='X', source='교전 스킬 추정')]
+                timeline = [first, dict(stage=stage, index=2), last]
+                tracks, linked = {}, {}
+                units.reconcile({1:first, 3:last}, [], {}, timeline=timeline, tracks=tracks, linked=linked)
+                self.assertEqual(bool(tracks), supported)
+                self.assertEqual(bool(linked), supported)
+                self.assertEqual(bool(last['teams'][1]), supported)
 
     def test_unique_complete_rack_needs_independent_cast_and_second_rack(self):
         h = rack('a','a','c', team=1)
