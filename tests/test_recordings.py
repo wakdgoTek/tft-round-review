@@ -81,6 +81,54 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(names, ['last'])
         self.assertEqual([c['slot'] for c in self.requests[0][0]['captures']], ['last'])
 
+    def test_decoded_scout_excludes_only_its_timestamp_and_keeps_later_gear_view(self):
+        from enemy_vision import following
+        from recordings import combat_slot
+        from session_store import SessionRoot
+        self.recorder.root = SessionRoot(self.root, legacy=False)
+        folder = self.recorder.root.begin('a'*32)
+        for scout_slots, opening_time in [(('both-bars',), 28), (('opening',), 28),
+                                          (('both-bars', 'opening'), 28), (('both-bars',), 28.1)]:
+            with self.subTest(scout_slots=scout_slots, opening_time=opening_time):
+                times = {'both-bars': 28, 'opening': opening_time, 'opening-alt': 30.5, 'opening-late': 33}
+                group = dict(index=1, stage='3-2', frames=list(times), frameTimes=times, compactShopFrames=[])
+                for slot in times:
+                    (folder / f'1-{slot}.jpg').store(self.jpeg(slot in scout_slots))
+                before = len(self.requests)
+                _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='builtin')
+                expected = [slot for slot, stamp in times.items() if stamp != 28]
+                self.assertEqual(len(self.requests), before + 1)
+                self.assertEqual([c['slot'] for c in self.requests[-1][0]['captures']], expected)
+                self.assertEqual(names, expected)
+                self.assertEqual(set(group['compactShopFrames']), {k for k, t in times.items() if t == 28})
+                self.assertFalse(group.get('unreadableFrames'))
+                group.update(reviewFrames=names, review=dict(factors=[dict(captureNumber=1)],
+                             perspectives=[dict(number=i+1, view='내 실제 교전') for i in range(len(names))]))
+                self.assertEqual(combat_slot(group), expected[0])
+                self.assertEqual(following(group, expected[0]), expected[1])
+
+    def test_alias_verification_uses_one_decoder_and_never_encodes_a_scout_timestamp(self):
+        from session_store import SessionRoot
+        self.recorder.root = SessionRoot(self.root, legacy=False)
+        folder = self.recorder.root.begin('a'*32)
+        duplicate = self.jpeg()
+        times = {'both-bars': 28, 'opening': 28}
+        group = dict(index=1, stage='3-2', frames=list(times), frameTimes=times, compactShopFrames=[])
+        for slot in times:
+            (folder / f'1-{slot}.jpg').store(duplicate)
+        with patch.object(Image, 'open', wraps=Image.open) as opened:
+            _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='builtin')
+        self.assertEqual(names, ['both-bars'])
+        self.assertEqual(opened.call_count, 1)
+        (folder / '1-opening.jpg').store(self.jpeg(True))
+        with patch('recordings.base64.b64encode', side_effect=AssertionError('blocked image encoded')):
+            _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, 'unused', provider='openai')
+        self.assertEqual(names, [])
+        hold, key = self.requests[-1]
+        self.assertTrue(hold['viewBlocked'] and hold['builtin'])
+        self.assertEqual((hold['captures'], key), ([], ''))
+        self.assertFalse(group.get('unreadableFrames') or group.get('captureUnavailable'))
+
     def test_legacy_unreadable_view_can_be_checked_again_without_marking_it_as_scout(self):
         group = dict(index=1, stage='3-1', frames=['first'], frameTimes={'first': 0})
         with patch.object(type(self.root), 'open', side_effect=TimeoutError()) as opened:

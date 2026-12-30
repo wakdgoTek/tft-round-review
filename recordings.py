@@ -293,10 +293,14 @@ def _read_frame_jpeg(path):
     return data
 
 
-def _capture_pixels(path):
+def _capture_pixels(path, *, same_as=None):
     from PIL import Image
     try:
         data = _read_frame_jpeg(path)
+        # Slots saved on the same tick usually contain identical JPEGs.
+        # Compare the bounded bytes before spending another RGB decode.
+        if same_as is not None and same_as[0] == data:
+            return same_as
         with Image.open(BytesIO(data), formats=['JPEG']) as image:
             if min(image.size) < 160 or image.width > 1920 or image.height > 1080:
                 return None
@@ -330,11 +334,11 @@ def saved_compact_views(directory, group):
     return limited
 
 
-def excluded_frames(group):
+def excluded_frames(group, extra=()):
     # Two slots can refer to one screenshot. A duplicate must not sneak back
     # into an automatic review under a different name.
     times = group.get('frameTimes', {})
-    blocked = set(group.get('compactShopFrames', ()))
+    blocked = set(group.get('compactShopFrames', ())).union(extra)
     stamps = {times[k] for k in blocked if k in times and type(times[k]) in (int, float)}
     return blocked | {k for k in group['frames'] if times.get(k) in stamps}
 
@@ -660,7 +664,7 @@ def frame_preview(path, signature):
         return None
 
 
-def load_capture(path, slot, *, encoded):
+def load_capture(path, slot, *, encoded, aliases=(), scouts=None):
     # MatchCapture writes bounded JPEGs. Decode once before assigning a
     # capture number, so a corrupt image can be replaced without shifting
     # references in the resulting report. Only the remote image API needs
@@ -671,7 +675,15 @@ def load_capture(path, slot, *, encoded):
     if pixels is None:
         return None
     data, frame, compact = pixels
+    if not compact:
+        for alias in aliases:
+            other = _capture_pixels(alias, same_as=pixels)
+            if other and other[2]:
+                compact = True
+                break
     if compact:
+        if scouts is not None:
+            scouts.add(slot)
         return None
     capture = dict(phase='미지정', slot=slot, compactShop=False)
     if encoded:
@@ -679,6 +691,16 @@ def load_capture(path, slot, *, encoded):
     else:
         capture['_frame'] = frame
     return capture
+
+
+def _aliases(directory, group, slot, missing):
+    """Only check alternate names for the exact exposure in this group."""
+    times = group.get('frameTimes', {})
+    if slot in times:
+        for name in group['frames']:
+            if (name != slot and name in FRAME_NAMES and name not in missing
+                    and times.get(name) == times[slot]):
+                yield directory / f"{group['index']}-{name}.jpg"
 
 
 def earlier_frames(directory, group, selected):
@@ -694,7 +716,8 @@ def earlier_frames(directory, group, selected):
                 or times[name] in used or times[name] >= cutoff):
             continue
         used.add(times[name])
-        capture = load_capture(directory / f"{group['index']}-{name}.jpg", name, encoded=False)
+        capture = load_capture(directory / f"{group['index']}-{name}.jpg", name, encoded=False,
+                               aliases=_aliases(directory, group, name, blocked))
         if capture:
             yield name, capture['_frame']
 
@@ -1997,27 +2020,35 @@ class Recorder:
         blocked = excluded_frames(group)
         group['compactShopFrames'] = [name for name in group['frames'] if name in blocked]
         selected = review_frames(group)
-        if not selected and blocked:
-            # Keep the raw frames for manual inspection. Even if a paid or
-            # shared provider was selected, this hold is generated locally.
-            report = self.analyze({'captures': [], 'recorded': True, 'local': True, 'builtin': True,
-                                   'cloud': False, 'viewBlocked': True,
-                                   'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, '')
-            return report, []
-        ready, missing = {}, []
+        ready, missing, scouts = {}, [], set()
         while selected:
             for name in selected:
                 if name in ready:
                     continue
                 path = directory / f"{group['index']}-{name}.jpg"
-                frame = load_capture(path, name, encoded=provider == 'openai') if name in FRAME_NAMES else None
+                frame = load_capture(path, name, encoded=provider == 'openai', scouts=scouts,
+                                     aliases=_aliases(directory, group, name, missing)) if name in FRAME_NAMES else None
+                if name in scouts:
+                    continue
                 if frame is None:
                     missing.append(name)
                 else:
                     ready[name] = frame
             if all(name in ready for name in selected):
                 break
+            if scouts:
+                # A compact shop is evidence about the camera at this time.
+                # A broken JPEG only invalidates that file, not a clean copy.
+                blocked = excluded_frames(group, scouts)
+                group['compactShopFrames'] = [name for name in group['frames'] if name in blocked]
+                scouts.clear()
             selected = review_frames(group, missing)
+        if not selected and blocked and not missing:
+            # A hold needs no photo upload, even with an online provider.
+            report = self.analyze({'captures': [], 'recorded': True, 'local': True, 'builtin': True,
+                                   'cloud': False, 'viewBlocked': True,
+                                   'details': {'stage': group['stage'] or '', 'patch': match['patch']}}, '')
+            return report, []
         if missing:
             group['unreadableFrames'] = missing
         if not selected:
