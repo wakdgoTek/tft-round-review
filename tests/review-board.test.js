@@ -43,6 +43,30 @@ test('evidence comes from recorded observations, not assigned items or user corr
   assert.match(evidenceFor({...p,detail:null}).source,/기록되지/);
   assert.deepEqual(evidenceFor({...p,detail:'시작 마나 42%'}).clues,['마나']);
 });
+test('a corrected opponent item is not evidence for its automatically estimated wearer',()=>{
+  const {evidenceFor}=require('../review-board.js');
+  const {boardAnchors,correctedRow,displayedHolders}=require('../advice.js');
+  const point={team:1,x:.5,y:.239}, items=new Map(['x','y'].map(id=>[id,{id,name:id}]));
+  const rack={...point,unitId:'a',items:[{id:'x'}],unitSource:'외형·시작 마나 추정'};
+  function read(changes,raw=[rack]){
+    const observed={aspect:2,points:[point],holders:raw};
+    const {anchors,lookup}=boardAnchors(observed);
+    const row=correctedRow({teams:[[],[]],gear:observed},anchors,lookup,changes,units);
+    const holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear:{}});
+    return infer({row,holders,observed,units})[1].units[0];
+  }
+  const load={'load:0':{ids:['y']}};
+  const edit=read(load);
+  assert.deepEqual(edit.items,['y']);
+  assert.equal(edit.unitId,'a');
+  assert.deepEqual(evidenceFor(edit).clues,[]);
+  assert.match(evidenceFor(edit).source,/장비.*이름/);
+  assert.deepEqual(evidenceFor(read({})).clues,['외형','마나']);
+  for(const piece of [read({0:'b'}),read({0:'b'},[]),read({0:'b',...load})]){
+    assert.equal(piece.unitId,'b');
+    assert.equal(evidenceFor(piece),null);
+  }
+});
 test('badge evidence is frame-local and cannot override an identified rank or a correction',()=>{
   const p={team:1,x:.5,y:.239,badge:2};
   const read=(holder={},points=[p],stars=0)=>infer({units,observed:{aspect:2,points},

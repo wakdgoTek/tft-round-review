@@ -400,6 +400,65 @@ test('rejecting a visual name does not keep it as an inferred piece',()=>{
   assert.equal(result.bodyMatches.length,0);
 });
 
+test('wearer edits remove the old rack-only guess from unplaced units after restoring edits',()=>{
+  const units=new Map(['A','B'].map(id=>[id,{id,label:id}]));
+  const point={team:1,x:.5,y:.239};
+  const items=new Map([['bow',{id:'bow'}]]);
+  for(const source of ['교전 장비·결과 대조','재대결 기물 추적','상대 외형 AI 추정']){
+    const observed={aspect:2,points:[point],holders:[{...point,items:[{id:'bow'}],unitId:'A',unitSource:source}]};
+    const row={gear:observed,teams:[[],[{id:'A',source}]]};
+    const before=structuredClone(row);
+    const {anchors,lookup}=coach.boardAnchors(observed);
+    for(const id of ['?','B']){
+      const first=coach.bindEdits(anchors,null,units,items);
+      first.changes[0]=id;
+      const restored=coach.bindEdits(anchors,first.snapshot().data,units,items);
+      const shown=coach.correctedRow(row,anchors,lookup,restored.changes,units);
+      const holders=coach.displayedHolders(anchors,lookup,observed,shown,restored.changes,{units,items,gear:{}});
+      const side=require('../review-board.js').infer({row:shown,holders,observed,units})[1];
+      assert.equal(side.units[0].unitId,id==='?'?'':'B');
+      assert.deepEqual(side.units[0].items,['bow']);
+      assert.deepEqual(side.unplaced,[],source);
+      assert.deepEqual(shown.teams[1].map(u=>u.id),id==='?'?[]:['B']);
+      restored.reset(0);
+      assert.deepEqual(coach.correctedRow(row,anchors,lookup,restored.changes,units),before);
+      assert.deepEqual(row,before);
+    }
+  }
+});
+
+test('wearer edits preserve independent names, a second sighting and confirmed results',()=>{
+  const units=new Map([['A',{id:'A'}]]);
+  const p={team:1,x:.5,y:.239},other={...p,x:.55};
+  const source='교전 장비·결과 대조';
+  const observed={aspect:2,points:[p,other],holders:[{...p,items:[{id:'bow'}],unitId:'A',unitSource:source}]};
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  for(const [basis,more] of [
+    ['교전 스킬 추정',{}],['최종 결과 대조',{}],['기물 외형 추정',{}],[source,{confirmed:[1]}],
+    [source,{bodyMatches:[{...other,id:'A'}]}],[source,{bodyMatches:[{...p,id:'A',frame:'opening-alt'}]}]
+  ]){
+    const row={gear:observed,teams:[[],[{id:'A',source:basis,stars:2}]],...more};
+    const shown=coach.correctedRow(row,anchors,lookup,{0:'?'},units);
+    assert.deepEqual(shown.teams,row.teams);
+    assert.deepEqual(shown.bodyMatches,row.bodyMatches||[]);
+  }
+});
+
+test('wearer edits respect the exact marker and source even without an item rack',()=>{
+  const units=new Map([['A',{id:'A'}]]);
+  const p={team:1,x:.5,y:.239},source='상대 외형 AI 추정';
+  const gear={aspect:2,points:[p],holders:[]};
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  for(const field of ['bodyMatches','positionMatches']){
+    for(const basis of [source,'교전 스킬 추정']){
+      const row={gear,teams:[[],[{id:'A',source:basis}]], [field]:[{...p,id:'A',source}]};
+      const edited=coach.correctedRow(row,anchors,lookup,{0:'?'},units);
+      assert.deepEqual(edited[field],[]);
+      assert.deepEqual(edited.teams[1],basis===source?[]:row.teams[1]);
+    }
+  }
+});
+
 test('manual loadout survives marker reordering but not a changed location, side or equipment',()=>{
   const a=rack(1,.4), b=rack(1,.6,'DA_InfinityEdge');
   const load={ids:['DA_InfinityEdge','DA_InfinityEdge'],stars:2,unit:'DA_Lillia19'};

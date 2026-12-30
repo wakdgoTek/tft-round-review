@@ -120,11 +120,19 @@ const ReviewBoard = (() => {
     return 'data:image/jpeg;base64,'+jpeg;
   }
 
+  // A bare marker edited by the player is represented as a body match.
+  // Use its label only for display, never as a new coaching confidence flag.
+  function selectedName(u) {
+    return u.manualName || (u.estimate && !u.later && u.entry==null && u.detail==='직접 선택');
+  }
   function evidenceFor(u) {
-    if(!u?.estimate || !u.unitId || u.manualName)return null;
-    const source=typeof u.detail==='string'?u.detail.trim():'';
+    if(!u?.estimate || !u.unitId || selectedName(u))return null;
+    // The edit description contains "장비" but the corrected loadout is not
+    // a second observation of the wearer's identity.
+    const source=u.gearConfirmed?'수정한 장비로 기물 이름까지 확인할 수는 없어요.':
+      typeof u.detail==='string'?u.detail.trim():'';
     const clues=[];
-    for(const [pattern,label] of [
+    if(!u.gearConfirmed)for(const [pattern,label] of [
       [/윤곽|외형/,'외형'],[/색상/,'색상'],[/교전 간|다른 교전|재대결/,'다른 교전'],
       [/마나/,'마나'],[/스킬/,'스킬'],[/장비/,'장비'],[/위치/,'위치']
     ])if(pattern.test(source))clues.push(label);
@@ -1086,16 +1094,17 @@ const ReviewBoard = (() => {
       detail.replaceChildren(head);
       const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
       const names=u.itemNames?.length ? u.itemNames : known;
-      detail.append(element('p',names.length?names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
+      const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
+      detail.append(element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
       const proof=evidenceFor(u);
       if(proof){
         const panel=element('div','','unit-proof');
         const tags=element('div');
-        tags.append(element('b','추정 근거'));
+        tags.append(element('b',u.gearConfirmed?'착용자 추정':'추정 근거'));
         for(const clue of proof.clues)tags.append(element('span',clue));
         panel.append(tags,element('small',proof.source),element('small',proof.caution));
         detail.append(panel);
-      }else if(u.detail)detail.append(element('small',u.detail));
+      }else if(u.detail)detail.append(element('small',selectedName(u) && u.unitId?'이름 '+u.detail:u.detail));
       const clue=holder && GearAdvice.rearNote(holder);
       if(clue)detail.append(element('small',clue));
       if(comparison)detail.append(comparison);

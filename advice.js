@@ -716,24 +716,42 @@ const GearAdvice = (() => {
     return {anchors,lookup};
   }
 
+  const independentNames=new Set(['교전 스킬 추정','최종 결과 대조','경기 결과','스킬·보유 기록',
+    '승리·보유 기록','특성·보유 기록','특성 조합']);
+
   function correctedRow(row,anchors,lookup,changes,units) {
     if(!row)return row;
     const offset=row.gear?.holders?.length||0;
-    const corrected=anchors.map((anchor,i)=>({anchor,i,id:changes[i]})).filter(c=>c.id && lookup(c.anchor.team,c.anchor)===c.i);
+    const corrected=anchors.map((anchor,i)=>({anchor,i,id:changes[i]})).filter(c=>
+      c.id && !c.anchor.later && lookup(c.anchor.team,c.anchor)===c.i);
     if(!corrected.length)return row;
-    const keep=m=>m.frame || !changes[lookup(m.team,m)];
+    const keep=m=>m.frame || m.later || !changes[lookup(m.team,m)];
     const bodyMatches=(row.bodyMatches||[]).filter(keep);
     const positionMatches=(row.positionMatches||[]).filter(keep);
+    const marks=[...(row.bodyMatches||[]),...(row.positionMatches||[])];
     const teams=row.teams.map((team,side)=>{
-      const independent=new Set(team.filter(u=>!/^(기물 외형 추정|외형·|전용 장비 대조|교전 간 외형·장비 대조)/.test(u.source)).map(u=>u.id));
-      const replaced=new Set();
+      // An item/appearance pass can add a name to the roster solely from
+      // this marker. Rejecting it must not create a second, unplaced unit.
+      const replaced=new Map();
+      function reject(id,source){
+        if(!replaced.has(id))replaced.set(id,new Set());
+        if(source)replaced.get(id).add(source);
+      }
       for(const {anchor,i,id} of corrected){
         if(anchor.team!==side)continue;
-        if(i<offset && anchor.unitId && anchor.unitId!==id)replaced.add(anchor.unitId);
-        for(const m of row.bodyMatches||[])if(!m.frame && m.team===side && lookup(side,m)===i && m.id!==id)replaced.add(m.id);
+        if(i<offset && anchor.unitId && anchor.unitId!==id)reject(anchor.unitId,anchor.unitSource);
+        for(const m of marks)if(!m.frame && !m.later && m.team===side && lookup(side,m)===i && m.id!==id)reject(m.id,m.source);
       }
-      const assigned=new Set(corrected.filter(c=>c.anchor.team===side).map(c=>c.id));
-      const result=team.filter(u=>!replaced.has(u.id)||independent.has(u.id)||assigned.has(u.id)).map(u=>({...u}));
+      const supported=new Set(corrected.filter(c=>c.anchor.team===side).map(c=>c.id));
+      for(const m of [...bodyMatches,...positionMatches])if(m.team===side)supported.add(m.id);
+      for(const h of anchors)if(h.team===side && h.unitId && keep(h))supported.add(h.unitId);
+      const result=team.filter(u=>{
+        const sources=replaced.get(u.id);
+        if(!sources || supported.has(u.id) || row.confirmed?.includes(side) || independentNames.has(u.source))return true;
+        if(sources.size)return !sources.has(u.source);
+        // Legacy appearance marks sometimes lack their own source label.
+        return !/^(기물 외형 추정|외형·|전용 장비 대조|교전 간 외형·장비 대조)/.test(u.source);
+      }).map(u=>({...u}));
       for(const {anchor,i,id} of corrected){
         if(anchor.team!==side || !units.has(id))continue;
         if(i>=offset)bodyMatches.push({team:side,x:anchor.x,y:anchor.y,id,source:'직접 선택',equipped:false});
