@@ -449,6 +449,11 @@ def unique_rounds(groups):
 def _restored_boards(match, stored):
     # Older boards only carried the map key. Explicit references must agree
     # with that key and the selected capture before exposing edit anchors.
+    jump = isolated_jump(match['groups'])
+    current = _recognition_key(match, jump)
+    legacy = bool(stored.get('evidenceKey')) and stored['evidenceKey'] != current
+    if legacy and (jump is None or stored['evidenceKey'] != _recognition_key(match, None)):
+        return {}
     rows = stored['groups']
     verified = {}
     for index, group in unique_rounds(match['groups']).items():
@@ -460,12 +465,24 @@ def _restored_boards(match, stored):
                 or row.get('stage', group.get('stage')) != group.get('stage')):
             continue
         gear = row.get('gear')
+        # Only the isolated-jump marker was absent in this older format.
+        # Neither occurrence of that stage can prove a historical link.
+        if legacy and ('index' not in row or not row.get('stage') or row['stage'] == jump
+                       or not combat_slot(group)
+                       or not isinstance(gear, dict) or 'capture' not in gear):
+            continue
         if isinstance(gear, dict) and 'capture' in gear:
             number = gear['capture']
             if type(number) is not int or not combat_slot(group, number):
                 continue
         verified[key] = row
-    return dict(stored, groups=verified)
+    result = dict(stored, groups=verified)
+    if legacy:
+        if not verified:
+            return {}
+        # Match the detail response without modifying the saved packet.
+        result['evidenceKey'] = current
+    return result
 
 
 def _check_coach_focus(groups):
@@ -596,6 +613,10 @@ def isolated_jump(timeline):
 
 def recognition_key(match):
     """Version the inputs to the whole-match pass, never the advice or account."""
+    return _recognition_key(match, isolated_jump(match['groups']))
+
+
+def _recognition_key(match, jump):
     def entries(report, field):
         values = report.get(field)
         return (v for v in values if isinstance(v, dict)) if isinstance(values, list) else ()
@@ -619,7 +640,7 @@ def recognition_key(match):
     values = [match.get(k) for k in ('started', 'ended', 'patch', 'recoveredEnd')]
     # Only a change in eligibility should invalidate cached witness links.
     # Keep existing keys stable for ordinary recordings and edits to advice.
-    if (jump := isolated_jump(match['groups'])) is not None:
+    if jump is not None:
         values.append(['isolated-jump', jump])
     encoded = json.dumps([values, rows], sort_keys=True, separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -1731,10 +1752,10 @@ class Recorder:
                     import lineup_review
                     if stored.get('groups'):
                         match = self.match(identifier)
-                        if not match or (stored.get('evidenceKey') and stored['evidenceKey'] != recognition_key(match)):
+                        if not match:
                             return {}
                         stored = _restored_boards(match, stored)
-                        if stored['groups'] and stored.get('lineupRevision') != lineup_review.REVISION:
+                        if stored.get('groups') and stored.get('lineupRevision') != lineup_review.REVISION:
                             return lineup_review.archived(match, stored)
                     return stored
             import catalog

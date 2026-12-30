@@ -1889,6 +1889,51 @@ class ArchiveTests(unittest.TestCase):
             for n in (1,2):
                 self.assertEqual(self.detail(other,match['id']+f'/{n}/gear'),(200,{}))
 
+    def test_legacy_isolated_jump_keeps_only_independent_verified_boards(self):
+        import lineup_review
+        self.v.connect('a'*64)
+        match=self.sample()
+        ident=match['id']
+        stages=['2-6','4-1',None,'3-1','3-2','3-3','3-5','3-6','3-7','4-1','4-2']
+        groups=match['groups']=[]
+        for i,stage in enumerate(stages,1):
+            review=dict(analysisProvider='cloud',state=dict(stage=stage),verdict='승리',
+                        factors=[dict(captureNumber=1)],perspectives=[dict(number=1,view='내 실제 교전')])
+            groups.append(dict(index=i,stage=stage,frames=['opening','last'],reviewFrames=['opening'],
+                               frameTimes={'opening':1,'last':10},review=review if stage else None))
+        groups[1].update(frames=['first','last'],reviewFrames=['first','last'])
+        groups[1]['review'].update(verdict='판단 보류',factors=[],
+                                   perspectives=[dict(number=i,view='판별 불가') for i in (1,2)])
+        rows={str(g['index']):dict(index=g['index'],stage=g['stage'],gear=dict(capture=1,holders=[]))
+              for g in groups if g['index'] in (1,4,5,6,7,8,10,11)}
+        current=recognition_key(match)
+        with patch('recordings.isolated_jump',return_value=None), patch.object(ca,'samples',return_value=[]):
+            prior=recognition_key(match)
+            units=dict(evidenceKey=prior,lineupRevision=lineup_review.REVISION,groups=rows)
+            self.rec._archive_review(match,units)
+        self.assertNotEqual(prior,current)
+        meta,raw=self.db[ident]
+        def reopen():
+            other=self.restart()
+            other.vault.connect('a'*64)
+            return other.unit_review(ident)
+        legacy=reopen()
+        self.assertEqual(set(legacy.get('groups',{})),set(rows)-{'10'})
+        self.assertEqual(legacy['evidenceKey'],current)
+        self.assertEqual(ca.decode(raw,ident)['boards']['evidenceKey'],prior)
+        # Never use the migration to bless rows without an independently
+        # checkable identity, or to expose a board from the ambiguous stage.
+        broken={'1':dict(rows['1'],stage='4-2'),'4':dict(rows['4'],gear={'holders':[]}),
+                '5':dict(gear=rows['5']['gear']),'10':rows['10']}
+        self.db[ident]=(meta,ca.encode(match,dict(units,groups=broken),None,[]))
+        self.assertEqual(reopen(),{})
+        self.db[ident]=(meta,ca.encode(match,dict(units,evidenceKey=current),None,[]))
+        self.assertEqual(reopen()['groups'],rows)
+        # Same stage and capture number, but a different selected frame.
+        groups[3]['reviewFrames']=['last']
+        self.db[ident]=(meta,ca.encode(match,units,None,[]))
+        self.assertFalse(reopen().get('groups'))
+
     def test_archived_board_from_an_older_frame_selection_is_never_rebound(self):
         self.v.connect('a'*64)
         match,units=self.completed()
@@ -1904,6 +1949,23 @@ class ArchiveTests(unittest.TestCase):
         other.vault.connect('a'*64)
         self.assertFalse(other.unit_review(ident).get('groups'))
         self.assertEqual(other.match(ident)['groups'][0]['reviewFrames'],['last'])
+
+    def test_legacy_board_missing_the_scout_guard_cannot_be_migrated(self):
+        self.v.connect('a'*64)
+        match=self.sample()
+        g=match['groups'][0]
+        slots=['opening','opening-alt']
+        g.update(frames=slots,reviewFrames=slots,frameTimes=dict(zip(slots,(1,2))))
+        g['review']['perspectives']=[dict(number=1,view='내 실제 교전'),dict(number=2,view='정찰')]
+        with patch('recordings.blocked_followup',return_value=False), patch.object(ca,'samples',return_value=[]):
+            prior=recognition_key(match)
+            units=dict(evidenceKey=prior,groups={'1':dict(index=1,stage='3-1',gear=dict(capture=1,holders=[]))})
+            self.rec._archive_review(match,units)
+        self.assertNotEqual(prior,recognition_key(match))
+        other=self.restart()
+        other.vault.connect('a'*64)
+        self.assertEqual(other.match(match['id'])['groups'][0]['stage'],'3-1')
+        self.assertEqual(other.unit_review(match['id']),{})
 
     def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
         from copy import deepcopy
