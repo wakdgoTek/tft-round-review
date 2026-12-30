@@ -6,10 +6,14 @@ function deckLibrary({context, capture, restore, experiment}) {
   let session, entries=[], active=null, preview=null;
   async function post(season,action,args={},keepalive=false) {
     const body=JSON.stringify({season,action,...args});
-    const res=await fetch('/api/decks',{method:'POST',body,headers:{'Content-Type':'application/json'},keepalive});
-    const json=await res.json();
-    if(!res.ok)throw Error(json.error||'덱 요청 실패');
-    return json;
+    const draft=action==='autosave'||action==='resume';
+    const signal=draft?globalThis.AbortSignal?.timeout?.(8000):undefined;
+    const res=await fetch('/api/decks',{method:'POST',body,headers:{'Content-Type':'application/json'},keepalive,signal});
+    if(!res.ok){
+      const detail=await res.json().catch(()=>null);
+      throw Object.assign(Error(detail?.error||'덱 요청 실패'),{status:res.status});
+    }
+    return res.json();
   }
   const show=(el,text,fail=false)=>{el.textContent=text;el.classList.toggle('deck-error',fail);el.title=text;};
   function guard(fn) {
@@ -23,20 +27,83 @@ function deckLibrary({context, capture, restore, experiment}) {
     b.type='button';b.onclick=guard(fn);
     return b;
   }
+  const retryDelays=[1000,2500,6000];
+  const conflict=()=>Object.assign(Error('다른 초안이 저장돼 있어요. 현재 배치를 새 이름으로 보관하세요.'),{status:409});
+  function pause(s,error) {
+    s.paused=true;
+    show(status,s.version===undefined?'복원 보류':'저장 보류',true);
+    $('warning').hidden=false;
+    const copy=error.status===409;
+    $('reason').textContent=copy?conflict().message:error.status && error.status<500?
+      error.message:'자동 저장이 멈췄어요. 창을 닫기 전에 다시 시도하세요.';
+    $('recover').textContent=copy?'새 이름으로 보관':'다시 시도';
+    $('recover').onclick=guard(async()=>{
+      if(session!==s)return;
+      if(copy){
+        active=null;
+        $('name').value='';
+        await showTab('shelf');
+        $('name').focus();
+        return;
+      }
+      $('warning').hidden=true;
+      s.paused=false;
+      s.failures=0;
+      show(status,'다시 확인 중…');
+      await flush(s);
+    });
+  }
+  async function readDraft(s){
+    const saved=await post(s.season,'resume');
+    if(s!==session)return;
+    if(!Number.isSafeInteger(saved?.version)||saved.version<0||Boolean(saved.version)!==Boolean(saved.data))
+      throw Object.assign(Error('저장된 초안을 확인할 수 없어 덮어쓰기를 멈췄어요.'),{status:400});
+    if(s.version===undefined){
+      // Keep edits made while the initial read was offline, without replacing
+      // an existing draft that the editor has never seen.
+      if(s.data && saved.data)throw conflict();
+      if(saved.data){
+        try { restore(saved.data,false); }
+        catch(e){ throw Object.assign(e,{status:400}); }
+      }
+      if(!s.data)show(status,saved.data?'✓ 초안 복원됨':'자동 저장 켜짐');
+    } else if(saved.version!==s.version){
+      // A dropped acknowledgement is safe to accept only for our exact next
+      // snapshot, including both boards, the reference and partial evidence.
+      if(saved.version!==s.version+1||JSON.stringify(saved.data)!==JSON.stringify(s.sent))throw conflict();
+      if(s.data===s.sent)s.data=null;
+    }
+    s.version=saved.version;
+    s.sent=null;
+    if(!s.data)s.failures=0;
+  }
   async function flush(s) {
-    if(!s?.dirty||s.busy||!s.ok)return;
+    if(!s||s.busy||s.paused||(!s.data && s.version!==undefined))return;
     clearTimeout(s.timer);
     s.busy=true;
     try {
-      while(s.dirty) {
-        s.dirty=false;
-        const data=s.data;
-        const res=await post(s.season,'autosave',{version:s.version,data},true);
+      const initial=s.version===undefined;
+      if(initial||s.sent)await readDraft(s);
+      if(session!==s)return;
+      if(initial&&!s.data)return;
+      // Keep the latest edit until its exact version is acknowledged.
+      while(s.data) {
+        s.sent=s.data;
+        const res=await post(s.season,'autosave',{version:s.version,data:s.sent},true);
+        if(res?.version!==s.version+1)throw Error('저장 결과를 확인할 수 없어요.');
         s.version=res.version;
+        s.failures=0;
+        if(s.data===s.sent)s.data=null;
+        s.sent=null;
       }
       if(s===session)show(status,'✓ 자동 저장됨');
     } catch(e) {
-      if(s===session)show(status,'저장 실패 · '+e.message,true);
+      if(s!==session)return;
+      const delay=retryDelays[s.failures];
+      if(delay===undefined||(e.status && e.status<500))return pause(s,e);
+      s.failures++;
+      show(status,s.data?'저장 재시도 중':'초안 확인 중',true);
+      s.timer=setTimeout(()=>flush(s),delay);
     } finally {s.busy=false;}
   }
   function changed(){
@@ -45,8 +112,7 @@ function deckLibrary({context, capture, restore, experiment}) {
     queueMicrotask(()=>{
       if(s!==session||context().season!==s.season)return;
       s.data=capture();
-      s.dirty=true;
-      if(!s.ok)return;
+      if(s.paused||s.busy||s.failures)return;
       show(status,'저장 중…');
       clearTimeout(s.timer);
       s.timer=setTimeout(()=>flush(s),220);
@@ -58,22 +124,14 @@ function deckLibrary({context, capture, restore, experiment}) {
     const {season}=context();
     if(session?.season===season)return;
     flush(session);
-    const s=session={season};
+    const s=session={season,failures:0};
+    $('warning').hidden=true;
+    $('recover').onclick=null;
     $('name').value='';
     active=null;
     dialog.close();
     show(status,'불러오는 중…');
-    try {
-      const saved=await post(season,'resume');
-      if(s!==session)return;
-      s.version=saved.version;
-      if(saved.data&&!s.dirty) {
-        restore(saved.data,false);
-        show(status,'✓ 초안 복원됨');
-      } else show(status,'자동 저장 켜짐');
-      s.ok=true;
-      if(s.dirty)changed();
-    } catch(e){show(status,'복원 보류 · '+e.message,true);}
+    await flush(s);
   }
   function roster(ids) {
     const line=element('div','','deck-roster');

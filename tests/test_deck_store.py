@@ -28,7 +28,7 @@ class DeckTests(unittest.TestCase):
     def test_atomic_autosave_season_and_conflict(self):
         data = sample()
         self.call('autosave', version=0, data=data)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(deck_store.VersionConflict):
             self.call('autosave', version=0, data=data)
         with patch('deck_store.os.replace', side_effect=OSError), self.assertRaises(ValueError):
             self.call('autosave', version=1, data=data)

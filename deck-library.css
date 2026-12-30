@@ -17,6 +17,9 @@
 #deck-dialog footer{position:sticky;bottom:0;padding:12px 22px 18px;background:#151928;min-height:40px;color:#8dedd2;font-size:13px}
 #deck-dialog footer.deck-error,#deck-status.deck-error{color:#ff9caa}
 #deck-status{color:#75dfc6;font-size:11px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;max-width:150px}
+#deck-warning{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;margin-top:6px;border:1px solid #734555;border-radius:9px;background:#35232e;color:#ffd0da;font-size:12px}
+#deck-reason{flex:1 1 200px;word-break:keep-all;overflow-wrap:anywhere}
+#deck-recover{font-size:12px;padding:5px 9px}
 #deck-dialog .deck-entry{border-radius:12px;padding:14px;background:#1f2438;margin-top:10px;justify-content:space-between;overflow-wrap:anywhere}
 #deck-dialog .deck-entry>div:first-child{flex:1 1 240px;min-width:0}
 .deck-entry strong{margin-right:6px}

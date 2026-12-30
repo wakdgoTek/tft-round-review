@@ -59,6 +59,91 @@ def check_delayed_open(p):
     assert current['partial'] and list(map(len,current['boards'])) == [2,2]
 
 
+def check_autosave_recovery(browser, folder):
+    """Drop one request and one acknowledgement against the real temporary deck store."""
+    errors, writes, committed = [], [], []
+    with session(browser, folder, errors) as p:
+        p.locator('#lab-tab').click()
+        status = p.locator('#deck-status')
+        expect(status).to_contain_text('켜짐')
+        cells = p.locator('#lab-boards .occupied')
+        endpoint = p.url + 'api/decks'
+        fault = 'request'
+
+        def intercept(route):
+            nonlocal fault
+            payload = route.request.post_data_json
+            if payload['action'] != 'autosave':
+                return route.continue_()
+            writes.append(payload)
+            if not fault:
+                return route.continue_()
+            if fault == 'response':
+                # Commit to disk but never deliver the version to the client.
+                response = route.fetch(max_redirects=0)
+                committed.append(response.json())
+            fault = None
+            route.abort('connectionreset')
+
+        def resume():
+            return p.evaluate("""async season => (await (await fetch('/api/decks',{
+                method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({season,action:'resume'})
+            })).json())""", writes[0]['season'])
+
+        p.route(endpoint, intercept)
+        p.locator('#battle-example').click()
+        # No further edit or close event may be needed to recover a lost request.
+        expect(status).to_contain_text('저장됨',timeout=10000)
+        first = resume()
+        assert not fault and len(writes)>=2 and first['version']==1
+        assert first['data']==writes[0]['data']
+
+        cells.first.click()
+        fault = 'response'
+        with p.expect_event('requestfailed',predicate=lambda req:req.url==endpoint):
+            p.keyboard.press('3')
+        assert committed==[{'version':2}], committed
+        assert resume()['version']==2
+        p.keyboard.press('1')
+        cells.nth(1).click()
+        p.keyboard.press('3')
+        expect(status).to_contain_text('저장됨',timeout=10000)
+        last = resume()
+        assert last['version']>2 and last['data']==writes[-1]['data']
+        own = last['data']['current']['boards'][0]
+        assert [u['stars'] for u in sorted(own,key=lambda u:(u['row'],u['column']))[:2]]==[1,3]
+
+    # A new origin and browser profile cannot reuse unsaved in-memory edits.
+    with session(browser, folder, errors) as p:
+        p.locator('#lab-tab').click()
+        expect(p.locator('#deck-status')).to_contain_text('복원')
+        cells = p.locator('#lab-boards .occupied')
+        expect(cells).to_have_count(8)
+        expect(cells.first).to_have_attribute('data-rank','1')
+        expect(cells.nth(1)).to_have_attribute('data-rank','3')
+        # Another window changes the previously restored draft. The local
+        # edit must be savable under a new name without overwriting it.
+        other = p.evaluate("""async ({version,data})=>{
+          data.current.traits=!data.current.traits;
+          const result=await fetch('/api/decks',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({action:'autosave',season:data.season,version,data})});
+          return {version:(await result.json()).version,data};
+        }""",last)
+        cells.first.click()
+        p.keyboard.press('2')
+        expect(p.locator('#deck-warning')).to_be_visible()
+        p.locator('#deck-recover').click()
+        expect(p.locator('#deck-name')).to_be_focused()
+        p.locator('#deck-name').fill('새 배치')
+        p.locator('#deck-save').click()
+        expect(p.locator('#deck-message')).to_contain_text('v1')
+        assert resume()['data']==other['data'] and resume()['version']==other['version']
+        expect(p.locator('.deck-entry')).to_have_count(1)
+        assert not errors, errors
+    print('PASS autosave request loss, acknowledgement loss, fresh restore and conflict-safe copy')
+
+
 def check(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -169,3 +254,6 @@ if __name__ == '__main__':
         with patch.multiple(app.catalog, DATA_DIR=folder, LOCAL=folder/'local', LEGACY=folder/'legacy'), \
                 driver.chromium.launch(channel='msedge') as browser:
             check(browser,folder)
+            recovery = folder/'autosave-recovery'
+            with patch.object(app.catalog,'DATA_DIR',recovery):
+                check_autosave_recovery(browser,recovery)

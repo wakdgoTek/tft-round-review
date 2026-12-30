@@ -821,7 +821,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     raise ValueError('경기 기록 종료 후 사용할 수 있습니다.')
                 return self.send_json(200, deck_coach(payload.get('rows')))
             if self.path == '/api/decks':
-                return self.send_json(200, deck_store.request(payload))
+                try:
+                    record = deck_store.request(payload)
+                except deck_store.VersionConflict as error:
+                    return self.send_json(409, {'error': str(error)})
+                return self.send_json(200, record)
             if self.path == '/api/experiments':
                 return self.send_json(200, experiments.request(payload))
             if self.path == '/api/beta-consent':

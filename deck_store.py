@@ -15,6 +15,10 @@ HISTORY = 20
 LIMIT = 120
 
 
+class VersionConflict(ValueError):
+    """Another writer has already changed the selected revision."""
+
+
 def require(condition):
     if not condition:
         raise ValueError('덱 형식 또는 요청을 확인해 주세요.')
@@ -109,7 +113,7 @@ def process(folder, payload):
         return record
     version = record['version'] if record else 0
     if version != payload.get('version'):
-        raise ValueError('다른 창에서 수정된 덱입니다. 새 이름으로 보관 후 다시 열어 주세요.')
+        raise VersionConflict('다른 창에서 수정된 덱입니다. 새 이름으로 보관 후 다시 열어 주세요.')
     if action == 'delete':
         path.unlink()
         return {'deleted': True}
