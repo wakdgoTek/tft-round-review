@@ -1,8 +1,5 @@
 name: Microsoft Store sync
 on:
-  push:
-    branches: [main]
-    paths: [store/resume_v0806.py]
   workflow_run:
     workflows: ['Windows build and release']
     types: [completed]
@@ -28,7 +25,7 @@ jobs:
       github.repository == 'wakdgoTek/tft-round-review' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (vars.STORE_AUTO_SUBMIT == '1' &&
-      (github.event_name == 'schedule' || github.event_name == 'push' ||
+      (github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository))))
     runs-on: ubuntu-latest
@@ -51,16 +48,11 @@ jobs:
       - name: Compare versions and process verified MSIX
         env:
           GH_TOKEN: ${{ github.token }}
-          STORE_MODE: ${{ github.event_name == 'push' && 'resume' || github.event_name != 'workflow_dispatch' && 'publish' || inputs.operation }}
+          STORE_MODE: ${{ github.event_name != 'workflow_dispatch' && 'publish' || inputs.operation }}
           STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}
           STORE_IDENTITY: ${{ vars.STORE_IDENTITY }}
           STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_PUBLISHER_NAME: ${{ vars.STORE_PUBLISHER_NAME }}
-        run: |
-          if [ "$STORE_MODE" = resume ]; then
-            python3 -m store.resume_v0806
-          else
-            python3 -m store.cloud
-          fi
+        run: python3 -m store.cloud

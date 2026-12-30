@@ -48,7 +48,7 @@ class StoreSync(unittest.TestCase):
         cloud.upload.assert_not_called()
 
     def test_check_pending_inspects_without_writing(self):
-        pending = dict(self.app, pendingApplicationSubmission={'id':'8'})
+        pending = dict(self.app,lastPublishedApplicationSubmission=None,pendingApplicationSubmission={'id':'8'})
         call = Mock(side_effect=[pending, dict(status='PreProcessing'), self.published])
         with TemporaryDirectory() as directory, patch.object(cloud, 'request') as network:
             package = Path(directory) / 'test.msix'
@@ -61,6 +61,13 @@ class StoreSync(unittest.TestCase):
         cloud.prepare.assert_called_once_with(self.release, '1.66.0.0')
         cloud.upload.assert_not_called()
         self.assertEqual(self.published['applicationPackages'][0]['fileStatus'], 'Uploaded')
+
+    def test_processing_update_with_two_files_only_reports_status(self):
+        call=Mock(side_effect=[self.pending,dict(status='PreProcessing'),dict(self.staged,status='PreProcessing')])
+        self.assertIn('PreProcessing',cloud.sync(call,self.release,False))
+        self.assertTrue(all(len(c.args)<=1 for c in call.call_args_list))
+        cloud.prepare.assert_not_called()
+        cloud.upload.assert_not_called()
 
     def test_read_only_check_can_diagnose_stopped_draft_without_logging_secrets(self):
         pending = dict(self.app,pendingApplicationSubmission={'id':'2'})
@@ -145,6 +152,22 @@ class StoreSync(unittest.TestCase):
             cloud.finish(call,self.release,self.published,'2',Path('HexNote-1.66.0.0-x64.msix'),'1.66.0.0')
         cloud.upload.assert_called_once()
         self.assertTrue(all(len(c.args)<=1 for c in call.call_args_list))
+
+    def test_download_counts_are_ignored_but_replaced_release_file_stops_commit(self):
+        asset = self.release['assets'][0]
+        cloud.api.side_effect = [dict(self.release,assets=[dict(asset,download_count=3)]),
+                                 dict(self.release,assets=[dict(asset,digest='changed')])]
+        call=Mock(side_effect=[self.pending,self.staged,self.pending])
+        with self.assertRaisesRegex(ValueError,'Release changed'):
+            cloud.finish(call,self.release,self.published,'2',Path('HexNote-1.66.0.0-x64.msix'),'1.66.0.0')
+        cloud.upload.assert_called_once()
+        self.assertTrue(all(len(c.args)<=1 for c in call.call_args_list))
+
+    def test_changed_pending_submission_id_blocks_upload(self):
+        call=Mock(return_value=dict(self.app,pendingApplicationSubmission={'id':'999'}))
+        with self.assertRaisesRegex(ValueError,'submission changed'):
+            cloud.finish(call,self.release,self.published,'2',Path('HexNote-1.66.0.0-x64.msix'),'1.66.0.0')
+        cloud.upload.assert_not_called()
 
     def test_invalid_identity_and_changed_price_blocked(self):
         with self.assertRaises(ValueError):

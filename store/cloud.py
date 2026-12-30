@@ -311,7 +311,10 @@ def sync(store, release, publish):
         if not publish:
             row = store(path)
             inspect_pending(row)
-            rehearse(row, release)
+            # A submitted update may still reference both packages while the
+            # Store processes the ZIP. Only rehearse the first submission.
+            if not app.get('lastPublishedApplicationSubmission'):
+                rehearse(row, release)
         return 'Waiting for current submission: ' + status
     live = app.get('lastPublishedApplicationSubmission')
     if not live:
