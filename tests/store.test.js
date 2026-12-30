@@ -70,7 +70,12 @@ test('both defaults use the signed route without JS and unsigned choices stay se
   const html = docs('index.html');
   const buttons = [...html.matchAll(/<a [^>]*data-installer[^>]*href="([^"]+)"/g)];
   assert.deepEqual(buttons.map(m=>m[1]), [download, download]);
-  assert.match(html, /<details class="other-downloads">[\s\S]*공인 서명[\s\S]*download\/classic[\s\S]*download\/portable[\s\S]*<\/details>/);
+  const direct = [...html.matchAll(/<a [^>]*data-direct aria-describedby="([^"]+)" href="([^"]+)"/g)];
+  assert.deepEqual(direct.map(m => m[2]), [download, download].map(url => url.replace('/windows','/classic')));
+  for (const [,id] of direct) {
+    assert.ok(html.includes('<small id="' + id + '">공인 서명 없음'));
+  }
+  assert.match(html, /<details class="other-downloads">[\s\S]*공인 서명[\s\S]*download\/portable[\s\S]*<\/details>/);
   const redirects = docs('_redirects');
   assert.doesNotMatch(redirects, /^\/download\/windows\s/m);
   assert.match(redirects, /^\/download\/classic .*\/HexNote-Setup\.exe 302/m);

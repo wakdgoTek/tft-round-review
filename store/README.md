@@ -49,7 +49,9 @@ Cloudflare의 app Worker가 5분마다 한국 공개 카탈로그에서 제품 I
 
 상단과 다운로드 영역은 [Windows 설치 파일](https://app.hexnote.workers.dev/download/windows)로 연결됩니다. 이 주소는 Worker가 직접 확인하며 `ready`일 때만 Microsoft가 제공하는 스토어판 웹 설치 EXE로 연결합니다. 확인 실패, 상태 만료 시에는 공식 스토어 제품 페이지로 연결합니다. JavaScript가 꺼져 있어도 동일하게 동작합니다. `docs/_redirects`에 이 주소를 추가하면 Worker 검사를 거치지 않을 수 있습니다.
 
-독립 설치판은 `/download/classic`, 포터블은 `/download/portable`을 사용합니다. 이 두 파일에는 Microsoft Store 서명이 적용되지 않습니다.
+독립 설치판은 `/download/classic`, 포터블은 `/download/portable`을 사용합니다. 이 두 파일에는 Microsoft Store 서명이 적용되지 않습니다. 독립 설치판은 v0.80.7부터 설치 진행 상황을 보여 주며 완료 시 앱을 자동으로 엽니다. 무인 설치는 자동 실행을 건너뜁니다. 서명판에서 다른 설치판으로 자동 전환하지 않습니다.
+
+Windows 릴리스의 `verify-launch` 작업은 클린 환경에서 배포할 EXE를 인자 없이 실행해 첫 화면과 설치 파일의 SHA-256을 확인합니다. GitHub의 Windows 11 ARM과 Windows Server x64는 서로 다른 테스트 환경입니다. 이 빌드 검사는 실제 브라우저의 파일 평판 검사를 대신할 수 없습니다. 웹 설치판의 `tests/fresh-store/Check.ps1 -UseExplorer -DirectOnly` 검사는 스토어로의 전환, 수동 설치 또는 시작 메뉴 실행이 필요할 때 실패합니다.
 
 웹사이트 변경 시 `node --test website/store-status.test.mjs tests/store.test.js`로 검사한 뒤 `npx wrangler@4 deploy --config website/wrangler.jsonc`로 정적 파일과 예약 작업을 함께 배포합니다. 정적 파일만 단독으로 다시 배포하면 자동 확인이 중지될 수 있습니다. `catalog-error`, `check-error`, `unverified`가 반복되면 Microsoft 공개 응답의 형식과 등록 정보를 대조합니다. `installer-unavailable`이면 공식 설치 주소가 실제 EXE를 반환하는지 확인합니다.
 

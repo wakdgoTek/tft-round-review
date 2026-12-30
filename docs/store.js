@@ -15,7 +15,7 @@
     for (const link of links) {
       link.href = ready ? 'https://app.hexnote.workers.dev/download/windows'
         : 'https://apps.microsoft.com/detail/' + id + '?hl=ko-KR&gl=KR';
-      link.querySelector('[data-label]').textContent = ready ? 'Windows 설치 파일 받기' : 'Microsoft Store에서 보기';
+      link.querySelector('[data-label]').textContent = ready ? 'Microsoft 서명판' : 'Microsoft Store에서 보기';
       link.querySelector('.file-type').hidden = !ready;
     }
     const numeric = value => typeof value === 'string' && /^\d{1,5}(\.\d{1,5}){2}$/.test(value);

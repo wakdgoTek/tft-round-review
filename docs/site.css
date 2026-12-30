@@ -58,6 +58,12 @@ a { color: var(--brand); text-underline-offset: .24em; }
 .hero-window img { width: 100%; height: auto; }
 .hero-mascot { position: absolute; bottom: -5%; left: -5%; width: 37%; height: auto; pointer-events: none; filter: drop-shadow(0 10px 10px #160b2480); }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.install-choices > div { flex: 1 1 183px; max-width: 265px; text-align: center; }
+.install-choices .button { width: 100%; padding-inline: 10px; }
+.install-choices small { display: block; margin-top: 7px; color: #e3d6eb; font-size: .78rem; line-height: 1.45; }
+.install-choices #direct-info { color: #ffdbaf; }
+.download-options .standalone { color: #462965; background: white; border-color: #c8b4db; }
+.download-options .standalone:hover { background: #faf5ff; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 17px; border: 1px solid transparent; border-radius: 11px; font-weight: 750; text-decoration: none; }
 .button span { font-size: 1.15em; line-height: 1; }
 .primary { background: var(--brand); color: #fff; box-shadow: 0 5px 12px #4f29732b; }
@@ -155,6 +161,7 @@ a { color: var(--brand); text-underline-offset: .24em; }
   .hero-art { width: min(100%, 380px); margin: 0 auto; }
   .hero-description { margin-top: 15px; }
   .actions { margin-top: 18px; }
+  .install-choices > div { max-width: none; }
   .features, .faq { padding-block: 38px; }
   .start-guide { padding-bottom: 38px; }
   .section-intro { margin-bottom: 16px; }
