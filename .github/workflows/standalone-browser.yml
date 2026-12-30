@@ -1,6 +1,11 @@
 name: Fresh standalone install from the public site
 on:
   workflow_dispatch:
+    inputs:
+      browser:
+        type: choice
+        options: [chrome, edge]
+        default: chrome
   push:
     branches: [feature/round-experiment-p0]
     paths:
@@ -12,7 +17,7 @@ permissions:
   contents: read
 
 jobs:
-  from-edge:
+  from-browser:
     if: github.repository == 'wakdgoTek/tft-round-review'
     strategy:
       fail-fast: false
@@ -28,13 +33,15 @@ jobs:
       - name: Verify a clean desktop and get the current release digests
         shell: powershell
         run: ./tests/fresh-store/Check.ps1 -Preflight -Standalone
-      - name: Click the standalone link with normal Edge download checks
+      - name: Click the primary standalone link with default browser security
+        env:
+          DOWNLOAD_BROWSER: ${{ inputs.browser || 'chrome' }}
         working-directory: tests/fresh-store
         shell: pwsh
         run: |
           npm install --no-fund --no-audit --ignore-scripts --no-save playwright-core@1.66.1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node edge.cjs --standalone
+          node download.cjs --standalone
       - name: Verify Internet zone and hash, open via Explorer and wait for the app
         shell: powershell
         run: ./tests/Check-Standalone.ps1 -Installer "$env:USERPROFILE\Downloads\HexNote-Setup.exe" -FromWeb
