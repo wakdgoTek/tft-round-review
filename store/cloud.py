@@ -1,5 +1,6 @@
 """GitHub-hosted MSIX sync. No permanent Microsoft credential or interactive login."""
 from copy import deepcopy
+from datetime import datetime, timezone
 from http.client import HTTPSConnection
 import json
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -100,9 +101,53 @@ def previous_package(row):
 
 def free_pricing(row):
     pricing = row.get('pricing') or {}
-    markets = pricing.get('marketSpecificPricings') or {}
+    if not isinstance(pricing, dict):
+        return False
+    markets = pricing.get('marketSpecificPricings', {})
     return (pricing.get('priceId') == 'Free' and isinstance(markets, dict)
             and all(price in ('Base', 'Free', 'NotAvailable') for price in markets.values()))
+
+
+def validate_settings(row, published):
+    # Microsoft may recalculate account eligibility for paid tiers on PUT.
+    # Only this boolean may differ, never price, sales, trial or market settings.
+    def terms(item):
+        require(free_pricing(item), 'Check Store free pricing before submission')
+        pricing = dict(item['pricing'])
+        flag = pricing.pop('isAdvancedPricingModel', False)
+        require(type(flag) is bool, 'Invalid Store price tier metadata')
+        return pricing
+    require(terms(row) == terms(published), 'Store pricing settings changed')
+    require(row.get('targetPublishMode') == published.get('targetPublishMode') == 'Immediate',
+            'Manual or scheduled publishing requires review')
+    # With immediate publishing there is no scheduled date. IDs and processing
+    # fields change between submissions. Keep all other metadata, including
+    # listings, device families, visibility and any new fields, unchanged.
+    excluded = {'id', 'status', 'statusDetails', 'fileUploadUrl', 'pricing', 'applicationPackages',
+                'targetPublishDate', 'friendlyName'}
+    differences = {k for k in row.keys() | published.keys() if k not in excluded
+                   and row.get(k) != published.get(k)}
+    if differences:
+        allowed = {'applicationCategory','visibility','listings','hardwarePreferences',
+                   'gamingOptions','trailers','packageDeliveryOptions','notesForCertification',
+                   'enterpriseLicensing','allowTargetFutureDeviceFamilies'}
+        print('Metadata differences', sorted(allowed & differences), 'other count', len(differences-allowed))
+        raise ValueError('Inherited Store settings changed')
+
+
+def validate_staged(row, published, identifier, filename):
+    require(submission_id(row) == identifier and row.get('status') == 'PendingCommit',
+            'Store draft identity or status changed')
+    validate_settings(row, published)
+    old = previous_package(published)
+    files = row.get('applicationPackages') or []
+    deleted = [p for p in files if p.get('fileStatus') == 'PendingDelete']
+    pending = [p for p in files if p.get('fileStatus') == 'PendingUpload']
+    require(len(files)==2 and len(deleted)==len(pending)==1, 'Unexpected draft package set')
+    require(deleted[0].get('version') == old['version'] and
+            deleted[0].get('architecture','').lower() == 'x64' and
+            deleted[0].get('fileName') == old.get('fileName'), 'Unexpected package removal')
+    require(pending[0].get('fileName') == filename, 'Unexpected pending package')
 
 
 def inspect_pending(row):
@@ -129,14 +174,48 @@ def inspect_pending(row):
     print('Pending package metadata not ready or not single x64')
 
 
+def upload_available(row):
+    # A SAS query is a secret. Report only whether it is still usable.
+    try:
+        parts = urlsplit(row.get('fileUploadUrl') or '')
+        query = parse_qs(parts.query)
+        expiry = datetime.fromisoformat(query['se'][0].replace('Z', '+00:00'))
+        return bool(parts.scheme == 'https' and re.fullmatch('[a-z0-9]+[.]blob[.]core[.]windows[.]net', parts.netloc)
+                    and query.get('sig') and expiry > datetime.now(timezone.utc))
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+def inspect_draft(row, published, target):
+    """Only emit fixed labels, booleans and counts. Never dump API objects."""
+    inspect_pending(row)
+    old = previous_package(published)
+    files = row.get('applicationPackages') or []
+    pending = [p for p in files if p.get('fileStatus') == 'PendingUpload']
+    deleted = [p for p in files if p.get('fileStatus') == 'PendingDelete']
+    expected = f'HexNote-{target}-x64.msix'
+    print('Draft checks', 'pending', row.get('status') == 'PendingCommit',
+          'upload available', upload_available(row), 'files', len(files),
+          'uploads', len(pending), 'deletes', len(deleted),
+          'filename matches', len(pending)==1 and pending[0].get('fileName') == expected,
+          'published match', len(deleted)==1 and deleted[0].get('version') == old.get('version'))
+    fields = ('pricing','targetPublishMode','applicationCategory','visibility','allowTargetFutureDeviceFamilies',
+              'listings','hardwarePreferences','notesForCertification','isNotesForCertificationManual',
+              'gamingOptions','trailers','enterpriseLicensing','applicationPackages')
+    print('Draft differences', [k for k in fields if row.get(k) != published.get(k)])
+    a, b = row.get('pricing') or {}, published.get('pricing') or {}
+    print('Pricing differences', [k for k in ('priceId','marketSpecificPricings','trialPeriod',
+          'sales','isAdvancedPricingModel','isAdvancedPricingModelEnabled','price','availability')
+          if a.get(k) != b.get(k)], 'same markets',
+          (a.get('marketSpecificPricings') or {}) == (b.get('marketSpecificPricings') or {}))
+
+
 def replacement(draft, published, package_name):
     require(draft['status'] == 'PendingCommit', 'Unexpected draft status')
     copy = deepcopy(draft)
     old = previous_package(copy)
     require(old['version'] == previous_package(published)['version'], 'Published version changed')
-    for field in ('pricing', 'targetPublishMode', 'applicationCategory', 'visibility', 'allowTargetFutureDeviceFamilies'):
-        require(draft.get(field) == published.get(field), 'Inherited Store settings changed')
-    require(draft['targetPublishMode'] == 'Immediate', 'Manual or scheduled publishing requires review')
+    validate_settings(draft, published)
     old['fileStatus'] = 'PendingDelete'
     copy['applicationPackages'].append(dict(fileName=package_name, fileStatus='PendingUpload',
         minimumDirectXVersion=old.get('minimumDirectXVersion') or 'None',
@@ -181,6 +260,32 @@ def upload(url, package):
                                          'Content-Type':'application/zip','Content-Length':str(path.stat().st_size)})
 
 
+def finish(store, release, published, identifier, package, target):
+    path = '/submissions/' + identifier
+    def recheck():
+        app = store()
+        require(app.get('id') == PRODUCT and app.get('packageIdentityName') == os.environ['STORE_IDENTITY']
+                and submission_id(app['pendingApplicationSubmission']) == identifier
+                and submission_id(app['lastPublishedApplicationSubmission']) == submission_id(published),
+                'Store product or submission changed')
+        current = api('releases/latest')
+        def assets(item):
+            return sorted((a['id'], a['name'], a.get('digest')) for a in item['assets'])
+        require(current['id'] == release['id'] and current['tag_name'] == release['tag_name']
+                and assets(current) == assets(release), 'Release changed before Store commit')
+        staged = store(path)
+        validate_staged(staged, published, identifier, package.name)
+        return staged
+    staged = recheck()
+    require(upload_available(staged), 'Store upload link unavailable or expired')
+    upload(staged['fileUploadUrl'], package)
+    recheck()
+    store(path + '/commit', 'POST')
+    status = store(path + '/status')['status']
+    require(status in BUSY | {'Published'}, 'Check the submission status before retrying')
+    return 'Store submission ' + identifier + ' for ' + target + ': ' + status
+
+
 def sync(store, release, publish):
     tag = release['tag_name']
     app = store()
@@ -192,11 +297,24 @@ def sync(store, release, publish):
     if pending:
         path = '/submissions/' + submission_id(pending)
         status = store(path + '/status')['status']
+        if status == 'PendingCommit' and not publish and app.get('lastPublishedApplicationSubmission'):
+            published = store('/submissions/' + submission_id(app['lastPublishedApplicationSubmission']))
+            row = store(path)
+            require(submission_id(row) == submission_id(pending), 'Draft identifier mismatch')
+            _, target = plan(tag, previous_package(published)['version'], False)
+            inspect_draft(row, published, target)
+            validate_staged(row, published, submission_id(pending), f'HexNote-{target}-x64.msix')
+            print('Verified draft for', target)
+            rehearse(published, release)
+            return 'Read-only draft inspection complete. No upload or commit.'
         require(status in BUSY, 'Existing draft, rejection or failed submission. Inspect Partner Center.')
         if not publish:
             row = store(path)
             inspect_pending(row)
-            rehearse(row, release)
+            # A submitted update may still reference both packages while the
+            # Store processes the ZIP. Only rehearse the first submission.
+            if not app.get('lastPublishedApplicationSubmission'):
+                rehearse(row, release)
         return 'Waiting for current submission: ' + status
     live = app.get('lastPublishedApplicationSubmission')
     if not live:
@@ -221,15 +339,9 @@ def sync(store, release, publish):
         print('Created Store submission ' + identifier + ' for ' + target, flush=True)
     path = '/submissions/' + identifier
     payload = replacement(draft, published, package.name)
-    updated = store(path, 'PUT', payload)
-    require(submission_id(updated) == identifier and updated['status'] == 'PendingCommit'
-            and updated.get('pricing') == published.get('pricing') and updated['targetPublishMode'] == 'Immediate',
-            'Unexpected Store response after updating package')
-    upload(draft['fileUploadUrl'], package)
-    store(path + '/commit', 'POST')
-    status = store(path + '/status')['status']
-    require(status in BUSY | {'Published'}, 'Check the submission status before retrying')
-    return 'Store submission ' + identifier + ' for ' + target + ': ' + status
+    store(path, 'PUT', payload)
+    # Inspect the persisted draft instead of assuming PUT echoes every field.
+    return finish(store, release, published, identifier, package, target)
 
 
 def main():
