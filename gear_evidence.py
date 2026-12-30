@@ -215,6 +215,20 @@ def complete_rack(img, x, y, existing, keys, matrix, catalog):
     return []
 
 
+def _distinct_strip(pixels, x, y, matches):
+    """A nearby arena edge is not another reading of this entire HP stripe."""
+    if sum(m['similarity'] >= .82 for m in matches) < 2:
+        return False
+    strip = pixels[y-3:y+5, x-22:x+22].astype(np.int16)
+    if strip.shape != (8,44,3):
+        return False
+    r,g,b = strip.transpose(2,0,1)
+    red = (r>86) & (r-g>56) & (r-b>42) & (g<74) & (b<74)
+    dark = (g<45) & (b<66) & (r<93)
+    return (red[3:5].all(axis=0).sum() >= 40 and dark[:3].sum(axis=1).max() >= 40
+            and dark[5:].sum(axis=1).max() >= 40)
+
+
 def recover_opponents(image, gear, markers):
     """Append only. Old saved edits address a holder and slot by index."""
     season, version, keys, matrix, catalog = _index()
@@ -229,15 +243,33 @@ def recover_opponents(image, gear, markers):
     bgr = cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR)
     for dx, dy in bars[:15]:
         x, y = dx+left, dy+35
-        if any(abs(x-a) < 33 and abs(y-b) < 16 for a, b in occupied):
-            continue
+        nearby = [i for i,(a,b) in enumerate(occupied) if abs(x-a)<33 and abs(y-b)<16]
+        close = [abs(y*scale-b)/scale for a,b in markers
+                 if abs(x*scale-a)<30*scale and abs(y*scale-b)<10*scale]
+        if nearby:
+            # A cached strip may have survived without its HP coordinate.
+            # Never move a holder or use an adjacent rack as its evidence.
+            if close or len(nearby)!=1:
+                continue
+            i = nearby[0]
+            h = gear['holders'][i]
+            a,b = occupied[i]
+            if h['team']!=1 or h.get('frame') or abs(x-a)>1 or abs(y-b)>1:
+                continue
         matches = _icons(bgr, x, y, keys, matrix)
         if not matches or max(m['similarity'] for m in matches) < .82:
             continue
-        occupied.append((x, y))
         point = dict(team=1, x=round(x/width, 4), y=round(y/804, 4))
-        gear['holders'].append(dict(point, back=y >= .39*804, items=matches))
-        if not any(abs(x*scale-a) < 30*scale and abs(y*scale-b) < 10*scale for a, b in markers):
+        if nearby:
+            if (len(matches)<2 or [m['id'] for m in matches]!=[m['id'] for m in h['items']]
+                    or any(m['similarity']<.76 for m in matches)):
+                continue
+        else:
+            occupied.append((x, y))
+            gear['holders'].append(dict(point, back=y >= .39*804, items=matches))
+        # Two detections on the same red band must not create two units.
+        # A separate band requires both dark borders and two strong icons.
+        if not close or (min(close)>=6 and _distinct_strip(pixels,x,y,matches)):
             markers.append((round(x*scale), round(y*scale)))
             # This second pass saw both a bar and its icons. Keep the same
             # opening coordinate for the board without moving any older slot.

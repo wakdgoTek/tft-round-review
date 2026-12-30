@@ -1051,6 +1051,14 @@ const RecordingView = (() => {
             body:JSON.stringify({match:selectedMatch.id})}).catch(()=>{});
         },
         unitNotice, recognize: () => recognize(selectedMatch, round, unitNotice, overview),
+        archivedFollowup: (row, slot) => {
+          const n=row?.gear?.capture;
+          return selectedMatch.archived===true && !round.error && !round.reviewFailed &&
+            row?.index===round.index && row.stage===round.stage && /^[1-9]-[1-9]$/.test(round.stage) &&
+            ['opening','opening-alt','opening-late','both-bars'].includes(slot) &&
+            Array.isArray(round.review.perspectives) && round.review.perspectives.length>0 &&
+            !!MatchSummary.evidenceFrame(round,n) && MatchSummary.evidenceFrame(round,n,slot)===slot;
+        },
         frameKey: number => {
           const slot=MatchSummary.evidenceFrame(round,number);
           if(!Object.hasOwn(frameLabels,slot))return null;

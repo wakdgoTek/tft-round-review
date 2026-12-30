@@ -103,19 +103,26 @@ def check_vault_crops(browser, folder):
         sample.pop('catalogRevision', None)
         sample.pop('gear', None)
         sample['state']['stage']='3-2'
-        version,patch = p.evaluate("""async()=>{
+        version,patch,unit,gear = p.evaluate("""async()=>{
             const {roster,gear}=await GearAdvice.data();
-            return [gear.version,roster.patchAtSync];
+            return [gear.version,roster.patchAtSync,roster.units[0],
+                    gear.items.filter(i=>i.kind==='normal').slice(0,2)];
         }""")
         meta = dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',archived=True,
                     rounds=1,evidenceKey='first',patch=patch,hasBoards=True)
-        groups = [dict(index=1,stage='3-2',frames=['opening'],reviewFrames=['opening'],review=sample)]
+        sample['perspectives']=[dict(number=1,view='내 실제 교전'),dict(number=2,view='정찰')]
+        groups = [dict(index=1,stage='3-2',frames=['opening','opening-alt','opening-late'],
+                       reviewFrames=['opening','opening-late'],review=sample,
+                       frameTimes={'opening':10,'opening-alt':12,'opening-late':14})]
         status = dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
                       vault=dict(connected=True,available=True))
         row = dict(index=1,stage='3-2',gear=dict(version=version,patch=patch,aspect=2,capture=1,holders=[],
                              points=[dict(x=.5,y=.239,team=1),dict(x=.607,y=.239,team=1),
                                      dict(x=.33,y=.29,team=0)]),
                    teams=[[],[]],bars=[0,2],bodyMatches=[])
+        later=dict(id=unit['id'],items=[i['id'] for i in gear],frame='opening-alt')
+        row['followup']=[later,dict(later,frame='opening-late'),dict(later,frame='both-bars'),
+                         dict(later,items=['unknown',gear[0]['id']]),dict(later,items=[]),None]
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',lambda r:r.fulfill(json=dict(
             meta,groups=groups,samples=[[1,1,jpeg,1],[2,1,jpeg,0],[1,0,jpeg]])))
@@ -129,6 +136,12 @@ def check_vault_crops(browser, folder):
         p.evaluate("()=>RecordingView.open('saved')")
         cells=p.locator('.arena-grid .enemy .occupied')
         expect(cells).to_have_count(2)
+        later_note=p.locator('[data-round-advice] .round-later')
+        expect(later_note).to_have_count(1)
+        expect(later_note).to_have_text('배너 이후 · 상대 '+unit['label']+' 착용 추정 · '+
+                                         ' · '.join(i['name'] for i in gear)+' · 시작 위치 미확인')
+        expect(p.locator('a.round-later')).to_have_count(0)
+        expect(p.locator('.arena-grid')).not_to_contain_text(unit['label'])
         expect(cells.first.locator('.saved-portrait')).to_have_count(0)
         expect(cells.last.locator('.saved-portrait')).to_be_visible()
         expect(p.locator('.crop-only .saved-portrait')).to_have_count(1)

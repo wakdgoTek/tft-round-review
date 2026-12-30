@@ -36,24 +36,29 @@ def markers(row, side):
     racks = [h for h in gear['holders'] if h['team'] == side and not h.get('frame')]
     marks = [m for field in ('bodyMatches','positionMatches') for m in row.get(field, ())
              if m['team'] == side and not m.get('frame')]
-    points = [p for p in gear['points'] if p['team'] == side]
+    points = [p for p in gear['points'] if p['team'] == side and not p.get('frame')]
     def same(a,b):
         return abs(a['x']-b['x'])*aspect < .006 and abs(a['y']-b['y']) < .006
-    # Extra icon detections can have coordinates but no corresponding bar object.
-    missing = [h for h in racks if not any(same(h,p) for p in points)]
-    if missing and len(points)+len(missing) == row['bars'][side]:
-        for h in missing:
-            if not items_of(h) or any(abs(h['x']-p['x'])*aspect < .05 and abs(h['y']-p['y']) < .033 for p in points):
-                continue
-            p = {k:h[k] for k in ('team','x','y','badge') if k in h}
-            points.append(p)
-            gear['points'].append(p)
+    # Only the image pass can verify a missing HP bar. A matching count
+    # alone cannot anchor a rack, especially when reading an older archive.
+    # A mark between two close bars cannot be evidence for either one.
+    holders = [[] for _ in points]
+    labels = [set() for _ in points]
+    ambiguous = set()
+    for source, equipped in ((racks,True),(marks,False)):
+        for mark in source:
+            indices = [i for i,p in enumerate(points) if same(mark,p)]
+            if len(indices)!=1:
+                ambiguous.update(indices)
+            elif equipped:
+                holders[indices[0]].append(mark)
+            else:
+                labels[indices[0]].add(mark['id'])
     result = []
-    for p in points:
-        hits = [h for h in racks if same(h,p)]
-        names = {m['id'] for m in marks if same(m,p)}
+    for i,p in enumerate(points):
+        hits, names = holders[i], labels[i]
         names.update(h['unitId'] for h in hits if h.get('unitId'))
-        if len(hits)>1 or len(names)>1 or sum(same(q,p) for q in points)!=1:
+        if i in ambiguous or len(hits)>1 or len(names)>1 or sum(same(q,p) for q in points)!=1:
             continue
         rack = hits[0] if hits else None
         result.append(Marker(p, rack, next(iter(names),None), items_of(rack),

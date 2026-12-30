@@ -11,6 +11,69 @@ import gear_evidence as gear
 
 
 class GearTest(unittest.TestCase):
+    def test_cached_strips_need_same_frame_bar_and_matching_icons(self):
+        _,version,*_=gear._index()
+        image=Image.new('RGB',(1428,804))
+        icons=[dict(id=i,similarity=.94) for i in 'abc']
+        h=dict(team=1,x=.5,y=round(125/804,4),items=icons)
+        def check(holders,expected,detected=icons,edges=((364,90),)):
+            info=dict(version=version,holders=holders,points=[])
+            before=list(holders)
+            markers=[]
+            with patch.object(gear,'_extra_markers',return_value=edges), \
+                    patch.object(gear,'_icons',return_value=detected):
+                for _ in range(2):
+                    gear.recover_opponents(image,info,markers)
+            self.assertEqual(markers,expected)
+            self.assertEqual(info['holders'],before)
+            self.assertFalse(info['points'])  # legacy positions restored after the main pass
+        check([h],[(714,125)])
+        check([h],[],edges=[])
+        check([h],[],detected=[dict(id='x',similarity=.99)])
+        check([h],[],detected=icons[:1])
+        check([h,h],[])
+        check([dict(h,frame='last')],[])
+        check([dict(h,team=0)],[])
+        check([dict(h,x=.51)],[])
+
+    def test_close_arena_edge_requires_a_distinct_bordered_bar_and_two_icons(self):
+        _,version,*_=gear._index()
+        pixels=np.zeros((804,1428,3),np.uint8)
+        icons=[dict(id=i,similarity=.92) for i in 'abc']
+        def check(offset,count,expected):
+            info=dict(version=version,holders=[],points=[dict(team=1,x=.487,y=(125-offset)/804)])
+            markers=[(696,125-offset)]
+            with patch.object(gear,'_extra_markers',return_value=[(364,90)]), \
+                    patch.object(gear,'_icons',return_value=icons[:count]), \
+                    patch.object(gear,'complete_rack',return_value=[]):
+                gear.recover_opponents(Image.fromarray(pixels),info,markers)
+            self.assertEqual(len(markers),expected)
+            self.assertEqual(len(info['points']),expected)
+        check(8,3,1)
+        pixels[124:127,691:737]=(150,20,25)
+        check(8,3,2)
+        check(8,1,1)
+        check(1,3,1)
+        pixels[117:134,691:737]=(150,20,25)
+        check(8,3,1)
+
+    def test_rack_count_cannot_invent_opening_coordinates(self):
+        from lineup_review import markers
+        holder=dict(team=1,x=.5,y=.1,unitId='A',items=[dict(id='a',similarity=.99)])
+        row=dict(bars=[0,1],gear=dict(aspect=2,points=[],holders=[holder]))
+        self.assertEqual(markers(row,1),[])
+        self.assertEqual(row['gear']['points'],[])
+
+    def test_one_ambiguous_strip_cannot_identify_two_units(self):
+        from lineup_review import markers
+        points=[dict(team=1,x=x,y=.1) for x in (.5,.504,.61)]
+        holder=dict(team=1,x=.502,y=.1,unitId='A',items=[dict(id='a',similarity=.98)])
+        row=dict(bars=[0,3],gear=dict(aspect=2,points=points,holders=[holder]),
+                 bodyMatches=[dict(team=1,x=.502,y=.1,id='A'),dict(points[2],id='B')])
+        units=markers(row,1)
+        self.assertEqual([s.name for s in units if s.name],['B'])
+        self.assertFalse(any(s.holder for s in units))
+
     def test_recovered_opponent_bar_and_rack_share_one_opening_point(self):
         _,version,*_=gear._index()
         image=Image.new('RGB',(1428,804))

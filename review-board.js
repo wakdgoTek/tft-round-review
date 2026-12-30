@@ -34,7 +34,14 @@ const ReviewBoard = (() => {
       const unplaced = [];
       const entries = row?.teams?.[team] || [];
       function add(point,id,items,detail,entry,holder) {
-        const pos = project(point,observed.aspect);
+        // Rounding two observations to the same hex is not evidence that
+        // they share a wearer. Keep the original rack available for review.
+        const automatic=holder && !holder.manualName && !holder.manualGear && !holder.manualStars;
+        const unanchored=automatic && (point.frame || (observed.points||[]).filter(p=>
+          p.team===team && !p.frame && Math.abs(p.x-point.x)*observed.aspect<.006 &&
+          Math.abs(p.y-point.y)<.006).length!==1);
+        const pos = unanchored ? null : project(point,observed.aspect);
+        if(unanchored)detail+=' · 시작 위치 미확인';
         const unit = units.get(id);
         const stars = id && entries.filter(e=>e.id===id).length===1 ? entries.find(e=>e.id===id).stars : 0;
         const piece = {...pos,unitId:unit?.id||'',name:unit?.label||'미확인 기물',stars:stars||0,
@@ -1270,10 +1277,22 @@ const ReviewBoard = (() => {
             (plan.test?body:target).append(element('p',plan.proof));
             if(plan.augments.length)body.append(element('small','내 증강 추정　'+plan.augments.join(' · '),'round-augments'));
             for(const line of plan.economics)body.append(element('p',line,'round-economy'));
-            for(const extra of packet.row.followup||[]){
-              const url=source?.image?.(packet.observed.capture,null,extra.frame);
+            for(const extra of Array.isArray(packet.row.followup)?packet.row.followup:[]){
+              if(!extra?.frame || !Array.isArray(extra.items))continue;
               const unit=packet.units.get(extra.id);
-              if(!url || !unit)continue;
+              if(!unit)continue;
+              if(source?.archived===true){
+                // A later rack has no opening hex. Keep it outside the board,
+                // edits, and simulation even when a saved report supports it.
+                const ids=extra.items;
+                if(ids.length<2 || ids.length>3 || !ids.every(id=>packet.items.get(id)?.name) ||
+                    !source.archivedFollowup?.(packet.row,extra.frame))continue;
+                const gear=ids.map(id=>packet.items.get(id).name).join(' · ');
+                body.append(element('small','배너 이후 · 상대 '+unit.label+' 착용 추정 · '+gear+' · 시작 위치 미확인','round-later'));
+                continue;
+              }
+              const url=source?.image?.(packet.observed.capture,null,extra.frame);
+              if(!url)continue;
               const a=element('a','배너 이후 · '+unit.label+' 추정　'+extra.items.map(id=>packet.items.get(id)?.name||id).join(' · ')+' ↗','round-later');
               a.href=url;a.target='_blank';a.rel='noopener';
               target.append(a);
