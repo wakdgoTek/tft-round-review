@@ -111,19 +111,22 @@ do {
                     $buttons = @($nodes | Where-Object {
                         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
                         $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
-                        $_.Current.Name -match "^(Get|Install|Download)( $krName)?( for free)?$"
+                        ([string]$_.Current.Name).Trim() -match "^(Get|Install|Download)( $krName)?( for free)?[.]?$"
                     })
-                    if (!$seen.buttons -or (!$seen.enabled -and $buttons.Count -ge 1)) {
+                    $readyLabel = $txt -match 'PdpInstallControl (Get|Install|Download)'
+                    if (!$seen.buttons -or (!$seen.label -and $readyLabel) -or (!$seen.enabled -and $buttons.Count -ge 1)) {
                         $seen['buttons']=$true
+                        $seen['label']=$readyLabel
                         $seen['enabled']=$buttons.Count -ge 1
                         $nodes | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
-                            Select-Object -First 20 | ForEach-Object { Write-Host "Button: $($_.Current.AutomationId) $($_.Current.Name)" }
+                            Select-Object -First 20 | ForEach-Object { Write-Host "Button: $($_.Current.AutomationId) [$($_.Current.Name)] enabled=$($_.Current.IsEnabled)" }
                     }
                     if ($buttons.Count -eq 1) {
                         $button = $buttons[0]
                         $buttonPid = $button.Current.ProcessId
                         if (!$buttonPid) {continue}
                         $owner = Get-Process -Id $buttonPid -ErrorAction SilentlyContinue
+                        Write-Host "Install button owner $($owner.ProcessName)"
                         if ($owner.ProcessName -eq 'WinStore.App') {
                             Write-Host "Store fallback: invoking $($button.Current.Name) for the verified free HexNote listing"
                             $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
