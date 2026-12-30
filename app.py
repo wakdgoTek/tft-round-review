@@ -749,8 +749,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     match = recorder.match(identifier)
                     if match:
                         import board_cues
+                        from game_lifecycle import capture_delay_seconds
+                        match = dict(match)
                         if match['status'] == 'complete':
                             match['evidenceKey'] = recognition_key(match)
+                            delay = capture_delay_seconds(match)
+                            if delay:
+                                match['captureDelaySeconds'] = delay
+                        match.pop('captureSession', None)
                         return self.send_json(200, board_cues.for_display(match))
                 else:
                     image = recorder.image(identifier, int(group), name, preview=bool(preview))

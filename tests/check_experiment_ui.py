@@ -1627,7 +1627,8 @@ def check(browser, folder):
     # same report as an upload. Exercise them against a synthetic recording.
     with session(browser, folder, errors) as p:
         sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
-        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5, recoveredEnd=True)
+        meta = dict(id='saved', started='2026-01-02T00:00:00Z', status='complete', rounds=5,
+                    recoveredEnd=True,captureDelaySeconds=234)
         groups = [dict(index=i, stage=f'4-{i}', frames=[], review=dict(sample, verdict=v))
                   for i, v in enumerate(['승리', '패배', '승리'], 1)]
         groups[0].update(frames=['opening','both-bars','middle','last'], reviewFrames=['both-bars','middle'],
@@ -1659,6 +1660,7 @@ def check(browser, folder):
         expect(viewer.locator('a img')).to_have_attribute('src',re.compile(r'/both-bars\.jpg$'))
         expect(p.locator('#recording-match option:checked')).to_contain_text('종료 복구')
         expect(p.locator('#recording-analysis-status')).to_contain_text('기록 중단 전')
+        expect(p.locator('#recording-analysis-status')).to_contain_text('경기 진입 약 3분 54초 뒤부터 기록했어요.')
         expect(viewer.locator('.frame-shortcuts')).to_contain_text('라운드 번호 재확인')
         gap = button(p, '수신 공백 · 10초')
         gap.click()
@@ -1697,6 +1699,7 @@ def check(browser, folder):
         expect(p.locator('.map-jump[data-index="4"]')).to_contain_text('시점 보류')
         expect(p.locator('.match-heading')).to_contain_text('2승 1패')
         expect(p.locator('.match-heading')).to_contain_text('미확인 2개')
+        expect(p.locator('.match-heading')).to_contain_text('기록된 구간만 집계')
         expect(p.locator('.map-jump.has-issue')).to_have_count(3)
         button(p,'기록 점검 3').click()
         expect(p.locator('#recording-rounds button:visible')).to_have_count(3)

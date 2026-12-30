@@ -839,7 +839,8 @@ const RecordingView = (() => {
       g=>showRound(g,true,true)):null;
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
-          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn,flow) : null;
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn,flow,
+          captureWindow(selectedMatch)) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){
@@ -1184,6 +1185,13 @@ const RecordingView = (() => {
     filters.hidden=true;
   }
 
+  function captureWindow(record){
+    const t=record.captureDelaySeconds;
+    if(record.status!=='complete' || !Number.isInteger(t) || t<90 || t>10800)return '';
+    const elapsed=Math.floor(t/60)+'분'+(t%60?' '+t%60+'초':'');
+    return '경기 진입 약 '+elapsed+' 뒤부터 기록했어요.';
+  }
+
   async function showMatch() {
     const request = ++detailId;
     const list = byId('recording-rounds');
@@ -1249,8 +1257,10 @@ const RecordingView = (() => {
         match.archived ? '보관된 복기 · 사진 제외' :
         savedRow?.hasBoards ? '배치·장비·복기 저장 완료' :
         savedRow?.savedReview ? '완료된 조언 저장됨' : '';
+      const coverage=captureWindow(match);
       const showProgress=pending || recovery || match.analysisError || waitingForKey || match.autoPending || missing;
-      analysisStatus.textContent = showProgress ? [progress,pending,recovery,match.analysisError,waitingForKey].filter(Boolean).join(' · ') : '';
+      analysisStatus.textContent = [coverage,showProgress ? [progress,pending,recovery,match.analysisError,waitingForKey]
+        .filter(Boolean).join(' · ') : ''].filter(Boolean).join(' ');
       storage.hidden=match.status==='recording' || (!saved && !labeled.length);
       storage.querySelector('summary').textContent=saved ? '보관 정보' : '기록 정보';
       storage.querySelector('p').textContent=[saved,progress].filter(Boolean).join(' · ');

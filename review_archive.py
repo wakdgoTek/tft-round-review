@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import zlib
+from game_lifecycle import capture_delay_seconds
 
 
 def fields(row, names):
@@ -36,6 +37,9 @@ def record_for_storage(match):
     # Slot labels and timestamps are required for verifying scouting and matching
     # edits to their original board. They contain no pixels or filesystem paths.
     saved = fields(match,'id started ended patch recoveredEnd frameLimit')
+    delay = capture_delay_seconds(match)
+    if delay:
+        saved['captureDelaySeconds'] = delay
     saved.update(archived=True,autoPending=False,status='complete',groups=[])
     for g in match['groups']:
         group = fields(g,'index stage frames frameTimes reviewFrames compactShopFrames viewBreaks '

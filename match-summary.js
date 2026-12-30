@@ -130,9 +130,24 @@ const MatchSummary = (() => {
     function choose(g,title){
       if(g && !key.some(k=>k.g.index===g.index) && key.length<3)key.push({g,title});
     }
+    // The offline page loads the playbook after this script. Resolve it at
+    // analysis time and omit reversal claims until the verifier is available.
+    const study=typeof module!=='undefined' && module.exports && typeof require==='function'
+      ?require('./lesson-playbook.js'):typeof LessonPlaybook!=='undefined'?LessonPlaybook:null;
+    const streaks=new Map();
+    if(study)for(const g of rounds){
+      const r=g.review;
+      if(!r?.streak || !['승리','패배'].includes(r.verdict) || g.streakEstimate ||
+          g.error || g.reviewFailed || g.captureUnavailable || r.viewBlocked || study.unreliable(r) ||
+          (r.state?.stage && r.state.stage!==g.stage) ||
+          [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames]
+            .some(v=>v!=null && (!Array.isArray(v)||v.length)))continue;
+      if(['local','cloud'].includes(r.analysisProvider) && !evidenceFrame(g,r.factors?.[0]?.captureNumber))continue;
+      streaks.set(g,study.verifiedStreak(r,previousReview(groups,g)));
+    }
     for(const [after,before] of [['패배','승'],['승리','패']]){
       const pattern=new RegExp('^(\\d+)연'+before+'$');
-      const amount=g=>Number(pattern.exec(g.review?.streak||'')?.[1]||0);
+      const amount=g=>Number(pattern.exec(streaks.get(g)||'')?.[1]||0);
       const g=rounds.filter(r=>result(r)===after && amount(r)>=2).sort((a,b)=>amount(b)-amount(a))[0];
       if(g)choose(g,amount(g)+'연'+before+' 후 '+after);
     }
@@ -497,13 +512,14 @@ const MatchSummary = (() => {
     page.querySelector('.round-map')?.before(card);
   }
 
-  function make(groups,active,open,inspect,history,preview,readTurn,flowCard){
+  function make(groups,active,open,inspect,history,preview,readTurn,flowCard,captureWindow){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
     const head=element('div','','match-heading');
     head.append(element('h2','경기 요약'),element('strong',data.wins+'승 '+data.losses+'패'),
       element('span','결과 미확인 '+data.unknown+'개'));
+    if(captureWindow)head.append(element('small','기록된 구간만 집계','streak-note'));
     const estimates=data.rounds.filter(g=>g.streakEstimate).length;
     if(estimates)head.append(element('small','다음 라운드로 추정한 '+estimates+'건 포함','streak-note'));
     const issues=checks(groups);

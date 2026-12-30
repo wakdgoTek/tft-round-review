@@ -19,6 +19,7 @@ import body_vision
 import catalog
 import enemy_vision
 import gear_evidence
+from game_lifecycle import capture_delay_seconds
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
@@ -805,8 +806,18 @@ def result_boards(logs, match, data):
         if meta.st_size > 512000 or not max(start, end-100) <= meta.st_mtime <= end+12:
             return []
         stats = json.loads(file.read_bytes())['statsBlock']
+        # TFT replaces one shared result file. Discard a read across a
+        # replacement, even if the new file has a similar game duration.
+        after = file.stat()
+        if (meta.st_ino, meta.st_mtime_ns, meta.st_size) != (after.st_ino, after.st_mtime_ns, after.st_size):
+            return []
         seconds = stats.get('gameLengthSeconds')
-        if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0 or abs(seconds-(end-start)) > 230:
+        # Compare a late recording to the whole game, never to both windows.
+        # Keep event filters anchored to the first captured frame.
+        delay = capture_delay_seconds(match)
+        tolerance = min(230, delay / 2) if delay else 230
+        if (type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+                or end <= start or abs(seconds - (end-start+delay)) > tolerance):
             return []
         return clean_boards(stats['players'], data)
     except (ValueError, OSError, TypeError, KeyError, AttributeError):

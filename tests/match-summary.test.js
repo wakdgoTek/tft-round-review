@@ -136,6 +136,47 @@ test('never infer a reversal from gaps, end streaks or unreviewed rounds',()=>{
   assert.deepEqual(analyze([]).key,[]);
 });
 
+test('a late first recording needs consistent opening readings to claim a streak reversal',()=>{
+  const g=fight(1,'4-2','승리');
+  Object.assign(g.review,{analysisProvider:'cloud',streak:'4연패'});
+  for(const readings of [{opening:-4,last:1},{first:-4,opening:-3,last:1},null]){
+    g.review.streakReadings=readings;
+    assert.deepEqual(analyze([g]).key.map(k=>k.title),['마지막 승패 기록']);
+  }
+  g.review.streakReadings={first:-4,opening:-4,last:1};
+  const before=JSON.stringify(g);
+  assert.equal(analyze([g]).key[0].title,'4연패 후 승리');
+  for(const change of [{streakEstimate:{verdict:'승리'}},{captureGaps:[{after:1,seconds:4}]},
+      {review:{...g.review,viewBlocked:true}},{review:{...g.review,perspectives:[{number:1,view:'정찰'}]}},
+      {review:{...g.review,factors:[{captureNumber:2}]}}]){
+    const result=analyze([{...g,...change}]);
+    assert.equal(result.wins,1);
+    assert.equal(result.key[0].title,'마지막 승패 기록');
+  }
+  assert.equal(JSON.stringify(g),before);
+});
+
+test('verified adjacent evidence can veto an otherwise consistent reversal',()=>{
+  const a=fight(1,'3-1','승리'),b=fight(2,'3-2','승리');
+  Object.assign(b.review,{streak:'2연패',streakReadings:{first:-2,opening:-2}});
+  assert.deepEqual(analyze([a,b]).key.map(k=>k.title),['마지막 승패 기록']);
+  a.review.verdict='패배';
+  assert.equal(analyze([a,b]).key[0].title,'2연패 후 승리');
+});
+
+test('offline scripts can load the verifier after the summary without a module loader',()=>{
+  const vm=require('node:vm'),fs=require('node:fs');
+  const context=vm.createContext({g:game(1,'3-1','패배','2연승')});
+  const load=file=>vm.runInContext(fs.readFileSync(require.resolve(file),'utf8'),context);
+  const title=()=>vm.runInContext('MatchSummary.analyze([g]).key[0].title',context);
+  load('../match-summary.js');
+  assert.equal(title(),'첫 패배 기록');
+  load('../lesson-playbook.js');
+  assert.equal(title(),'2연승 후 패배');
+  context.g.review.streakReadings={opening:2,last:-1};
+  assert.equal(title(),'첫 패배 기록');
+});
+
 test('explicit streak estimates count only on pending verdicts with a PvP review',()=>{
   const rounds=[game(1,'2-1','판단 보류'),game(2,'2-2','패배'),game(3,'2-3'),game(4,'2-4','판단 보류')];
   for (const g of rounds) g.streakEstimate={verdict:'승리'};

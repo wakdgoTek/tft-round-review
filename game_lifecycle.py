@@ -1,5 +1,6 @@
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -12,6 +13,33 @@ FRONTEND = re.compile(
     rb'^\[([\d.:-]+)\]\[\s*\d+\]TFT: \[Standalone\] BP_Mode_Frontend\d*_C_\d+: '
     rb'Exiting state \[ETFTFrontendState::\w+\], Entering state \[ETFTFrontendState::(Home|Lobby|Journal)\]')
 LOBBY = {b'Frontend', b'SoloMode', b'SocialMode', b'Matchmaking', b'EndOfGameInterstitial', b'EndOfGameSummary'}
+
+
+def capture_delay_seconds(match):
+    """Elapsed time before a late recording, based on this process's InGame event.
+
+    Never use an archived estimate or an OCR stage to extend a local result
+    window. Normal loading time is too noisy to label as missed gameplay.
+    """
+    session = match.get('captureSession')
+    if not isinstance(session, str) or match.get('archived'):
+        return 0
+    parts = re.fullmatch(r'[1-9][0-9]{0,9}:([1-9][0-9]{17})/([0-9]{4}\.[0-9]{2}\.[0-9]{2}-'
+                         r'[0-9]{2}\.[0-9]{2}\.[0-9]{2}:[0-9]{3})', session)
+    if not parts:
+        return 0
+    try:
+        start = datetime.strptime(parts[2], '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
+        capture = datetime.fromisoformat(match['started'])
+        end = datetime.fromisoformat(match['ended'])
+        created = int(parts[1]) / 10_000_000 - 11644473600
+        if (not capture.tzinfo or not end.tzinfo or not 0 < created <= start.timestamp() + 2
+                or not start < capture < end or (end-start).total_seconds() > 10800):
+            return 0
+        delay = (capture-start).total_seconds()
+        return round(delay) if delay >= 90 else 0
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return 0
 
 
 class MatchLifecycle:
