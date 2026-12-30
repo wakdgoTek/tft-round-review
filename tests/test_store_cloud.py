@@ -58,6 +58,20 @@ class StoreSync(unittest.TestCase):
         cloud.upload.assert_not_called()
         self.assertEqual(self.published['applicationPackages'][0]['fileStatus'], 'Uploaded')
 
+    def test_read_only_check_can_diagnose_stopped_draft_without_logging_secrets(self):
+        pending = dict(self.app,pendingApplicationSubmission={'id':'2'})
+        row = dict(self.draft, fileUploadUrl='https://x.blob.core.windows.net/a?sig=private',
+                   notesForCertification='private', applicationPackages=[
+                       dict(fileStatus='PendingUpload',fileName='private')])
+        call = Mock(side_effect=[pending,dict(status='PendingCommit'),self.published,row])
+        with patch('builtins.print') as output:
+            self.assertIn('inspection',cloud.sync(call,self.release,False))
+            self.assertNotIn('private',str(output.call_args_list))
+        self.assertEqual([c.args for c in call.call_args_list],
+                         [(),('/submissions/2/status',),('/submissions/1',),('/submissions/2',)])
+        cloud.prepare.assert_not_called()
+        cloud.upload.assert_not_called()
+
     def test_unverified_pricing_stops_before_draft(self):
         self.assertTrue(cloud.free_pricing({'pricing':{'priceId':'Free',
             'marketSpecificPricings':{'KR':'Base','US':'Free','FR':'NotAvailable'}}}))

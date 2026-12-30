@@ -1,5 +1,6 @@
 """GitHub-hosted MSIX sync. No permanent Microsoft credential or interactive login."""
 from copy import deepcopy
+from datetime import datetime, timezone
 from http.client import HTTPSConnection
 import json
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -129,6 +130,42 @@ def inspect_pending(row):
     print('Pending package metadata not ready or not single x64')
 
 
+def upload_available(row):
+    # A SAS query is a secret. Report only whether it is still usable.
+    try:
+        parts = urlsplit(row.get('fileUploadUrl') or '')
+        query = parse_qs(parts.query)
+        expiry = datetime.fromisoformat(query['se'][0].replace('Z', '+00:00'))
+        return bool(parts.scheme == 'https' and re.fullmatch('[a-z0-9]+[.]blob[.]core[.]windows[.]net', parts.netloc)
+                    and query.get('sig') and expiry > datetime.now(timezone.utc))
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return False
+
+
+def inspect_draft(row, published, target):
+    """Only emit fixed labels, booleans and counts. Never dump API objects."""
+    inspect_pending(row)
+    old = previous_package(published)
+    files = row.get('applicationPackages') or []
+    pending = [p for p in files if p.get('fileStatus') == 'PendingUpload']
+    deleted = [p for p in files if p.get('fileStatus') == 'PendingDelete']
+    expected = f'HexNote-{target}-x64.msix'
+    print('Draft checks', 'pending', row.get('status') == 'PendingCommit',
+          'upload available', upload_available(row), 'files', len(files),
+          'uploads', len(pending), 'deletes', len(deleted),
+          'filename matches', len(pending)==1 and pending[0].get('fileName') == expected,
+          'published match', len(deleted)==1 and deleted[0].get('version') == old.get('version'))
+    fields = ('pricing','targetPublishMode','applicationCategory','visibility','allowTargetFutureDeviceFamilies',
+              'listings','hardwarePreferences','notesForCertification','isNotesForCertificationManual',
+              'gamingOptions','trailers','enterpriseLicensing','applicationPackages')
+    print('Draft differences', [k for k in fields if row.get(k) != published.get(k)])
+    a, b = row.get('pricing') or {}, published.get('pricing') or {}
+    print('Pricing differences', [k for k in ('priceId','marketSpecificPricings','trialPeriod',
+          'sales','isAdvancedPricingModel','isAdvancedPricingModelEnabled','price','availability')
+          if a.get(k) != b.get(k)], 'same markets',
+          (a.get('marketSpecificPricings') or {}) == (b.get('marketSpecificPricings') or {}))
+
+
 def replacement(draft, published, package_name):
     require(draft['status'] == 'PendingCommit', 'Unexpected draft status')
     copy = deepcopy(draft)
@@ -192,6 +229,13 @@ def sync(store, release, publish):
     if pending:
         path = '/submissions/' + submission_id(pending)
         status = store(path + '/status')['status']
+        if status == 'PendingCommit' and not publish and app.get('lastPublishedApplicationSubmission'):
+            published = store('/submissions/' + submission_id(app['lastPublishedApplicationSubmission']))
+            row = store(path)
+            require(submission_id(row) == submission_id(pending), 'Draft identifier mismatch')
+            _, target = plan(tag, previous_package(published)['version'], False)
+            inspect_draft(row, published, target)
+            return 'Read-only draft inspection complete. No upload or commit.'
         require(status in BUSY, 'Existing draft, rejection or failed submission. Inspect Partner Center.')
         if not publish:
             row = store(path)
