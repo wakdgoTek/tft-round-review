@@ -101,6 +101,52 @@ def check_patch(browser, folder):
         print('PASS patch scope and reversible scenario')
 
 
+def check_flow(browser, folder):
+    errors, reads = [], []
+    with session(browser, folder, errors) as page:
+        sample = page.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='flow1', started='2026-12-23T00:00:00Z', status='complete',
+                    rounds=2, archived=True, patch='19.2')
+        groups = []
+        for i in (2, 3):
+            stage = '3-' + str(i)
+            state = dict(stage=stage, gold=50, health=94, healthSource='combat', level=3+i)
+            view = dict(number=1, view='내 실제 교전', visibleStage=stage, basis='교전 화면')
+            review = dict(sample, state=state, verdict='승리', perspectives=[view],
+                          streak=str(i)+'연승', endStreak=str(i+1)+'연승',
+                          factors=[dict(sample['factors'][0], captureNumber=1)])
+            groups.append(dict(stage=stage,index=i,review=review,frames=['opening'],reviewFrames=['opening']))
+        page.route('**/api/lessons',lambda r:r.fulfill(json={}))
+        page.route('**/api/recordings',lambda r:r.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
+        page.route('**/api/recordings/flow1',lambda r:r.fulfill(json=dict(meta,groups=groups)))
+        def unexpected(route):
+            reads.append(route.request.url)
+            route.abort()
+        page.route('**/api/recordings/flow1/**',unexpected)
+        page.evaluate("()=>RecordingView.open('flow1')")
+        page.locator('#recording-rounds [data-index="2"]').click()
+        page.get_by_role('button',name='경기 요약',exact=True).click()
+        card = page.locator('.flow-highlight')
+        expect(card).to_contain_text('이자를 지키며 레벨 상승')
+        expect(card).to_contain_text('추정 체력')
+        for width in (1370,900,390):
+            page.set_viewport_size(dict(width=width,height=800))
+            assert card.evaluate('node=>node.scrollWidth<=node.clientWidth+1')
+        page.set_viewport_size(dict(width=1370,height=800))
+        card.get_by_role('button').click()
+        expect(page.locator('#recording-rounds [aria-pressed=true]')).to_have_attribute('data-index','3')
+        tip=page.locator('.lesson-coaching .lesson-choice')
+        expect(tip).to_be_visible()
+        expect(tip).to_contain_text('50G → 50G')
+        expect(tip).to_contain_text('5 → 6')
+        expect(tip).not_to_contain_text('피해량')
+        page.get_by_role('button',name='배치',exact=True).click()
+        expect(tip).not_to_be_visible()
+        assert not errors and not reads,(errors,reads)
+        print('PASS archived flow card to direct round coaching without new captures')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as driver:
         folder = Path(temp)
@@ -108,3 +154,4 @@ if __name__ == '__main__':
                 driver.chromium.launch(channel='msedge') as browser:
             check(browser, folder)
             check_patch(browser, folder)
+            check_flow(browser, folder)

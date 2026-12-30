@@ -26,6 +26,11 @@ test('video analysis is conditional on fresh validated sources, matching board a
     entry.cards=[{...card,...patch}];hidden();
   }
   entry.cards=[card];
+  for(const when of ['4-1에 앞줄이 강할 때','3연승 중일 때']){
+    entry.cards=[{...card,when}];
+    assert.deepEqual(get({...round,streak:'2연승'}).options[0].insights,[]);
+  }
+  entry.cards=[card];
   clip.views=49999;hidden();clip.views=50000;
   entry.checked='2026-12-28';hidden();entry.checked=date;
   const unsupported=get(round,{analysisVersion:1});

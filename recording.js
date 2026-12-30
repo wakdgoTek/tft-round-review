@@ -745,7 +745,7 @@ const RecordingView = (() => {
     return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
 
-  function showRound(round, focus = true) {
+  function showRound(round, focus = true, openCoaching = false) {
     activeIndex = round.index;
     displayVersion = roundVersion(round);
     const selectedMatch = match;
@@ -761,9 +761,12 @@ const RecordingView = (() => {
         if(!response.ok)throw new Error();
         return (await response.json()).rounds;
       };
+    const finished=selectedMatch.status==='complete' && !selectedMatch.autoPending && !selectedMatch.recoveredEnd;
+    const flow=finished?Lessons.flowCard(Lessons.highlight(selectedMatch.groups,MatchSummary.previousReview),
+      g=>showRound(g,true,true)):null;
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
-          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn) : null;
+          MatchSummary.progress(currentState?.matches || [],selectedMatch.id,selectedMatch.groups),preview,readTurn,flow) : null;
     if(!inFilter(round)) filterRounds('');
     const checking=activeFilter==='check';
     if(checking){
@@ -983,7 +986,7 @@ const RecordingView = (() => {
       renderReport(round.review, null, false, {
         savedPortrait:crops.length ? (team,u,points)=>ReviewBoard.savedPortrait(crops,team,u,points) : null,
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
-        estimate:round.streakEstimate,
+        estimate:round.streakEstimate,openCoaching,
         lessonHold:!!(round.captureUnavailable || round.reviewFailed || round.error ||
           [round.viewBreaks,round.captureGaps,round.unreadableFrames,round.compactShopFrames]
             .some(v=>v!=null && (!Array.isArray(v)||v.length))),

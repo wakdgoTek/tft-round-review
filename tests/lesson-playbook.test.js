@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const test=require('node:test');
 const book=require('../lesson-playbook.js');
 const lessons=require('../lesson-guide.js');
+const summary=require('../match-summary.js');
 const roster=require('../catalog.json');
 function unit(name,row=1,column=3,items=[]) {
   return {unitId:roster.units.find(u=>u.name===name).id,stars:1,row,column,items};
@@ -11,6 +12,82 @@ function round(state={},streak='',units=[]) {
   return {state:{stage:'3-1',gold:41,level:5,...state},streak,boards:{own:{units}}};
 }
 const plan=r=>lessons.advice(r,[]).lesson;
+function group(index,stage,extra,streak,verdict='승리'){
+  const review={...round({stage,...extra},streak),verdict,
+    perspectives:[{view:'내 실제 교전',number:1,visibleStage:stage}]};
+  return {index,stage,review,reviewFrames:['opening']};
+}
+test('streak checks ignore current results and block contradictory history and readings',()=>{
+  const current={...round({stage:'3-2',gold:41,health:'42 · 전투 전'},'2연승'),
+    streakReadings:{first:2,middle:2,last:-1}};
+  const a=plan(current);
+  assert.equal(a.topic,'win');
+  assert.deepEqual(plan({...current,verdict:'승리',endStreak:'3연승',
+    streakReadings:{first:2,middle:2,last:3}}),a);
+  for(const readings of [{first:-2,middle:-2},{first:2,last:2},{first:2,middle:'2'},null,[2,2]]){
+    const result=lessons.advice({...current,streakReadings:readings},[]);
+    assert.doesNotMatch(result.move,/연승 유지|1G를 포기/);
+    assert.notEqual(result.lesson?.topic,'win');
+    assert.notEqual(result.principle?.key,'dpei');
+  }
+  const lost=group(1,'3-1',{health:'55 · 전투 전'},'1연패','패배').review;
+  const result=lessons.advice(current,[],lost);
+  assert.equal(result.damage,13);
+  assert.doesNotMatch(result.move,/연승/);
+  for(const p of [{...lost,verdict:'승리',endStreak:'1연승'},{...lost,verdict:'승리',streak:'3연승'}])
+    assert.notEqual(lessons.advice(current,[],p).lesson?.topic,'win');
+});
+test('same-stage transitions use observed level and balance without fabricating XP or damage',()=>{
+  const a=group(13,'3-2',{level:5,gold:50,health:94,healthSource:'combat'},'2연승');
+  const b=group(14,'3-3',{level:6,gold:50,health:94,healthSource:'combat'},'3연승');
+  const rows=[a,b],copy=JSON.stringify(rows);
+  const selected=lessons.highlight(rows,summary.previousReview);
+  assert.equal(selected.g,b);
+  assert.equal(selected.lesson.topic,'slot');
+  assert.equal(selected.lesson.transition.metrics[2].estimated,true);
+  assert.match(selected.lesson.reason,/직접 샀는지는 확인할 수 없어요/);
+  assert.equal(JSON.stringify(rows),copy);
+  const unknown=lessons.advice({...b.review,verdict:'판단 보류',endStreak:'미확인'},[],a.review);
+  assert.deepEqual(unknown.lesson,selected.lesson);
+  for(const invalid of [
+    [a,{...b,stage:'3-5',review:{...b.review,state:{...b.review.state,stage:'3-5'}}}],
+    [a,{...b,index:20}],[a,b,{...a,index:6}],[a,{...b,streakEstimate:{}}],[a,{...b,captureGaps:[{}]}],
+    [a,{...b,reviewFrames:['last']}],[a,{...b,reviewFrames:[]}],
+    [a,{...b,review:{...b.review,perspectives:[{view:'정찰',number:1}]}}],
+    [a,{...b,review:{...b.review,perspectives:[{view:'내 실제 교전',number:2}]}}]
+  ])assert.equal(lessons.highlight(invalid,summary.previousReview),undefined);
+});
+test('falling estimated HP only supports a caution, a known risk still takes priority',()=>{
+  const first=group(1,'5-1',{gold:45,level:7,health:49,healthSource:'combat'},'1연패','패배').review;
+  const now=group(2,'5-2',{gold:28,level:7,health:36,healthSource:'combat'},'2연패').review;
+  const result=lessons.advice(now,[],first);
+  assert.equal(result.lesson.topic,'recover');
+  assert.match(result.lesson.reason,/실제 피해량은 확정할 수 없어요/);
+  assert.equal(result.damage,null);
+  assert.equal(result.budget.hits,null);
+  const change=patch=>lessons.advice({...now,state:{...now.state,...patch}},[],first);
+  assert.equal(change({health:17}).lesson.topic,'risk');
+  assert.equal(change({gold:0}).lesson.topic,'empty');
+  assert.equal(change({health:48}).lesson.topic,'balance');
+  assert.equal(change({health:'2 · 전투 후'}).health.after,true);
+  assert.equal(change({health:'2 · 전투 후'}).lesson,null);
+  assert.equal(change({healthSource:'partial'}).lesson.transition,undefined);
+  assert.equal(change({level:5}).lesson.transition,undefined);
+});
+test('only previously observed outcomes support win and loss transitions without HUD amounts',()=>{
+  for(const [verdict,first,second,expected] of [
+    ['승리','2연승','3연승','defend'],['승리','2연패','1연승','return'],
+    ['패배','2연승','1연패','break'],['패배','2연패','3연패','stabilize']
+  ]){
+    const before={state:{stage:'3-5'},streak:first,verdict};
+    const now={state:{stage:'3-6'},streak:second};
+    const tip=lessons.advice(now,[],before).lesson;
+    assert.equal(tip.topic,expected);
+    assert.deepEqual(tip.transition.metrics,[]);
+    assert.equal(lessons.advice(now,[],{...before,verdict:'판단 보류'}).lesson?.transition,undefined);
+    assert.equal(lessons.advice(now,[],{...before,viewBlocked:true}).lesson?.transition,undefined);
+  }
+});
 test('all sixteen reviewed lectures have specific, categorized links',()=>{
   const keys=book.chapters().flatMap(([,keys])=>keys);
   assert.deepEqual([...keys].sort(),Object.keys(book.book).sort());

@@ -39,9 +39,116 @@ const LessonPlaybook=(()=>{
   }
   function unreliable(round){
     const frames=round.perspectives;
+    if(frames!=null && !Array.isArray(frames))return true;
     return Array.isArray(frames) && frames.length>0 &&
       (!frames.some(v=>v?.view==='내 실제 교전') ||
-       frames.some(v=>v?.view==='정찰'||v?.visibleStage && v.visibleStage!==round.state?.stage));
+       frames.some(v=>!v || v.view==='정찰'||v.visibleStage && v.visibleStage!==round.state?.stage));
+  }
+  function adjacent(previous,round){
+    const stage=round.state?.stage;
+    return !!previous && !previous.viewBlocked && !unreliable(previous) &&
+      !round.viewBlocked && !unreliable(round) && typeof stage==='string' &&
+      /^[2-9]-[236]$/.test(stage) && previous.state?.stage===stage[0]+'-'+(Number(stage[2])-1);
+  }
+  function streakValue(label){
+    const m=/^([1-9]\d?)연(승|패)$/.exec(label);
+    return m?Number(m[1])*(m[2]==='승'?1:-1):null;
+  }
+  // The final read belongs to the outcome, so it cannot establish the opening streak.
+  function verifiedStreak(round,previous){
+    const value=streakValue(round.streak);
+    if(!value)return '';
+    if(Object.hasOwn(round,'streakReadings')){
+      const readings=round.streakReadings;
+      if(!readings || typeof readings!=='object' || Array.isArray(readings))return '';
+      const votes=Object.entries(readings).filter(([key])=>key!=='last');
+      if(votes.length<2 || votes.some(([,v])=>v!==value))return '';
+    }
+    if(adjacent(previous,round)){
+      const end=streakValue(previous.endStreak);
+      const sign=previous.verdict==='승리'?1:previous.verdict==='패배'?-1:0;
+      if((end && value!==end) || (sign && sign!==Math.sign(value)))return '';
+      const start=streakValue(previous.streak);
+      if(start && sign && value!==(sign===Math.sign(start)?start+sign:sign))return '';
+    }
+    return round.streak;
+  }
+  // A balance difference includes income, sales and purchases. Never turn it into
+  // a roll count. These options use the previous result, never the current one.
+  function transition(previous,round,prior,now){
+    if(!adjacent(previous,round) || prior.health.after || prior.health.value===0 ||
+       now.health.after || now.health.value===0 || now.health.partial || prior.health.partial)return null;
+    const start=streakValue(verifiedStreak(previous)), current=streakValue(round.streak);
+    const lost=previous.verdict==='패배', won=previous.verdict==='승리';
+    const levelled=prior.level && now.level && now.level===prior.level+1;
+    if(prior.level && now.level && (now.level<prior.level || now.level>prior.level+1))return null;
+    const gold=now.gold, before=prior.gold;
+    const balance=before!==null && gold!==null;
+    const hp=now.health.value, oldHP=prior.health.value;
+    const metrics=[];
+    const metric=(name,a,b,unit,estimated=false)=>{
+      if(a!==null && b!==null)metrics.push({name,a,b,unit,estimated});
+    };
+    metric('레벨',prior.level,now.level,'');
+    metric('골드',before,gold,'G');
+    metric('체력',oldHP,hp,'',!!(now.health.estimated || prior.health.estimated));
+    const base={from:previous.state.stage,to:round.state.stage,metrics};
+    function entry(topic,rank,title,action,reason,alternative,refs){
+      return {...base,topic,rank,title,action,reason,alternative,refs};
+    }
+    if(gold===0 || now.risky)return null;
+    if(lost && hp!==null && oldHP!==null && oldHP-hp>=10 && (!current||current<0)){
+      const estimated=now.health.estimated||prior.health.estimated;
+      return entry('recover',5,'체력 하락 후 보강',
+        '앞줄이 먼저 무너졌다면 다음 레벨을 기다리기 전에 탱커 장비와 바로 완성할 2성을 확인하세요.',
+        (estimated?'두 화면에서 읽힌 체력 차이가 '+(oldHP-hp)+'예요. 실제 피해량은 확정할 수 없어요.':
+          '직전 패배 전후로 체력이 '+(oldHP-hp)+' 줄었어요.')+
+        (balance && before>gold?' 잔액 차이만으로 리롤 횟수는 알 수 없어요.':''),
+        '탱커가 버텼다면 리롤을 더 하기 전에 딜러의 첫 스킬 시점과 공격 대상을 점검하세요.',
+        ['rebound','mix','tank']);
+    }
+    if(levelled){
+      const keep=balance && before>=50 && gold>=50;
+      return entry('slot',keep?4:3,keep?'이자를 지키며 레벨 상승':'늘어난 한 자리',
+        '이미 '+now.level+'레벨이에요. 다음 경험치를 사기 전, 새 자리에 탱커를 넣을 때와 특성을 완성할 때를 비교하세요.',
+        (keep?'두 교전 모두 기본 이자 상한인 50G 이상을 기록했어요. ':'')+
+        '레벨은 올랐지만 경험치를 직접 샀는지는 확인할 수 없어요.',
+        '앞줄이 충분히 버티면 딜러를 강화하는 특성을, 딜러가 먼저 공격받으면 옆을 지킬 기물을 우선하세요.',
+        ['manage','tank']);
+    }
+    if(balance && before-gold>=10 && prior.level && now.level===prior.level){
+      return entry('balance',4,'잔액 감소 후 멈출 기준',
+        '같은 레벨에서 잔액이 줄었어요. 한 번 더 돌리기 전에 한 장만 사면 강해질 기물이 있는지 보세요.',
+        '잔액은 '+(before-gold)+'G 줄었어요. 수입과 매매가 섞여 있어 실제로 쓴 돈이나 리롤 횟수는 알 수 없어요.',
+        '핵심 2성이 완성됐다면 추가 지출을 멈추고 이자를 회복하세요. 미완성이라면 다음 구매비부터 남겨 두세요.',
+        ['economy','loss']);
+    }
+    if((won||lost) && start && current && Math.sign(start)!==Math.sign(current) && Math.abs(start)>=2){
+      return lost?entry('break',3,'연승이 끊긴 다음 교전',
+        '연승을 지키기 위한 지출은 잠시 멈추고, 방금 진 상대에게만 약한 배치였는지 확인하세요.',
+        previous.streak+' 뒤 첫 패배예요. 한 번의 패배로 조합 전체가 약하다고 단정하기는 일러요.',
+        '다음 상대도 같은 방향으로 들어온다면 탱커를 옮겨 막고, 여러 상대에게 밀린다면 전투력 보강을 비교하세요.',
+        ['scout','tank']):entry('return',3,'연패를 끊은 다음 교전',
+        '방금 이긴 보드를 유지하면서 이자를 다시 모아도 되는지 다음 상대의 앞줄과 비교하세요.',
+        previous.streak+' 뒤 첫 승리예요. 한 번 이겼다고 안정된 것은 아니에요.',
+        '다음 상대가 강하면 구매비를 남겨 두고 바로 2성이 되는 기물부터 확인하세요.',
+        ['rebound','compound']);
+    }
+    if(won && start>=2 && current===start+1){
+      return entry('defend',2,'연승 중 약한 쪽 점검',
+        '직전 교전은 이겼어요. 상대가 내 딜러 쪽으로 들어올 때 먼저 맞을 탱커가 있는지 보세요.',
+        previous.streak+'에서 '+round.streak+'까지 이어졌어요. 이미 이긴 배치가 다음 상대에게도 통하는지 살펴볼 차례예요.',
+        '위치 조정으로 막을 수 있다면 골드를 아끼고, 탱커가 실제로 부족할 때만 한 자리 보강을 비교하세요.',
+        ['scout','tank']);
+    }
+    if(lost && start<=-2 && current===start-1){
+      return entry('stabilize',3,'연패 중 장비 점검',
+        '다음 리롤 전에 지금 완성할 수 있는 방어 장비로 앞줄을 더 버티게 할 수 있었는지 확인하세요.',
+        previous.streak+'에서 '+round.streak+'까지 이어졌어요. 남은 재료와 대기석은 기록에서 확정할 수 없어요.',
+        '앞줄이 충분히 버틴다면 딜러에게 장비를 집중하고 피해 유형에 맞는 저항력 감소 수단을 확인하세요.',
+        ['shift','items','shred']);
+    }
+    return null;
   }
   // Only the recorded state and first reliable board count. Never read the
   // result, an end-of-match lineup, the bench or a guessed amount of spending.
@@ -130,6 +237,10 @@ const LessonPlaybook=(()=>{
     }
     if(g!==null && safeHp && target && level && g>=50 &&
         (level<target.level || (target.strategy==='리롤' && level===target.level))) return null; // retain the price calculator, even for unknown prices
+    if(facts.transition){
+      const t=facts.transition;
+      return {...choose(t.topic,t.title,t.action,t.reason,t.alternative,t.refs),transition:t};
+    }
     if(streak?.[2]==='패'){
       return choose('loss','연패를 끊을 준비',
         '2성이 가까운 앞줄을 남기고, 다음 상점에서 찾을 기물과 멈출 조건을 정하세요.',
@@ -197,6 +308,6 @@ const LessonPlaybook=(()=>{
     }
     return null;
   }
-  return {book,chapters,evaluate,unreliable};
+  return {book,chapters,evaluate,unreliable,adjacent,verifiedStreak,transition};
 })();
 if(typeof module!=='undefined')module.exports=LessonPlaybook;

@@ -74,6 +74,14 @@
 .lesson-choice small {color:#70e1c7;font-weight:650}
 .lesson-choice strong {display:block;font-size:16px;color:#f0fffa;margin-top:5px}
 .lesson-choice p {margin:6px 0 8px;font-size:14px}
+.flow-highlight {display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:15px 18px;border:1px solid #365666;border-radius:14px;background:linear-gradient(115deg,#163239,#1b263d);word-break:keep-all}
+.flow-highlight>div {flex:1 1 420px;min-width:0}
+.flow-highlight h3 {color:#96ead9}
+.flow-highlight p {font-size:14px;line-height:1.55;margin:6px 0 0;color:#eff6ff}
+.match-overview .flow-highlight button {padding:10px 15px;background:#214d52;border-color:#38706f;color:#d9fff8;min-height:44px}
+.flow-changes {display:flex;gap:5px 14px;flex-wrap:wrap;font-size:13px;color:#b5c8da;margin:7px 0;font-variant-numeric:tabular-nums}
+.flow-changes b {color:#f3f6fc;font-weight:600}
+.flow-stages {color:#88e1d5;font-weight:700}
 .lesson-choice summary,.lesson-library summary {cursor:pointer;font-weight:bold;color:#b4d8fb}
 .lesson-choice details {border-top:1px solid #33515e;padding-top:8px;font-size:13px}
 .lesson-library>div {display:grid;grid-template-columns:minmax(100px,1fr) 3fr minmax(114px,1fr);gap:10px;padding:10px 0;border-top:1px solid #33515e;font-size:14px}

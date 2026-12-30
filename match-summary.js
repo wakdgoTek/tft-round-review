@@ -196,13 +196,17 @@ const MatchSummary = (() => {
   }
   function previousReview(groups, current){
     const previous=groups[groups.indexOf(current)-1];
-    if(!previous || !Number.isSafeInteger(previous.index) || previous.index+1!==current.index)return;
+    if(!previous || !Number.isSafeInteger(previous.index) || previous.index<1 || previous.index+1!==current.index ||
+       !/^[2-9]-[236]$/.test(current.stage) ||
+       previous.stage!==current.stage[0]+'-'+(Number(current.stage[2])-1))return;
     for(const g of [previous,current]){
+      const views=g.review?.perspectives;
       if(!g.review || g.review.viewBlocked || g.review.state?.stage!==g.stage ||
           g.error || g.reviewFailed || g.captureUnavailable || g.streakEstimate ||
           [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames].some(v=>v!=null && (!Array.isArray(v)||v.length)) ||
-          (Array.isArray(g.review.perspectives) && g.review.perspectives.some(v=>
-            v?.view==='정찰' || (v?.visibleStage && v.visibleStage!==g.stage))) ||
+          !Array.isArray(views) || !Array.isArray(g.reviewFrames) || views.length!==g.reviewFrames.length ||
+          !views.some((v,i)=>v?.view==='내 실제 교전' && g.reviewFrames[i]!=='last') ||
+          views.some((v,i)=>v?.number!==i+1 || v.view==='정찰' || (v.visibleStage && v.visibleStage!==g.stage)) ||
           groups.some(other=>other!==g && (other.index===g.index || other.stage===g.stage)))return;
     }
     return previous.review;
@@ -416,7 +420,7 @@ const MatchSummary = (() => {
     if(missing.length<metrics.length)notes.push('화면에서 읽은 값은 실제와 다를 수 있어요.');
     box.append(element('small',notes.join(' · ')));
   }
-  function make(groups,active,open,inspect,history,preview,readTurn){
+  function make(groups,active,open,inspect,history,preview,readTurn,flowCard){
     const data=analyze(groups);
     if(!data.rounds.length)return null;
     const page=element('section','','match-overview');
@@ -453,6 +457,7 @@ const MatchSummary = (() => {
       strips.append(card);
     }
     page.append(strips);
+    if(flowCard)page.append(flowCard);
     const timeline=element('section','','round-map');
     const legend=element('div','','map-legend');
     legend.append(element('h3','라운드 흐름'),element('small','칸을 누르면 해당 교전이 열립니다'));

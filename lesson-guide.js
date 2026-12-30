@@ -98,9 +98,9 @@ const Lessons = (() => {
     const value=tagged?Number(tagged[1]):number(state.health,999);
     if(value===null)return {value,label:state.health==='확인 필요'?'확인 필요':'미확인'};
     const before=tagged?.[2]==='전' && !state.healthSource;
-    const after=tagged?.[2]==='후' && !state.healthSource;
+    const after=tagged?.[2]==='후';
     // Older automatic reviews saved the number without a source marker.
-    const partial=state.healthSource==='partial';
+    const partial=!after && state.healthSource==='partial';
     const estimated=!before && !after && (tagged?.[2]==='중' || !!state.healthSource || !!round.streakReadings ||
       (['cloud','local'].includes(round.analysisProvider) && Array.isArray(round.perspectives)));
     const note=partial?'일부 판독 · 추정':estimated?'교전 중 추정':before?'전투 전':after?'전투 후':'';
@@ -222,6 +222,10 @@ const Lessons = (() => {
   function timely(c,round,risky) {
     const m=/^([1-9])-([1-7])$/.exec(round.state?.stage);
     if(!m)return false;
+    const slots=c.when.match(/\b[1-9]-[1-7]\b/g);
+    if(slots && !slots.includes(round.state.stage))return false;
+    const run=c.when.match(/(\d{1,2})\s*연([승패])/);
+    if(run && round.streak!==run[1]+'연'+run[2])return false;
     const stage=c.when.match(/(\d)\s*스테이지\s*(초반|중반|후반)?/);
     if(stage && (stage[1]!==m[1] || (stage[2] && stage[2]!== (+m[2]<=2?'초반':+m[2]<=5?'중반':'후반')))) return false;
     if(c.topic==='win_streak' || c.when.includes('연승')) {
@@ -368,14 +372,21 @@ const Lessons = (() => {
     body.append(element('p','목차 일치는 강의에서 같은 기물을 언급한 구간이에요. 강의 요점은 내용을 확인한 구간에만 표시해요. 연구실로 보내면 내 배치가 교체되며 실행 취소할 수 있어요.','lesson-note'));
   }
   function advice(round,decks,previous,scope={}) {
-    if(round.viewBlocked) return null;
-    if(scope.estimatedStreak) round={...round,streak:''};
-    const own=(round.boards?.own?.units||[]).filter(u=>u.unitId && !u.later);
+    if(!round || round.viewBlocked) return null;
+    if(!study.adjacent(previous,round))previous=null;
+    round={...round,streak:scope.estimatedStreak?'':study.verifiedStreak(round,previous)};
+    const rows=round.boards?.own?.units;
+    const own=Array.isArray(rows)?rows.filter(u=>u?.unitId && !u.later):[];
     const seen=new Map(own.map(u=>[u.unitId,u]));
     const gear=new Set(own.flatMap(u=>u.items||[]));
     const state=round.state||{}, health=healthInfo(round), gold=number(state.gold,999);
     const hp=health.partial || health.after || !health.value?null:health.value;
-    const level=number(state.level,10);
+    const level=number(state.level,10)||null;
+    if(scope.held || study.unreliable(round) || health.after || health.value===0 ||
+       (state.stage && !/^[2-9]-[12356]$/.test(state.stage))){
+      return {options:[],health,damage:null,budget:compare({gold}),lesson:null,
+        move:'교전 전 판단 근거가 부족해 추천을 보류했어요.',reason:'직접 확인한 수치로 예산을 비교할 수 있어요.'};
+    }
     const options=[];
     for(const d of decks) {
       const core=d.units.slice(0,3), have=core.filter(u=>seen.has(u.id));
@@ -439,7 +450,10 @@ const Lessons = (() => {
     }
     const general=(decks[0]?.general||[]).find(c=>timely(c,round,risky));
     if(health.estimated && hp!==null)move='추정 체력이 맞다면 · '+move;
-    const lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,
+    const transition=previous?study.transition(previous,round,{
+      gold:number(previous.state.gold,999),level:number(previous.state.level,10)||null,health:healthInfo(previous)
+    },{gold,level,health,risky}):null;
+    const lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,transition,
       target:eligible.length===1?target:null,scope});
     if(lesson) move=lesson.action;
     return {options:top,budget,damage,health,reason,move,principle,general,lesson};
@@ -449,10 +463,21 @@ const Lessons = (() => {
     const time=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
     return link(author+' · '+time,'https://www.youtube.com/watch?v='+id+'&t='+at+'s');
   }
+  function changes(t){
+    const box=element('div','','flow-changes');
+    box.append(element('span',t.from+' → '+t.to,'flow-stages'));
+    for(const m of t.metrics){
+      const metric=element('span',(m.estimated?'추정 ':'')+m.name+' ');
+      metric.append(element('b',m.a+m.unit+' → '+m.b+m.unit));
+      box.append(metric);
+    }
+    return box;
+  }
   function lessonPanel(lesson) {
     const panel=element('section','','lesson-choice');
-    panel.append(element('small',lesson.label+' · '+lesson.title),
-      element('strong',lesson.action),element('p',lesson.reason));
+    panel.append(element('small',lesson.label+' · '+lesson.title));
+    if(lesson.transition)panel.append(changes(lesson.transition));
+    panel.append(element('strong',lesson.action),element('p',lesson.reason));
     const detail=element('details');
     detail.append(element('summary','다른 선택과 강의 근거'),element('p',lesson.alternative));
     const refs=element('div','','lesson-refs');
@@ -461,11 +486,34 @@ const Lessons = (() => {
     panel.append(detail);
     return panel;
   }
+  // Rank observed transitions only. No second board inference, fetch or model call.
+  function highlight(groups,previousReview){
+    let best;
+    for(const g of groups){
+      if(!g?.review)continue;
+      const prior=previousReview(groups,g);
+      if(!prior)continue;
+      const lesson=advice(g.review,[],prior)?.lesson;
+      if(lesson?.transition && (!best || lesson.transition.rank>best.lesson.transition.rank))best={g,lesson};
+    }
+    return best;
+  }
+  function flowCard(best,jump){
+    if(!best)return null;
+    const {g,lesson}=best;
+    const card=element('section','','flow-highlight');
+    const main=element('div');
+    main.append(element('h3','이번 판의 선택 · '+lesson.title),changes(lesson.transition),element('p',lesson.action));
+    card.append(main,button(g.stage+' 코칭 보기 ›',()=>jump(g)));
+    return card;
+  }
   function review(target,round,source,context,brief,comparePatch='') {
+    round={...round,state:round?.state||{}};
     currentReview=[target,round,source,context,brief,comparePatch];
     refresh();
     const stored=String(source?.patch || round.reviewPatch || '').toLowerCase();
-    const valid=!!catalog && [catalog.patchAtSync,feed?.patch].filter(Boolean).includes(stored)
+    const samePatch=!round.reviewPatch || stored===String(round.reviewPatch).toLowerCase();
+    const valid=samePatch && !!catalog && [catalog.patchAtSync,feed?.patch].filter(Boolean).includes(stored)
       && (!round.catalogRevision || round.catalogRevision===catalog.dataRevision);
     const available=valid?live(feed,catalog,today(),patches):[];
     const variant=available.length && stored!==feed.patch;
@@ -479,14 +527,9 @@ const Lessons = (() => {
         button('내 수치로 다시 계산',()=>open('economy',{})));
       return;
     }
-    if(variant){
-      target.append(element('p',scenario?'가정 비교 중 · 실제 기록은 '+stored+'예요.':
-        '기록에는 '+stored+'까지만 남아 있어 세부 패치별 덱 추천은 보류했어요.','lesson-note'),
-        button(scenario?'원래 기록으로 보기':feed.patch.toUpperCase()+' 기준으로 비교',
-          ()=>review(target,round,source,context,brief,scenario?'':feed.patch)));
-    }
-    const own=round.boards.own;
-    const augmented={...own,units:own.units.map(u=>({...u,cost:context?.units?.get(u.unitId)?.cost}))};
+    const own=round.boards?.own;
+    const units=Array.isArray(own?.units)?own.units.filter(Boolean):[];
+    const augmented={...own,units:units.map(u=>({...u,cost:context?.units?.get(u.unitId)?.cost}))};
     const result=advice({...round,boards:{...round.boards,own:augmented}},decks,source?.previousReview,{
       patch, verified:valid && !!decks.length && patch===feed?.patch &&
         feed.revision===edition.notesRevision && String(catalog.set)==='19',
@@ -504,7 +547,13 @@ const Lessons = (() => {
     }
     if(!result) return;
     const {options,budget,damage,health,reason,move}=result;
+    if(scenario)target.append(element('p','가정 비교 중 · 실제 기록은 '+stored+'예요.','lesson-note'));
     if(result.lesson) target.append(lessonPanel(result.lesson));
+    if(variant){
+      if(!scenario)target.append(element('p','기록에는 '+stored+'까지만 남아 있어 세부 패치별 덱 추천은 보류했어요.','lesson-note'));
+      target.append(button(scenario?'원래 기록으로 보기':feed.patch.toUpperCase()+' 기준으로 비교',
+        ()=>review(target,round,source,context,brief,scenario?'':feed.patch)));
+    }
     const heading=element('h2',scenario?patch.toUpperCase()+' 가정 비교':'이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
@@ -782,6 +831,6 @@ const Lessons = (() => {
     byId('lesson-open').addEventListener('click',()=>open('basics'));
     byId('lesson-decks').addEventListener('click',()=>open('decks'));
   }
-  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics,live,review,advice,eligibleVideos,healthInfo};
+  return {mount,open,catalogChanged,patchesChanged,select,compare,rank,edition,sources,basics,live,review,advice,eligibleVideos,healthInfo,highlight,flowCard};
 })();
 if(typeof module!=='undefined') module.exports=Lessons;
