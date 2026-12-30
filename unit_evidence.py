@@ -140,9 +140,18 @@ def audio_events(logs, record, ids):
                         continue
                     unit = ALIASES.get(match[2], match[2])
                     if unit in ids:
-                        when = datetime.strptime(text[1:23], '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
-                        events.append((when.timestamp(), event[1].split('.')[-1], match[1], unit))
-        except (OSError, ValueError):
+                        # The string prefilter is only second-precise. Never
+                        # borrow events from the unrecorded part of that second.
+                        if text[24:25] != ']':
+                            continue
+                        try:
+                            when = datetime.strptime(text[1:24], '%Y.%m.%d-%H.%M.%S:%f').replace(tzinfo=timezone.utc)
+                            timestamp = when.timestamp()
+                        except (ValueError, OSError, OverflowError):
+                            continue
+                        if start <= timestamp <= end:
+                            events.append((timestamp, event[1].split('.')[-1], match[1], unit))
+        except OSError:
             continue
         if events:
             return events

@@ -59,6 +59,20 @@ class RecognitionTests(unittest.TestCase):
             self.assertEqual(events,[(datetime(2026,12,20,4,11,1,500000,tzinfo=timezone.utc).timestamp(),
                                       'Spell','87654','DA_Ziggs19')])
 
+    def test_bad_log_line_and_fractional_recording_boundaries(self):
+        match = dict(started='2026-12-20T04:00:00.500+00:00',ended='2026-12-20T04:35:00.500+00:00')
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder)/'TFT.log'
+            stamps = ('04.00.00:499','04.00.00:500','04.10.70:000','04.10.00:5009',
+                      '04.35.00:500','04.35.00:501')
+            log.write_text(''.join(
+                f'[2026.12.20-{s}][ 23]TFT: [Client] TFTAudioEventSubsystem: '
+                'Trigger[Audio.Event.VO.Unit.Spell] Actor[TFTCharacter_1 {DA_Ziggs19}]\n'
+                for s in stamps),encoding='ascii')
+            os.utime(log,(units.times(match)[1],)*2)
+            events = units.audio_events(Path(folder),match,self.roster)
+            self.assertEqual(tuple(e[0] for e in events),units.times(match))
+
     def test_bench_and_later_opponent_spell_are_excluded(self):
         panel = dict(DA_Frontman19=2, DA_Illbeats19=1, DA_OceanSong19=1, DA_Arcanist19=1,
                      DA_GlitterBomb19=1, DA_Swiftstriker19=1)
