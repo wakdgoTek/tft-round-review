@@ -317,6 +317,11 @@ const RecordingView = (() => {
   };
   let match;
   let activeIndex;
+  // Follow only an untouched automatic placeholder, never a manual selection.
+  let waitingForReview=false;
+  const stayOnRound=()=>{waitingForReview=false;};
+  report.addEventListener('pointerdown',stayOnRound,true);
+  report.addEventListener('keydown',stayOnRound,true);
   let issues=new Map();
   let unitKey, unitRequest;
   function workLabel(id) {
@@ -838,7 +843,14 @@ const RecordingView = (() => {
     return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
   }
 
+  function openInitial(round){
+    if(!round)return;
+    waitingForReview=!!match.autoPending && !round.review;
+    showRound(round,false);
+  }
+
   function showRound(round, focus = true, openCoaching = false, wearerCheck = null) {
+    if(focus)stayOnRound();
     activeIndex = round.index;
     displayVersion = roundVersion(round);
     const selectedMatch = match;
@@ -1165,6 +1177,7 @@ const RecordingView = (() => {
       !activeFilter || MatchSummary.result(round)===activeFilter;
   }
   function filterRounds(filter,select=false) {
+    if(select)stayOnRound();
     const leaving=activeFilter==='check' && filter!=='check';
     activeFilter=filter;
     const list=byId('recording-rounds');
@@ -1232,6 +1245,7 @@ const RecordingView = (() => {
       report.replaceChildren(element('p',message,'empty'));
     }
     match=null;
+    stayOnRound();
     unitKey=unitRequest=activeIndex=detailScope=detailRetry=null;
     displayVersion=listVersion='';
     resetFilter();
@@ -1289,6 +1303,7 @@ const RecordingView = (() => {
       detailScope=scope;
       if (switched) {
         activeIndex = null;
+        stayOnRound();
         resetFilter();
         if (data.status === 'recording' && report.querySelector('.recording-evidence,.archive-navigation'))
           report.replaceChildren(element('p', '경기 기록 중입니다. 종료 후 복기를 확인하세요.', 'empty'));
@@ -1299,13 +1314,14 @@ const RecordingView = (() => {
       check.hidden=!issues.size;
       check.setAttribute('aria-label','기록 점검 '+issues.size+'구간');
       if(!issues.size && activeFilter==='check')activeFilter='';
-      const highlight = match.groups.find(r => r.review?.coachFocus);
+      const {initial,highlight} = match.status==='recording'?{}:MatchSummary.reviewStart(match.groups);
       const focus = byId('coach-focus');
       focus.hidden = !highlight;
+      focus.onclick = null;
       if (highlight) {
-        focus.textContent = '추천 ' + highlight.stage;
-        focus.title = '먼저 볼 라운드 열기';
-        focus.onclick = () => showRound(highlight);
+        focus.textContent = highlight.g.stage + ' · ' + highlight.title;
+        focus.title = '먼저 볼 라운드 열기 · ' + focus.textContent;
+        focus.onclick = () => showRound(highlight.g);
       }
       const labeled = match.groups.filter(r => r.stage);
       const missing = match.groups.length-labeled.length;
@@ -1371,9 +1387,14 @@ const RecordingView = (() => {
       }
       filters.hidden=!match.groups.length;
       if(match.groups.length) filterRounds(activeFilter);
-      if (!activeIndex && (report.querySelector('.empty') || (switched && report.querySelector('.recording-evidence,.archive-navigation'))) && match.status !== 'recording') {
-        const initial = highlight || match.groups.find((r) => r.review?.factors?.length) || match.groups.find((r) => r.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
-        if (initial) showRound(initial, false);
+      if(waitingForReview && !match.autoPending){
+        stayOnRound();
+        if(highlight && match.status==='complete' && !document.querySelector('dialog[open]') &&
+            report.querySelector('.recording-evidence,.archive-navigation')){
+          showRound(highlight.g,false);
+        }
+      }else if (!activeIndex && (report.querySelector('.empty') || (switched && report.querySelector('.recording-evidence,.archive-navigation'))) && match.status !== 'recording') {
+        openInitial(initial);
       }
       const active = match.groups.find((round) => round.index === activeIndex);
       if (active && report.querySelector('.recording-evidence,.archive-navigation') &&
@@ -1424,8 +1445,8 @@ const RecordingView = (() => {
     if(!await showMatch())return;
     if (match?.id !== matchSelect.value || match.status === 'recording' ||
         (activeIndex && report.querySelector('.recording-evidence,.archive-navigation'))) return;
-    const round = match.groups.find(r => r.review?.coachFocus) || match.groups.find(r => r.review?.factors?.length) || match.groups.find((entry) => entry.review) || match.groups.find((r) => r.error) || match.groups.find((r) => r.stage) || match.groups[0];
-    if (round) showRound(round, false);
+    const {initial:round} = MatchSummary.reviewStart(match.groups);
+    openInitial(round);
   }
   const dialog = byId('capture-zoom');
   const zoomImage = byId('zoom-image');

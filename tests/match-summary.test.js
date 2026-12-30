@@ -171,7 +171,9 @@ test('a late first recording needs consistent opening readings to claim a streak
       {review:{...g.review,factors:[{captureNumber:2}]}}]){
     const result=analyze([{...g,...change}]);
     assert.equal(result.wins,1);
-    assert.equal(result.key[0].title,'마지막 승패 기록');
+    // The verdict stays on the timeline but this is not a recommended replay.
+    assert.equal(result.rounds.length,1);
+    assert.deepEqual(result.key,[]);
   }
   assert.equal(JSON.stringify(g),before);
 });
@@ -407,6 +409,55 @@ function fight(index,stage,verdict,state={}){
     review:{verdict,state:{stage,...state},factors:[{captureNumber:1}],
       perspectives:[{number:1,view:'내 실제 교전',visibleStage:stage}]}};
 }
+
+test('the first review, shortcut and key rounds reject a stale focus without losing manual navigation',()=>{
+  const {reviewStart}=require('../match-summary.js');
+  for(const provider of ['cloud','local','openai']){
+    const loss=fight(1,'3-1','패배'), next=fight(2,'3-2','패배');
+    loss.review.analysisProvider=next.review.analysisProvider=provider;
+    loss.review.coachFocus=true;
+    loss.review.factors[0].title='전열 조정';
+    const r=loss.review;
+    const good=reviewStart([loss,next]);
+    assert.equal(good.initial,loss);
+    assert.deepEqual(good.highlight,{g:loss,title:'전열 조정'});
+    for(const bad of [
+      {...loss,reviewFailed:true}, {...loss,captureUnavailable:true}, {...loss,error:'failed'},
+      {...loss,captureGaps:[{after:2,seconds:7}]}, {...loss,unreadableFrames:['opening']},
+      {...loss,streakEstimate:{verdict:'패배'}}, {...loss,compactShopFrames:['opening']},
+      {...loss,review:{...r,viewBlocked:true}}, {...loss,review:{...r,perspectives:[]}},
+      {...loss,review:{...r,factors:[]}}, {...loss,review:{...r,state:{stage:'4-1'}}},
+      {...loss,review:{...r,perspectives:[{number:1,view:'정찰'}]}},
+      {...loss,reviewFrames:['opening','first'],review:{...r,perspectives:[
+        ...r.perspectives,{number:2,view:'정찰'}]}}
+    ]){
+      const groups=[bad,next], saved=JSON.stringify(groups);
+      const {initial,highlight}=reviewStart(groups);
+      assert.equal(initial,next);
+      assert.deepEqual(highlight,{g:next,title:'첫 패배 기록'});
+      assert.deepEqual(analyze(groups).rounds,groups);
+      assert.deepEqual(analyze(groups).key,[highlight]);
+      assert.equal(JSON.stringify(groups),saved);
+      assert.equal(reviewStart([bad]).highlight,undefined);
+    }
+  }
+});
+
+test('choose a verified turning point over a held outcome and keep a usable board when it is all we have',()=>{
+  const {reviewStart}=require('../match-summary.js');
+  const unclear=fight(1,'2-3','판단 보류'), win=fight(2,'3-1','승리'), loss=fight(3,'3-2','패배');
+  Object.assign(unclear.review,{analysisProvider:'cloud',coachFocus:true});
+  Object.assign(loss.review,{streak:'3연승',streakReadings:{first:3,opening:3}});
+  const before=JSON.stringify(unclear);
+  assert.deepEqual(reviewStart([unclear,win,loss]),{initial:loss,highlight:{g:loss,title:'3연승 후 패배'}});
+  assert.deepEqual(reviewStart([unclear]),{initial:unclear,highlight:undefined});
+  assert.equal(JSON.stringify(unclear),before);
+  assert.equal(reviewStart([]).initial,undefined);
+  assert.equal(reviewStart([game(1,'2-1','승리')]).highlight,undefined);
+  for(const extra of [{...loss,index:10},{...loss,stage:'2-6'}]){
+    assert.equal(reviewStart([unclear,win,loss,extra]).initial,win);
+  }
+});
 
 test('growth drills require an unambiguous, usable fight even when a cached loss matches',()=>{
   const {progress}=require('../match-summary.js');

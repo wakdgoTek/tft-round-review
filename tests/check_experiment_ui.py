@@ -578,6 +578,77 @@ def check_recognition_refresh(browser, folder):
         assert not errors, errors
 
 
+def check_first_fight(browser, folder):
+    """An old coach flag must not re-promote a scout when opening a saved match."""
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='focus', started='2026-01-02T00:00:00Z', status='complete', rounds=2)
+        groups = []
+        for i, view in enumerate(['정찰', '내 실제 교전'], 1):
+            stage = f'3-{i}'
+            review = dict(sample, state=dict(sample['state'], stage=stage), verdict='패배',
+                          analysisProvider='cloud', coachFocus=i == 1,
+                          perspectives=[dict(number=1, view=view, visibleStage=stage)],
+                          factors=[dict(sample['factors'][0], captureNumber=1)])
+            groups.append(dict(index=i, stage=stage, frames=['opening'], reviewFrames=['opening'], review=review))
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='cloud')))
+        p.route('**/api/recordings/focus', lambda route: route.fulfill(json=dict(meta, groups=groups, archived=True)))
+        p.evaluate("()=>RecordingView.open('focus')")
+        selected = p.locator('#recording-rounds [aria-pressed="true"]')
+        focus = p.locator('#coach-focus')
+        expect(selected).to_have_attribute('data-index','2')
+        expect(focus).to_be_visible()
+        expect(focus).to_contain_text('3-2')
+        expect(focus).to_contain_text('패배')
+        button(p,'경기 요약').click()
+        expect(p.locator('.key-rounds [data-index="2"]')).to_contain_text('패배')
+        expect(p.locator('.key-rounds [data-index="1"]')).to_have_count(0)
+        # Retain the original view in the timeline, with a working route back.
+        p.locator('#recording-rounds [data-index="1"]').click()
+        expect(selected).to_have_attribute('data-index','1')
+        expect(p.locator('#report .report-head')).to_contain_text('3-1 라운드')
+        focus.click()
+        expect(p.locator('#report .report-head')).to_contain_text('3-2 라운드')
+        assert not errors, errors
+
+
+def check_ready_fight(browser, folder):
+    """An untouched placeholder can follow completion. A user's pick stays put."""
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='finishing', started='2026-01-02T00:00:00Z', status='complete',
+                    rounds=3, autoPending=True, analyzed=0)
+        groups = [dict(index=i, stage=stage, frames=[], review=None)
+                  for i,stage in enumerate(('1-1','2-1','2-2'),1)]
+        p.route('**/api/recordings', lambda route: route.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='cloud')))
+        p.route('**/api/recordings/*', lambda route: route.fulfill(json=dict(meta,groups=groups)))
+        selected = p.locator('#recording-rounds [aria-pressed="true"]')
+        for manual in (True,False):
+            meta.update(id='picked' if manual else 'untouched', autoPending=True, analyzed=0)
+            for g in groups:
+                g.update(review=None,frames=[],reviewFrames=[])
+            p.evaluate("id=>RecordingView.open(id)",meta['id'])
+            expect(selected).to_have_attribute('data-index','1')
+            if manual:
+                p.locator('#recording-rounds [data-index="2"]').click()
+            meta.update(autoPending=False,analyzed=3)
+            for g in groups:
+                stage=g['stage']
+                review=dict(sample, state=dict(sample['state'],stage=stage), verdict='패배',
+                            analysisProvider='cloud',coachFocus=g['index']==3,
+                            perspectives=[dict(number=1,view='내 실제 교전',visibleStage=stage)],
+                            factors=[dict(sample['factors'][0],captureNumber=1)])
+                g.update(review=review, frames=['opening'],reviewFrames=['opening'])
+            p.evaluate("id=>RecordingView.open(id)",meta['id'])
+            expect(p.locator('#coach-focus')).to_contain_text('2-2')
+            expect(selected).to_have_attribute('data-index','2' if manual else '3',timeout=1200)
+        assert not errors, errors
+
+
 def check_growth_comparison(browser, folder):
     errors = []
     with session(browser, folder, errors) as p:
@@ -2071,6 +2142,8 @@ if __name__ == '__main__':
             check_detail_retry(browser,folder/'detail-retry')
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
+            check_first_fight(browser, folder / 'first-fight')
+            check_ready_fight(browser, folder / 'ready-fight')
             check_growth_comparison(browser, folder / 'growth')
             check_turn_comparison(browser, folder / 'turn')
             check_streak_comparison(browser, folder / 'streak')

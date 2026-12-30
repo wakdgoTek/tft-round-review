@@ -120,8 +120,30 @@ const MatchSummary = (() => {
     const losses=list.filter(g=>result(g)==='패배').length;
     return {wins,losses,unknown:list.length-wins-losses};
   }
+  // A saved coach flag only ranks usable evidence. It cannot certify a
+  // viewpoint, undo a failed reanalysis or resolve a reused round number.
+  function usableFight(groups,g,forHighlight=false){
+    const r=g.review;
+    if(!r || !/^[2-9]-[12356]$/.test(g.stage) || r.viewBlocked || g.captureUnavailable ||
+       g.error || g.reviewFailed || g.streakEstimate ||
+       (g.captureGaps!=null && (!Array.isArray(g.captureGaps) || g.captureGaps.length)) ||
+       groups.filter(other=>other.stage===g.stage).length!==1)return false;
+    if(g.index!=null && (!Number.isSafeInteger(g.index) || g.index<1 ||
+       groups.filter(other=>other.index===g.index).length!==1))return false;
+    if(/^[1-9]-[1-9]$/.test(r.state?.stage) && r.state.stage!==g.stage)return false;
+    const modern=['local','cloud'].includes(r.analysisProvider);
+    // Old outcome-only summaries have no frame references to validate.
+    if(!modern && !r.factors?.length && !r.perspectives?.length)return true;
+    if(!Array.isArray(r.factors) || !evidenceFrame(g,r.factors[0]?.captureNumber))return false;
+    if(!forHighlight)return true;
+    // The headline covers the whole round. A growth cell only links a
+    // specific checked frame, which can be safe even in a mixed review.
+    return Array.isArray(r.perspectives) && r.perspectives.length>0 &&
+      r.perspectives.every(v=>v && v.view!=='정찰' && (!v.visibleStage || v.visibleStage===g.stage));
+  }
   function analyze(groups){
     const rounds=groups.filter(combat);
+    const observed=rounds.filter(g=>['승리','패배'].includes(g.review?.verdict) && usableFight(groups,g,true));
     const segments=['초반','중반','후반'].map((title,i)=>{
       const list=rounds.filter(g=>{
         const stage=Number(g.stage.split('-')[0]);
@@ -138,26 +160,36 @@ const MatchSummary = (() => {
     const study=typeof module!=='undefined' && module.exports && typeof require==='function'
       ?require('./lesson-playbook.js'):typeof LessonPlaybook!=='undefined'?LessonPlaybook:null;
     const streaks=new Map();
-    if(study)for(const g of rounds){
+    if(study)for(const g of observed){
       const r=g.review;
-      if(!r?.streak || !['승리','패배'].includes(r.verdict) || g.streakEstimate ||
-          g.error || g.reviewFailed || g.captureUnavailable || r.viewBlocked || study.unreliable(r) ||
-          (r.state?.stage && r.state.stage!==g.stage) ||
+      if(!r.streak || study.unreliable(r) || (r.state?.stage && r.state.stage!==g.stage) ||
           [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames]
             .some(v=>v!=null && (!Array.isArray(v)||v.length)))continue;
-      if(['local','cloud'].includes(r.analysisProvider) && !evidenceFrame(g,r.factors?.[0]?.captureNumber))continue;
       streaks.set(g,study.verifiedStreak(r,previousReview(groups,g)));
     }
     for(const [after,before] of [['패배','승'],['승리','패']]){
       const pattern=new RegExp('^(\\d+)연'+before+'$');
       const amount=g=>Number(pattern.exec(streaks.get(g)||'')?.[1]||0);
-      const g=rounds.filter(r=>result(r)===after && amount(r)>=2).sort((a,b)=>amount(b)-amount(a))[0];
+      const g=observed.filter(r=>result(r)===after && amount(r)>=2).sort((a,b)=>amount(b)-amount(a))[0];
       if(g)choose(g,amount(g)+'연'+before+' 후 '+after);
     }
-    choose(rounds.find(g=>g.review?.coachFocus),'AI 추천');
-    choose(rounds.find(g=>result(g)==='패배'),'첫 패배 기록');
-    choose([...rounds].reverse().find(g=>['승리','패배'].includes(result(g))),'마지막 승패 기록');
+    const focus=observed.find(g=>g.review.coachFocus===true && g.review.factors?.length);
+    const drill=focus?.review.factors?.[0]?.title;
+    choose(focus,['전열 조정','첫 타깃 확인','후열 분산','측면 보호'].includes(drill)?drill:'코칭 추천');
+    choose(observed.find(g=>result(g)==='패배'),'첫 패배 기록');
+    choose(observed.at(-1),'마지막 승패 기록');
     return {rounds,segments,key,...count(rounds)};
+  }
+  function reviewStart(groups){
+    const {rounds,key}=analyze(groups);
+    const direct=key.filter(k=>k.g.review.factors?.length);
+    const highlight=direct.find(k=>k.g.review.coachFocus===true) || direct[0];
+    // A good board with no verdict is still worth opening, but should not
+    // be presented as a confirmed turning point or a win/loss recommendation.
+    const initial=highlight?.g || rounds.find(g=>g.review?.factors?.length && usableFight(groups,g,true)) ||
+      key[0]?.g || groups.find(g=>g.review && !g.review.viewBlocked && !g.reviewFailed && !g.error) ||
+      groups.find(g=>g.review) || groups.find(g=>g.error) || groups.find(g=>g.stage) || groups[0];
+    return {initial,highlight};
   }
   const middleStages=[3,4].flatMap(stage=>pvpSlots.map(n=>stage+'-'+n));
   function usableSummary(m){
@@ -165,20 +197,9 @@ const MatchSummary = (() => {
       /^[WL-]{10}$/.test(m.midgame) && m.midgame.replaceAll('-','').length>=3;
   }
   function currentRound(groups,stage,outcome){
-    const rows=groups.filter(g=>g.stage===stage);
-    if(rows.length!==1 || outcome==='-')return null;
-    const g=rows[0], review=g.review;
-    if(!review || review.viewBlocked || g.error || g.reviewFailed || g.captureGaps?.length || g.captureUnavailable ||
-       g.streakEstimate || review.verdict!==(outcome==='W'?'승리':'패배'))return null;
-    // The growth card opens a round by index. A reused index can point at a
-    // different fight even when the cached stage and verdict still agree.
-    if(g.index!=null && (!Number.isSafeInteger(g.index) || g.index<1 ||
-       groups.some(other=>other!==g && other.index===g.index)))return null;
-    const capture=review.factors?.[0]?.captureNumber;
-    if(['local','cloud'].includes(review.analysisProvider)){
-      if(!Array.isArray(review.factors) || !evidenceFrame(g,capture))return null;
-    }else if(capture && frameWarnings(g).has(g.reviewFrames?.[capture-1]))return null;
-    return g;
+    const g=groups.find(g=>g.stage===stage);
+    return g && outcome!=='-' && g.review?.verdict===(outcome==='W'?'승리':'패배') &&
+      usableFight(groups,g)?g:null;
   }
   // A comparison needs two real fight views. Never filter or sort the
   // source groups first: an intervening unidentified group breaks the pair.
@@ -630,7 +651,7 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
+  return {analyze,make,result,checks,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
     opponentRecord,showOpponentRecord};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;
