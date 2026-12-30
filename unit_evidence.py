@@ -197,24 +197,36 @@ def infer_roster(roster, counts, owned, casting, previous, visible):
     return stable | casting, best | casting
 
 
-def identify_teams(roster, panel, events, start, end, previous, visible):
+def _combat_actors(events, start, end):
+    """Use the same camera cutoff for ownership and spell attribution."""
+    cutoff = min(start+2, end)
     known = {}
-    bought = {}
+    casts, victories = set(), set()
     for t, kind, actor, unit in events:
-        if t > start+2:
-            break
-        if kind in ('Purchase', '2Star', '3Star', 'UnitCombatVictory'):
-            key = actor, unit
+        if t > end:
+            continue
+        key = actor, unit
+        if t >= start-1 and kind == 'Spell':
+            casts.add(key)
+        elif t >= start-1 and kind == 'UnitCombatVictory':
+            # An in-fight victory cue can corroborate a known ally. Alone
+            # it cannot establish a side or an opponent's cast.
+            victories.add(key)
+        elif t <= cutoff and kind in ('Purchase', '2Star', '3Star', 'UnitCombatVictory'):
             known[key] = max(known.get(key, 1), int(kind[0]) if kind.endswith('Star') else 1)
-            bought[unit] = max(bought.get(unit, 0), known[key])
-    live = {(actor, unit) for t, kind, actor, unit in events if start-1 <= t <= end and
-            kind in ('Spell', 'UnitCombatVictory')}
-    friendly = {u for a, u in live if (a, u) in known}
+    return known, casts, victories, (casts - victories).difference(known)
+
+
+def identify_teams(roster, panel, events, start, end, previous, visible):
+    known, casts, victories, opponents = _combat_actors(events, start, end)
+    bought = {}
+    for (_, unit), rank in known.items():
+        bought[unit] = max(bought.get(unit, 0), rank)
+    friendly_casts = {u for a, u in casts if (a, u) in known}
+    friendly = friendly_casts | {u for a, u in victories if (a, u) in known}
     allies, potential = infer_roster(roster, panel, bought, friendly, previous, visible)
     rivals = set()
-    for a, unit in live:
-        if (a, unit) in known:
-            continue
+    for _, unit in opponents:
         fits = set(roster[unit]['traits']).issubset(panel)
         if unit in friendly or (not fits and len(panel) >= 3 and unit not in potential
                                 and (len(panel) < 9 or unit not in bought)):
@@ -222,11 +234,10 @@ def identify_teams(roster, panel, events, start, end, previous, visible):
         elif unit in potential and unit not in friendly and fits:
             allies.add(unit)
     def entry(unit):
-        direct = unit in friendly
-        status = '스킬·보유 기록' if direct else '특성·보유 기록' if unit in bought else '특성 조합'
+        status = ('스킬·보유 기록' if unit in friendly_casts else '승리·보유 기록' if unit in friendly
+                  else '특성·보유 기록' if unit in bought else '특성 조합')
         result = dict(id=unit, source=status)
-        stars = max([known.get((a, u), 1) for a, u in live if u == unit] or [1])
-        stars = max(stars, bought.get(unit, 0))
+        stars = bought.get(unit, 0)
         if stars > 1:
             result['stars'] = stars
         return result
@@ -939,10 +950,8 @@ def augment_patch(image):
 
 
 def opponent_casts(events, start, end):
-    owned = {(actor, uid) for t, kind, actor, uid in events
-             if t <= start+2 and kind in ('Purchase', '2Star', '3Star', 'UnitCombatVictory')}
-    return {(actor, uid) for t, kind, actor, uid in events
-            if start-1 <= t <= end and kind == 'Spell' and (actor, uid) not in owned}
+    _, _, _, opponents = _combat_actors(events, start, end)
+    return opponents
 
 
 GLOVES = gear_evidence.GLOVES
@@ -1026,16 +1035,22 @@ def exact_loadout(row, boards, excluded):
 def restore_casts(rows, targets, boards):
     # Collect from original spell observations only. Never chain guesses.
     proposals = []
-    for row, target in zip(rows, targets):
+    unique = []
+    for row in rows:
+        casts = set(row.get('_casts', ()))
+        counts = Counter(uid for _, uid in casts)
+        unique.append({(a, uid) for a, uid in casts if counts[uid] == 1})
+    for row, target, actors in zip(rows, targets, unique):
         if 1 in row.get('confirmed', ()):
             continue
         seen = {u['id'] for team in row['teams'] for u in team}
         missing = set()
-        for actor, uid in row.get('_casts', ()):
+        for actor, uid in actors:
             if uid in seen or (target is not None and not any(u['id'] == uid for u in boards[target])):
                 continue
-            for other, rival in zip(rows, targets):
-                if (other is row or (actor, uid) not in other.get('_casts', ())
+            for other, rival, witnesses in zip(rows, targets, unique):
+                if (not row.get('stage') or not other.get('stage') or row['stage'] == other['stage']
+                        or (actor, uid) not in witnesses
                         or (target is not None and rival is not None and target != rival)):
                     continue
                 if (any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in other['teams'][1])
@@ -2001,6 +2016,73 @@ def compatible_cache(existing, record, cache):
         return False
 
 
+def retain_review_candidates(record, existing, result, data, cache):
+    """Keep display-only leads when refreshing after TFT has rotated its log.
+
+    Old roster entries lack actor provenance. Never restore them as casts,
+    names, or point suggestions consumed by the recognition pipeline.
+    """
+    if not existing or record.get('recoveredEnd') or record.get('status') != 'complete':
+        return
+    try:
+        if (existing.get('version') != data['dataVersion'] or existing.get('patch') != data['patchAtSync']
+                or not data.get('dataRevision') or existing.get('catalogRevision') != data['dataRevision']
+                or existing.get('indices') != result['indices']
+                or not result.get('evidenceKey') or existing.get('evidenceKey',result['evidenceKey']) != result['evidenceKey']
+                or ('evidenceKey' not in existing and not compatible_cache(existing,record,cache))):
+            return
+        roster = {u['id']: u['stats'] for u in data['units']}
+        import lineup_review
+        for group in record['groups']:
+            key = str(group['index'])
+            before, row = existing['groups'].get(key), result['groups'].get(key)
+            if not before or not row or group.get('error') or group.get('reviewFailed'):
+                continue
+            past, now = before['gear'], row['gear']
+            frame = now['capture']
+            slot = combat_slot(group,frame)
+            if (before['stage'] != row['stage'] or row['stage'] != group['stage']
+                    or before['index'] != row['index'] or row['index'] != group['index']
+                    or before['bars'] != row['bars'] or past['capture'] != frame or past['aspect'] != now['aspect']
+                    or not slot or not verified_opening(group,slot) or blocked_followup(group,slot)
+                    or 1 in row.get('confirmed',()) or 1 in before.get('confirmed',())):
+                continue
+            direct = {u['id'] for u in before['teams'][1] if u.get('source') == '교전 스킬 추정'
+                      and not u.get('manualName') and not u.get('frame')}
+            taken = {u['id'] for u in row['teams'][1]}
+            taken.update(h['unitId'] for h in now['holders'] if h.get('unitId') and h['team']==1)
+            for field in ('bodyMatches','positionMatches'):
+                taken.update(m['id'] for m in row.get(field,()) if m['team']==1)
+            for marker in lineup_review.markers(row,1):
+                h, p = marker.holder, marker.point
+                if (marker.name or marker.hints or not marker.items or p.get('bannerOverlap')
+                        or h.get('manualGear') or h.get('manualName') or h.get('bannerOverlap')
+                        or any(m.get('fromResult') for m in h['items'])
+                        or type(h.get('openingMana')) is not int or not 0 <= h['openingMana'] <= 100):
+                    continue
+                def same(v):
+                    return v['team']==1 and opening_mana.same_point(p,v['x'],v['y'],now['aspect'])
+                racks = [v for v in past['holders'] if same(v)]
+                if len(racks)!=1 or lineup_review.items_of(racks[0]) != marker.items:
+                    continue
+                old = racks[0]
+                if (old.get('unitId') or old.get('frame') or old.get('manualGear') or old.get('manualName')
+                        or old.get('bannerOverlap') or any(m.get('fromResult') for m in old['items'])
+                        or (old['x'],old['y']) != (p['x'],p['y'])):
+                    continue
+                previous = [q for q in past.get('points',()) if same(q)]
+                if len(previous)>1 or previous and (previous[0].get('frame') or previous[0].get('bannerOverlap')
+                        or (previous[0]['x'],previous[0]['y']) != (p['x'],p['y'])):
+                    continue
+                prior = set(previous[0].get('reviewCandidates',())) if previous else set()
+                candidates = sorted(uid for uid in (direct | prior) - taken if uid in roster and
+                    enemy_vision.shape_fits(roster[uid],p['y'],h['openingMana']/100))
+                if 0 < len(candidates) <= 3:
+                    p['reviewCandidates'] = candidates
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return  # Incomplete legacy observations must never block a fresh review.
+
+
 def cached(recorder, identifier, data, snapshot_only=False):
     """A sidecar leaves earlier reviews and any manual corrections untouched."""
     if not data or not recorder:
@@ -2064,6 +2146,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
                 return {}
             result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint, evidenceKey=key,
                           patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
+            retain_review_candidates(record, existing, result, data, cache)
             write_json(cache, result)
             if study:
                 result = dict(result, _study=study)

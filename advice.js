@@ -966,8 +966,11 @@ const GearAdvice = (() => {
       Math.abs(p.y-piece.point.y)<.006;
     // lookup checks for one anchor, not for two bars pointing at that anchor.
     const points=observed.points.filter(near), point=points[0];
-    if(points.length!==1 || !valid(point) || lookup(team,point)!==index ||
-        !Array.isArray(point.suggestions) || !point.suggestions.length)return [];
+    if(points.length!==1 || !valid(point) || lookup(team,point)!==index)return [];
+    const hints=Array.isArray(point.suggestions)?point.suggestions:[];
+    const prior=team===1 && !hints.length && !point.bannerOverlap && Array.isArray(point.reviewCandidates)
+      && point.reviewCandidates.length<=3 ? point.reviewCandidates : [];
+    if(!hints.length && !prior.length)return [];
     const anchor=observed.holders[index], holder=holders[piece.entry];
     if(anchor){
       if(!Number.isInteger(piece.entry) || holder?.index!==piece.entry || holder.anchorIndex!==index ||
@@ -990,7 +993,18 @@ const GearAdvice = (() => {
           (seen[0].visibleStage && seen[0].visibleStage!==(row?.stage || review.state?.stage)))return [];
     }
     const suggestions=[];
-    for(const hint of point.suggestions){
+    if(prior.length && anchor && holder && views?.length && !Object.keys(changes).length &&
+       Number.isInteger(anchor.openingMana) && anchor.openingMana>=0 && anchor.openingMana<=100){
+      for(const id of new Set(prior)){
+        if(!units.has(id) || holders.some(h=>h.team===team && h.unit?.id===id) ||
+           row?.teams?.[team]?.some(u=>u.id===id) ||
+           [row?.bodyMatches,row?.positionMatches].some(ms=>ms?.some(m=>m.team===team && m.id===id)))continue;
+        const shared=observed.points.some(p=>p!==point && !p.frame && p.team===team &&
+          Array.isArray(p.reviewCandidates) && p.reviewCandidates.includes(id));
+        suggestions.push({id,basis:shared?'이전 명단·여러 칸 가능':'이전 명단·마나'});
+      }
+    }
+    for(const hint of hints){
       if(!current(hint) || !units.has(hint.id) || typeof hint.basis!=='string' || !hint.basis.trim() ||
           suggestions.some(v=>v.id===hint.id))continue;
       const {id,basis,peer}=hint;
@@ -1161,10 +1175,22 @@ const GearAdvice = (() => {
           select.setAttribute('aria-label',h.location+' 기물 지정');
           select.add(new Option('자동 · '+(units.get(h.unitId)?.label || h.location),''));
           select.add(new Option('이름 미확인으로 두기','?'));
-          for (const u of [...units.values()].sort((a,b)=>a.label.localeCompare(b.label,'ko'))) select.add(new Option(u.label,u.id));
+          const changed=!!changes[i]||!!changes['load:'+i]||anchors[i].items.some((_,j)=>changes[i+'-'+j]);
+          // Keep the board's evidence checks even when the wearer has no projected
+          // hex or saved portrait. Reordering options must never select a name.
+          const candidates=h.unit || changed ? [] : hints(h.team,{
+            entry:h.index,point:{x:h.x,y:h.y},items:h.items.map(m=>m.id)
+          }).slice(0,3);
+          for(const {id,basis} of candidates){
+            const option=new Option(units.get(id).label+' · 추정 후보 · '+basis,id);
+            option.dataset.wearerHint='true';
+            select.add(option);
+          }
+          for (const u of [...units.values()].sort((a,b)=>a.label.localeCompare(b.label,'ko'))) {
+            if(!candidates.some(hint=>hint.id===u.id))select.add(new Option(u.label,u.id));
+          }
           select.value=changes[i]||'';
           select.onchange=()=>{active=i; if(select.value) changes[i]=select.value;else delete changes[i];store();draw();};
-          const changed=!!changes[i]||!!changes['load:'+i]||anchors[i].items.some((_,j)=>changes[i+'-'+j]);
           if(changed){
             head.insertBefore(element('span','수정됨','gear-edited'),badges);
             const reset=element('button','자동 인식으로 복원','gear-reset');

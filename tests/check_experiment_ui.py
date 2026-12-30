@@ -230,6 +230,12 @@ def check_vault_crops(browser, folder):
         expect(p.locator('.rack-hints')).to_contain_text('공통 스킬·장비')
         expect(p.locator('.archived-equipment')).to_contain_text('장비 1개 일치')
         expect(p.locator('.open-rack')).to_have_count(0)
+        # The same read-only candidate survives the handoff to the gear tab
+        # without a photo, a projected hex, or an automatic selection.
+        wearer = p.locator('.gear-review .advice-edit select').first
+        expect(wearer).to_have_value('')
+        expect(wearer.locator('option').nth(2)).to_have_text(unit['label']+' · 추정 후보 · 공통 스킬·장비')
+        expect(wearer.locator('option[value="'+unit['id']+'"]')).to_have_count(1)
         p.get_by_role('button',name='이전 착용자',exact=True).click()
         expect(p.locator('.inspect-head .saved-portrait')).to_be_visible()
         assert len(unit_requests)==before+1
@@ -246,6 +252,7 @@ def check_vault_crops(browser, folder):
         expect(choice).to_have_text('위치 미확인')
         groups[1]['review']['perspectives'][0]['view']='정찰'
         check_choice('위치 미확인')
+        expect(wearer.locator('option[data-wearer-hint]')).to_have_count(0)
         groups[1]['review']['perspectives'][0]['view']='내 실제 교전'
         peer['gear']['holders'][0]['comparison']['capture']=2
         check_choice('위치 미확인')
@@ -1094,7 +1101,7 @@ def check_rematch_evidence(page):
           delete rack.rearCheck;
           rack.comparison={...point,index:6,stage:'4-2',sharedItems:1,currentMana:0,openingMana:0};
           shot.gear.points[0].suggestions=mode==='three'
-            ? Array.from(units.keys()).slice(0,3).map(id=>({id,basis:'명단·마나'}))
+            ? [id,...Array.from(units.keys()).slice(0,4)].map(id=>({id,basis:'명단·마나'}))
             : [{id,basis:'공통 스킬·장비',peer:6}];
           const image=(n,index)=>['blocked','three'].includes(mode) && index ? null :
             mode==='broken' && index ? '/api/recordings/synthetic/6/last.jpg' : source.image(n,index);
@@ -1200,6 +1207,11 @@ def check_rematch_evidence(page):
     tile = page.locator('.arena-grid .enemy .occupied').first
     page.evaluate('window.showHint("linked")')
     tile.click()
+    wearer = page.locator('#report .gear-review .advice-edit select').first
+    suggested = wearer.locator('option[data-wearer-hint]')
+    expect(suggested).to_have_count(1)
+    proposed_id = suggested.first.get_attribute('value')
+    expect(wearer).to_have_value('')
     expect(tile.locator('.local-face')).to_have_count(0)
     expand.click()
     pick = modal.locator('.original-pick')
@@ -1210,6 +1222,8 @@ def check_rematch_evidence(page):
     assert modal.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight')
     pick.click()
     expect(tile).to_have_attribute('title',re.compile('직접 선택'))
+    expect(wearer).to_have_value(proposed_id)
+    expect(suggested).to_have_count(0)
     expect(tile.locator('.gear-icon')).to_have_count(1)
     expect(comparison).to_have_count(0)
     page.locator('.edit-feedback button').click()
@@ -1217,12 +1231,16 @@ def check_rematch_evidence(page):
     expect(comparison).to_have_count(1)
     page.evaluate('window.showHint("blocked")')
     tile.click()
+    expect(suggested).to_have_count(0)
     expand.click()
     expect(loaded).to_have_count(1)
     expect(pick).to_have_count(0)
     page.keyboard.press('Escape')
     page.evaluate('window.showHint("three")')
     tile.click()
+    expect(suggested).to_have_count(3)
+    expect(suggested.first).to_contain_text('추정 후보 · 명단·마나')
+    assert wearer.evaluate('s=>new Set(Array.from(s.options,o=>o.value)).size===s.options.length')
     expand.click()
     expect(pick).to_have_count(3)
     expect(loaded).to_have_count(1)

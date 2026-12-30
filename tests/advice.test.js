@@ -476,6 +476,23 @@ function hintFixture(){
   const ctx={observed,lookup,holders,changes:{},units,review,row,source};
   return {ctx,piece,hint};
 }
+test('a previous review is a manual lead only for the same unedited opening',()=>{
+  const {ctx,piece}=hintFixture();
+  const point=ctx.observed.points[0], rack=ctx.observed.holders[0];
+  const read=()=>coach.rackHints(1,piece,ctx);
+  delete point.suggestions;
+  point.reviewCandidates=['A','A','missing'];
+  assert.deepEqual(read(),[]);
+  rack.openingMana=0;
+  assert.deepEqual(read(),[{id:'A',basis:'이전 명단·마나'}]);
+  ctx.observed.points.push({...point,x:.62});
+  assert.deepEqual(read(),[{id:'A',basis:'이전 명단·여러 칸 가능'}]);
+  ctx.changes[2]='A';
+  assert.deepEqual(read(),[]);
+  delete ctx.changes[2];
+  ctx.review.perspectives[0].view='정찰';
+  assert.deepEqual(read(),[]);
+});
 test('an opening rack needs a unique bar rather than a projected hex for read-only hints',()=>{
   const {ctx,piece,hint}=hintFixture();
   assert.equal(piece.row,undefined);

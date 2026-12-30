@@ -209,6 +209,21 @@ and cannot establish a champion's base mana or identity. Keep the full gauge
 arrays transient. Do not backfill older archives from a later fight or a
 comparison partner. Count newly visible clues separately from identified names.
 
+When a new analysis replaces a compatible local cache, the TFT event log may
+already have rotated. `retain_review_candidates` can recover a short list of
+opponent names for manual inspection from the previous review of that exact
+opening. Check the input key (or legacy cache timestamps and camera safety),
+catalog revision, bar counts, item strip, range and measured mana. A previous
+roster is not an independent spell observation. Keep these IDs in
+`reviewCandidates`, separate from model suggestions. Never use them as
+identities, labels, or inputs to automatic assignments. Suppress them after
+corrections and flag candidates shared by multiple bars.
+
+Both roster and actor tracking use the combat cutoff for ownership events.
+Victory audio alone cannot identify an opposing caster. A rematch witness
+must have a different stage and one matching actor for that champion in each
+round. Never write actor identifiers into a report, cache or diagnostic.
+
 To compare against revision 3, replay its result through `lineup_review.archived`
 with the saved match and patch dictionary. For a fresh recording also compare
 the full pipeline. Require no lost labels or newly wrong names in

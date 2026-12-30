@@ -71,6 +71,36 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual({u['id'] for u in enemy}, {'DA_Illaoi19','DA_Evelynn19'})
         self.assertEqual(units.identify_teams(self.roster,{},events,110,110,set(),0), [[],[]])
 
+    def test_victory_is_not_an_enemy_cast_or_proof_of_ownership(self):
+        roster = {'X': dict(cost=2, traits=['other'])}
+        panel = dict(a=1, b=1, c=1)
+        for t in (10, 12, 18):
+            win = (t, 'UnitCombatVictory', 'one', 'X')
+            for events in ([win], [(10, 'Spell', 'one', 'X'), win]):
+                self.assertEqual(units.identify_teams(roster,panel,events,10,20,set(),3), [[], []])
+                self.assertEqual(units.opponent_casts(events,10,20), set())
+        events = [(3, '2Star', 'one', 'X'), (13, 'Spell', 'two', 'X'),
+                  (18, 'UnitCombatVictory', 'one', 'X')]
+        own, enemy = units.identify_teams(roster,panel,events,10,20,set(),3)
+        self.assertEqual(own, [dict(id='X', stars=2, source='승리·보유 기록')])
+        self.assertEqual(enemy, [dict(id='X', source='교전 스킬 추정')])
+        self.assertEqual(units.opponent_casts(events,10,20), {('two','X')})
+        events.insert(1, (11, 'Spell', 'one', 'X'))
+        self.assertEqual(units.identify_teams(roster,panel,events,10,20,set(),3)[0][0]['source'],
+                         '스킬·보유 기록')
+        self.assertEqual(units.opponent_casts(events,10,20), {('two','X')})
+
+    def test_early_cutoff_also_bounds_ownership_events(self):
+        roster = {'X': dict(cost=2, traits=['other'])}
+        panel = dict(a=1, b=1, c=1)
+        for kind in ('Purchase','2Star','3Star','UnitCombatVictory'):
+            events = [(10,'Spell','one','X'), (12,kind,'one','X')]
+            own, enemy = units.identify_teams(roster,panel,events,10,11,set(),3)
+            self.assertEqual(own, [])
+            self.assertEqual(enemy, [dict(id='X',source='교전 스킬 추정')])
+            self.assertEqual(units.opponent_casts(events,10,11), {('one','X')})
+            self.assertEqual(units.opponent_casts(events,10,12), set())
+
     def test_low_information_and_ambiguous_board(self):
         self.assertEqual(units.trait_panel(Image.new('RGB',(1920,804))),{})
         self.assertEqual(units.read_number(np.zeros((15,11),dtype=np.uint8)),None)

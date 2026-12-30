@@ -110,7 +110,8 @@ class HolderHistory(unittest.TestCase):
                 self.assertEqual(bool(trail[0].get('unitId')), case in ('clean', 'hidden'))
 
     def test_repeat_spell_requires_original_enemy_actor_and_permanent_equipment(self):
-        for case in ('clean', 'ally', 'actor', 'glove', 'target', 'indirect', 'full'):
+        for case in ('clean', 'ally', 'actor', 'glove', 'target', 'indirect', 'full',
+                     'same_stage', 'unknown_stage', 'two_actors_here', 'two_actors_there'):
             with self.subTest(case=case):
                 a, b = [fight(stage, rack('sword', team=1)) for stage in ('2-6', '3-6')]
                 a['_casts'] = b['_casts'] = {('1', 'X')}
@@ -126,6 +127,14 @@ class HolderHistory(unittest.TestCase):
                     a['teams'][1][0]['source'] = '재대결 장비·배치 추정'
                 elif case == 'full':
                     b['bars'][1] = 0
+                elif case == 'same_stage':
+                    b['stage'] = a['stage']
+                elif case == 'unknown_stage':
+                    a.pop('stage')
+                elif case == 'two_actors_here':
+                    b['_casts'] = {('1', 'X'), ('2', 'X')}
+                elif case == 'two_actors_there':
+                    a['_casts'] = {('1', 'X'), ('2', 'X')}
                 units.restore_casts([a,b], [0,1] if case == 'target' else [None,None], [[dict(id='X')]]*2)
                 self.assertEqual(bool(b['teams'][1]), case == 'clean')
 

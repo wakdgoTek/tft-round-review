@@ -40,6 +40,41 @@ class RecognitionRefresh(unittest.TestCase):
     def cached(self):
         return unit_evidence.cached(self.recorder, self.identifier, self.data)
 
+    def test_log_rotation_can_supply_only_manual_choices_for_the_same_verified_rack(self):
+        point=dict(team=1,x=.5,y=.239)
+        rack=dict(point,items=[dict(id='armor',similarity=.93)])
+        row=dict(index=1,stage='3-2',bars=[2,2],teams=[[],[]],
+                 gear=dict(aspect=1.78,capture=1,holders=[rack],points=[point]))
+        data=dict(self.data,units=[dict(id='X',stats=dict(range=1,startMana=0,maxMana=50))])
+        old=dict(groups={'1':deepcopy(row)},indices=[1],evidenceKey='one',
+                 patch=data['patchAtSync'],version=data['dataVersion'],catalogRevision=data['dataRevision'])
+        old['groups']['1']['teams'][1]=[dict(id='X',source='교전 스킬 추정')]
+        rack['openingMana']=0
+        def run(existing=old, adjust=None):
+            result=dict(groups={'1':deepcopy(row)},indices=[1],evidenceKey='one',
+                        patch=data['patchAtSync'],version=data['dataVersion'],catalogRevision=data['dataRevision'])
+            new=result['groups']['1']
+            if adjust:
+                adjust(new)
+            unit_evidence.retain_review_candidates(dict(self.match,status='complete'),existing,result,data,self.path)
+            self.assertNotIn('unitId',new['gear']['holders'][0])
+            self.assertNotIn('suggestions',new['gear']['points'][0])
+            self.assertEqual(new['teams'],[[],[]])
+            return result,new['gear']['points'][0].get('reviewCandidates')
+        refreshed, hints=run()
+        self.assertEqual(hints,['X'])
+        self.assertEqual(run(refreshed)[1],['X'])
+        for change in (dict(evidenceKey='other'),dict(catalogRevision='other'),dict(indices=[])):
+            self.assertIsNone(run(dict(old,**change))[1])
+        for adjust in (lambda r:r['gear'].update(capture=2),
+                       lambda r:r['gear']['holders'][0].update(openingMana=40),
+                       lambda r:r['gear']['holders'][0]['items'][0].update(id='bow'),
+                       lambda r:r['gear']['points'][0].update(bannerOverlap=True),
+                       lambda r:r.update(bodyMatches=[dict(point,id='X')])):
+            self.assertIsNone(run(adjust=adjust)[1])
+        self.group['review']['perspectives'][0]['view']='정찰'
+        self.assertIsNone(run()[1])
+
     def test_changed_viewpoint_invalidates_both_caches_but_prose_does_not(self):
         with patch.object(unit_evidence,'analyze',side_effect=lambda *args:dict(groups={},version=self.data['dataVersion'])) as run:
             first = self.cached()
