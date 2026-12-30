@@ -44,6 +44,25 @@ test('prefer an equally useful clear opponent preview without changing coverage'
   assert.equal(opponentRecord([a],rows).jump,a);
 });
 
+test('a duplicate round or reused key cannot inflate midgame coverage or queue a wrong wearer',()=>{
+  const a=game(1,'3-1','패배'), b=game(2,'3-1','승리'), clean=game(3,'4-6','승리');
+  const rows=Object.fromEntries([a,b,clean].map(g=>[g.index,enemyRow(g.index,g.stage)]));
+  for(const r of Object.values(rows)){
+    r.gear.capture=1;
+    r.gear.holders[1].items=[{id:'bow'}];
+  }
+  const expected=opponentRecord([clean],rows);
+  const flicker={...clean,index:4,review:{perspectives:[{view:'판별 불가'}]}};
+  assert.deepEqual(opponentRecord([flicker,clean],rows),{...expected,missing:1});
+  for(const extra of [b,{...b,review:null},{...a},{...a,stage:'1-2'}]){
+    const tally=opponentRecord([a,extra,clean],rows,(g,p)=>{
+      assert.equal(g,clean);
+      return false;
+    });
+    assert.deepEqual(tally,{...expected,conflicts:extra.stage==='1-2'?1:2});
+  }
+});
+
 test('wearer checks preserve duplicate items and prefer an exact saved photo over a larger rack',()=>{
   const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
   const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};

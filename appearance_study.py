@@ -4,6 +4,7 @@ import re
 
 
 def select(match, groups, data, paused):
+    from beta_stats import independent_groups
     from recordings import combat_slot
     from unit_evidence import verified_opening
     from lineup_review import items_of
@@ -12,12 +13,13 @@ def select(match, groups, data, paused):
         return []
     known = {u['id'] for u in data['units']}
     best = {}
-    for g in match['groups']:
+    for g in independent_groups(match['groups'],groups):
         if paused():
             return []
         r = groups.get(str(g['index']))
         stage = g.get('stage')
         if (not r or r.get('stage') != stage or g.get('error')
+                or type(r.get('index')) is not int or r['index']!=g['index']
                 or not re.fullmatch('[2-9]-[12356]', str(stage))):
             continue
         slot = combat_slot(g, r['gear'].get('capture'))
@@ -29,6 +31,7 @@ def select(match, groups, data, paused):
                     continue
                 h = holder(r,pose)
                 if (not h or h.get('frame') or h.get('unitSource') not in ('결과 장비 대조','교전 장비·결과 대조')
+                        or any(item.get('fromResult') for item in h['items'])
                         or h.get('unitId') not in known):
                     continue
                 finished = {k for k in items_of(h) if 'Component_' not in k}

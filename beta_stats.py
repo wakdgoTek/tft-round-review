@@ -1,4 +1,5 @@
 """Opt-in, post-game beta diagnostics. No identifiers or arbitrary strings on the wire."""
+from collections import Counter
 from datetime import datetime
 from http.client import HTTPSConnection
 import json
@@ -11,6 +12,28 @@ HOST = 'hexnote-insights.hexnote.workers.dev'
 VERSION = Path(__file__).with_name('VERSION')
 EVENTS = ('capture', 'storage', 'interrupted', 'edit', 'no_frames', 'analysis')
 FRAME_FIELDS = ('frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks')
+
+
+def independent_groups(groups, results):
+    """Keep both copies for review, but neither may be an independent measurement."""
+    # An unreadable label can still reuse a key. A number-only OCR flicker
+    # with no board and every view explicitly unknown cannot be a second
+    # observation. Do not let it erase the only measured board for a stage.
+    indices = Counter(g['index'] for g in groups if type(g.get('index')) is int)
+    def unobserved(g):
+        index = g.get('index')
+        report = g.get('review')
+        views = report.get('perspectives') if isinstance(report,dict) else None
+        return (type(index) is int and str(index) not in results and index not in results
+                and isinstance(views,list) and views and all(
+                    isinstance(v,dict) and v.get('view')=='판별 불가' and not v.get('visibleStage')
+                    for v in views))
+    stages = Counter(g['stage'] for g in groups if isinstance(g.get('stage'),str) and not unobserved(g))
+    for g in groups:
+        index,stage = g.get('index'),g.get('stage')
+        if (type(index) is int and index>0 and indices[index]==1
+                and isinstance(stage,str) and stages[stage]==1 and not g.get('reviewFailed')):
+            yield g
 
 
 def _opening(group, row):
@@ -99,8 +122,8 @@ def metrics(match, results, storage_error=False):
               int(bool(match.get('frameLimit'))), int(bool(storage_error)),
               int(bool(match.get('analysisError')))]
     phases = [[0]*9 for _ in range(3)]
-    for g in groups:
-        if not re.fullmatch(r'[2-8]-[12356]',str(g.get('stage'))) or type(g.get('index')) is not int:
+    for g in independent_groups(groups,results):
+        if not re.fullmatch(r'[2-8]-[12356]',g['stage']):
             continue
         row = results.get(str(g['index'])) or results.get(g['index'])
         if not _opening(g,row):

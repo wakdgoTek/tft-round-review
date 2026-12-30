@@ -34,6 +34,23 @@ class BetaStats(unittest.TestCase):
         self.match['groups'][0]['review']['viewBlocked']=True
         self.assertEqual(sum(beta_stats.metrics(self.match,self.results)[1][1]),0)
 
+    def test_repeated_numbers_or_failed_reviews_cannot_inflate_coverage(self):
+        g = self.match['groups'][0]
+        clean = dict(g,index=3,stage='4-1')
+        results = dict(self.results)
+        results['2'] = dict(self.row,index=2)
+        results['3'] = dict(self.row,index=3,stage='4-1')
+        want = beta_stats.metrics(dict(groups=[clean]),results)[1]
+        flicker = dict(clean,index=4,review=dict(perspectives=[dict(view='판별 불가')]))
+        self.assertEqual(beta_stats.metrics(dict(groups=[flicker,clean]),results)[1],want)
+        for case in ([g,dict(g,index=2)], [g,dict(g,index=2,review=None)],
+                     [g,dict(g)], [g,dict(index=1,stage='1-3')],
+                     [dict(g,reviewFailed=True)]):
+            with self.subTest(case=case):
+                counts,phases = beta_stats.metrics(dict(groups=case+[clean]),results)
+                self.assertEqual(counts[0],len(case)+1)
+                self.assertEqual(phases,want)
+
     def test_only_selected_combat_frame_counts_even_on_old_reports(self):
         g=self.match['groups'][0]
         g.update(frames=['opening','last'],reviewFrames=['opening','last'],

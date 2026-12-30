@@ -28,6 +28,25 @@ def fixture():
 
 
 class Lineups(unittest.TestCase):
+    def test_study_rejects_conflicting_or_unverified_opening_sources(self):
+        m,b,r=fixture()
+        original=b['groups']['2']
+        original['_opponents']=[SimpleNamespace(side=1,x=.4,y=.11,features=np.full((35,1287),14,np.int8))]
+        original['gear']['holders'][0].update(unitId='B',unitSource='결과 장비 대조')
+        def sample(groups,row=original):
+            return appearance_study.select(dict(m,groups=groups),{'2':row},
+                dict(units=list(r.values())),lambda:False)
+        g=m['groups'][1]
+        self.assertEqual(len(sample([g])),1)
+        for case in ([g,dict(g,index=4)], [g,dict(g,index=4,review=None)],
+                     [g,dict(g,stage='3-5')], [dict(g,reviewFailed=True)]):
+            with self.subTest(case=case):
+                self.assertEqual(sample(case),[])
+        self.assertEqual(sample([g],dict(original,index=1)),[])
+        altered=deepcopy(original)
+        altered['gear']['holders'][0]['items'][1]['fromResult']=True
+        self.assertEqual(sample([g],altered),[])
+
     def test_rematch_requires_two_other_fights_and_independent_owner(self):
         m,b,r=fixture()
         b['lineupRevision']=2

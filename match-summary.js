@@ -508,6 +508,16 @@ const MatchSummary = (() => {
   // match-end roster or an edited board cannot locate a champion here.
   function opponentRecord(groups,rows,hasPhoto=()=>false){
     const tally={rounds:0,held:0,missing:0,sparse:0,bars:0,named:0,racks:0,linked:0,jump:null};
+    // Count before filtering failed views. A repeated key can otherwise
+    // send the wearer navigator to a different frame in the same match.
+    const indices=new Map(), stages=new Map();
+    for(const g of groups){
+      indices.set(g.index,(indices.get(g.index)||0)+1);
+      const views=g.review?.perspectives;
+      if(!Object.hasOwn(rows||{},g.index) && Array.isArray(views) && views.length &&
+         views.every(v=>v?.view==='판별 불가' && !v.visibleStage))continue;
+      stages.set(g.stage,(stages.get(g.stage)||0)+1);
+    }
     let priority=-1;
     const wearers=[];
     const coordinate=x=>Number.isFinite(x) && x>=0 && x<=1;
@@ -516,10 +526,15 @@ const MatchSummary = (() => {
     const list=a=>Array.isArray(a)?a.filter(enemy):[];
     const frames=['frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks'];
     for(const g of groups){
-      if(!combat(g) || !/^[34]-/.test(g.stage))continue;
+      if(!/^[34]-[12356]$/.test(g.stage))continue;
+      if(indices.get(g.index)>1 || stages.get(g.stage)>1){
+        tally.conflicts=(tally.conflicts||0)+1;
+        continue;
+      }
       if(g.review?.viewBlocked){tally.held++;continue;}
       const row=rows?.[g.index], gear=row?.gear;
-      if(!g.review || typeof g.review!=='object' || Array.isArray(g.review) || g.error || !gear ||
+      if(!Number.isSafeInteger(g.index) || g.index<1 ||
+          !g.review || typeof g.review!=='object' || Array.isArray(g.review) || g.error || !gear ||
           row.stage!==g.stage || (row.index!=null && row.index!==g.index)){
         tally.missing++;continue;
       }
@@ -570,7 +585,8 @@ const MatchSummary = (() => {
 
   function showOpponentRecord(page,tally,open,check){
     const {rounds,held,missing,sparse,bars,named,racks,linked,jump}=tally;
-    if(!page || !(rounds+held+missing+sparse) || page.querySelector('.mid-opponent'))return;
+    const conflicts=tally.conflicts||0;
+    if(!page || !(rounds+held+missing+sparse+conflicts) || page.querySelector('.mid-opponent'))return;
     const card=element('details','','mid-opponent');
     card.append(element('summary','중반 상대 기록 · '+(rounds?rounds+'개 교전':'확인 자료 부족')));
     if(rounds){
@@ -591,7 +607,8 @@ const MatchSummary = (() => {
       }
       card.append(line,element('small','3~4단계 교전 시작 화면에서 자동으로 연결한 수예요. 실제 정답률과 다를 수 있어요.'));
     }
-    const skipped=[held&&'시점 보류 '+held,missing&&'배치 기록 없음 '+missing,sparse&&'위치 자료 부족 '+sparse].filter(Boolean);
+    const skipped=[conflicts&&'번호 중복 '+conflicts+'구간',held&&'시점 보류 '+held,
+      missing&&'배치 기록 없음 '+missing,sparse&&'위치 자료 부족 '+sparse].filter(Boolean);
     if(skipped.length)card.append(element('small','제외한 교전 · '+skipped.join(' · ')));
     page.querySelector('.round-map')?.before(card);
   }
