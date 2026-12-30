@@ -336,10 +336,25 @@ const RecordingView = (() => {
     if(unitPending===id)return active?'현재 경기 종료 후 기물·장비 대조 재개':'기물·장비 대조 대기 중';
     return queued?.includes(id)?'분석 대기 중':'';
   }
+  function reportOnly(record){
+    if(record.archived!==true || !detailScope || match?.id!==record.id ||
+        match.evidenceKey!==record.evidenceKey)return false;
+    const row=currentState?.matches.find(r=>r.id===record.id);
+    return row?.archived===true && row.boardUnavailable===true && row.hasBoards!==true &&
+      !row.uploadPending && !row.previousReview && row.started===record.started &&
+      row.evidenceKey===record.evidenceKey && reviewScope(row)===detailScope;
+  }
   async function recognize(record,round,notice,overview) {
     // Keep a single request across rounds, but never reuse another frame
     // selection just because it had the same number of reviewed rounds.
     if (record.status !== 'complete' || !round.review?.factors?.length) return null;
+    // The archive explicitly omitted the board. A retry cannot rebuild it
+    // without images, but the report can still contain direct gear readings.
+    if(reportOnly(record)){
+      unitKey=unitRequest=null;
+      notice.textContent='복기만 저장됐어요. 경기 요약과 코칭을 확인하세요.';
+      return null;
+    }
     const work=workLabel(record.id);
     if(work){
       notice.textContent=work;
@@ -860,7 +875,8 @@ const RecordingView = (() => {
       g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index),
       g.review?.state,Boolean(g.error || g.reviewFailed)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
-    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, round, outcomes, workLabel(match.id), activeRound]);
+    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, reportOnly(match),
+      round, outcomes, workLabel(match.id), activeRound]);
   }
 
   function openInitial(round){
@@ -1362,7 +1378,8 @@ const RecordingView = (() => {
       const saved = savedRow?.uploadPending ? '서버 저장 확인 전 · 앱을 열어 두세요' :
         savedRow?.previousReview ? ['서버에는 재분석 전 복기와 배치가 남아 있어요',until].filter(Boolean).join(' · ') :
         savedRow?.partialReview ? ['부분 기록 보관',until].filter(Boolean).join(' · ') :
-        savedRow?.boardUnavailable ? ['복기만 저장됨 · 배치와 장비 제외',until].filter(Boolean).join(' · ') :
+        savedRow?.boardUnavailable && (!match.archived || reportOnly(match)) ?
+          ['복기만 저장됨 · 전체 배치 없음',until].filter(Boolean).join(' · ') :
         currentState?.vault && (match.archived || savedRow?.savedReview) ?
         [savedRow?.hasBoards?'서버 저장 완료':'복기 서버 저장 완료','기물 사진 '+(match.samples?.length??savedRow?.sampleCount??0)+'장',until].filter(Boolean).join(' · ') :
         match.archived ? '보관된 복기 · 사진 제외' :

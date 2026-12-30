@@ -370,7 +370,13 @@ def check_detail_retry(browser, folder):
             if fault:
                 code=503 if fault=='different-session' else fault
                 return route.fulfill(status=code,json=dict(viewSession='b'*32 if fault=='different-session' else session_id))
-            route.fulfill(json=dict(meta,groups=groups))
+            # The vault stores board availability on the list, not in the report.
+            record=dict(meta,groups=groups)
+            record.pop('boardUnavailable',None)
+            record.pop('hasBoards',None)
+            if record['evidenceKey']=='older-list':
+                record['evidenceKey']='newer-detail'
+            route.fulfill(json=record)
         p.route('**/api/recordings',lambda r:r.fulfill(json=status))
         p.route('**/api/recordings/saved',detail)
         unit_fault=False
@@ -379,6 +385,8 @@ def check_detail_retry(browser, folder):
             unit_reads.append(meta['evidenceKey'])
             if unit_fault:
                 return route.abort('connectionreset')
+            if meta.get('boardUnavailable'):
+                return route.fulfill(json=dict(groups={}))
             route.fulfill(json=dict(groups=rows,evidenceKey=meta['evidenceKey']))
         p.route('**/api/recordings/saved/units',units)
         p.add_init_script("""const set=window.setInterval;
@@ -516,6 +524,33 @@ def check_detail_retry(browser, folder):
                 assert len(unit_reads)==before+(2 if mode=='still-offline' else 1)
             loc('#recording-rounds [data-index="2"]').click()
             second()
+        # Report-only archives cannot re-run recognition. The embedded
+        # first-hand gear can still be viewed, distinct from the full board.
+        before=len(unit_reads)
+        groups[1]['review']['gear']=rows['1']['gear']
+        meta.update(boardUnavailable=True,hasBoards=False,evidenceKey='report-only')
+        poll()
+        expect(loc('.unit-notice')).to_contain_text('복기만 저장')
+        expect(retry).to_have_count(0)
+        expect(cells).to_have_count(1)
+        loc('#recording-rounds [data-index="1"]').click()
+        expect(loc('.unit-notice')).to_contain_text('복기만 저장')
+        expect(retry).to_have_count(0)
+        loc('#recording-rounds [data-index="2"]').click()
+        expect(cells).to_have_count(1)
+        assert len(unit_reads)==before
+        # The same evidence key can later acquire its complete board.
+        meta.update(boardUnavailable=False,hasBoards=True)
+        poll()
+        second()
+        expect(loc('.unit-notice')).not_to_contain_text('복기만 저장')
+        assert len(unit_reads)==before+1
+        # An older availability flag cannot disable retries on newer evidence.
+        meta.update(boardUnavailable=True,hasBoards=False,evidenceKey='older-list')
+        poll()
+        expect(retry).to_be_enabled()
+        expect(loc('.unit-notice')).not_to_contain_text('복기만 저장')
+        assert len(unit_reads)==before+2
         meta['expires']=1000
         fault='abort'
         poll()
