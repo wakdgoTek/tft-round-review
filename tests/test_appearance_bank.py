@@ -12,6 +12,32 @@ from tests.test_lineup_review import fixture
 
 
 class AppearanceTests(unittest.TestCase):
+    def test_only_an_independent_own_trait_and_another_round_can_displace_a_used_hint(self):
+        unique = 'season_UniqueTrait'
+        roster = {'A': dict(traits=[unique,'normal']), 'B': dict(traits=['normal'])}
+        row = dict(traits={unique:1,'normal':3})
+        point = dict(team=0,suggestions=[dict(id='B',basis='명단·외형')])
+        def allowed(p=point,r=row,roster=roster,used={'B'},peer=('A',False),context=None,
+                    prediction=('A',.54,.21,.45,True)):
+            return bank.trait_witness(r,p,prediction,peer,used,context,roster)
+        self.assertTrue(allowed())
+        self.assertTrue(allowed(context={'B'}))
+        self.assertFalse(allowed(context={'C'}))
+        self.assertFalse(allowed(used=set()))
+        self.assertFalse(allowed(used={'A','B'}))
+        self.assertFalse(allowed(peer=None))
+        self.assertFalse(allowed(peer=('B',True)))
+        self.assertFalse(allowed(prediction=('A',.54,.21,.45,False)))
+        self.assertFalse(allowed(prediction=('A',.54,.10,.45,True)))
+        self.assertFalse(allowed(r=dict(row,confirmed=[0])))
+        self.assertFalse(allowed(r=dict(traits={unique:1})))
+        self.assertFalse(allowed(r=dict(traits={unique:2,'normal':3})))
+        self.assertFalse(allowed(roster=dict(roster,C=dict(traits=[unique]))))
+        for fields in (dict(team=1),dict(frame='other'),dict(bannerOverlap=True),
+                       dict(suggestions=[]),dict(suggestions=[dict(id='B',basis='명단·마나')])):
+            self.assertFalse(allowed(p=dict(point,**fields)))
+
+
     def test_alignment_uses_only_body_even_at_shifted_edges(self):
         rng = np.random.default_rng(30)
         crop = rng.integers(0,256,(80,76,3),dtype=np.uint8)

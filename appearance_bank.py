@@ -174,6 +174,26 @@ def second_copy(pred,peer,p,reference,roster,evidence,aspect):
                 (evidence and uid in evidence and anchor[4] and shape>=.23 and colour>=.16 and gap>=.12))
 
 
+def trait_witness(row,point,prediction,peer,used,context,roster):
+    """A stale roster hint can outlive a later placement of that unit."""
+    uid,shape,colour,gap,agree = prediction
+    if (point.get('team')!=0 or point.get('frame') or point.get('bannerOverlap')
+            or not peer or peer[0]!=uid or not agree or shape<.50 or colour<.18 or gap<.42
+            or uid in used or uid not in roster or 0 in row.get('confirmed',())):
+        return False
+    hints = point.get('suggestions')
+    if (not hints or not all(h.get('basis')=='명단·외형' and h.get('id') in used for h in hints)
+            or (context and context - used - {uid})):
+        return False
+    # Only the player's own panel is visible. A normal synergy or emblem
+    # cannot stand in for a single-owner trait from this season's catalog.
+    panel = row.get('traits') or {}
+    traits = roster[uid].get('traits') or ()
+    return (len(traits)>=2 and all(panel.get(t,0)>0 for t in traits)
+            and any(t.endswith('_UniqueTrait') and panel.get(t)==1 and
+                    sum(t in (unit.get('traits') or ()) for unit in roster.values())==1 for t in traits))
+
+
 def _proposals(groups,textures,roster,banks,paused,context):
     from local_parts import landmarks
     from formation_evidence import used_names
@@ -242,6 +262,8 @@ def _proposals(groups,textures,roster,banks,paused,context):
                     pending[key,side,pred[0]].append((p,rack,'두 기물의 개별 외형·위치 대조 추정'))
                     continue
             vote = decide(pred,peer,p,known,roster,evidence,equipped=bool(rack))
+            if not vote and side==0 and not rack and trait_witness(row,p,pred,peer,used,evidence,roster):
+                vote = pred[0],'고유 특성·다른 교전 외형 대조 추정'
             if not vote:
                 continue
             uid,reason = vote
