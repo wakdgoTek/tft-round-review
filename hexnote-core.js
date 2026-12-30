@@ -18,7 +18,7 @@ const HexNoteCore = (() => {
 
   function openingPoint(p,observed) {
     return !!p && !p.frame && !p.later && p.opening!==false &&
-      (p.capture==null || p.capture===observed?.capture);
+      (p.capture==null || (Number.isSafeInteger(p.capture) && p.capture>0 && p.capture===observed?.capture));
   }
   // "Leave unknown" is a review decision, not evidence for the location.
   // The raw unitId may still contain the name the user just rejected.

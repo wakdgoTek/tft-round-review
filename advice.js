@@ -703,14 +703,15 @@ const GearAdvice = (() => {
   // might be reassigned when a new recognizer or camera projection is loaded.
   function boardAnchors(observed) {
     const nearby=(a,b)=>!a.frame && !b.frame && a.team===b.team && Math.abs(a.x-b.x)*observed.aspect<.006 && Math.abs(a.y-b.y)<.006;
-    const points=(observed.points||[]).filter(p=>!p.frame);
+    const points=(observed.points||[]).filter(p=>core.openingPoint(p,observed));
     const extras=points.filter(p=>!observed.holders.some(h=>nearby(p,h))).map(p=>({...p,items:[]}));
     const anchors=observed.holders.concat(extras);
     function lookup(team,point) {
       if(!point)return -1;
       const target={...point,team};
       const index=anchors.findIndex(a=>nearby(a,target));
-      if(index===-1 || anchors.some((a,i)=>i!==index && nearby(a,target)))return -1;
+      if(index===-1 || !core.openingPoint(anchors[index],observed) ||
+         anchors.some((a,i)=>i!==index && nearby(a,target)))return -1;
       return index;
     }
     return {anchors,lookup};
@@ -791,7 +792,7 @@ const GearAdvice = (() => {
 
   function displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear}) {
     const holders=[];
-    const marks=[...(row?.bodyMatches||[]),...(row?.positionMatches||[])].filter(m=>!m.frame);
+    const marks=[...(row?.bodyMatches||[]),...(row?.positionMatches||[])].filter(m=>core.openingPoint(m,observed));
     anchors.forEach((h,i)=>{
       const load=changes['load:'+i];
       const extra=i>=observed.holders.length;

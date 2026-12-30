@@ -62,6 +62,15 @@ def _opening(group, row):
             and combat_slot(group,number) is not None)
 
 
+def opening_point(point, gear):
+    """Match HexNoteCore.openingPoint for a marker, appearance, or item row."""
+    if not isinstance(point, dict) or point.get('frame') or point.get('later') or point.get('opening') is False:
+        return False
+    capture = point.get('capture')
+    return capture is None or (type(capture) is int and 0 < capture <= 2**53-1 and type(gear.get('capture')) is int
+                               and capture == gear['capture'])
+
+
 def _side(row, team):
     """Mirror MatchSummary.opponentRecord without reconstructing or moving any marker."""
     gear = row['gear']
@@ -78,7 +87,7 @@ def _side(row, team):
         if not isinstance(values,list):
             return []
         return [p for p in values if isinstance(p,dict) and type(p.get('team')) is int and p['team']==team
-                and not p.get('frame') and all(type(p.get(k)) in (float,int) and 0<=p[k]<=1 for k in ('x','y'))]
+                and opening_point(p,gear) and all(type(p.get(k)) in (float,int) and 0<=p[k]<=1 for k in ('x','y'))]
 
     points = valid(gear.get('points'))
     racks = [h for h in valid(gear.get('holders')) if isinstance(h.get('items'),list) and h['items']]

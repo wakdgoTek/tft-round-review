@@ -4,7 +4,7 @@ import re
 
 
 def select(match, groups, data, paused):
-    from beta_stats import independent_groups
+    from beta_stats import independent_groups, opening_point
     from recordings import combat_slot
     from unit_evidence import verified_opening
     from lineup_review import items_of
@@ -30,7 +30,7 @@ def select(match, groups, data, paused):
                 if pose.side != side or not (.22 < pose.x < .78 and .07 < pose.y < .57):
                     continue
                 h = holder(r,pose)
-                if (not h or h.get('frame') or h.get('unitSource') not in ('결과 장비 대조','교전 장비·결과 대조')
+                if (not opening_point(h,r['gear']) or h.get('unitSource') not in ('결과 장비 대조','교전 장비·결과 대조')
                         or any(item.get('fromResult') for item in h['items'])
                         or h.get('unitId') not in known):
                     continue

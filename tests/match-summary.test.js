@@ -33,6 +33,37 @@ test('mid opponent summary counts one opening position once and ignores delayed 
   assert.equal(conflict.linked,0);
 });
 
+test('explicitly non-opening observations never enter counts, review links or combat',()=>{
+  const rv=require('../review-board.js');
+  const g=game(1,'3-2','패배');
+  g.reviewFrames=g.frames=['opening','opening-late'];
+  g.frameTimes={opening:10,'opening-late':13};
+  g.review.perspectives=[{number:1,view:'내 실제 교전'},{number:2,view:'정찰'}];
+  const point={team:1,x:.5,y:.239}, units=new Map([['A',{id:'A'}]]);
+  for(const flags of [{capture:2},{later:true},{opening:false}]){
+    const rack={...point,...flags,items:[{id:'X'}],unitId:'A'};
+    const gear={capture:1,aspect:2,holders:[rack],points:[point]};
+    const row={index:1,stage:g.stage,teams:[[],[]],bars:[1,1],gear};
+    const read=()=>opponentRecord([g],{1:row});
+    const tally=read();
+    assert.deepEqual([tally.named,tally.racks,tally.linked],[0,0,0]);
+    delete rack.unitId;
+    assert.equal(read().wearers,undefined);
+    for(const field of ['bodyMatches','positionMatches']){
+      row[field]=[{...point,...flags,id:'A'}];
+      assert.equal(read().named,0);
+      const [,other]=rv.infer({row,observed:gear,holders:[],units});
+      assert.equal(other.units[0].unitId,'');
+      delete row[field];
+    }
+    gear.points=[{...point,...flags}];
+    assert.equal(read().sparse,1);
+    gear.points=[point];
+    gear.holders=[{...point,capture:1,items:[{id:'X'}]}];
+    assert.equal(read().wearers.length,1);
+  }
+});
+
 test('prefer an equally useful clear opponent preview without changing coverage',()=>{
   const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
   const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};

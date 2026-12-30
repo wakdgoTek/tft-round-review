@@ -242,6 +242,12 @@ class AppearanceTests(unittest.TestCase):
         def samples():
             return appearance_study.select(m,b['groups'],dict(units=list(r.values())),lambda:False)
         self.assertEqual([s[:3] for s in samples()],[[1,'B',1]])
+        for change in (dict(capture=2),dict(later=True),dict(opening=False)):
+            original=h.copy()
+            h.update(change)
+            self.assertEqual([s[:3] for s in samples()],[[1,'B',0]])
+            h.clear()
+            h.update(original)
         row['_opponents'][0].features.fill(0)
         self.assertEqual([s[:3] for s in samples()],[[1,'B',0]])
         m['groups'][0]['review']['viewBlocked']=True

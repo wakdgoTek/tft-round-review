@@ -68,6 +68,9 @@ const ReviewBoard = (() => {
       const unplaced = [];
       const entries = row?.teams?.[team] || [];
       function add(point,id,items,detail,entry,holder) {
+        // Preserve explicitly labelled later views as unplaced. An unlabelled
+        // observation from another capture cannot borrow this board's cells.
+        if(!holder && !point.frame && !core.openingPoint(point,observed))return;
         // Rounding two observations to the same hex is not evidence that
         // they share a wearer. Keep the original rack available for review.
         const unanchored=point.frame || (holder && !core.openingRack(holder,observed));
@@ -121,7 +124,7 @@ const ReviewBoard = (() => {
         add(m,m.id,[],m.source || (m.frame?'배너 이후 외형 추정':'기물 외형 추정'));
       }
       for (const m of row?.positionMatches||[]) {
-        if (m.team!==team || !units.has(m.id) || holders.some(h=>h.team===team && !h.frame && h.unit?.id===m.id)) continue;
+        if (m.team!==team || !units.has(m.id) || holders.some(h=>h.team===team && core.openingPoint(h,observed) && h.unit?.id===m.id)) continue;
         add(m,m.id,[],m.source+' · 시작 마나 '+m.openingMana+'%');
       }
       for (const p of observed.points||[]) {

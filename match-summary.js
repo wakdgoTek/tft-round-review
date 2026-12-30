@@ -507,6 +507,7 @@ const MatchSummary = (() => {
   // Count only unambiguous links at opening markers. A skill, later portrait,
   // match-end roster or an edited board cannot locate a champion here.
   function opponentRecord(groups,rows,hasPhoto=()=>false){
+    const core=typeof module==='undefined'?HexNoteCore:require('./hexnote-core.js');
     const tally={rounds:0,held:0,missing:0,sparse:0,bars:0,named:0,racks:0,linked:0,jump:null};
     // Count before filtering failed views. A repeated key can otherwise
     // send the wearer navigator to a different frame in the same match.
@@ -521,9 +522,7 @@ const MatchSummary = (() => {
     let priority=-1;
     const wearers=[];
     const coordinate=x=>Number.isFinite(x) && x>=0 && x<=1;
-    const enemy=p=>p?.team===1 && !p.frame && coordinate(p.x) && coordinate(p.y);
     const validId=id=>typeof id==='string' && id.length>0 && id.trim()===id;
-    const list=a=>Array.isArray(a)?a.filter(enemy):[];
     const frames=['frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks'];
     for(const g of groups){
       if(!/^[34]-[12356]$/.test(g.stage))continue;
@@ -546,6 +545,8 @@ const MatchSummary = (() => {
           ((views?.length || frames.some(k=>Object.hasOwn(g,k))) && !evidenceFrame(g,gear.capture))){
         tally.held++;continue;
       }
+      const enemy=p=>p?.team===1 && core.openingPoint(p,gear) && coordinate(p.x) && coordinate(p.y);
+      const list=a=>Array.isArray(a)?a.filter(enemy):[];
       const bars=row.bars?.[1],points=list(gear.points);
       const racks=list(gear.holders).filter(h=>Array.isArray(h.items)&&h.items.length);
       const near=(a,b)=>Math.abs(a.x-b.x)*gear.aspect<.006 && Math.abs(a.y-b.y)<.006;

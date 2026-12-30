@@ -75,6 +75,23 @@ class BetaStats(unittest.TestCase):
         g['review']['state']={'stage':'3-1'}
         self.assertEqual(count(),0)
 
+    def test_nonopening_flags_exclude_names_racks_and_points_in_both_teams(self):
+        gear=self.row['gear']
+        gear['capture']=1
+        for team in (0,1):
+            p=gear['points'][team]
+            for change in (dict(capture=2),dict(capture=True),dict(later=True),dict(opening=False)):
+                with self.subTest(team=team,flags=change):
+                    mark=dict(p,id='caster',**change)
+                    self.row.update(bodyMatches=[mark],positionMatches=[mark])
+                    gear['holders']=[dict(p,items=['x'],unitId='caster',**change)]
+                    self.assertEqual(beta_stats._side(self.row,team),(1,0,0,0))
+                    gear['holders']=[dict(p,capture=1,items=['x'],unitId='caster')]
+                    self.assertEqual(beta_stats._side(self.row,team),(1,1,1,1))
+                    gear['points'][team]=mark
+                    self.assertIsNone(beta_stats._side(self.row,team))
+                    gear['points'][team]=p
+
     def test_conflicting_delayed_and_orphaned_holders_are_not_linked(self):
         gear=self.row['gear']
         holder=dict(gear['points'][1],items=['a'],unitId='secret')
