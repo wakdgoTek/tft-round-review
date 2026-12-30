@@ -43,6 +43,10 @@ Cloudflare의 app Worker가 5분마다 한국 공개 카탈로그에서 제품 I
 
 [상태 확인](https://app.hexnote.workers.dev/api/store-status)에서 `checkedAt`은 마지막 검사 시각의 유닉스 밀리초입니다. Worker는 공개 상태 한 건만 KV에 덮어씁니다. 저장된 결과는 15분 후 만료되며 Microsoft 관리자 키는 사용하지 않습니다. 사이트는 페이지 로드와 탭 복귀 시, 열린 탭에서 5분마다 결과를 갱신합니다.
 
+같은 예약 작업에서 한국 무료 정식판의 x64 패키지(`packageVersion`)와 GitHub의 최신 정식 릴리스 태그(`latestVersion`)를 비교합니다. 첫 수동 패키지 1.0.0.0은 실제 EXE v0.38.0이고 이후 버전은 `store.prepare.plan`의 규칙을 따릅니다. `storeVersion`은 앱 버전, `downloadBytes`는 카탈로그의 최대 다운로드 크기입니다. 실제 업데이트 크기는 기기마다 달라질 수 있습니다.
+
+두 버전이 일치할 때만 `upToDate`가 true가 됩니다. 심사나 배포 중 버전이 다르면 현재 설치 가능한 버전을 표시합니다. GitHub 오류, 여러 버전의 동시 배포, 만료 등으로 대조할 수 없으면 null입니다. 설치 주소는 항상 같은 제품 ID를 사용합니다. GitHub의 응답은 버전 대조에만 쓰며 설치 경로에 사용하지 않습니다.
+
 상단과 다운로드 영역은 [Windows 설치 파일](https://app.hexnote.workers.dev/download/windows)로 연결됩니다. 이 주소는 Worker가 직접 확인하며 `ready`일 때만 Microsoft가 제공하는 스토어판 웹 설치 EXE로 연결합니다. 확인 실패, 상태 만료 시에는 공식 스토어 제품 페이지로 연결합니다. JavaScript가 꺼져 있어도 동일하게 동작합니다. `docs/_redirects`에 이 주소를 추가하면 Worker 검사를 거치지 않을 수 있습니다.
 
 독립 설치판은 `/download/classic`, 포터블은 `/download/portable`을 사용합니다. 이 두 파일에는 Microsoft Store 서명이 적용되지 않습니다.

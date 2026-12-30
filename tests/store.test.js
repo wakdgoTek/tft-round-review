@@ -44,10 +44,10 @@ async function simulate(data) {
     const fields = { '[data-label]': {}, '.file-type': {} };
     return { href: download, querySelector: key => fields[key] };
   });
-  const status = {};
+  const status = {}, version = {};
   let tick, wake;
   const document = {
-    querySelector: s => s === '[data-install-status]' ? status : null,
+    querySelector: s => s === '[data-install-status]' ? status : s === '[data-store-version]' ? version : null,
     querySelectorAll: s => s === '[data-installer]' ? links : [],
     addEventListener(event, f) { assert.equal(event, 'visibilitychange'); wake = f; }
   };
@@ -63,7 +63,7 @@ async function simulate(data) {
   });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, ['/api/store-status']);
-  return { links, status, requests, wake, document, refresh: async next => { data = next; await tick(); } };
+  return { links, status, version, requests, wake, document, refresh: async next => { data = next; await tick(); } };
 }
 
 test('both defaults use the signed route without JS and unsigned choices stay separate', () => {
@@ -104,4 +104,19 @@ test('hidden tabs wait for visibility before updating', async () => {
   await page.wake();
   assert.equal(page.requests.length, 2);
   assert.equal(page.links[0].href, download);
+});
+
+test('only matching versions receive the latest label and the page recovers without reloading', async () => {
+  const current = { ...available, latestVersion:'0.80.6', storeVersion:'0.80.6', upToDate:true, downloadBytes:92651520 };
+  const page = await simulate(current);
+  assert.equal(page.version.textContent, '최신 v0.80.6');
+  assert.match(page.status.textContent, /88.4MB/);
+  await page.refresh({...current, latestVersion:'0.80.7', upToDate:false});
+  assert.equal(page.version.textContent, '스토어 v0.80.6');
+  assert.match(page.status.textContent, /v0\.80\.7/);
+  assert.equal(page.links[0].href, download);
+  await page.refresh(new Error('offline'));
+  assert.equal(page.version.textContent, 'Microsoft Store 제공');
+  await page.refresh({...current, latestVersion:'0.80.7', storeVersion:'0.80.7'});
+  assert.equal(page.version.textContent, '최신 v0.80.7');
 });
