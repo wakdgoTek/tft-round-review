@@ -83,7 +83,10 @@ do {
     }
     foreach ($w in $windows) {
         try {
-            $process = Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue
+            # The redirect closes the stub window between enumeration and lookup.
+            $windowPid = $w.Current.ProcessId
+            if (!$windowPid) { continue }
+            $process = Get-Process -Id $windowPid -ErrorAction SilentlyContinue
             if (!$process) { continue }
             $pn = $process.ProcessName
             $title = $w.Current.Name
@@ -102,26 +105,30 @@ do {
                 $txt = $txt -replace '^.*?Library ','' -replace 'Redirecting [ .]+$','Redirecting'
                 if ($txt -and $txt -ne $lastMessage) {
                     $lastMessage = $txt
-                    Write-Host ('Store UI: ' + $txt.Substring(0,[Math]::Min($txt.Length,430)))
+                    Write-Host ('Store UI: ' + $txt.Substring(0,[Math]::Min($txt.Length,600)))
                 }
                 if ($txt -match "$krName published by HexNote" -and !$installed -and !$seen.storeClick) {
                     $buttons = @($nodes | Where-Object {
                         $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
                         $_.Current.IsEnabled -and !$_.Current.IsOffscreen -and
-                        $_.Current.Name -match '^(Get|Install|Download)( for free)?$'
+                        $_.Current.Name -match "^(Get|Install|Download)( $krName)?( for free)?$"
                     })
+                    if (!$seen.buttons -or (!$seen.enabled -and $buttons.Count -ge 1)) {
+                        $seen['buttons']=$true
+                        $seen['enabled']=$buttons.Count -ge 1
+                        $nodes | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
+                            Select-Object -First 20 | ForEach-Object { Write-Host "Button: $($_.Current.AutomationId) $($_.Current.Name)" }
+                    }
                     if ($buttons.Count -eq 1) {
                         $button = $buttons[0]
-                        $owner = Get-Process -Id $button.Current.ProcessId -ErrorAction SilentlyContinue
+                        $buttonPid = $button.Current.ProcessId
+                        if (!$buttonPid) {continue}
+                        $owner = Get-Process -Id $buttonPid -ErrorAction SilentlyContinue
                         if ($owner.ProcessName -eq 'WinStore.App') {
                             Write-Host "Store fallback: invoking $($button.Current.Name) for the verified free HexNote listing"
                             $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                             $seen['storeClick'] = Get-Date
                         }
-                    } elseif (!$seen.buttons) {
-                        $seen['buttons']=$true
-                        $nodes | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and !$_.Current.IsOffscreen } |
-                            Select-Object -First 20 | ForEach-Object { Write-Host "Button: $($_.Current.AutomationId) $($_.Current.Name)" }
                     }
                 }
             }
@@ -151,7 +158,11 @@ do {
         Write-Host 'Starting the verified package using its Start menu ID'
         Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\HexNote.255526932DAE1_sm52p2jxd8ep0!HexNote'
     }
-    if ($seen.exit -and !$seen.storeClick -and !$installed -and ((Get-Date)-$seen.exit).TotalSeconds -gt 55) { break }
+    if ($seen.exit -and !$seen.storeClick -and !$installed -and ((Get-Date)-$seen.exit).TotalSeconds -gt 36) { break }
+    if ($seen.storeClick -and !$installed -and ((Get-Date)-$seen.storeClick).TotalSeconds -gt 95) {
+        $activity = Get-DeliveryOptimizationStatus -ErrorAction SilentlyContinue | Where-Object Status -eq 'Downloading'
+        if (!$activity -and $lastMessage -notmatch 'Installing|Downloading|Acquiring|Pending') {break}
+    }
     if ($installed -and ((Get-Date)-$installed).TotalSeconds -gt 85) { break }
     Start-Sleep -Milliseconds 600
 } while (((Get-Date)-$start).TotalMinutes -lt 9)
