@@ -297,6 +297,38 @@ test('post-banner comparisons cannot cross a viewpoint change or an interruption
   assert.equal(evidenceFrame(replay,1,'middle'),null);
 });
 
+test('a later rack cannot skip an undated scout by relying on review slot order',()=>{
+  const frames=['opening','both-bars','opening-late'];
+  for(const slots of [frames,['both-bars','opening-late','opening'],['opening-late','opening','both-bars']]){
+    const number=slots.indexOf('opening')+1;
+    const check=(time,view)=>{
+      const frameTimes={opening:1,'opening-late':3};
+      if(time!=null)frameTimes['both-bars']=time;
+      const perspectives=slots.map((k,i)=>({number:i+1,view:k==='both-bars'?view:'내 실제 교전'}))
+        .filter(v=>v.view);
+      const g={stage:'3-1',frames,reviewFrames:slots,frameTimes,review:{perspectives}};
+      if(time==null)assert.equal(evidenceFrame(g,number),'opening');
+      return evidenceFrame(g,number,'opening-late');
+    };
+    for(const time of [undefined,1,2,3])assert.equal(check(time,'정찰'),null);
+    assert.equal(check(undefined,null),null);
+    assert.equal(check(undefined,'내 실제 교전'),'opening-late');
+    for(const time of [0,4])assert.equal(check(time,'정찰'),'opening-late');
+  }
+});
+
+test('undated secondary frames need an explicit, unique combat assessment',()=>{
+  const frames=['opening','both-bars','opening-late'];
+  const g={stage:'3-1',frames,reviewFrames:frames,frameTimes:{opening:1,'opening-late':3}};
+  const views=frames.map((_,i)=>({number:i+1,view:'내 실제 교전'}));
+  const check=(perspectives,more={})=>evidenceFrame({...g,...more,review:{perspectives}},1,'opening-late');
+  assert.equal(check([]),null);
+  assert.equal(check([...views,views[1]]),null);
+  assert.equal(check([views[0],{...views[1],visibleStage:'3-2'},views[2]]),null);
+  assert.equal(check(views,{unreadableFrames:['both-bars']}),null);
+  assert.equal(check([], {frameTimes:{...g.frameTimes,'both-bars':2}}),'opening-late');
+});
+
 test('progress uses previous matches on the same patch with known outcomes only',()=>{
   const {progress}=require('../match-summary.js');
   const row=(id,midgame,patch='19.2')=>({id,midgame,patch,status:'complete'});

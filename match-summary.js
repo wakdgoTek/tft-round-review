@@ -72,9 +72,12 @@ const MatchSummary = (() => {
     // For a later crop require every reviewed slot along the path. Iterating
     // only the available perspectives would skip a missing assessment.
     for(const [i,k] of slots.entries()){
-      if(i+1!==number && !(later && between(times[k])))continue;
+      // Slot order is not chronological. An undated review could fall inside
+      // the span, so only an explicit combat assessment can clear it.
+      const undated=later && !valid(times[k]);
+      if(i+1!==number && !undated && !(later && between(times[k])))continue;
       if(!frames.includes(k) || missing.includes(k) || warnings.has(k))return null;
-      if(!views.length)continue;
+      if(!views.length && !undated)continue;
       const rows=views.filter(v=>v?.number===i+1);
       if(rows.length!==1 || rows[0].view!=='내 실제 교전' ||
           (rows[0].visibleStage!=null && rows[0].visibleStage!=='' && rows[0].visibleStage!==g.stage))return null;

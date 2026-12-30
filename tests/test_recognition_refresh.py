@@ -221,6 +221,24 @@ class RecognitionRefresh(unittest.TestCase):
         self.assertEqual(unit_evidence.enemy_vision.following(self.group,'opening'),'opening-alt')
         self.assertTrue(recordings.reviewed_combat_span(self.group,'opening','opening-late'))
 
+    def test_undated_scout_cannot_clear_a_later_frame_or_cached_equipment(self):
+        g=self.group
+        g['reviewFrames']=['opening','both-bars','opening-alt']
+        del g['frameTimes']['both-bars']
+        for view, allowed in [('정찰',False),('내 실제 교전',True),('미확인',False),(None,False)]:
+            with self.subTest(view=view):
+                g['review']['perspectives']=[dict(number=1,view='내 실제 교전'),dict(number=3,view='내 실제 교전')]
+                if view:
+                    g['review']['perspectives'].append(dict(number=2,view=view))
+                self.assertEqual(recordings.combat_slot(g,1),'opening')
+                self.assertEqual(recordings.reviewed_combat_span(g,'opening','opening-alt'),allowed)
+                self.assertEqual(recordings.blocked_followup(g,'opening'),not allowed)
+                self.assertEqual(unit_evidence.enemy_vision.following(g,'opening') is not None,allowed)
+        g['review']['perspectives']=[]
+        self.assertFalse(recordings.reviewed_combat_span(g,'opening','opening-alt'))
+        g['frameTimes']['both-bars']=21
+        self.assertTrue(recordings.reviewed_combat_span(g,'opening','opening-alt'))
+
     def test_only_affected_followups_invalidate_pre_guard_cache(self):
         prev = {'groups':{'1':dict(stage='3-2',gear=dict(capture=1))}}
         path = self.directory/'postgame-units.json'

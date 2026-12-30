@@ -395,8 +395,13 @@ def reviewed_combat_span(group, first, last):
     for n, key in enumerate(slots, 1):
         t = times.get(key)
         if key not in (first, last):
-            if not all(type(v) in (int, float) for v in (t, a, b)) or not min(a, b) <= t <= max(a, b):
+            # Review order is not time order. An undated scout could be
+            # anywhere in the interval, even when both endpoints are safe.
+            dated = all(type(v) in (int, float) and 0 <= v < math.inf for v in (t, a, b))
+            if dated and not min(a, b) <= t <= max(a, b):
                 continue
+            if not dated and not (group.get('review') or {}).get('perspectives'):
+                return False
         if combat_slot(group, n) != key:
             return False
     return True
