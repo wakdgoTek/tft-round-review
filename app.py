@@ -420,6 +420,11 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
     if recorded and candidate and not start:
         start = board_cues.recover_start(readings, payload.get('_earlier', ()))
     outcome = board_cues.transition(start, end) if candidate else None
+    supplied = details.get('result')
+    conflict = supplied in ('승리', '패배') and outcome is not None and supplied != outcome
+    if conflict:
+        # Keep the user's verdict, but don't ask the coach to explain the opposite result.
+        outcome = None
     evidence, factors, actions = [], [], []
     summary = '대인전 배치 근거가 부족합니다.'
     if candidate:
@@ -473,21 +478,13 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
         if outcome:
             text += ' → 종료 무렵 ' + board_cues.label(end)
         evidence.append(dict(fact=text, source='상점 옆 불꽃 색상과 숫자 추정'))
-    message = '체력·골드·레벨과 대기석을 함께 확인하세요.'
-    if start and start >= 2:
-        message = '연승 중입니다. 다음 상대보다 약하다면 즉시 투입할 기물과 레벨업 비용부터 확인하세요. 이미 강하다면 이자를 보존하세요.'
-    elif start and start <= -2:
-        message = '연패 중입니다. 남은 체력으로 다음 패배를 버티기 어렵다면 이자보다 즉시 강해지는 선택을 우선하세요. 피해가 작을 때만 저축을 고려하세요.'
-    elif start:
-        message = '직전 한 판의 결과만으로 연승·연패 운영을 정하기 어렵습니다. 대기석의 페어와 즉시 투입할 기물부터 확인하세요.'
     economy = {
-        'best': '판단 보류', 'reason': message,
+        'best': '판단 보류', 'reason': '교전 화면이 부족해 골드 운용 판단을 보류했어요.',
         'save': dict(benefit='다음 턴 이자 확보', risk='전력 차이가 벌어질 수 있음', when='체력이 충분하고 예상 피해가 작을 때'),
         'reroll': dict(benefit='핵심 기물 성급 상승 기회', risk='기물을 못 찾으면 이자 손실', when='핵심 페어가 여럿이고 현재 레벨에서 찾기 쉬울 때'),
         'level': dict(benefit='기물 한 자리 추가', risk='상점 갱신 자금 감소', when='바로 투입할 기물이 특성이나 전열을 강화할 때'),
     }
     board = dict(coverage='미확인', units=[], captureNumber=0, source='원본에서 배치를 확인하세요.')
-    supplied = details.get('result')
     report = dict(verdict=supplied if supplied in ('승리', '패배') else outcome or '판단 보류',
                 confidence='낮음', summary=summary, streak=board_cues.label(start), endStreak=board_cues.label(end) if outcome else '',
                 state={k: details.get(k) or '미확인' for k in ('stage', 'health', 'gold', 'level')},
@@ -496,6 +493,8 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
                 unknowns=['기물 이름, 실제 공격 대상, 체력 변화는 원본에서 확인하세요.'],
                 analysisProvider='cloud' if cloud else 'local',
                 builtin=builtin, analysisModel='배치 규칙' if builtin else ('Llama 3.1 8B' if cloud else local_ai.MODEL) if candidate else '화면 확인만 수행')
+    if conflict:
+        report['unknowns'].append('입력한 승패와 화면 판독이 달라 종료 연속 기록을 조언에 사용하지 않았어요.')
     if recorded:
         report['streakReadings'] = readings
         if candidate:
@@ -519,6 +518,7 @@ def board_review(payload, content, recorded, cloud=False, builtin=False):
                 report['evidence'].append(dict(fact=' · '.join(labels[k]+' '+v for k,v in values.items()),
                                                source='교전 화면 2장 이상에서 일치한 추정치'))
     if candidate:
+        economy['reason'] = board_cues.economy_reason(start, end if outcome else None, report['state'])
         gear = gear_evidence.inspect(image, catalog_for(payload), number)
         if gear:
             report['gear'] = gear

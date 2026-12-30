@@ -27,6 +27,38 @@ class StreakReview(unittest.TestCase):
     def estimate(self):
         return board_cues.for_display(self.match)['groups'][0].get('streakEstimate')
 
+    def test_legacy_economy_reversals_are_display_only_and_require_consistent_counters(self):
+        review = self.a['review']
+        review.update(economy=dict(best='판단 보류', reason='연패 중입니다. 남은 체력을 확인하세요.'),
+                      verdict='승리', endStreak='1연승')
+        review['streakReadings']['last'] = 1
+        def displayed():
+            before = deepcopy(self.match)
+            result = board_cues.for_display(self.match)['groups'][0]['review']['economy']['reason']
+            self.assertEqual(self.match, before)
+            return result
+        self.assertIn('2연패가 끊겼', displayed())
+        review['streakReadings']['last'] = -3
+        self.assertIn('종료 흐름은 확인되지', displayed())
+        review.update(verdict='판단 보류', endStreak='')
+        del review['streakReadings']['last']
+        self.assertEqual(self.estimate()['verdict'], '승리')
+        self.assertNotIn('끊겼', displayed())
+        self.a['frameTimes']['opening'] = self.a['frameTimes']['planning']
+        self.assertNotIn('2연패', displayed())
+        review['economy']['reason'] = '별도 분석'
+        self.assertEqual(displayed(), '별도 분석')
+
+    def test_economy_does_not_treat_partial_health_or_missing_end_as_a_result(self):
+        reason = board_cues.economy_reason
+        self.assertIn('4연승이 끊겼', reason(4,-1,{}))
+        self.assertIn('종료 무렵 5연승', reason(4,5,{}))
+        self.assertIn('종료 무렵 3연패', reason(-2,-3,{}))
+        self.assertIn('종료 흐름은 확인되지', reason(-2,2,{}))
+        self.assertIn('일부 화면', reason(4,5,dict(healthSource='partial',health='9')))
+        self.assertNotIn('체력 9', reason(4,5,dict(healthSource='partial',health='9')))
+        self.assertNotIn('체력 9', reason(4,5,dict(health='9')))
+
     def test_following_start_is_only_a_display_estimate(self):
         self.b['review'].update(analysisProvider='cloud', verdict='패배')
         previous = deepcopy(self.match)

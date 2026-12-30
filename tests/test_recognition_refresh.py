@@ -103,6 +103,42 @@ class RecognitionRefresh(unittest.TestCase):
         self.assertEqual(recordings.combat_slot(safe),'opening')
         self.assertEqual(self.group['review']['gear']['capture'],2)
 
+    def test_scout_hold_hides_stale_hud_and_advice_on_the_display_copy_only(self):
+        self.match['status'] = 'complete'
+        review = self.group['review']
+        review.update(state=dict(stage='3-2', health='9', healthSource='combat', gold='55', level='7'),
+                      economy=dict(best='레벨업', reason='연승 중입니다.', level={'when':'즉시'}),
+                      verdict='승리', streak='4연승', endStreak='5연승')
+        self.assertEqual(board_cues.for_display(self.match)['groups'][0]['review'], review)
+        for provider, blocked in [('local', False), ('cloud', False), ('local', True)]:
+            with self.subTest(provider=provider, blocked=blocked):
+                match = deepcopy(self.match)
+                group = match['groups'][0]
+                group['streakEstimate'] = dict(verdict='승리', streak='5연승')
+                saved = group['review']
+                saved['analysisProvider'] = provider
+                saved['perspectives'][-1]['basis'] = '종료 무렵 연속 기록 표시 · 5연승'
+                if blocked:
+                    saved.update(viewBlocked=True, factors=[])
+                    del saved['gear']
+                else:
+                    saved['perspectives'][0]['view'] = '정찰'
+                before = deepcopy(match)
+                display = board_cues.for_display(match)
+                held = display['groups'][0]
+                self.assertNotIn('streakEstimate', held)
+                report = held['review']
+                self.assertTrue(report['viewBlocked'])
+                self.assertNotIn('5연승', str(report))
+                self.assertEqual(report['perspectives'][0]['view'], saved['perspectives'][0]['view'])
+                self.assertEqual(report['state'], dict(stage='3-2', health='미확인', gold='미확인', level='미확인'))
+                self.assertEqual(report['economy']['best'], '판단 보류')
+                self.assertNotIn('연승', report['economy']['reason'])
+                for key in ('save', 'reroll', 'level'):
+                    self.assertEqual(report['economy'][key], dict.fromkeys(('benefit', 'risk', 'when'), '판단 보류'))
+                self.assertEqual(board_cues.for_display(display), display)
+                self.assertEqual(match, before)
+
     def test_shared_frame_alias_cases(self):
         slots = self.group['frames']
         for case in json.loads(Path(__file__).with_name('frame-aliases.json').read_bytes()):
@@ -122,6 +158,7 @@ class RecognitionRefresh(unittest.TestCase):
         before = deepcopy(self.group)
         held = board_cues.checked_group(self.group)['review']
         self.assertIn('같은 순간',held['viewBlockedReason'])
+        self.assertEqual(board_cues.checked_group(dict(self.group, review=held))['review'], held)
         self.assertNotIn('gear',held)
         self.assertFalse(held['factors'])
         with patch.object(unit_evidence, 'captured', side_effect=AssertionError('unsafe access')):

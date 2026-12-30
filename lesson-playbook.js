@@ -85,23 +85,26 @@ const LessonPlaybook=(()=>{
     const gold=now.gold, before=prior.gold;
     const balance=before!==null && gold!==null;
     const hp=now.health.value, oldHP=prior.health.value;
+    // Older reports may have a number but no measurement time. Only two
+    // explicit pre-combat readings bound the change to the previous fight.
+    const hasHP=Number.isFinite(oldHP) && Number.isFinite(hp);
+    const estimatedHP=!(prior.health.before && now.health.before);
     const metrics=[];
     const metric=(name,a,b,unit,estimated=false)=>{
       if(a!==null && b!==null)metrics.push({name,a,b,unit,estimated});
     };
     metric('레벨',prior.level,now.level,'');
     metric('골드',before,gold,'G');
-    metric('체력',oldHP,hp,'',!!(now.health.estimated || prior.health.estimated));
+    if(hasHP)metric('체력',oldHP,hp,'',estimatedHP);
     const base={from:previous.state.stage,to:round.state.stage,metrics};
     function entry(topic,rank,title,action,reason,alternative,refs){
       return {...base,topic,rank,title,action,reason,alternative,refs};
     }
     if(gold===0 || now.risky)return null;
-    if(lost && hp!==null && oldHP!==null && oldHP-hp>=10 && (!current||current<0)){
-      const estimated=now.health.estimated||prior.health.estimated;
+    if(lost && hasHP && oldHP-hp>=10 && (!current||current<0)){
       return entry('recover',5,'체력 하락 후 보강',
         '앞줄이 먼저 무너졌다면 다음 레벨을 기다리기 전에 탱커 장비와 바로 완성할 2성을 확인하세요.',
-        (estimated?'두 화면에서 읽힌 체력 차이가 '+(oldHP-hp)+'예요. 실제 피해량은 확정할 수 없어요.':
+        (estimatedHP?'두 화면에서 읽힌 체력 차이가 '+(oldHP-hp)+'예요. 실제 피해량은 확정할 수 없어요.':
           '직전 패배 전후로 체력이 '+(oldHP-hp)+' 줄었어요.')+
         (balance && before>gold?' 잔액 차이만으로 리롤 횟수는 알 수 없어요.':''),
         '탱커가 버텼다면 리롤을 더 하기 전에 딜러의 첫 스킬 시점과 공격 대상을 점검하세요.',

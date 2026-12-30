@@ -67,6 +67,35 @@ def transition(start, end):
     return None
 
 
+def economy_reason(start, end, state):
+    """Distinguish the opening streak from the result. No forecast from a missing end."""
+    result = transition(start, end)
+    if not start:
+        flow = ''
+    elif not result:
+        flow = f'교전 전 {label(start)} 추정 · 종료 흐름은 확인되지 않았어요. '
+    elif start * end < 0 and abs(start) >= 2:
+        flow = f'이번 {result}로 {label(start)}{"이" if start > 0 else "가"} 끊겼을 가능성이 있어요. '
+    else:
+        flow = f'교전 전 {label(start)} → 종료 무렵 {label(end)} 추정. '
+    hp = str(state.get('health', '')).strip()
+    if state.get('healthSource') == 'partial':
+        return flow + '일부 화면에서만 체력이 보였어요. 실제 남은 체력을 확인한 뒤 다음 이자와 즉시 보강할 기물을 비교하세요.'
+    if state.get('healthSource') == 'combat' and re.fullmatch(r'[1-9]|1[0-9]|20', hp):
+        return flow + f'교전 중 체력 {hp} 추정. 종료 체력도 낮았다면 이자보다 바로 만들 수 있는 전열 2성과 추가 투입할 탱커를 먼저 비교하세요.'
+    if not result:
+        return flow + '남은 체력과 대기석을 확인하세요. 레벨을 올려도 넣을 기물이 없다면 경험치 구매를 미룰 수 있어요.'
+    if start >= 2 and end < 0:
+        return flow + '연승 보너스를 지키려는 지출은 멈추고, 앞줄이 먼저 무너졌다면 탱커를 한 장 더 살 때 2성이 되는지 확인하세요.'
+    if start <= -2 and end > 0:
+        return flow + '다음 이자 구간까지 부족한 골드와 바로 투입할 기물의 가치를 비교하세요. 연패 수입은 빼고 계산하세요.'
+    if end <= -2:
+        return flow + '체력 여유가 적다면 핵심 기물 2성을 완성할 기회와 레벨업으로 즉시 더할 전열 한 자리를 비교하세요.'
+    if end >= 2:
+        return flow + '추가 기물로 특성을 바로 켜거나 앞줄을 늘릴 수 있다면 레벨업 비용과 잃는 이자를 비교하세요. 빈자리만 늘리면 전력은 그대로예요.'
+    return flow + '한 판만으로 방향을 정하기는 어려워요. 대기석의 페어와 바로 투입할 기물부터 확인하세요.'
+
+
 def markers(image, equipment=False):
     """Find red/green horizontal runs enclosed by dark health bar borders."""
     w, h = image.size
@@ -161,6 +190,12 @@ def inspect(images, captures, stage, *, readings=None):
     return frames, best, start, end
 
 
+def _streak_number(text):
+    match = re.fullmatch(r'([1-9])연([승패])', str(text))
+    if match:
+        return int(match[1]) * (1 if match[2] == '승' else -1)
+
+
 def _start(group):
     """A corroborated reading on a real, correctly numbered player fight."""
     report = group.get('review')
@@ -169,10 +204,9 @@ def _start(group):
             or group.get('unreadableFrames') or group.get('reviewFailed') or group.get('captureUnavailable')
             or not re.fullmatch(r'[2-9]-[12356]', str(group.get('stage')))):
         return None
-    value = re.fullmatch(r'([1-9])연([승패])', str(report.get('streak')))
-    if not value:
+    start = _streak_number(report.get('streak'))
+    if not start:
         return None
-    start = int(value[1]) * (1 if value[2] == '승' else -1)
     slots, views = group.get('reviewFrames'), report.get('perspectives')
     times = group.get('frameTimes')
     if (not isinstance(slots, list) or not isinstance(views, list) or len(views) != len(slots)
@@ -207,8 +241,10 @@ def _start(group):
 def checked_group(group):
     """A legacy report may predate the scout flag or point at another slot."""
     report = group.get('review')
-    if (not isinstance(report, dict) or report.get('analysisProvider') not in ('cloud', 'local')
-            or not (report.get('factors') or report.get('gear'))):
+    if not isinstance(report, dict):
+        return group
+    if not report.get('viewBlocked') and (report.get('analysisProvider') not in ('cloud', 'local')
+                                         or not (report.get('factors') or report.get('gear'))):
         return group
     if combat_slot(group):
         gear = report.get('gear')
@@ -217,18 +253,56 @@ def checked_group(group):
         # Keep the report but ask the local reader to inspect the correct slot.
         return dict(group, review={k: v for k, v in report.items() if k != 'gear'})
     reason = '교전 근거와 저장된 시점 표시가 맞지 않아 승패와 기물 판정을 보류했습니다. 원본 캡처를 확인하세요.'
+    conflict = '같은 순간의 시점이나 라운드 정보가 서로 달라 이 장면을 제외하고 승패와 기물 판정을 보류했어요.'
+    if report.get('viewBlocked') and report.get('viewBlockedReason') == conflict:
+        reason = conflict
+    elif report.get('viewBlocked') and group.get('compactShopFrames') and not group.get('reviewFrames'):
+        reason = '상점이 접혀 있어 정찰 또는 공동 선택 화면일 수 있습니다. 자동 판단을 보류했습니다.'
     factors, slots = report.get('factors'), group.get('reviewFrames')
     if (isinstance(factors, list) and factors and isinstance(factors[0], dict) and isinstance(slots, list)):
         n = factors[0].get('captureNumber')
         if type(n) is int and 1 <= n <= len(slots) and isinstance(slots[n-1], str) and slots[n-1] in conflicting_frames(group):
-            reason = '같은 순간의 시점이나 라운드 정보가 서로 달라 이 장면을 제외하고 승패와 기물 판정을 보류했어요.'
+            reason = conflict
+    # Older reviews can retain HUD values and advice even after losing their
+    # combat reference. Replace both on the display copy, including stale estimates.
+    economy = {key: dict.fromkeys(('benefit', 'risk', 'when'), '판단 보류')
+               for key in ('save', 'reroll', 'level')}
+    economy.update(best='판단 보류', reason='내 교전 화면을 확인할 수 없어 골드 운용 판단을 보류했습니다.')
     held = dict(report, viewBlocked=True, viewBlockedReason=reason, summary=reason, analysisModel='시점 확인',
                 factors=[], adjustments=[], evidence=[], decks=[], unknowns=[], streak='', endStreak='',
                 verdict='판단 보류', confidence='낮음', coachFocus=False,
+                state=dict(stage=group.get('stage') or '미확인', health='미확인', gold='미확인', level='미확인'),
+                economy=economy,
                 boards={team: dict(coverage='미확인', units=[]) for team in ('own', 'opponent')})
     held.pop('gear', None)
     held.pop('streakReadings', None)
-    return dict(group, review=held)
+    # Keep camera flags for the timeline without replaying a rejected counter.
+    if isinstance(report.get('perspectives'), list):
+        held['perspectives'] = [dict(v, basis='판단 보류') for v in report['perspectives'] if isinstance(v, dict)]
+    display = dict(group, review=held)
+    display.pop('streakEstimate', None)
+    return display
+
+
+def _legacy_economy(group):
+    """Replace only old automatic templates, on the read-only display copy."""
+    review = group.get('review')
+    if (not isinstance(review, dict) or review.get('viewBlocked')
+            or review.get('analysisProvider') not in ('local', 'cloud')):
+        return group
+    economy = review.get('economy')
+    if (not isinstance(economy, dict) or economy.get('best') != '판단 보류'
+            or not str(economy.get('reason')).startswith(('연승 중입니다.', '연패 중입니다.'))):
+        return group
+    start = _start(group)
+    end = _streak_number(review.get('endStreak'))
+    if not start or transition(start, end) != review.get('verdict'):
+        end = None
+    elif 'streakReadings' in review and review['streakReadings'].get('last') != end:
+        end = None
+    state = review.get('state')
+    reason = economy_reason(start, end, state if isinstance(state, dict) and start else {})
+    return dict(group, review=dict(review, economy=dict(economy, reason=reason)))
 
 
 def _before_neutral(group):
@@ -256,7 +330,7 @@ def for_display(match):
     if not isinstance(groups, list) or not all(isinstance(g, dict) and type(g.get('index')) is int
                                                and isinstance(g.get('stage'), (str, type(None))) for g in groups):
         return match
-    groups = [checked_group(g) for g in groups]
+    groups = [_legacy_economy(checked_group(g)) for g in groups]
     if match.get('status') != 'complete' or match.get('autoPending') or match.get('recoveredEnd'):
         return dict(match, groups=groups)
     counts = Counter(g['stage'] for g in groups if g.get('stage'))

@@ -10,6 +10,28 @@ import lesson_data
 
 
 class PublicLessons(unittest.TestCase):
+    def test_manual_verdict_disagreement_is_withheld_from_the_coach_and_health_is_timed(self):
+        views = [dict(number=i, view='내 실제 교전', basis='교전') for i in (1,2)]
+        points = [(500,250),(620,300)]
+        content = [dict(type='recorded_frame',frame=Image.new('RGB',(1280,720)))]*2
+        for manual, signal, verdict in [('승리',0,'승리'),('패배',-1,'패배'),('',-1,'패배')]:
+            with self.subTest(manual=manual), \
+                    patch('board_cues.inspect',return_value=(views,(1,points,points),4,-1)), \
+                    patch.object(hud_values,'read',return_value=dict(health=9)), \
+                    patch.object(app,'catalog_for',return_value=None), \
+                    patch.object(app.gear_evidence,'inspect',return_value=None):
+                report = app.board_review(dict(captures=[{}]*2,details=dict(stage='3-2',result=manual)),
+                                          content,True,cloud=True)
+                self.assertEqual(report['verdict'],verdict)
+                self.assertEqual(report['_coach'][0][:3],[32,4,signal])
+                self.assertEqual(report['endStreak'],'1연패' if signal else '')
+                self.assertEqual('종료 무렵 1연패' in str(report['evidence']),bool(signal))
+                self.assertEqual('입력한 승패' in str(report['unknowns']),not signal)
+                reason = report['economy']['reason']
+                self.assertIn('교전 중 체력 9 추정',reason)
+                self.assertEqual('4연승이 끊겼' in reason,bool(signal))
+                self.assertNotIn('연승 중입니다',reason)
+
     def test_gold_layout_rejects_truncated_digit_pairs_and_clipped_edges(self):
         mask = np.zeros((24,60),dtype=bool)
         mask[7:18,23:31] = hud_values._GLYPHS[3]

@@ -74,6 +74,35 @@ test('falling estimated HP only supports a caution, a known risk still takes pri
   assert.equal(change({healthSource:'partial'}).lesson.transition,undefined);
   assert.equal(change({level:5}).lesson.transition,undefined);
 });
+test('only two explicit pre-combat readings confirm HP loss in coaching and the summary',()=>{
+  const old='80 · 전투 전', current='65 · 전투 전';
+  for(const [from,to] of [[80,65],[old,65],[80,current],[old,current]]){
+    const a=group(1,'3-1',{health:from},'','패배'), b=group(2,'3-2',{health:to});
+    const result=lessons.advice(b.review,[],a.review);
+    const {lesson}=lessons.highlight([a,b],summary.previousReview);
+    const known=from===old && to===current;
+    assert.deepEqual(result.lesson,lesson);
+    assert.equal(lesson.topic,'recover');
+    assert.equal(lesson.transition.metrics.find(m=>m.name==='체력').estimated,!known);
+    assert.equal(result.damage,known?15:null);
+    if(known)assert.match(lesson.reason,/직전 패배 전후로 체력이 15 줄었어요/);
+    else {
+      assert.match(lesson.reason,/체력 차이가 15예요. 실제 피해량은 확정할 수 없어요/);
+      assert.doesNotMatch(lesson.reason,/직전 패배 전후/);
+      assert.equal(result.budget.hits,null);
+    }
+  }
+});
+test('missing HP leaves level comparisons intact without estimating a health change',()=>{
+  for(const [from,to] of [[undefined,65],[80,'확인 필요'],[null,null]]){
+    const a=group(1,'3-1',{health:from,level:5},'','패배'), b=group(2,'3-2',{health:to,level:6});
+    const result=lessons.advice(b.review,[],a.review);
+    assert.equal(result.damage,null);
+    assert.equal(result.lesson.topic,'slot');
+    assert.deepEqual(result.lesson.transition.metrics.map(m=>m.name),['레벨','골드']);
+    assert.doesNotMatch(result.lesson.reason,/체력 차이|직전 패배 전후/);
+  }
+});
 test('only previously observed outcomes support win and loss transitions without HUD amounts',()=>{
   for(const [verdict,first,second,expected] of [
     ['승리','2연승','3연승','defend'],['승리','2연패','1연승','return'],
