@@ -1,0 +1,27 @@
+name: Review sixteen public TFT lessons
+on:
+  push:
+    branches: [research/hexnote-16-lessons]
+    paths: [study_16.py]
+permissions:
+  contents: read
+jobs:
+  notes:
+    if: github.repository == 'wakdgoTek/tft-round-review' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 study_16.py
+        env:
+          HEXNOTE_GEMINI_KEY: ${{ secrets.HEXNOTE_GEMINI_KEY }}
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editorial-review
+          path: notes.json
+          retention-days: 1
+          if-no-files-found: warn
