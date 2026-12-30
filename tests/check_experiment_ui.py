@@ -664,6 +664,56 @@ def check_recognition_refresh(browser, folder):
         assert not errors, errors
 
 
+def check_archived_coaching_origin(browser, folder):
+    """Saved rounds keep their own coaching source independent of today's provider."""
+    errors = []
+    with session(browser, folder, errors) as p:
+        sample = p.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='origin', started='2026-01-02T00:00:00Z', status='complete',
+                    archived=True, rounds=4, evidenceKey='origin')
+        groups = []
+        for index, (provider, model, builtin) in enumerate([
+            ('local','배치 규칙 · 온라인 코칭 이용 불가',True),
+            ('local','배치 규칙',True),
+            ('cloud','Llama 3.1 8B',False),
+            ('cloud','화면 확인만 수행',False),
+        ],1):
+            stage = f'3-{index}'
+            review = dict(sample, state=dict(sample['state'],stage=stage), analysisProvider=provider,
+                          analysisModel=model, builtin=builtin, coachFocus=False,
+                          perspectives=[dict(number=1,view='내 실제 교전' if index!=4 else '내 준비 화면')],
+                          factors=[dict(sample['factors'][0],captureNumber=1)] if index!=4 else [])
+            groups.append(dict(index=index,stage=stage,frames=['opening'],reviewFrames=['opening'],review=review))
+        p.route('**/api/recordings', lambda r:r.fulfill(json=dict(
+            available=True,matches=[meta],enabled=True,autoAnalyze=True,provider='cloud')))
+        p.route('**/api/recordings/origin',lambda r:r.fulfill(json=dict(meta,groups=groups)))
+        p.route('**/api/recordings/origin/units',lambda r:r.fulfill(json=dict(groups={},evidenceKey='origin')))
+        p.evaluate("()=>RecordingView.open('origin')")
+        report=p.locator('#report')
+        method=report.locator('.analysis-method')
+        for index in (1,2,3,4,1):
+            p.locator(f'#recording-rounds [data-index="{index}"]').click()
+            assert '온라인 코칭' not in report.inner_text()
+            report.locator('.review-more > summary').click()
+            button(p,'분석 근거').click()
+            expect(method).to_be_visible()
+            assert not method.evaluate('el=>el.open')
+            if index==1:
+                assert '기본 복기' in report.inner_text() and '온라인 코칭' in report.inner_text()
+            else:
+                assert '온라인 코칭' not in report.inner_text()
+            method.locator('summary').click()
+            if index in (1,2):
+                expect(method).to_contain_text('기본 복기')
+                expect(method).not_to_contain_text('온라인 복기')
+            elif index==3:
+                expect(method).to_contain_text('온라인 복기')
+            else:
+                expect(method).to_contain_text('화면 확인만 수행')
+                expect(method).not_to_contain_text('온라인 복기')
+        assert not errors,errors
+
+
 def check_first_fight(browser, folder):
     """An old coach flag must not re-promote a scout when opening a saved match."""
     errors = []
@@ -2267,6 +2317,7 @@ if __name__ == '__main__':
             check_detail_retry(browser,folder/'detail-retry')
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
+            check_archived_coaching_origin(browser, folder / 'coaching-origin')
             check_first_fight(browser, folder / 'first-fight')
             check_duplicate_rounds(browser, folder / 'duplicates')
             check_ready_fight(browser, folder / 'ready-fight')

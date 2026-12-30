@@ -872,6 +872,63 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(ca.decode(self.v.pending.raw,match['id']),sent[0])
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_round_coaching_source_survives_upload_retry_and_reconnect(self):
+        import app
+        import cloud_coach
+        self.v.connect('a'*64)
+        self.rec.provider='cloud'
+        self.rec.auto_analyze=True
+        self.rec.analyze=lambda payload,key:app.analyze_review(
+            payload,key,recorded=True,cloud=payload['cloud'],local=payload['local'],builtin=payload['builtin'])
+        ident=self.timeline(('3-1','3-2','3-3','3-4','3-5'))['id']
+        bars=([(350,110),(410,180)],[(260,50),(300,55)])
+        # Mixed reports must retain their own source, independent of the
+        # provider configured on the next client. 3-4 is not an AI pick.
+        with patch('board_cues.markers',return_value=bars), \
+                patch('app.catalog_for',return_value=None),patch('gear_evidence.inspect',return_value=None), \
+                patch('app.request_review') as paid,patch('local_ai.generate') as local, \
+                patch.object(cloud_coach,'predict',side_effect=[
+                    TimeoutError('private transport error'),(['A','B'],1)]) as predict:
+            self.rec._review_saved(ident,1,'',provider='builtin')
+            self.rec._cloud_batch(ident,[2])
+            self.rec._cloud_batch(ident,[3,4,5])
+        self.assertEqual([len(call.args[0]) for call in predict.call_args_list],[1,2])
+        paid.assert_not_called()
+        local.assert_not_called()
+        self.rec.processing=None
+        current=self.rec.match(ident)
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(current,self.boards_for(current,[1,2,3,5]))
+        self.assertTrue(self.v.pending)
+        packet=self.v.pending.raw
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(self.db[ident][1],packet)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        summary=other.vault.rows[ident]
+        for key in ('analysisProvider','analysisModel','builtin','coachFocus','_coach'):
+            self.assertNotIn(key,summary)
+        status,detail=self.detail(other,ident)
+        self.assertEqual(status,200)
+        self.assertTrue(detail['archived'])
+        expected=[
+            ('local',True,'배치 규칙',False),
+            ('local',True,'배치 규칙 · 온라인 코칭 이용 불가',False),
+            ('cloud',False,'Llama 3.1 8B',False),
+            ('cloud',False,'화면 확인만 수행',False),
+            ('cloud',False,'Llama 3.1 8B',True),
+        ]
+        for record in (ca.decode(packet,ident)['record'],detail):
+            reports=[g['review'] for g in record['groups']]
+            self.assertEqual([(r['analysisProvider'],r['builtin'],r['analysisModel'],r.get('coachFocus',False))
+                              for r in reports],expected)
+            self.assertTrue(reports[1]['factors'] and reports[1]['adjustments'])
+            self.assertFalse(reports[3]['factors'] or reports[3]['adjustments'])
+            self.assertNotIn('_coach',str(record))
+            self.assertNotIn('private transport error',str(record))
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_online_outage_preserves_auto_reviews_gear_and_selected_frames_after_restart(self):
         import app
         import cloud_coach
