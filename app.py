@@ -90,6 +90,7 @@ ASSETS = {
     '/app.ico': ('TFT-Round-Review.ico', 'image/x-icon'),
     '/review-mascot.webp': ('review-mascot.webp', 'image/webp'),
     '/match-summary.js': ('match-summary.js', 'text/javascript; charset=utf-8'),
+    '/lesson-playbook.js': ('lesson-playbook.js', 'text/javascript; charset=utf-8'),
     '/lesson-guide.js': ('lesson-guide.js', 'text/javascript; charset=utf-8'),
     '/lesson-guide.css': ('lesson-guide.css', 'text/css; charset=utf-8'),
     '/studio.css': ('studio.css', 'text/css; charset=utf-8'),

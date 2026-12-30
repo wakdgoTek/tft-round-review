@@ -984,6 +984,9 @@ const RecordingView = (() => {
         savedPortrait:crops.length ? (team,u,points)=>ReviewBoard.savedPortrait(crops,team,u,points) : null,
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, openEvidence:checking, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,
+        lessonHold:!!(round.captureUnavailable || round.reviewFailed || round.error ||
+          [round.viewBreaks,round.captureGaps,round.unreadableFrames,round.compactShopFrames]
+            .some(v=>v!=null && (!Array.isArray(v)||v.length))),
         previousReview:MatchSummary.previousReview(selectedMatch.groups,round),
         compareStreak:selectedMatch.archived?null:()=>compareStreak(selectedMatch,round),
         edited: () => {

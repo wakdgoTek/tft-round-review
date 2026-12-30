@@ -2,6 +2,8 @@
 
 // Keep reviewed editorial data separate from the player's match samples.
 const Lessons = (() => {
+  const study = typeof module!=='undefined' && module.exports
+    ? require('./lesson-playbook.js') : LessonPlaybook;
   const sources = {
     nowoori:{id:'m9uFmPpDUww', name:'노우리', views:66150, patch:'19.2b'},
     invention:{id:'nakEH9YO0v4', name:'발명', views:95114, patch:'19.2b'},
@@ -365,8 +367,9 @@ const Lessons = (() => {
     }).catch(()=>{});
     body.append(element('p','목차 일치는 강의에서 같은 기물을 언급한 구간이에요. 강의 요점은 내용을 확인한 구간에만 표시해요. 연구실로 보내면 내 배치가 교체되며 실행 취소할 수 있어요.','lesson-note'));
   }
-  function advice(round,decks,previous) {
+  function advice(round,decks,previous,scope={}) {
     if(round.viewBlocked) return null;
+    if(scope.estimatedStreak) round={...round,streak:''};
     const own=(round.boards?.own?.units||[]).filter(u=>u.unitId && !u.later);
     const seen=new Map(own.map(u=>[u.unitId,u]));
     const gear=new Set(own.flatMap(u=>u.items||[]));
@@ -436,31 +439,73 @@ const Lessons = (() => {
     }
     const general=(decks[0]?.general||[]).find(c=>timely(c,round,risky));
     if(health.estimated && hp!==null)move='추정 체력이 맞다면 · '+move;
-    return {options:top,budget,damage,health,reason,move,principle,general};
+    const lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,
+      target:eligible.length===1?target:null,scope});
+    if(lesson) move=lesson.action;
+    return {options:top,budget,damage,health,reason,move,principle,general,lesson};
   }
-  function review(target,round,source,context,brief) {
-    currentReview=[target,round,source,context,brief];
+  function studySource(topic) {
+    const {id,at,author}=study.book[topic];
+    const time=Math.floor(at/60)+':'+String(at%60).padStart(2,'0');
+    return link(author+' · '+time,'https://www.youtube.com/watch?v='+id+'&t='+at+'s');
+  }
+  function lessonPanel(lesson) {
+    const panel=element('section','','lesson-choice');
+    panel.append(element('small',lesson.label+' · '+lesson.title),
+      element('strong',lesson.action),element('p',lesson.reason));
+    const detail=element('details');
+    detail.append(element('summary','다른 선택과 강의 근거'),element('p',lesson.alternative));
+    const refs=element('div','','lesson-refs');
+    for(const topic of lesson.refs)refs.append(studySource(topic));
+    detail.append(refs);
+    panel.append(detail);
+    return panel;
+  }
+  function review(target,round,source,context,brief,comparePatch='') {
+    currentReview=[target,round,source,context,brief,comparePatch];
     refresh();
-    const patch=source?.patch || round.reviewPatch;
-    const valid=!!catalog && [catalog.patchAtSync,feed?.patch].filter(Boolean).includes(patch)
+    const stored=String(source?.patch || round.reviewPatch || '').toLowerCase();
+    const valid=!!catalog && [catalog.patchAtSync,feed?.patch].filter(Boolean).includes(stored)
       && (!round.catalogRevision || round.catalogRevision===catalog.dataRevision);
-    const decks=valid?live(feed,catalog,today(),patches):[];
+    const available=valid?live(feed,catalog,today(),patches):[];
+    const variant=available.length && stored!==feed.patch;
+    const scenario=variant && comparePatch===feed.patch;
+    const patch=scenario?comparePatch:stored;
+    const decks=variant && !scenario?[]:available;
+    target.replaceChildren();
+    if(brief)brief.hidden=true;
+    if(round.viewBlocked || source?.lessonHold || study.unreliable(round)){
+      target.append(element('p','시점이나 녹화가 불확실해 이 교전의 덱·운영 추천을 보류했어요.','lesson-note'),
+        button('내 수치로 다시 계산',()=>open('economy',{})));
+      return;
+    }
+    if(variant){
+      target.append(element('p',scenario?'가정 비교 중 · 실제 기록은 '+stored+'예요.':
+        '기록에는 '+stored+'까지만 남아 있어 세부 패치별 덱 추천은 보류했어요.','lesson-note'),
+        button(scenario?'원래 기록으로 보기':feed.patch.toUpperCase()+' 기준으로 비교',
+          ()=>review(target,round,source,context,brief,scenario?'':feed.patch)));
+    }
     const own=round.boards.own;
     const augmented={...own,units:own.units.map(u=>({...u,cost:context?.units?.get(u.unitId)?.cost}))};
-    const result=advice({...round,boards:{own:augmented}},decks,source?.previousReview);
-    target.replaceChildren();
+    const result=advice({...round,boards:{...round.boards,own:augmented}},decks,source?.previousReview,{
+      patch, verified:valid && !!decks.length && patch===feed?.patch &&
+        feed.revision===edition.notesRevision && String(catalog.set)==='19',
+      estimatedStreak:!!source?.estimate, held:source?.lessonHold
+    });
     if(brief) {
       const top=result?.options[0];
       const action=result?.health.estimated?'체력 점검':result?.move.split(' · ')[0];
       const tags=[];
-      if(top) tags.push(top.deck.title+(top.missing.length?' (조건부)':''));
-      if(result?.principle && action.length<14) tags.push(action);
+      if(top) tags.push((scenario?patch.toUpperCase()+' 가정 · ':'')+top.deck.title+(top.missing.length?' (조건부)':''));
+      if(result?.lesson) tags.push((result.health.estimated?'체력 점검 · ':'')+result.lesson.title);
+      else if(result?.principle && action.length<14) tags.push(action);
       brief.hidden=!tags.length;
       brief.textContent=tags.join(' · ')+'  ›';
     }
     if(!result) return;
     const {options,budget,damage,health,reason,move}=result;
-    const heading=element('h2','이 판에서 갈 수 있었던 덱');
+    if(result.lesson) target.append(lessonPanel(result.lesson));
+    const heading=element('h2',scenario?patch.toUpperCase()+' 가정 비교':'이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
     for(const [index,{deck:d,have,need,matches,worn,missing,insights}] of options.entries()) {
@@ -485,7 +530,8 @@ const Lessons = (() => {
       if(d.learned) box.append(video(edition.video,d.learned.at));
       grid.append(box);
     }
-    if(!options.length) target.append(element('p',!decks.length?'이 경기와 맞는 최신 티어 자료가 없어 덱 추천을 보류했어요.':
+    if(variant && !scenario) heading.remove();
+    else if(!options.length) target.append(element('p',!decks.length?'이 경기와 맞는 최신 티어 자료가 없어 덱 추천을 보류했어요.':
       '핵심 기물이나 장비가 충분히 확인되지 않아 억지로 덱을 정하지 않았어요.'));
     if(decks.length) target.append(element('small',feed.patch+' · '+feed.checked+' 기준으로 보드와 장비를 대조한 가정이에요. 당시 세부 패치와 다를 수 있고, 순방률은 개인 승률이 아닙니다.','lesson-note'));
     const g=number(round.state.gold,999);
@@ -494,16 +540,17 @@ const Lessons = (() => {
     if(round.state.level==='확인 필요')target.append(element('p','레벨 확인 필요 · 화면마다 값이 달라 레벨에 따른 운영 판단을 보류했어요.','lesson-note'));
     const headingHP=element('h3','골드와 체력 · '+(g===null?(goldConflict?'골드 확인 필요':'골드 —'):g+'G')+' / ');
     headingHP.append(element('span','체력 '+health.label,health.estimated?'hp-estimate':''));
-    target.append(headingHP,
-      element('div',move,'lesson-focus'),
+    target.append(headingHP);
+    if(!result.lesson) target.append(element('div',move,'lesson-focus'));
+    target.append(
       g===null?element('p',hold+' 이자와 리롤 예산 계산을 보류했어요. 아래에서 보유 골드를 직접 입력할 수 있어요.','lesson-note'):
         element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+' (기본 2G 기준)'),
       element('p',damage?'직전 패배 전후 체력 −'+damage+' · 같은 감소폭이 반복되면 '+budget.hits+'번 뒤 탈락해요.':reason,'lesson-note'),
       button('내 수치로 다시 계산',()=>open('economy',{...round.state,health:health.estimated || health.after?null:health.value,damage,purchase:budget.purchase})),
       button('강의실 열기',()=>open('decks')));
     const links=element('div','','lesson-refs');
-    if(result.general)showVideo(target,result.general);
-    if(result.principle) {
+    if(result.general && !result.lesson)showVideo(target,result.general);
+    if(result.principle && !result.lesson) {
       const {key,at,text}=result.principle;
       const note=element('p','운영 근거 · '+text+' ');
       note.append(video(key,at));
@@ -511,7 +558,7 @@ const Lessons = (() => {
     }
     links.append(video('tft',330),video('guru',266));
     if(options[0]?.deck.learned && options[0].deck.level===8) links.append(video(edition.video,29));
-    target.append(links);
+    if(!result.lesson)target.append(links);
     if(budget.alternative) {
       target.append(element('p','이자 1G를 포기하면 '+budget.alternative.keep+'G 유지 · '+budget.alternative.text+
         '. 핵심 2성이 붙으면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
@@ -616,6 +663,17 @@ const Lessons = (() => {
     body.append(element('p','강의의 진입 조건과 티어표의 대표 기물을 바탕으로 헥스노트가 구성한 연습안이에요. 연구실로 보내면 내 배치를 교체하며 실행 취소할 수 있어요.','lesson-note'));
   }
   function showBasics() {
+    const chapters=element('details','','lesson-library');
+    chapters.append(element('summary','운영 기본기와 패치별 강의 보기'));
+    for(const [label,entries] of study.chapters()) {
+      chapters.append(element('h3',label));
+      for(const topic of entries) {
+        const row=element('div');
+        row.append(element('strong',study.book[topic].title),element('span',study.book[topic].text),studySource(topic));
+        chapters.append(row);
+      }
+    }
+    body.append(chapters);
     body.append(element('p','시즌이 바뀌어도 쓸 수 있는 운영 원칙이에요. 각 링크는 조회수 5만 이상 강의의 관련 구간 또는 원본으로 연결돼요.','lesson-note'));
     const grid=element('div','','lesson-cards principles');
     for(const [title,text,key,seconds] of basics) {
