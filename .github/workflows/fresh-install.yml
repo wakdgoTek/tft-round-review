@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         working-directory: tests/fresh-store
         run: |
-          npm install --no-fund --no-audit --ignore-scripts --no-save playwright-core@1.56.1
+          npm install --no-fund --no-audit --ignore-scripts --no-save playwright-core@1.66.1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node edge.cjs
       - name: Verify the signed web installer, open it in Windows, and observe first launch

@@ -24,7 +24,7 @@ async function check() {
   child.unref();
   for (let i = 0; i < 100 && !existsSync(portFile); i++) await wait(250);
   const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
-  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, { noDefaults: true });
   const context = browser.contexts()[0];
   const page = await context.newPage();
   const seen = [];
@@ -41,20 +41,22 @@ async function check() {
   console.log('Edge', browser.version(), 'site:', await page.locator('[data-install-status]').innerText());
   assert.equal(await link.getAttribute('href'), home+'download/windows');
   const before = new Set(readdirSync(downloads));
-  const received = page.waitForEvent('download', {timeout:45000}).catch(()=>null);
   await link.click({noWaitAfter:true, timeout:15000});
-  const file = await received;
-  if (file) console.log('download event', new URL(file.url()).hostname);
-  assert(seen.length || file?.url().startsWith(ms), 'No Store download navigation');
   for (let i=0; i<60; i++) {
     const added = readdirSync(downloads).filter(f=>!before.has(f) && /\.exe$/i.test(f));
     if (added.length === 1) {
+      assert(seen.length, 'No Store download navigation');
       console.log('Edge saved EXE without confirmation. No Keep or Run anyway action used.');
       await wait(1500);
       return;
     }
     await wait(500);
   }
+  console.log('New download file extensions', readdirSync(downloads).filter(f=>!before.has(f)).map(f=>f.split('.').pop()));
+  const history = await context.newPage();
+  await history.goto('edge://downloads/all');
+  await wait(1500);
+  console.log('Downloads visible text:', (await history.locator('body').innerText()).replace(/\s+/g, ' ').slice(0,500));
   throw Error('No EXE saved by Edge. Check for blocked download, network or permission errors.');
 }
 

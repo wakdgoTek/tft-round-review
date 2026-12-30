@@ -29,7 +29,7 @@ if ($Preflight) {
             }}
     }
     Get-Service -Name InstallService,AppXSvc,ClipSVC -ErrorAction SilentlyContinue | Format-Table Name,Status,StartType
-    $release = Invoke-RestMethod 'https://api.github.com/repos/wakdgoTek/tft-round-review/releases/latest'
+    $release = Invoke-RestMethod 'https://api.github.com/repos/wakdgoTek/tft-round-review/releases/latest' -TimeoutSec 25
     $exe = @($release.assets | Where-Object name -eq 'TFT-Round-Review.exe')
     if ($release.tag_name -notmatch '^v\d+\.\d+\.\d+$' -or $exe.Count -ne 1 -or $exe[0].digest -notmatch '^sha256:[A-Fa-f0-9]{64}$') { throw 'Missing public release metadata' }
     Write-Host "Target $($release.tag_name)"
@@ -69,6 +69,10 @@ $job = Start-Job -ArgumentList $file.FullName -ScriptBlock {
 $installed = $false
 do {
     $windows = $root.FindAll($children,$any)
+    if (!$seen['monitoring']) {
+        Write-Host "Observer connected: $($windows.Count) top-level windows"
+        $seen['monitoring'] = $true
+    }
     foreach ($w in $windows) {
         try {
             $process = Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue
@@ -83,7 +87,7 @@ do {
                 if (!$seen['app']) { Write-Host "App window $title"; $seen['app'] = $true }
                 if ($ui -match 'TFT|HexNote|\uBCF5\uAE30|\uC5F0\uAD6C\uC2E4') { $seen['content'] = $true }
             }
-            if ($pn -match 'Installer$|WinStore.App|AppInstaller' -or $title -match 'Microsoft Store') {
+            if ($pn -match 'Installer$|WinStore.App|AppInstaller|^StoreInstaller' -or $title -match 'Microsoft Store') {
                 $txt = ($w.FindAll($descendants,$any) | ForEach-Object {$_.Current.Name}) -join ' '
                 $txt = ($txt -replace '\s+',' ' -replace 'https?://\S+','[link]' -replace '[\w.-]+@[\w.-]+','[account]').Trim()
                 if ($txt -and $txt -ne $lastMessage) {
