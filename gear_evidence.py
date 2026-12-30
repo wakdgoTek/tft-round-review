@@ -235,10 +235,15 @@ def recover_opponents(image, gear, markers):
         if not matches or max(m['similarity'] for m in matches) < .82:
             continue
         occupied.append((x, y))
-        gear['holders'].append(dict(team=1, x=round(x/width, 4), y=round(y/804, 4),
-                                    back=y >= .39*804, items=matches))
+        point = dict(team=1, x=round(x/width, 4), y=round(y/804, 4))
+        gear['holders'].append(dict(point, back=y >= .39*804, items=matches))
         if not any(abs(x*scale-a) < 30*scale and abs(y*scale-b) < 10*scale for a, b in markers):
             markers.append((round(x*scale), round(y*scale)))
+            # This second pass saw both a bar and its icons. Keep the same
+            # opening coordinate for the board without moving any older slot.
+            # Point-free legacy rows are restored together by unit_evidence.
+            if gear.get('points') and len(markers) <= 15:
+                gear['points'].append(point)
     for h in gear['holders']:
         if h['team'] and len(h['items']) == 2:
             # Never move an existing item to a different correction slot.

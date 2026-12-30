@@ -10,6 +10,83 @@ import time
 HOST = 'hexnote-insights.hexnote.workers.dev'
 VERSION = Path(__file__).with_name('VERSION')
 EVENTS = ('capture', 'storage', 'interrupted', 'edit', 'no_frames', 'analysis')
+FRAME_FIELDS = ('frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks')
+
+
+def _opening(group, row):
+    """Use the selected frame, not another perspective from the same round."""
+    report = group.get('review')
+    if (not isinstance(report,dict) or report.get('viewBlocked') or group.get('captureUnavailable')
+            or group.get('error') or not isinstance(row,dict) or row.get('stage')!=group['stage']
+            or (row.get('index') is not None and
+                (type(row['index']) is not int or row['index']!=group['index']))):
+        return False
+    gear = row.get('gear')
+    views = report.get('perspectives',[])
+    if not isinstance(gear,dict) or not isinstance(views,list):
+        return False
+    state = report.get('state')
+    stage = state.get('stage') if isinstance(state,dict) else None
+    if re.fullmatch('[1-9]-[1-9]',str(stage)) and stage!=group['stage']:
+        return False
+    if not views and not any(k in group for k in FRAME_FIELDS):
+        return True  # Older summaries had no camera metadata.
+    from recordings import combat_slot
+    number = gear.get('capture')
+    breaks = group.get('viewBreaks',[])
+    return (type(number) is int and isinstance(breaks,list) and isinstance(group.get('captureGaps',[]),list)
+            and all(type(t) in (float,int) and 0 <= t < float('inf') for t in breaks)
+            and combat_slot(group,number) is not None)
+
+
+def _side(row, team):
+    """Mirror MatchSummary.opponentRecord without reconstructing or moving any marker."""
+    gear = row['gear']
+    aspect = gear.get('aspect')
+    counts = row.get('bars')
+    if not isinstance(counts,list) or len(counts)<=team:
+        return None
+    bars = counts[team]
+    if (type(bars) is not int or not 1<=bars<=16 or type(aspect) not in (int,float)
+            or not 1.25<=aspect<=3.75):
+        return None
+
+    def valid(values):
+        if not isinstance(values,list):
+            return []
+        return [p for p in values if isinstance(p,dict) and type(p.get('team')) is int and p['team']==team
+                and not p.get('frame') and all(type(p.get(k)) in (float,int) and 0<=p[k]<=1 for k in ('x','y'))]
+
+    points = valid(gear.get('points'))
+    racks = [h for h in valid(gear.get('holders')) if isinstance(h.get('items'),list) and h['items']]
+    if len(points)!=bars or len(racks)>16:
+        return None
+
+    def anchor(mark):
+        hits = [i for i,p in enumerate(points)
+                if abs(mark['x']-p['x'])*aspect<.006 and abs(mark['y']-p['y'])<.006]
+        return hits[0] if len(hits)==1 else None
+
+    if any(anchor(p) is None for p in points):
+        return None
+    names = [set() for _ in points]
+    holders = [0]*bars
+    linked = set()
+    for source,field in ((valid(row.get('bodyMatches')),'id'),(valid(row.get('positionMatches')),'id'),
+                         (racks,'unitId')):
+        for mark in source:
+            i = anchor(mark)
+            if i is None:
+                continue
+            if field=='unitId':
+                holders[i]+=1
+            uid = mark.get(field)
+            if isinstance(uid,str) and uid and uid.strip()==uid:
+                names[i].add(uid)
+                if field=='unitId':
+                    linked.add(i)
+    named = {i for i,ids in enumerate(names) if len(ids)==1 and holders[i]<=1}
+    return bars,len(named),len(racks),len(named & linked)
 
 
 def metrics(match, results, storage_error=False):
@@ -18,36 +95,24 @@ def metrics(match, results, storage_error=False):
               sum(bool(g.get('error') and not g.get('review')) for g in groups),
               sum(bool(g.get('captureGaps')) for g in groups),
               sum(not g.get('stage') for g in groups),
-              sum(bool((g.get('review') or {}).get('viewBlocked')) for g in groups),
+              sum(isinstance(g.get('review'),dict) and bool(g['review'].get('viewBlocked')) for g in groups),
               int(bool(match.get('frameLimit'))), int(bool(storage_error)),
               int(bool(match.get('analysisError')))]
     phases = [[0]*9 for _ in range(3)]
     for g in groups:
-        stage = str(g.get('stage','')).split('-')[0]
-        if stage not in ('2','3','4','5','6','7','8') or (g.get('review') or {}).get('viewBlocked'):
+        if not re.fullmatch(r'[2-8]-[12356]',str(g.get('stage'))) or type(g.get('index')) is not int:
             continue
         row = results.get(str(g['index'])) or results.get(g['index'])
-        if not row or row.get('stage') != g['stage']:
+        if not _opening(g,row):
             continue
+        stage = g['stage'][0]
         part = phases[0 if stage=='2' else 1 if stage in ('3','4') else 2]
+        sides = [_side(row,team) for team in (0,1)]
+        if not any(sides):
+            continue
         part[0] += 1
-        gear = row['gear']
-        for team in (0,1):
-            bars = min(16, max(0, int(row['bars'][team])))
-            racks = [h for h in gear.get('holders',[]) if h['team']==team and h.get('items')][:16]
-            linked = sum(bool(h.get('unitId')) for h in racks)
-            marks = [m for key in ('positionMatches','bodyMatches') for m in row.get(key,())
-                     if m['team']==team and m.get('id') and not m.get('frame')]
-            marks += [h for h in racks if h.get('unitId') and not h.get('frame')]
-            # A skill without a location is not a recognized square. Count a marker once.
-            identified = 0
-            for point in gear.get('points',()):
-                if point['team']!=team:
-                    continue
-                names = {m.get('unitId') or m.get('id') for m in marks
-                         if abs(m['x']-point['x'])*gear['aspect']<.006 and abs(m['y']-point['y'])<.006}
-                identified += len(names)==1
-            for j,n in enumerate((bars,min(bars,identified),len(racks),linked)):
+        for team,values in enumerate(sides):
+            for j,n in enumerate(values or ()):
                 part[1+team*4+j] += n
     return [counts,phases]
 

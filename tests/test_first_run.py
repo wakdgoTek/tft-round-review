@@ -54,7 +54,7 @@ class FirstRunTests(unittest.TestCase):
             self.assertFalse(match['autoPending'])
             result = match['groups'][0]['review']
             self.assertTrue(result['builtin'] and result['factors'] and result['adjustments'])
-            recognition_stats.schedule(rec, m.id, {'x': self.group()})
+            recognition_stats.schedule(rec, m.id, {'1': self.group('3-1')})
             for mock in (paid, cloud, local, stats):
                 mock.assert_not_called()
 
@@ -70,23 +70,36 @@ class FirstRunTests(unittest.TestCase):
         rec.settings.write_text('[]')
         self.assertFalse(self.recorder().enabled)
 
-    def group(self):
-        return dict(stage='4-2', bars=[5, 4], teams=[[], [{'id':'private'}]], gear=dict(holders=[
-            dict(team=0, items=['a']), dict(team=1, items=['b'], unitId='name'),
-            dict(team=1, items=['c'])]), image='private')
+    def group(self, stage='4-2'):
+        own = [dict(team=0, x=x, y=.42) for x in (.32, .4, .48, .56, .64)]
+        enemy = [dict(team=1, x=x, y=.24) for x in (.34, .42, .50, .58)]
+        casts = [dict(id=uid, source='교전 스킬 추정') for uid in ('private', 'skill-only')]
+        return dict(index=1, stage=stage, bars=[5, 4], teams=[[], casts],
+                    gear=dict(capture=1, aspect=2, points=own+enemy, holders=[
+                        dict(own[0], items=[dict(id='a')]),
+                        dict(enemy[0], items=[dict(id='b')], unitId='name'),
+                        dict(enemy[1], items=[dict(id='c')])]), image='private')
 
     def test_stats_aggregate_post_consent_only_and_once(self):
         rec = self.recorder()
         m = MatchCapture(rec.root, '19.2')
         m.frame('4-2', 100, Image.new('RGB', (640, 360)))
         m.finish(True)
+        match = rec.match(m.id)
+        slots = ['opening', 'opening-alt']
+        views = [dict(number=n, view='내 실제 교전', visibleStage='4-2') for n in (1, 2)]
+        match['groups'] = [dict(index=1, stage='4-2', frames=slots, reviewFrames=slots,
+                                frameTimes=dict(zip(slots, [3, 5])),
+                                review=dict(state=dict(stage='4-2'), perspectives=views,
+                                            factors=[dict(captureNumber=1)]))]
         rec.configure(True, True, '', share_stats=True)
         self.assertTrue(self.recorder().status()['shareStats'])
-        with patch('recognition_stats.send', return_value=True) as send, \
+        with patch.object(rec, 'match', return_value=match), \
+                patch('recognition_stats.send', return_value=True) as send, \
                 patch('recognition_stats.threading.Thread') as thread:
             thread.side_effect = lambda target, daemon: type('Sync', (), {'start': staticmethod(target)})()
             def share():
-                recognition_stats.schedule(rec, m.id, {'x': self.group()})
+                recognition_stats.schedule(rec, m.id, {'1': self.group()})
             share()
             send.assert_not_called()
             rec.share_since = time.time()-60
@@ -94,9 +107,17 @@ class FirstRunTests(unittest.TestCase):
             share()
             send.assert_not_called()
             rec.active = False
+            match['autoPending'] = True
+            share()
+            match['autoPending'] = False
+            match['groups'][0]['review']['viewBlocked'] = True
+            share()
+            send.assert_not_called()
+            match['groups'][0]['review']['viewBlocked'] = False
             share()
             share()
             send.assert_called_once_with([[0]*5,[1,4,1,2,1],[0]*5])
+            self.assertNotIn('private', json.dumps(send.call_args.args))
             recognition_stats.schedule(rec, m.id)
             recognition_stats.schedule(rec, m.id)
             self.assertEqual(send.call_count, 2)

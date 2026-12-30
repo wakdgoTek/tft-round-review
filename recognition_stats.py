@@ -4,22 +4,13 @@ import threading
 from datetime import datetime
 from http.client import HTTPSConnection
 
+import beta_stats
 
-def counts(groups):
-    totals = [[0]*5 for _ in range(3)]
-    for row in groups.values():
-        stage = str(row.get('stage', '')).split('-')[0]
-        if stage not in ('2', '3', '4', '5', '6', '7', '8'):
-            continue
-        group = totals[0 if stage == '2' else 1 if stage in ('3', '4') else 2]
-        bars = row['bars'][1]
-        racks = [h for h in row['gear']['holders'] if h['team'] == 1 and h['items']]
-        group[0] += 1
-        group[1] += bars
-        group[2] += min(bars, len(row['teams'][1]))
-        group[3] += len(racks)
-        group[4] += sum(bool(r.get('unitId')) for r in racks)
-    return totals if any(g[0] for g in totals) else None
+
+def counts(match, groups):
+    """Keep the original five-counter format with the shared opening evidence rules."""
+    phases = beta_stats.metrics(match, groups)[1]
+    return [[p[0], *p[5:9]] for p in phases] if any(p[5] for p in phases) else None
 
 
 def send(data):
@@ -49,11 +40,11 @@ def schedule(recorder, identifier, groups=None):
         flag = folder / ('quality-edited' if groups is None else 'quality-counted')
         if flag.exists():
             return
-        data = ['edited'] if groups is None else counts(groups)
+        data = ['edited'] if groups is None else counts(match, groups)
         if not data:
             return
         flag.touch(exist_ok=False)
-    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError):
+    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError, AttributeError):
         return
 
     def deliver():

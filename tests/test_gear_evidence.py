@@ -1,6 +1,7 @@
 import base64
 import json
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,30 @@ import gear_evidence as gear
 
 
 class GearTest(unittest.TestCase):
+    def test_recovered_opponent_bar_and_rack_share_one_opening_point(self):
+        _,version,*_=gear._index()
+        image=Image.new('RGB',(1428,804))
+        original=dict(team=0,x=.5,y=.4)
+        info=dict(version=version,holders=[],points=[original])
+        bars=[]
+        items=[dict(id='a',similarity=.94)]*3
+        with patch.object(gear,'_extra_markers',return_value=[(364,90)]), \
+                patch.object(gear,'_icons',return_value=items):
+            for _ in range(2):
+                gear.recover_opponents(image,info,bars)
+            self.assertEqual(len(info['holders']),1)
+            self.assertEqual(bars,[(714,125)])
+            self.assertEqual(info['points'],[original,dict(team=1,x=.5,y=round(125/804,4))])
+            self.assertEqual(info['points'][1]['y'],info['holders'][0]['y'])
+            # A duplicate edge on an existing bar must not add a second point.
+            other=dict(version=version,holders=[],points=[original])
+            gear.recover_opponents(image,other,[(715,126)])
+            self.assertEqual(other['points'],[original])
+            # Legacy boards restore all their points together in unit_evidence.
+            legacy=dict(version=version,holders=[],points=[])
+            gear.recover_opponents(image,legacy,[])
+            self.assertFalse(legacy['points'])
+
     def test_conservative_matching(self):
         _, _, keys, matrix, _ = gear._index()
         img = np.zeros((100, 200, 3), dtype=np.uint8)

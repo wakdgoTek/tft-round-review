@@ -34,6 +34,75 @@ class BetaStats(unittest.TestCase):
         self.match['groups'][0]['review']['viewBlocked']=True
         self.assertEqual(sum(beta_stats.metrics(self.match,self.results)[1][1]),0)
 
+    def test_only_selected_combat_frame_counts_even_on_old_reports(self):
+        g=self.match['groups'][0]
+        g.update(frames=['opening','last'],reviewFrames=['opening','last'],
+                 frameTimes={'opening':4,'last':9})
+        g['review']['perspectives']=[dict(number=1,view='내 실제 교전'),dict(number=2,view='정찰')]
+        self.row['gear']['capture']=1
+        def count():
+            return beta_stats.metrics(self.match,self.results)[1][1][0]
+        self.assertEqual(count(),1)
+        self.row['gear']['capture']=2
+        self.assertEqual(count(),0)
+        self.row['gear']['capture']=1
+        g['frameTimes']['last']=4
+        self.assertEqual(count(),0)
+        g['review'].pop('perspectives')
+        self.assertEqual(count(),1)
+        for field,value in [('captureUnavailable',True),('unreadableFrames',['opening']),
+                            ('compactShopFrames',['last']),('error','read'),('viewBreaks',[4])]:
+            g[field]=value
+            self.assertEqual(count(),0,field)
+            del g[field]
+        g['review']['state']={'stage':'3-1'}
+        self.assertEqual(count(),0)
+
+    def test_conflicting_delayed_and_orphaned_holders_are_not_linked(self):
+        gear=self.row['gear']
+        holder=dict(gear['points'][1],items=['a'],unitId='secret')
+        for changes,want in [
+                ({},[1,1,1,1]),({'unitId':'wrong'},[1,0,1,0]),
+                ({'x':.8},[1,1,1,0]),({'frame':'last'},[1,1,0,0]),
+                ({'unitId':4},[1,1,1,0]),({'unitId':' '},[1,1,1,0]),
+                ({'x':-1},[1,1,0,0]),({'items':'bad'},[1,1,0,0])]:
+            gear['holders']=[dict(holder,**changes)]
+            self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1][5:],want,changes)
+        gear['holders']=[holder,holder]
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1][5:],[1,0,2,0])
+        gear['holders']=[holder]
+        self.row['bars'][1]=2
+        gear['points'].append(dict(gear['points'][1],x=.504))
+        gear['holders'][0]=dict(holder,x=.502)
+        self.row['bodyMatches']=[]
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1][5:],[2,0,1,0])
+
+    def test_skip_stale_and_non_pvp_rows_but_keep_unaffected_side(self):
+        g=self.match['groups'][0]
+        for stage in ('3-4','3-7','3-x'):
+            self.row['stage']=g['stage']=stage
+            self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1],[0]*9)
+        self.row['stage']=g['stage']='3-2'
+        self.row['index']=2
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1],[0]*9)
+        self.row['index']=1
+        self.row['bars'][1]=2
+        want=[1,1,1,1,1,0,0,0,0]
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1],want)
+        self.row['gear']['points'].append(dict(self.row['gear']['points'][1]))
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1],want)
+        self.row['gear']['aspect']=float('nan')
+        self.assertEqual(beta_stats.metrics(self.match,self.results)[1][1],[0]*9)
+
+    def test_bad_row_cannot_suppress_valid_counter_packet(self):
+        self.match['groups'].insert(0,dict(index=2,stage='3-1',review={'text':'x'}))
+        self.match['groups'].append(dict(index=3,stage='3-3',review='invalid'))
+        self.results['2']=dict(stage='3-1',gear={},bars=None)
+        self.results['3']=dict(self.row,stage='3-3')
+        counts,phases=beta_stats.metrics(self.match,self.results)
+        self.assertEqual(counts[0],3)
+        self.assertEqual(phases[1],[1,1,1,1,1,1,1,0,0])
+
     def test_opt_in_new_games_only_and_revocation(self):
         rec=self.rec
         self.assertFalse(rec.status()['betaConsent'])

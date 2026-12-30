@@ -56,6 +56,49 @@ test('opponent summary validates the selected frame and allows scouting at other
   assert.equal(opponentRecord([g],{1:row}).rounds,1);
 });
 
+test('opponent summary tolerates only fully legacy records without frame checks',()=>{
+  const g=game(1,'4-1','패배'), row=enemyRow(1,g.stage);
+  const check=extra=>opponentRecord([{...g,...extra}],{1:row});
+  assert.equal(check({review:{perspectives:[]}}).rounds,1);
+  assert.equal(check({review:{state:{stage:'4-2'}}}).held,1);
+  for(const perspectives of [null,{},'',[{number:1,view:'내 실제 교전'}]]){
+    assert.equal(check({review:{perspectives}}).held,1);
+  }
+  for(const k of ['frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks']){
+    assert.equal(check({[k]:k==='frameTimes'?{}:[]}).held,1,k);
+  }
+  row.gear.capture=1;
+  const frame={frames:['opening'],reviewFrames:['opening'],frameTimes:{opening:2}};
+  assert.equal(check(frame).rounds,1);
+  assert.equal(check({...frame,viewBreaks:[2]}).held,1);
+  assert.equal(check({...frame,compactShopFrames:['opening']}).held,1);
+  assert.equal(check({...frame,unreadableFrames:['opening']}).held,1);
+});
+
+test('opponent links require normalized coordinates and one well-formed unambiguous name',()=>{
+  const g=game(1,'3-5','패배');
+  for(const id of [0,{},'','  ',' tank','tank ']){
+    const row=enemyRow(1,g.stage);
+    row.gear.holders[0].unitId=id;
+    row.positionMatches[0].id=id;
+    const {named,linked,racks}=opponentRecord([g],{1:row});
+    assert.deepEqual([named,linked,racks],[1,0,2]);
+  }
+  const row=enemyRow(1,g.stage);
+  const check=()=>opponentRecord([g],{1:row});
+  row.gear.points[2].x=.405;
+  row.gear.holders[0].x=.4025; // Ambiguous between two distinct opening points.
+  row.gear.holders.push(null,{}, {team:1,x:-1,y:.2,items:['a']}, {team:1,x:.5,y:.2,items:'a'});
+  assert.deepEqual([check().named,check().linked,check().racks],[2,0,2]);
+  row.gear.holders={};
+  assert.equal(check().racks,0);
+  row.gear.holders=Array(17).fill({team:1,x:.5,y:.2,items:['a']});
+  assert.equal(check().sparse,1);
+  row.gear.holders=[];
+  row.gear.points[2].y=1.01;
+  assert.equal(check().sparse,1);
+});
+
 test('count only recorded PvP rounds and distinguish missing reports from undecided verdicts',()=>{
   const groups=[game(1,'1-2','승리'),game(2,'2-1','승리'),game(3,'2-4','패배'),
     game(4,'3-3','보류'),game(5,'4-2'),game(6,'4-7','승리'),game(7,'5-1','패배'),game(8,null,'승리')];

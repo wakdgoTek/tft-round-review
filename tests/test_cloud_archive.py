@@ -1052,6 +1052,11 @@ class ArchiveTests(unittest.TestCase):
         row=dict(stage=group['stage'],bars=[2,3],gear=dict(aspect=1.7,holders=[
             dict(team=0,unitId='secret',x=.2,y=.2,items=['sword'])],
             points=[dict(x=.2,y=.2,team=0)]))
+        # Incomplete points or a missing capture cannot establish a link.
+        packet=v.account_header(m,{'groups':{str(group['index']):row}})
+        self.assertEqual(json.loads(base64.b64decode(packet))[3][2][1],[0]*9)
+        row['gear'].update(capture=1,points=[dict(x=x,y=.2,team=0) for x in (.2,.4)]+
+                           [dict(x=x,y=.3,team=1) for x in (.2,.4,.6)])
         packet=v.account_header(m,{'groups':{str(group['index']):row}})
         report=json.loads(base64.b64decode(packet))
         self.assertEqual(report[2],True)

@@ -425,26 +425,35 @@ const MatchSummary = (() => {
   function opponentRecord(groups,rows,hasPhoto=()=>false){
     const tally={rounds:0,held:0,missing:0,sparse:0,bars:0,named:0,racks:0,linked:0,jump:null};
     let priority=-1;
-    const enemy=p=>p?.team===1 && !p.frame && Number.isFinite(p.x) && Number.isFinite(p.y);
+    const coordinate=x=>Number.isFinite(x) && x>=0 && x<=1;
+    const enemy=p=>p?.team===1 && !p.frame && coordinate(p.x) && coordinate(p.y);
+    const validId=id=>typeof id==='string' && id.length>0 && id.trim()===id;
     const list=a=>Array.isArray(a)?a.filter(enemy):[];
+    const frames=['frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks'];
     for(const g of groups){
       if(!combat(g) || !/^[34]-/.test(g.stage))continue;
       if(g.review?.viewBlocked){tally.held++;continue;}
       const row=rows?.[g.index], gear=row?.gear;
-      if(!g.review || g.error || !gear || row.stage!==g.stage || (row.index!=null && row.index!==g.index)){
+      if(!g.review || typeof g.review!=='object' || Array.isArray(g.review) || g.error || !gear ||
+          row.stage!==g.stage || (row.index!=null && row.index!==g.index)){
         tally.missing++;continue;
       }
-      if(g.captureUnavailable || (g.review.perspectives?.length && !evidenceFrame(g,gear.capture))){
+      // Legacy summaries may contain no camera metadata at all. Never apply
+      // that exception to a partial or malformed frame record.
+      const views=g.review.perspectives, stage=g.review.state?.stage;
+      if(g.captureUnavailable || (/^[1-9]-[1-9]$/.test(stage) && stage!==g.stage) ||
+          (Object.hasOwn(g.review,'perspectives') && !Array.isArray(views)) ||
+          ((views?.length || frames.some(k=>Object.hasOwn(g,k))) && !evidenceFrame(g,gear.capture))){
         tally.held++;continue;
       }
       const bars=row.bars?.[1],points=list(gear.points);
+      const racks=list(gear.holders).filter(h=>Array.isArray(h.items)&&h.items.length);
       const near=(a,b)=>Math.abs(a.x-b.x)*gear.aspect<.006 && Math.abs(a.y-b.y)<.006;
-      if(!Number.isInteger(bars) || bars<1 || bars>16 || bars!==points.length ||
+      if(!Number.isInteger(bars) || bars<1 || bars>16 || bars!==points.length || racks.length>16 ||
           !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
           points.some(p=>points.filter(q=>near(p,q)).length!==1)){
         tally.sparse++;continue;
       }
-      const racks=list(gear.holders).filter(h=>Array.isArray(h.items)&&h.items.length);
       const marks=[...list(row.bodyMatches),...list(row.positionMatches)];
       tally.rounds++;
       tally.bars+=bars;
@@ -453,10 +462,10 @@ const MatchSummary = (() => {
         const onPoint=v=>near(v,p)&&points.filter(q=>near(v,q)).length===1;
         const at=racks.filter(onPoint);
         const ids=new Set([...marks.filter(onPoint).map(m=>m.id),...at.map(h=>h.unitId)]
-          .filter(id=>typeof id==='string'&&id.length));
+          .filter(validId));
         const named=ids.size===1 && at.length<=1;
         if(named)tally.named++;
-        if(named && at[0]?.unitId){tally.linked++;continue;}
+        if(named && validId(at[0]?.unitId)){tally.linked++;continue;}
         if(named && !at.length)continue;
         const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0);
         if(score>priority){priority=score;tally.jump=g;}
