@@ -24,17 +24,36 @@ if ($FromWeb) {
     $process = Start-Process -FilePath $file.FullName -PassThru
 }
 $observed = @{}
+$desktop = @{}
 $ready = $false
 do {
     foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children,$any)) {
         try {
             $windowPid = $w.Current.ProcessId
-            if (!$windowPid -or $w.Current.IsOffscreen) {continue}
+            if (!$windowPid) {continue}
             $owner = Get-Process -Id $windowPid -ErrorAction SilentlyContinue
             if (!$owner) {continue}
             $title = $w.Current.Name
+            $offscreen = $w.Current.IsOffscreen
+            if ($FromWeb) {
+                $class = $w.Current.ClassName
+                $key = "$windowPid/$class/$offscreen"
+                if (!$desktop.ContainsKey($key)) {
+                    $desktop[$key] = $true
+                    Write-Host "Desktop window: $($owner.ProcessName) class=$class offscreen=$offscreen"
+                }
+                # Some native warnings have no window title, or belong to a
+                # Windows host process. Only record matching warning phrases.
+                if (!$offscreen -and $owner.ProcessName -notmatch '^(chrome|msedge|TFT-Round-Review|HexNote-Setup)$') {
+                    $names = ($w.FindAll([Windows.Automation.TreeScope]::Descendants,$any) | ForEach-Object { $_.Current.Name }) -join ' '
+                    if ($names -match "Windows protected your PC|Microsoft Defender SmartScreen|Smart App Control|unrecognized app|could not be verified|Do you want to run this file|has been blocked|Run anyway|Unknown publisher|can.t run on your PC") {
+                        throw "Windows prompt: $($owner.ProcessName) - $($Matches[0])"
+                    }
+                }
+            }
+            if ($offscreen) {continue}
             if ($owner.ProcessName -match '^(smartscreen|WinStore.App|AppInstaller)$' -or $title -match 'SmartScreen|Security Warning|Windows protected|Unknown publisher|User Account Control|Microsoft Store') {
-                throw "Unexpected security or Store dialog: $title"
+                throw "Unexpected security or Store dialog: $($owner.ProcessName) / $title"
             }
             if ($owner.ProcessName -like '*Setup*' -or $owner.ProcessName -eq 'TFT-Round-Review') {
                 $text = ($w.FindAll([Windows.Automation.TreeScope]::Descendants,$any) | ForEach-Object { $_.Current.Name }) -join ' '
@@ -54,7 +73,14 @@ do {
     if ($ready -and ($FromWeb -or $process.HasExited)) {break}
     Start-Sleep -Milliseconds 500
 } while (((Get-Date)-$begin).TotalSeconds -lt 115)
-if ((!$FromWeb -and !$process.HasExited) -or !$ready) { throw 'No automatic first launch within 115s' }
+if ((!$FromWeb -and !$process.HasExited) -or !$ready) {
+    if ($FromWeb) {
+        Write-Host "After launch: download present=$(Test-Path -LiteralPath $file.FullName) app present=$(Test-Path -LiteralPath $bin)"
+        Get-Process -Name 'HexNote-Setup*','TFT-Round-Review','SmartScreen' -ErrorAction SilentlyContinue |
+            Select-Object ProcessName,Responding | Format-Table
+    }
+    throw 'No automatic first launch within 115s'
+}
 if ((Get-Item -LiteralPath $bin).VersionInfo.ProductVersion -ne $env:EXPECT_VERSION -or
     (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ne $env:EXPECT_SHA) { throw 'Payload differs from the release' }
 Write-Host "PASS v$env:EXPECT_VERSION exact hash, automatic install and visible application, no Store handoff."
