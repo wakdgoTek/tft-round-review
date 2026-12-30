@@ -977,11 +977,20 @@ def evidence(h):
     return [m['id'] for m in gear_evidence.permanent(h['items']) if m['similarity'] >= .76]
 
 
+def unique_casts(row):
+    """A second copy of a champion makes its caster ambiguous for tracking."""
+    casts = set(row.get('_casts', ()))
+    counts = Counter(uid for _, uid in casts)
+    return {(actor, uid) for actor, uid in casts if counts[uid] == 1}
+
+
 def rematch(left, right):
+    if left is right or (left.get('stage') and left['stage'] == right.get('stage')):
+        return False
     a, b = left.get('_augment'), right.get('_augment')
     crest = (a is not None and b is not None and
              cv2.matchTemplate(a, b[3:-3, 3:-3], cv2.TM_CCOEFF_NORMED).max() >= .86)
-    actors = left.get('_casts', set()) & right.get('_casts', set())
+    actors = unique_casts(left) & unique_casts(right)
     items = [[k for h in row['gear']['holders'] if h['team'] for k in evidence(h)]
              for row in (left, right)]
     common = len(set(items[0]) & set(items[1]))
@@ -1041,14 +1050,10 @@ def exact_loadout(row, boards, excluded):
         return i
 
 
-def restore_casts(rows, targets, boards):
+def restore_casts(rows, targets, boards, *, final_casts=frozenset()):
     # Collect from original spell observations only. Never chain guesses.
     proposals = []
-    unique = []
-    for row in rows:
-        casts = set(row.get('_casts', ()))
-        counts = Counter(uid for _, uid in casts)
-        unique.append({(a, uid) for a, uid in casts if counts[uid] == 1})
+    unique = [unique_casts(row) for row in rows]
     for row, target, actors in zip(rows, targets, unique):
         if 1 in row.get('confirmed', ()):
             continue
@@ -1062,8 +1067,10 @@ def restore_casts(rows, targets, boards):
                         or (actor, uid) not in witnesses
                         or (target is not None and rival is not None and target != rival)):
                     continue
-                if (any(u['id'] == uid and u.get('source') == '교전 스킬 추정' for u in other['teams'][1])
-                        and rematch(row, other) and any(
+                direct = (uid in final_casts if other is rows[-1] and 1 in other.get('confirmed', ())
+                          else any(u['id'] == uid and u.get('source') == '교전 스킬 추정'
+                                   for u in other['teams'][1]))
+                if (direct and rematch(row, other) and any(
                             set(finished(h)) & set(finished(a))
                             for h in row['gear']['holders'] if h['team']
                             for a in other['gear']['holders'] if a['team'])):
@@ -1135,10 +1142,14 @@ def trace_backline(rows, targets, roster):
             attach_witness(h, source, rack)
 
 
-def bind_rival(row, board):
+def bind_rival(row, board, *, final_casts=frozenset()):
     """Names require a cast or multiple independent item clusters in this fight."""
     team = row['teams'][1]
     names = {e['id'] for e in team}
+    # A confirmed end roster describes who was there. It cannot establish
+    # that a particular champion cast or broke a tie between two item strips.
+    witnesses = (final_casts if 1 in row.get('confirmed', ()) else
+                 {uid for _, uid in unique_casts(row)} & names if '_casts' in row else names.copy())
     hits, n, pairs = overlap(row, 1, board)
     strong = (pairs >= 2 and n >= 5) or (pairs and hits >= 2 and n >= 3)
     allies = {e['id'] for e in row['teams'][0]}
@@ -1160,7 +1171,7 @@ def bind_rival(row, board):
         if len(matches) > 1:
             # A second tank may share the same pair. Only let an independently
             # observed cast break the tie when the entire loadout also matches.
-            exact = [p for p in matches if Counter(all_keys) == Counter(p['items']) and p['id'] in names]
+            exact = [p for p in matches if Counter(all_keys) == Counter(p['items']) and p['id'] in witnesses]
             if len(exact) == 1 and len(keys) >= 2 and strong:
                 matches = exact
         if len(matches) != 1:
@@ -1176,7 +1187,7 @@ def bind_rival(row, board):
             choices[j] = uid, '교전 장비·결과 대조'
         elif keys[0] in GLOVES and strong and len(h['items']) == 3:
             choices[j] = uid, '도적의 장갑·상대 덱 추정'
-        elif common == 1 and uid in names and strong:
+        elif common == 1 and uid in witnesses and strong:
             key = next(k for k in keys if k in piece['items'])
             if (not key.startswith('DA_Component_')
                     and any(m['id'] == key and m['similarity'] >= .82 for m in h['items'])
@@ -1278,10 +1289,11 @@ def revisit_opponents(rows, targets, boards):
                     same_rank = h.get('badge') and h['badge'] == anchor.get('badge')
                     aligned = abs(h['y']-anchor['y']) <= .052
                     same_column = abs(h['x']-anchor['x'])*row['gear'].get('aspect', 2) < .043
-                    repeat_cast = any(k == uid for _, k in row.get('_casts', set()) & other.get('_casts', set()))
+                    unique = unique_casts(other)
+                    repeat_cast = any(k == uid for _, k in unique_casts(row) & unique)
                     # An animation can hide a portrait. Require independent
                     # same-tile witnesses, each with a direct spell observation.
-                    if (not changed and aligned and same_column and uid in {u for _, u in other.get('_casts', ())}
+                    if (not changed and aligned and same_column and uid in {u for _, u in unique}
                             and anchor.get('unitSource') in ('교전 장비·결과 대조', '교전 스킬·장비 추정')
                             and shared(finished(h), finished(anchor))):
                         votes.append((similarity, other, anchor))
@@ -1299,7 +1311,7 @@ def revisit_opponents(rows, targets, boards):
                 # With just one witness also require a unique finished pair
                 # and an independently identified shared caster in this fight.
                 casters = {k for _, k in row.get('_casts', ())} & {p['id'] for p in boards[target]}
-                if ((len({id(v[1]) for v in votes}) >= 2 and score >= .55)
+                if ((len({v[1].get('stage') for v in votes if v[1].get('stage')}) >= 2 and score >= .55)
                         or (len(finished(h)) >= 2 and casters & known and len(casters) >= 2)):
                     choices[j] = uid
                     witnesses[j] = origin, anchor
@@ -1363,11 +1375,11 @@ def star_badge(image, x, y):
         return 3
 
 
-def bind_equipment(row, side, roster, board=None, previous=()):
+def bind_equipment(row, side, roster, board=None, previous=(), *, final_casts=frozenset()):
     """Only bind a name to a specific bar with discriminating evidence."""
     if side:
         if board:
-            bind_rival(row, board)
+            bind_rival(row, board, final_casts=final_casts)
         return
     entries = row['teams'][side]
     names = {u['id'] for u in entries}
@@ -1412,17 +1424,21 @@ TRACK_SOURCE = '재대결 기물 추적'
 def track_pairs(rows, targets, paused=lambda: False):
     '''Snapshot only independently supported matches before removing spell data.'''
     links = {}
+    unique = [unique_casts(r) for r in rows]
+    stages = Counter(r.get('stage') for r in rows)
     inventory = [{k for h in r['gear']['holders'] if h['team'] for k in finished(h)} for r in rows]
     for i, row in enumerate(rows):
         if paused():
             return {}
         for j in range(i+1, min(len(rows), i+13)):
             other = rows[j]
+            if stages[row.get('stage')] != 1 or stages[other.get('stage')] != 1:
+                continue
             left, right = targets[i], targets[j]
             both = left is not None and right is not None
             if both and left != right:
                 continue
-            actors = row.get('_casts', set()) & other.get('_casts', set())
+            actors = unique[i] & unique[j]
             if not actors and not both:
                 continue
             common = len(inventory[i] & inventory[j])
@@ -1951,6 +1967,7 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                 if r['_casts'] & s['_casts'] and rematch(r,s):
                     linked.setdefault(i,[]).append(j)
                     linked.setdefault(j,[]).append(i)
+    final_casts = frozenset()
     for row, opponent in zip(ordered, targets):
         if prior and not consecutive(prior, row):
             previous = []
@@ -1963,15 +1980,22 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                 total = sum(len(stable_items(piece['items'])) for piece in board)
                 if (hits >= 2 and pairs >= 2 and n >= max(5, .75*total)
                         and len(board) == row['bars'][side] and len({u['id'] for u in board}) == len(board)):
+                    if side == 1:
+                        # Freeze just the names supported before replacement,
+                        # and only if they survived on this exact final board.
+                        seen = {uid for _, uid in unique_casts(row)} & {u['id'] for u in board}
+                        final_casts = frozenset(u['id'] for u in row['teams'][1]
+                            if u.get('source') == '교전 스킬 추정' and u['id'] in seen)
                     row['teams'][side] = [dict(id=u['id'], stars=u.get('stars'), source='최종 결과 대조')
                                           for u in board]
                     row.setdefault('confirmed', []).append(side)
-            bind_equipment(row, side, roster, boards[target] if target is not None else None, previous)
+            bind_equipment(row, side, roster, boards[target] if target is not None else None, previous,
+                           final_casts=final_casts)
         prior = row
         previous = row['gear']['holders']
         row.pop('badgeCounts', None)
         row.pop('ranks', None)
-    restore_casts(ordered, targets, boards)
+    restore_casts(ordered, targets, boards, final_casts=final_casts)
     corroborate_gloves(ordered, targets)
     revisit_opponents(ordered, targets, boards)
     trace_backline(ordered, targets, roster)

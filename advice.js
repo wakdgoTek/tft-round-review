@@ -683,9 +683,8 @@ const GearAdvice = (() => {
       const matches=tracked.map(h=>h.unit.label+' ('+witnessStages(h)+')').join(', ');
       root.append(element('p','재대결 추정 · '+matches+' — 장비를 누르면 현재 교전과 같은 상대가 등장한 것으로 추정되는 장면을 비교할 수 있어요.','fine'));
     }
-    const text=checked?'마지막 교전의 체력 막대 수와 스킬, 장비 조합을 경기 결과에 대조했습니다. 아래 아이템은 캡처에서 읽은 장비입니다.':
-      '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했습니다. '+
-      '외형·스킬·장비와 재대결 화면을 대조한 후보라서 가림이나 장비 이동으로 틀릴 수 있습니다. 장비가 있는 기물이나 미확인 아이콘을 누르면 근거를 볼 수 있어요.';
+    const text=checked?'마지막 교전의 명단을 경기 결과와 대조했어요. 기물 위치와 장비 착용자는 다를 수 있어요.':
+      '체력 막대는 아군 '+row.bars[0]+'개, 상대 '+row.bars[1]+'개를 감지했어요. 장비나 미확인 아이콘을 눌러 착용자를 확인하세요.';
     root.append(element('p',text,'fine'));
     if (row.recoveredFrom) root.append(element('p',
       '캡처 '+row.recoveredFrom+'에서 장비가 다 보이지 않아 같은 교전의 캡처 '+row.gear.capture+'로 다시 읽었습니다.','fine'));
@@ -770,7 +769,7 @@ const GearAdvice = (() => {
       const extra=i>=observed.holders.length;
       if(extra && !load && (row || !changes[i]))return;
       const manualGear=Array.isArray(load?.ids);
-      const excluded=h.items.some((_,j)=>changes[i+'-'+j]);
+      const excluded=h.items.some((m,j)=>!m.fromResult && changes[i+'-'+j]);
       // A newly added rack can inherit only one existing observation at
       // this exact marker. A later banner frame cannot identify a wearer.
       const direct=extra ? marks.filter(m=>lookup(m.team,m)===i) : [];
@@ -783,15 +782,21 @@ const GearAdvice = (() => {
       const stars=manualStars ? load.stars : named.length===1 ? named[0].stars : undefined;
       const back=h.back ?? (h.team===0 && h.y>.41);
       const location=(h.team?'상대':back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
-      const recovered=manualGear?[]:h.items.filter((m,j)=>m.recovered && !changes[i+'-'+j]).map(m=>items.get(m.id)?.name).filter(Boolean);
-      const fromResult=manualGear || changes[i]?[]:h.items.filter((m,j)=>m.fromResult && !changes[i+'-'+j]).map(m=>items.get(m.id)?.name).filter(Boolean);
+      // The result-only third item belongs to one end-board owner. A correction
+      // to that name or either observed icon invalidates the supplement.
+      const resultEligible=!manualGear && !excluded && !!unit && unit.id===h.unitId &&
+        row?.confirmed?.includes(h.team) && core.openingRack(h,observed) &&
+        h.items.length===3 && h.items.filter(m=>m.fromResult).length===1;
+      const visible=manualGear?[]:h.items.filter((m,j)=>!changes[i+'-'+j] && (!m.fromResult || resultEligible));
+      const recovered=visible.filter(m=>m.recovered).map(m=>items.get(m.id)?.name).filter(Boolean);
+      const fromResult=visible.filter(m=>m.fromResult).map(m=>items.get(m.id)?.name).filter(Boolean);
       const reason=(changes[i]?'직접 선택':manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
-      const ids=manualGear ? load.ids : h.items.filter((_,j)=>!changes[i+'-'+j]).map(m=>m.id);
+      const ids=manualGear ? load.ids : visible.map(m=>m.id);
       const opening=core.openingRack({...h,manualName:!!changes[i],manualGear,manualStars},observed);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
-        manualGear,manualStars,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
+        manualGear,manualStars,resultEligible,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
         ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
     });
     return holders;
@@ -1208,9 +1213,13 @@ const GearAdvice = (() => {
           if(h.manualGear)edit.append(element('small',h.items.length?'배치에서 장비 직접 수정':'장비 없음으로 확인'));
           else anchors[i].items.forEach((match,j)=>{
             const k=i+'-'+j, label=element('label','','check'), check=element('input');
-            check.type='checkbox'; check.checked=!changes[k];
+            check.type='checkbox';
+            check.disabled=!!match.fromResult && !h.resultEligible;
+            check.checked=!check.disabled && !changes[k];
             check.onchange=()=>{active=i; if (check.checked) delete changes[k];else changes[k]=true;store();draw();};
-            label.append(check,document.createTextNode((items.get(match.id)?.name||'알 수 없음')+' · 유사도 '+match.similarity.toFixed(2)));
+            const origin=match.fromResult?(check.disabled?'최종 결과 · 연결 보류':'최종 결과로 보완'):
+              match.recovered?'아이콘 보완 추정':'화면에서 감지';
+            label.append(check,document.createTextNode((items.get(match.id)?.name||'알 수 없음')+' · '+origin));
             edit.append(label);
           });
           if (source?.image && observed.aspect) {

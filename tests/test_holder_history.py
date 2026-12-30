@@ -138,6 +138,37 @@ class HolderHistory(unittest.TestCase):
                 units.restore_casts([a,b], [0,1] if case == 'target' else [None,None], [[dict(id='X')]]*2)
                 self.assertEqual(bool(b['teams'][1]), case == 'clean')
 
+    def test_final_board_preserves_only_direct_unique_rematch_cast_as_a_name(self):
+        for case in ('direct', 'result_only', 'unresolved', 'indirect', 'duplicate_actor', 'different_actor', 'sold'):
+            with self.subTest(case=case):
+                early = fight('3-2', rack('bow', team=1))
+                last = fight('5-6', rack('a1', 'a2'), rack('bow', 'y1', 'y2', team=1),
+                             rack('z1', 'z2', team=1, x=.75))
+                early['_casts'] = {('1', 'X')}
+                last['_casts'] = {('2', 'Y'), ('3', 'Z')}
+                last['teams'][0].append(dict(id='B'))
+                last['teams'][1] = [dict(id=uid, source='교전 스킬 추정') for uid in ('Y', 'Z')]
+                if case != 'result_only':
+                    last['_casts'].add(('4' if case == 'different_actor' else '1', 'X'))
+                if case not in ('result_only', 'unresolved'):
+                    source = '재대결 장비·배치 추정' if case == 'indirect' else '교전 스킬 추정'
+                    last['teams'][1].append(dict(id='X', source=source))
+                if case == 'duplicate_actor':
+                    last['_casts'].add(('4', 'X'))
+                final_id = 'W' if case == 'sold' else 'X'
+                boards = [[dict(id='A', items=['a1', 'a2']), dict(id='B', items=[])],
+                          [dict(id='Y', items=['bow', 'y1', 'y2']), dict(id='Z', items=['z1', 'z2']),
+                           dict(id=final_id, items=[], stars=2)]]
+                units.reconcile({0: early, 1: last}, boards, {}, eligible_last=True)
+                self.assertIn(1, last['confirmed'])
+                self.assertEqual(last['teams'][1][-1], dict(id=final_id, stars=2, source='최종 결과 대조'))
+                for row in (early, last):
+                    self.assertFalse(any(h.get('unitId') == 'X' for h in row['gear']['holders']))
+                    self.assertFalse(row.get('positionMatches'))
+                self.assertNotIn('unitId', early['gear']['holders'][0])
+                expected = [dict(id='X', source='재대결 스킬·장비 추정')] if case == 'direct' else []
+                self.assertEqual(early['teams'][1], expected)
+
     def test_no_end_board_requires_three_consistent_openings_and_a_unique_caster(self):
         roster = {'X': dict(stats=dict(range=4, startMana=0, maxMana=50))}
         for case in ('clean', 'moved', 'actor', 'mana', 'mixed', 'glove', 'rank'):
@@ -181,7 +212,7 @@ class HolderHistory(unittest.TestCase):
         self.assertIsNone(units.exact_loadout(row, [[], board], 0))
 
     def test_two_direct_opponent_witnesses_can_recover_an_animated_pose(self):
-        for case in ('clean', 'different', 'competing', 'cast', 'low'):
+        for case in ('clean', 'different', 'competing', 'cast', 'low', 'duplicate_stage', 'duplicate_actor'):
             with self.subTest(case=case):
                 h = rack('a',team=1)
                 f = fight('3-3', h)
@@ -193,6 +224,10 @@ class HolderHistory(unittest.TestCase):
                     a['gear']['holders'][0]['unitSource'] = '교전 장비·결과 대조'
                 if case == 'competing':
                     f['gear']['holders'].append(rack('a', team=1, x=.75))
+                elif case == 'duplicate_stage':
+                    anchors[1]['stage'] = anchors[0]['stage']
+                elif case == 'duplicate_actor':
+                    anchors[1]['_casts'].add(('4','X'))
                 elif case == 'cast':
                     anchors[0]['_casts'].remove(('1','X'))
                 elif case == 'different':

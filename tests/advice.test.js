@@ -449,6 +449,39 @@ test('new items stay with the observed point and manual stars cannot follow a di
   assert.deepEqual(render({}),[]);
 });
 
+test('a final-board third item belongs only to the verified wearer and intact captured pair',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const owner='DA_Draven19', other='DA_Lillia19';
+  const pair=['DA_InfinityEdge','DA_Deathblade'], extra='DA_LastWhisper';
+  const point={team:1,x:.5,y:.239};
+  const worn=[...pair.map(id=>({id,similarity:.96})),{id:extra,similarity:0,fromResult:true}];
+  const gear={aspect:2,capture:1,points:[point],
+    holders:[{...point,unitId:owner,unitSource:'교전 장비·결과 대조',items:worn}]};
+  const row={confirmed:[1],bars:[0,1],teams:[[],[{id:owner,stars:2,source:'최종 결과 대조'}]],gear};
+  const original=structuredClone(row);
+  const {anchors,lookup}=coach.boardAnchors(gear);
+  const render=changes=>coach.displayedHolders(anchors,lookup,gear,row,changes,{units,items,gear:armory})[0];
+  const ids=h=>h.items.map(item=>item.id);
+  const automatic=render({});
+  assert.equal(automatic.unit.id,owner);
+  assert.deepEqual(ids(automatic),[...pair,extra]);
+  assert.ok(automatic.reason.includes('최종 결과로 보완 '+items.get(extra).name));
+  for(const [changes,unitId,expected] of [
+    [{0:other},other,pair],
+    [{0:'?'},undefined,pair],
+    [{'0-0':true},undefined,[pair[1]]],
+    [{'0-1':true},undefined,[pair[0]]],
+    [{0:other,'load:0':{ids:[extra,'DA_WarmogsArmor'],unit:null,stars:null}},other,[extra,'DA_WarmogsArmor']]
+  ]){
+    const shown=render(changes);
+    assert.equal(shown.unit?.id,unitId);
+    assert.deepEqual(ids(shown),expected);
+    assert.doesNotMatch(shown.reason,/최종 결과로 보완/);
+    assert.deepEqual(render({}),automatic);
+  }
+  assert.deepEqual(row,original);
+});
+
 test('unresolved comparison is invalidated by any local wearer or equipment edit and restored on reset',()=>{
   const units=new Map(roster.units.map(u=>[u.id,u]));
   const comparison={stage:'4-1',sharedItems:2};

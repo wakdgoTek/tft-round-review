@@ -54,6 +54,35 @@ class OpponentEvidenceTests(unittest.TestCase):
         units.bind_rival(row, self.board)
         self.assertNotIn('unitId', row['gear']['holders'][2])
 
+    def test_last_board_cannot_supply_a_missing_cast_for_single_item_or_tie(self):
+        own = [piece('X','x1','x2'), piece('Y','y1','y2','y3')]
+        for tied in (False, True):
+            for cast in (False, True):
+                with self.subTest(tied=tied, cast=cast):
+                    # A and B independently identify the opponent. In the tie,
+                    # C's pair also fits D, even though only C matches exactly.
+                    board = self.board[:2]+([piece('C','g','h'), piece('D','g','h','j')]
+                                            if tied else [piece('C','g')])
+                    focus = rack('g','h',x=.55) if tied else rack('g',x=.55)
+                    racks = [rack('x1','x2',team=0,x=.3),rack('y1','y2','y3',team=0,x=.6),
+                             rack('a','b','c',x=.3),rack('d','e','f',x=.42),focus]
+                    if tied:
+                        racks.append(rack('j',x=.7))
+                    names = ['A','B'] + (['C'] if cast else [])
+                    row = fight(names, racks)
+                    row.update(index=1, stage='4-3', bars=[2,len(board)],
+                               _casts={(str(i),uid) for i,uid in enumerate(names)})
+                    row['teams'][0] = [dict(id=p['id']) for p in own]
+                    for entry in row['teams'][1]:
+                        entry['source'] = '교전 스킬 추정'
+                    units.reconcile({'1':row}, [own,board], {}, eligible_last=True)
+                    self.assertIn(1,row['confirmed'])
+                    self.assertIn('C',{p['id'] for p in row['teams'][1]})
+                    self.assertEqual(focus.get('unitId'),'C' if cast else None)
+                    if not cast:
+                        self.assertNotIn('unitSource',focus)
+                    self.assertNotIn('_casts',row)
+
     def test_glove_rolls_never_identify_another_unit(self):
         row = fight(['A','B'], [rack('a','b','c'), rack('d','e'), rack('a','b','DA_ThiefsGloves')])
         self.assertEqual(units.overlap(row, 1, self.board), (2, 6, 2))

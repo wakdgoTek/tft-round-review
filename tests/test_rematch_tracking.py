@@ -25,6 +25,21 @@ def run(rows, boards=None):
 
 
 class RematchTracking(unittest.TestCase):
+    def test_one_stage_or_two_same_name_casters_cannot_be_an_independent_vote(self):
+        for case in ('same', 'two_copies', 'duplicate_source'):
+            source, target = fight(1,'A'), fight(2)
+            rows = [source, target]
+            if case == 'same':
+                target['stage'] = source['stage']
+            elif case == 'two_copies':
+                source['_casts'].add((11,'A'))
+            else:
+                rows.append(fight(1,'A'))
+            with self.subTest(case=case):
+                self.assertFalse(ue.track_pairs(rows, [None] * len(rows)))
+                run(rows)
+                self.assertNotIn('unitId', first(target))
+
     def test_single_item_needs_shared_caster_and_known_name(self):
         for known in (False, True):
             r = fight(2, known=known, items=('a',))

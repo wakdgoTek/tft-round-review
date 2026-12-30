@@ -1087,6 +1087,13 @@ def check_rematch_evidence(page):
         const source={image:(capture,index,slot)=>'/api/recordings/synthetic/'+(index||1)+'/'+(slot||'opening')+'.jpg',
           patch:roster.patchAtSync, status:'complete', frames:[], recognize:async()=>({row})};
         await GearAdvice.review(root,{},source);
+        window.showResultItem=async()=>{
+          const ids=gear.items.filter(i=>i.kind==='normal').slice(0,3).map(i=>i.id);
+          const strip=ids.map((id,i)=>({id,similarity:i===2?0:.92,fromResult:i===2}));
+          const final={...row,confirmed:[0,1],bars:[0,1],teams:[[],[{id,source:'최종 결과 대조'}]],
+            gear:{...row.gear,holders:[{...point,unitId:id,unitSource:'교전 장비·결과 대조',items:strip}]}};
+          await GearAdvice.review(root,{}, {...source,recognize:async()=>({row:final})});
+        };
         const sample=await (await fetch('/demo.json')).json();
         sample.analysisProvider='local';
         delete sample.catalogRevision;
@@ -1132,6 +1139,22 @@ def check_rematch_evidence(page):
     expect(crops).to_have_count(1)
     entry.locator('.gear-reset').click()
     expect(crops).to_have_count(3)
+    page.evaluate('window.showResultItem()')
+    entry.locator('summary').click()
+    extra=entry.locator('.advice-edit label').last
+    expect(extra).to_contain_text('최종 결과로 보완')
+    expect(extra.locator('input')).to_be_checked()
+    expect(entry.locator('.advice-icons .advice-chip')).to_have_count(3)
+    entry.locator('.advice-edit select').select_option('?')
+    expect(extra).to_contain_text('최종 결과 · 연결 보류')
+    expect(extra.locator('input')).to_be_disabled()
+    expect(extra.locator('input')).not_to_be_checked()
+    expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
+    entry.locator('.gear-reset').click()
+    expect(extra.locator('input')).to_be_checked()
+    extra.locator('input').uncheck()
+    expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
+    expect(entry.locator('.recognized-basis')).to_contain_text('교전 장비·결과 대조')
     page.locator('#check-rematch').evaluate('root=>root.remove()')
     page.evaluate('window.showThree()')
     page.locator('.arena-grid .enemy .occupied').first.click()
