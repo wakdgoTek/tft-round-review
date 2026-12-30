@@ -3,6 +3,7 @@ import json
 import tempfile
 import time
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -11,7 +12,7 @@ from PIL import Image
 
 import app
 import cloud_coach
-from recordings import MatchCapture, Recorder
+from recordings import MatchCapture, Recorder, _check_coach_focus, read_json, write_json
 
 
 class CloudCoachTests(unittest.TestCase):
@@ -49,8 +50,52 @@ class CloudCoachTests(unittest.TestCase):
             self.assertTrue(all(len(r) == 9 and all(type(n) is int for n in r) for r in rows))
         match = self.recorder.match(self.identifier)
         self.assertFalse(match['autoPending'])
+        self.assertEqual(match['groups'][1]['review']['verdict'], '판단 보류')
         self.assertTrue(match['groups'][1]['review']['coachFocus'])
         self.assertNotIn('_coach', json.dumps(match))
+
+    def test_cloud_focus_checks_the_whole_recording_before_saving(self):
+        path = self.recorder.root / self.identifier / 'match.json'
+        original = read_json(path, {})
+        for case in ('duplicate_stage', 'duplicate_index', 'gap'):
+            with self.subTest(case=case), patch('board_cues.markers', return_value=self.bars), \
+                    patch('cloud_coach.predict', return_value=(['A','B'], 1)) as predict:
+                match = deepcopy(original)
+                if case == 'gap':
+                    # The selected frame itself is intact despite a later outage.
+                    match['groups'][1]['captureGaps'] = [dict(after=3, seconds=9)]
+                else:
+                    # This older review is not part of the current cloud batch.
+                    match['groups'].append(dict(index=2 if case == 'duplicate_index' else 3,
+                                                stage='3-2' if case == 'duplicate_stage' else '3-3',
+                                                review=dict(verdict='판단 보류'), frames=[]))
+                write_json(path, match)
+                self.recorder._cloud_batch(self.identifier, [1, 2])
+                predict.assert_called_once()
+                reports = [g['review'] for g in read_json(path, {})['groups'][:2]]
+                self.assertTrue(all(r['factors'] and r['adjustments'] for r in reports))
+                self.assertFalse(any(r['coachFocus'] for r in reports))
+
+    def test_focus_needs_a_clear_player_fight_even_on_retry(self):
+        fight = dict(number=1, view='내 실제 교전')
+        for group_changes, report_changes in [
+                (dict(stage='3-7'), {}), (dict(stage=None), {}),
+                (dict(captureUnavailable=True), {}), (dict(reviewFailed=True), {}),
+                (dict(error='오류'), {}), (dict(frames=[]), {}),
+                (dict(unreadableFrames=['opening']), {}), (dict(compactShopFrames=['opening']), {}),
+                ({}, dict(viewBlocked=True)), ({}, dict(factors=[])), ({}, dict(perspectives=[])),
+                ({}, dict(perspectives=[fight, dict(number=2, view='정찰')])),
+                ({}, dict(perspectives=[dict(fight, visibleStage='3-1')]))]:
+            with self.subTest(group=group_changes, report=report_changes):
+                report = dict(coachFocus=True, verdict='패배', factors=[dict(captureNumber=1)],
+                              perspectives=[fight, dict(number=2, view='내 결과 화면')])
+                group = dict(stage='3-2', index=1, frames=['opening','last'],
+                             reviewFrames=['opening','last'], review=report)
+                group.update(group_changes)
+                report.update(report_changes)
+                _check_coach_focus([group])
+                self.assertFalse(report['coachFocus'])
+                self.assertEqual(report['verdict'], '패배')
 
     def test_local_preparation_failure_does_not_send_that_round(self):
         prepare = self.recorder._prepare_group

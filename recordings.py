@@ -385,6 +385,27 @@ def combat_slot(group, number=None):
     return slot
 
 
+def _check_coach_focus(groups):
+    """The cloud only sees a batch of numbers. Check its pick against the full match."""
+    stages = Counter(g['stage'] for g in groups)
+    indices = Counter(g['index'] for g in groups)
+    for group in groups:
+        report = group.get('review')
+        if not report or not report.get('coachFocus'):
+            continue
+        stage = group['stage']
+        # Keep the round and its drill, including fights without a verdict.
+        # Never transfer an unsafe pick to another round the coach didn't pick.
+        if (not re.fullmatch(r'[2-9]-[12356]', stage or '') or stages[stage] != 1
+                or indices[group['index']] != 1 or group.get('reviewFailed') or group.get('error')
+                or group.get('captureGaps') or not combat_slot(group)
+                or not report.get('perspectives') or any(
+                    not isinstance(view, dict) or view.get('view') == '정찰'
+                    or view.get('visibleStage') not in (None, '', stage)
+                    for view in report['perspectives'])):
+            report['coachFocus'] = False
+
+
 def reviewed_combat_span(group, first, last):
     """Reject a follow-up even if the scout timestamp has a different filename."""
     times = group.get('frameTimes', {})
@@ -1942,6 +1963,7 @@ class Recorder:
                 cloud_coach.complete([report for _, report, _ in prepared])
             for group, report, names in prepared:
                 group.update(review=report, reviewFrames=names, error='')
+            _check_coach_focus(match['groups'])
         except Exception as error:
             match['analysisError'] = (str(error) if isinstance(error, (ValueError, RuntimeError))
                                       else '복기 결과를 읽지 못했어요. 다시 시도해 주세요.')
