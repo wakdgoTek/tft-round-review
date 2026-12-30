@@ -507,7 +507,8 @@ const ReviewBoard = (() => {
     function applyName(team,u,edit,id,undo=false) {
       const saved=edit.apply(id);
       jumpTo(team,u);
-      const note=element('p',saved?(id?'이 기기에 저장됨':'자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
+      const note=element('p',saved?(id?(source?.editStore?'이 창에서만 이름 수정됨':'이 기기에 저장됨'):
+        '자동 인식으로 복원됨'):'현재 화면에만 적용됨','edit-feedback');
       note.setAttribute('role','status');
       if(!undo && id!==edit.value)note.append(button('되돌리기',()=>applyName(team,u,edit,edit.value,true)));
       detail.prepend(note);
@@ -516,7 +517,8 @@ const ReviewBoard = (() => {
       const saved=edit.setLoad(next);
       if(saved===undefined)return;
       jumpTo(team,u);
-      const note=element('p',saved ? (next?'장비·성급 저장됨':'장비·성급 수정 취소됨') : '현재 화면에만 적용됨','edit-feedback');
+      const note=element('p',saved ? (next?(source?.editStore?'이 창에서만 장비·성급 수정됨':'장비·성급 저장됨'):
+        '장비·성급 수정 취소됨') : '현재 화면에만 적용됨','edit-feedback');
       note.setAttribute('role','status');
       if(!undo)note.append(button('되돌리기',()=>applyLoad(team,u,edit,edit.load,true)));
       detail.prepend(note);
@@ -856,7 +858,7 @@ const ReviewBoard = (() => {
       if(!result)return;
       jumpTo(team,to);
       const note=element('p',(to.unitId?'이름 교환':'이름 이동')+
-        ' · 장비는 기존 칸에 유지'+(result.saved?'':' · 현재 화면에만 적용'),'edit-feedback');
+        ' · 장비는 기존 칸에 유지'+(result.saved?(source?.editStore?' · 이 창에서만 유지':''):' · 현재 화면에만 적용'),'edit-feedback');
       note.setAttribute('role','status');
       note.append(button('되돌리기',()=>{
         const saved=result.undo();

@@ -247,6 +247,9 @@ def check_vault_crops(browser, folder):
         p.locator('#recording-rounds [data-index="2"]').click()
         cells.first.click()
         choice.click()
+        expect(p.locator('.edit-feedback')).to_contain_text('이 창에서만 이름 수정됨')
+        expect(p.locator('.gear-edits')).to_contain_text('새로고침하면 수정이 초기화')
+        assert not p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('hexnote.gear.saved.'))")
         p.locator('#recording-rounds [data-index="1"]').click()
         cells.first.click()
         expect(choice).to_have_text('위치 미확인')
@@ -1087,12 +1090,15 @@ def check_rematch_evidence(page):
         const source={image:(capture,index,slot)=>'/api/recordings/synthetic/'+(index||1)+'/'+(slot||'opening')+'.jpg',
           patch:roster.patchAtSync, status:'complete', frames:[], recognize:async()=>({row})};
         await GearAdvice.review(root,{},source);
-        window.showResultItem=async()=>{
+        const session=new Map();
+        const editStore={getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v)};
+        window.showResultItem=async(withResult=true,frame='opening.7')=>{
           const ids=gear.items.filter(i=>i.kind==='normal').slice(0,3).map(i=>i.id);
-          const strip=ids.map((id,i)=>({id,similarity:i===2?0:.92,fromResult:i===2}));
+          const strip=ids.slice(0,withResult?3:2).map((id,i)=>({id,similarity:i===2?0:.92,fromResult:i===2}));
           const final={...row,confirmed:[0,1],bars:[0,1],teams:[[],[{id,source:'최종 결과 대조'}]],
             gear:{...row.gear,holders:[{...point,unitId:id,unitSource:'교전 장비·결과 대조',items:strip}]}};
-          await GearAdvice.review(root,{}, {...source,recognize:async()=>({row:final})});
+          await GearAdvice.review(root,{}, {...source,key:'mock.7',frameKey:()=>frame,editStore,
+            recognize:async()=>({row:final})});
         };
         const sample=await (await fetch('/demo.json')).json();
         sample.analysisProvider='local';
@@ -1150,11 +1156,23 @@ def check_rematch_evidence(page):
     expect(extra.locator('input')).to_be_disabled()
     expect(extra.locator('input')).not_to_be_checked()
     expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
+    # Only the final result has changed. The user's correction belongs to
+    # the same captured pair and never follows an unrelated opening.
+    for js,expected in [('false','?'), ("true,'opening.8'",''), ('true','?')]:
+        page.evaluate('window.showResultItem('+js+')')
+        entry.locator('summary').click()
+        expect(entry.locator('.advice-edit select')).to_have_value(expected)
+    expect(extra.locator('input')).to_be_disabled()
     entry.locator('.gear-reset').click()
     expect(extra.locator('input')).to_be_checked()
     extra.locator('input').uncheck()
     expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
     expect(entry.locator('.recognized-basis')).to_contain_text('교전 장비·결과 대조')
+    page.evaluate('window.showResultItem(false)')
+    expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
+    page.evaluate('window.showResultItem()')
+    expect(extra.locator('input')).not_to_be_checked()
+    expect(entry.locator('.advice-icons .advice-chip')).to_have_count(2)
     page.locator('#check-rematch').evaluate('root=>root.remove()')
     page.evaluate('window.showThree()')
     page.locator('.arena-grid .enemy .occupied').first.click()

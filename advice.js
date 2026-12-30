@@ -761,6 +761,16 @@ const GearAdvice = (() => {
       (load.ids!==null || load.stars!==null);
   }
 
+  // Mirror lineup_review.finish_items. Only an appended result item may
+  // disappear without changing the two icons actually seen in this frame.
+  function resultItem(h) {
+    const [a,b,extra]=h.items;
+    if(h.frame || h.later || h.items.length!==3 || !h.unitId || extra.fromResult!==true ||
+       extra.similarity!==0 || extra.recovered || a.id===b.id || hasGloves(h))return null;
+    return [a,b].every(m=>!m.fromResult && !m.recovered && typeof m.id==='string' && !m.id.includes('Component_') &&
+      Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1) ? extra : null;
+  }
+
   function displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear}) {
     const holders=[];
     const marks=[...(row?.bodyMatches||[]),...(row?.positionMatches||[])].filter(m=>!m.frame);
@@ -786,7 +796,7 @@ const GearAdvice = (() => {
       // to that name or either observed icon invalidates the supplement.
       const resultEligible=!manualGear && !excluded && !!unit && unit.id===h.unitId &&
         row?.confirmed?.includes(h.team) && core.openingRack(h,observed) &&
-        h.items.length===3 && h.items.filter(m=>m.fromResult).length===1;
+        !!resultItem(h);
       const visible=manualGear?[]:h.items.filter((m,j)=>!changes[i+'-'+j] && (!m.fromResult || resultEligible));
       const recovered=visible.filter(m=>m.recovered).map(m=>items.get(m.id)?.name).filter(Boolean);
       const fromResult=visible.filter(m=>m.fromResult).map(m=>items.get(m.id)?.name).filter(Boolean);
@@ -803,41 +813,54 @@ const GearAdvice = (() => {
   }
 
   function bindEdits(holders, saved, units, items) {
-    const racks=holders.map(h=>{
+    // Count even an unreadable second strip at the same spot. It must not
+    // make the other strip look like a uniquely identified correction.
+    const points=holders.map(h=>JSON.stringify([h.team,h.x,h.y,h.frame||null]));
+    const counts=new Map();
+    for(const p of points)counts.set(p,(counts.get(p)||0)+1);
+    const racks=holders.map((h,i)=>{
       const ids=h.items.map(m=>m.id);
-      if (![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
+      if (counts.get(points[i])!==1 || ![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
           ids.some(id=>typeof id!=='string'||!id)) return null;
       const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort(),...(h.frame?[h.frame]:[])]);
-      const anchor=key(ids);
-      const base=h.items.filter(m=>!m.recovered).map(m=>m.id);
-      const prior=base.length && base.length!==ids.length ? key(base) : null;
+      const extra=resultItem(h);
+      if(h.items.some(m=>m.fromResult) && (!extra || !units.has(h.unitId)))return null;
+      const observed=extra ? ids.slice(0,2) : ids;
+      const anchor=key(observed);
+      const base=h.items.filter(m=>!m.recovered && !m.fromResult).map(m=>m.id);
+      const prior=base.length && base.length!==observed.length ? key(base) : null;
       const slots=ids.map((id,j)=>JSON.stringify([id,ids.slice(0,j).filter(n=>n===id).length]));
-      return {anchor,prior,slots};
+      return {anchor,prior,slots,observedCount:observed.length,
+        result:extra && JSON.stringify([h.unitId,extra.id]),legacy:extra && key(ids)};
     });
-    const counts=new Map();
-    for(const r of racks)if(r)for(const key of [r.anchor,r.prior]){
-      if(key)counts.set(key,(counts.get(key)||0)+1);
-    }
-    const unique=r=>r && counts.get(r.anchor)===1;
     const changes={};
+    const pendingResults=new Map();
     const records=saved?.format===2&&Array.isArray(saved.records)?saved.records:[];
     const unmatched=records.slice();
     racks.forEach((r,i)=>{
-      if(!unique(r))return;
-      // Migrate only when the original rack at this exact point still exists
-      // and the extra icon was appended by the recovery pass.
+      if(!r)return;
+      // Old full anchors are readable only while all three IDs still match.
+      // Never guess whether a missing third icon was a real observation.
       const matches=records.filter(e=>e?.anchor===r.anchor ||
-        (r.prior && counts.get(r.prior)===1 && e?.anchor===r.prior));
+        (r.prior && e?.anchor===r.prior) ||
+        (r.legacy && e?.anchor===r.legacy && e.observedTriple===undefined));
       if(matches.length!==1)return;
       const edit=matches[0];
       if(edit.unit!==null && edit.unit!=='?' && !units.has(edit.unit))return;
-      if(!Array.isArray(edit.omit)||!edit.omit.every(k=>r.slots.includes(k)))return;
+      const slots=edit.anchor===r.legacy ? r.slots : r.slots.slice(0,r.observedCount);
+      if(!Array.isArray(edit.omit)||!edit.omit.every(k=>slots.includes(k)))return;
+      if(edit.omitResult!==undefined && (typeof edit.omitResult!=='string' ||
+          edit.omitResult.length>256 || r.observedCount!==2))return;
       if(edit.load!==undefined) {
         if(!validLoadout(edit.load,units,items))return;
         changes['load:'+i]=edit.load;
       }
       if(edit.unit)changes[i]=edit.unit;
       for(const slot of edit.omit)changes[i+'-'+r.slots.indexOf(slot)]=true;
+      if(edit.omitResult){
+        if(edit.omitResult===r.result)changes[i+'-2']=true;
+        else pendingResults.set(i,edit.omitResult);
+      }
       unmatched.splice(unmatched.indexOf(edit),1);
     });
     function snapshot(){
@@ -847,17 +870,27 @@ const GearAdvice = (() => {
         const unit=changes[i]||null;
         const omitted=holders[i].items.map((_,j)=>!!changes[i+'-'+j]);
         const load=changes['load:'+i];
-        if(!unit&&!load&&!omitted.some(Boolean))return;
+        if(!unit&&!load&&!omitted.some(Boolean)&&!pendingResults.has(i))return;
         if(load && !validLoadout(load,units,items)){ambiguous=true;return;}
-        if(!unique(r)){ambiguous=true;return;}
-        const omit=r.slots.filter((_,j)=>omitted[j]);
-        rows.push({anchor:r.anchor,unit,omit,...(load ? {load} : {})});
+        if(!r){ambiguous=true;return;}
+        // A supplemented copy can have the same ID as a captured icon.
+        // Its exclusion belongs only to this exact result owner and item.
+        const omit=r.slots.filter((_,j)=>j<r.observedCount && omitted[j]);
+        const omitResult=r.result && omitted[2] ? r.result : pendingResults.get(i);
+        rows.push({anchor:r.anchor,unit,omit,...(load ? {load} : {}),
+          ...(r.observedCount===3 ? {observedTriple:true} : {}),...(omitResult ? {omitResult} : {})});
         replaced.add(r.anchor);
       });
       const missing=unmatched.filter(e=>!replaced.has(e?.anchor));
       return {data:{format:2,records:rows.concat(missing)},ambiguous,skipped:missing.length};
     }
-    return {changes,snapshot};
+    function reset(i) {
+      pendingResults.delete(i);
+      delete changes[i];
+      delete changes['load:'+i];
+      holders[i].items.forEach((_,j)=>delete changes[i+'-'+j]);
+    }
+    return {changes,snapshot,reset};
   }
 
   // Change only the two identities in one local write. The item observations,
@@ -1066,7 +1099,7 @@ const GearAdvice = (() => {
         }
       } catch {volatile=true;}
       const {anchors,lookup}=boardAnchors(observed);
-      const {changes,snapshot}=bindEdits(anchors,saved,units,items);
+      const {changes,snapshot,reset:resetRack}=bindEdits(anchors,saved,units,items);
       let holders;
       function editIndex(team,piece) {
         const index=lookup(team,piece.point);
@@ -1140,7 +1173,8 @@ const GearAdvice = (() => {
         const count=anchors.filter((h,i)=>changes[i]||changes['load:'+i]||h.items.some((_,j)=>changes[i+'-'+j])).length;
         if(count||legacy||status.skipped||volatile&&key){
           const notes=[];
-          if(count)notes.push('직접 수정 '+count+'명 · '+(volatile||status.ambiguous?'일부는 현재 화면에만 적용':'이 기기에 저장됨'));
+          if(count)notes.push('직접 수정 '+count+'명 · '+(volatile||status.ambiguous?'일부는 현재 화면에만 적용':
+            source?.editStore?'이 창을 닫거나 새로고침하면 수정이 초기화돼요':'이 기기에 저장됨'));
           if(legacy)notes.push('이전 버전의 수정은 장비 위치를 확인할 수 없어 적용하지 않았습니다. 원본을 보고 다시 지정해 주세요.');
           if(status.skipped)notes.push('위치나 장비가 달라진 수정 '+status.skipped+'건은 적용을 보류했습니다.');
           if(volatile&&key)notes.push('저장소를 사용할 수 없어 수정 내용이 유지되지 않을 수 있습니다.');
@@ -1201,9 +1235,7 @@ const GearAdvice = (() => {
             const reset=element('button','자동 인식으로 복원','gear-reset');
             reset.type='button';
             reset.onclick=()=>{
-              delete changes[i];
-              delete changes['load:'+i];
-              anchors[i].items.forEach((_,j)=>delete changes[i+'-'+j]);
+              resetRack(i);
               active=i;store();draw();
               root.querySelector('.advice-entry[open] select')?.focus({preventScroll:true});
             };

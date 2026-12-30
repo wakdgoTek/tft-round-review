@@ -765,3 +765,102 @@ test('an appended recovered icon preserves prior manual edits at an unambiguous 
   assert.deepEqual(coach.bindEdits([updated,original],saved,names,items).changes,{});
   assert.deepEqual(coach.bindEdits([{...updated,x:.6}],saved,names,items).changes,{});
 });
+
+function resultRack(a,b,extra) {
+  const h={...rack(1,.4,a,b),unitId:'DA_Varus19',unitSource:'교전 장비·결과 대조'};
+  for(const item of h.items)item.similarity=.94;
+  if(extra)h.items.push({id:extra,fromResult:true,similarity:0});
+  return h;
+}
+
+test('final item migration accepts a format 2 captured pair without confusing identical copies',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',unit='DA_Lillia19';
+  const load={ids:['DA_WarmogsArmor'],stars:2,unit};
+  // Historical payload, intentionally independent of the current writer.
+  const saved={format:2,records:[{
+    anchor:JSON.stringify([1,.4,.4,[a,b].sort()]),unit,omit:[JSON.stringify([a,0])],load
+  }]};
+  const binding=coach.bindEdits([resultRack(b,a,a)],saved,names,items);
+  assert.deepEqual(binding.changes,{0:unit,'0-1':true,'load:0':load});
+  assert.equal(binding.snapshot().skipped,0);
+  const restored=coach.bindEdits([resultRack(a,b)],binding.snapshot().data,names,items);
+  assert.deepEqual(restored.changes,{0:unit,'0-0':true,'load:0':load});
+});
+
+test('final item migration preserves newly saved corrections when the supplement disappears',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',unit='DA_Lillia19';
+  const load={ids:['DA_WarmogsArmor','DA_DragonsClaw'],stars:3,unit};
+  const from=coach.bindEdits([resultRack(a,b,a)],null,names,items);
+  Object.assign(from.changes,{0:unit,'0-0':true,'load:0':load});
+  const saved=JSON.parse(JSON.stringify(from.snapshot().data));
+  const next=coach.bindEdits([rack(0,.4,a,b),resultRack(b,a)],saved,names,items);
+  assert.deepEqual(next.changes,{1:unit,'1-1':true,'load:1':load});
+  assert.equal(next.snapshot().skipped,0);
+  const again=coach.bindEdits([resultRack(a,b,a)],next.snapshot().data,names,items);
+  assert.deepEqual(again.changes,from.changes);
+});
+
+test('final item migration rejects an ambiguous, moved or genuinely changed captured pair',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',c='DA_LastWhisper';
+  const plain=resultRack(a,b),full=resultRack(a,b,c);
+  const from=coach.bindEdits([full],null,names,items);
+  Object.assign(from.changes,{0:'?','0-0':true});
+  const saved=from.snapshot().data;
+  for(const rows of [[full,full],[plain,full],[plain,plain],[{...plain,frame:'opening-alt'}],
+      [{...full,frame:'opening-alt'}],[{...full,team:0}],[{...plain,x:.42}],
+      [resultRack(a,c)],[resultRack(a,c,b)],[rack(1,.4,a,b,c)]]){
+    const next=coach.bindEdits(rows,saved,names,items);
+    assert.deepEqual(next.changes,{},JSON.stringify(rows));
+    assert.equal(next.snapshot().skipped,1);
+  }
+});
+
+test('final item migration never transfers exclusion of a supplemented copy to its observed twin',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',full=resultRack(a,b,a);
+  const from=coach.bindEdits([full],null,names,items);
+  from.changes['0-2']=true;
+  const saved=from.snapshot().data;
+  assert.deepEqual(coach.bindEdits([resultRack(b,a,a)],saved,names,items).changes,{'0-2':true});
+  assert.deepEqual(coach.bindEdits([resultRack(b,a)],saved,names,items).changes,{});
+});
+
+test('a rejected supplement survives an unrelated save and is scoped to its item and wearer',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',c='DA_LastWhisper';
+  const full=resultRack(a,b,a), other=rack(0,.3,a);
+  const bind=(h,saved)=>coach.bindEdits([h,other],saved,names,items);
+  const from=bind(full);
+  from.changes['0-2']=true;
+  const hidden=bind(resultRack(a,b),from.snapshot().data);
+  hidden.changes[1]='?';
+  const next=hidden.snapshot().data;
+  for(const h of [resultRack(a,b,c),{...full,unitId:'DA_Lillia19'}]){
+    assert.deepEqual(bind(h,next).changes,{1:'?'});
+  }
+  assert.deepEqual(bind(full,next).changes,{1:'?','0-2':true});
+  hidden.reset(0);
+  assert.deepEqual(bind(full,hidden.snapshot().data).changes,{1:'?'});
+});
+
+test('legacy full racks require the exact three items before migration; observed triples stay distinct',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',full=resultRack(a,b,a),pair=resultRack(a,b);
+  const direct=rack(1,.4,a,b,a);
+  const saved={format:2,records:[{anchor:JSON.stringify([1,.4,.4,[a,b,a].sort()]),
+    unit:'?',omit:[JSON.stringify([a,1])]}]};
+  const read=(h,data)=>coach.bindEdits([h],data,names,items);
+  assert.deepEqual(read(pair,saved).changes,{});
+  const known=read(full,saved);
+  assert.deepEqual(known.changes,{0:'?','0-2':true});
+  assert.deepEqual(read(pair,known.snapshot().data).changes,{0:'?'});
+  const real=read(direct);
+  real.changes[0]='?';
+  assert.deepEqual(read(full,real.snapshot().data).changes,{});
+  const prior=read(pair);
+  prior.changes[0]='?';
+  for(const bad of [{recovered:true},{similarity:.1},{fromResult:true}]){
+    const invalid=structuredClone(full);
+    Object.assign(invalid.items[0],bad);
+    assert.deepEqual(read(invalid,prior.snapshot().data).changes,{});
+  }
+  const both={format:2,records:saved.records.concat(prior.snapshot().data.records)};
+  assert.deepEqual(read(full,both).changes,{});
+});
