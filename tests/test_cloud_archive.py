@@ -872,6 +872,52 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(ca.decode(self.v.pending.raw,match['id']),sent[0])
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_online_outage_preserves_auto_reviews_gear_and_selected_frames_after_restart(self):
+        import app
+        import cloud_coach
+        self.v.connect('a'*64)
+        self.rec.provider='cloud'
+        self.rec.auto_analyze=True
+        self.rec.analyze=lambda payload,key:app.analyze_review(
+            payload,key,recorded=True,cloud=payload['cloud'],local=payload['local'],builtin=payload['builtin'])
+        bars=([(350,110),(410,180)],[(260,50),(300,55)])
+        for failure in (RuntimeError('private details'),TimeoutError(),ValueError()):
+            match=self.timeline(('3-1','3-2','3-3'))
+            ident=match['id']
+            match['groups'][2]['compactShopFrames']=match['groups'][2]['frames']
+            write_json(self.rec.root/ident/'match.json',match)
+            with patch('board_cues.markers',return_value=bars), \
+                    patch('app.request_review') as paid,patch('local_ai.generate') as local, \
+                    patch.object(cloud_coach,'predict',side_effect=failure) as request:
+                self.rec._cloud_batch(ident,[1,2,3])
+            request.assert_called_once()
+            paid.assert_not_called()
+            local.assert_not_called()
+            self.rec.processing=None
+            current=self.rec.match(ident)
+            self.assertEqual(self.rec.provider,'cloud')
+            self.assertFalse(current['autoPending'] or current['analysisError'])
+            self.assertNotIn('_coach',str(current))
+            self.assertNotIn('private details',str(current))
+            for g in current['groups'][:2]:
+                report=g['review']
+                self.assertEqual(report['analysisProvider'],'local')
+                self.assertIn('온라인 코칭 이용 불가',report['analysisModel'])
+                self.assertTrue(report['builtin'] and report['adjustments'])
+                self.assertFalse(report.get('coachFocus'))
+                number=report['factors'][0]['captureNumber']
+                self.assertEqual(report['perspectives'][number-1]['view'],'내 실제 교전')
+            held=current['groups'][2]['review']
+            self.assertTrue(held['viewBlocked'])
+            self.assertFalse(held['factors'] or held['adjustments'])
+            self.rec._archive_review(current,self.boards_for(current,[1,2]))
+            other=self.restart()
+            other.vault.connect('a'*64)
+            reopened=other.match(ident)
+            self.assertEqual(len([g for g in reopened['groups'] if g['review']]),3)
+            self.assertEqual(set(other.unit_review(ident)['groups']),{'1','2'})
+            self.assertFalse(list(self.root.iterdir()))
+
     def test_completed_boards_reach_server_even_when_optional_ram_cache_cannot_fit(self):
         import json
         import catalog

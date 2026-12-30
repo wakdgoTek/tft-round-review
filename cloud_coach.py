@@ -1,6 +1,7 @@
 """Batch post-game coaching. Only bounded numeric board summaries go on the wire."""
 import json
 import re
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -96,3 +97,36 @@ def complete(reports):
             fact = f'확인된 완성템 전열 {signals[9]}개 · 후열 {signals[10]}개 / '
         report['adjustments'] = [dict(action=action, reason=fact+'확인할 위험 · ' + risks[name], condition=check)]
         report['coachFocus'] = len(pending) > 1 and i == focus
+
+
+def finish_recording(reports, *, volatile_auto):
+    """Keep the already measured fight if the optional online drill is unavailable."""
+    if not volatile_auto:
+        complete(reports)
+        return reports
+    # complete consumes _coach and assigns gear priorities. Keep both
+    # untouched on the source until the whole response has been applied.
+    online = [dict(report) for report in reports]
+    for report in online:
+        if isinstance(report.get('gear'), dict):
+            report['gear'] = dict(report['gear'])
+    try:
+        complete(online)
+        return online
+    except (RuntimeError, ValueError, OSError, HTTPException):
+        # The next recording replaces these frames. No second request,
+        # model invocation, or additional image pass is needed.
+        pass
+    for report in reports:
+        pending = report.pop('_coach', None)
+        if not pending:
+            continue
+        _, options, risks, number = pending
+        name = next(reversed(options))  # Same deterministic choice as board_review(builtin=True).
+        action, check = options[name]
+        report.update(
+            analysisProvider='local', builtin=True, analysisModel='배치 규칙 · 온라인 코칭 이용 불가',
+            coachFocus=False,
+            factors=[dict(captureNumber=number, title=name, explanation=check, confidence='낮음')],
+            adjustments=[dict(action=action, reason='확인할 위험 · ' + risks[name], condition=check)])
+    return reports

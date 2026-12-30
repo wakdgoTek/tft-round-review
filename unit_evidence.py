@@ -1,6 +1,5 @@
 """Offline evidence for finished recordings only. No player identifiers are persisted."""
 import base64
-import errno
 import json
 import re
 import threading
@@ -25,7 +24,7 @@ import session_store
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
-                        isolated_jump, reviewed_combat_span, view_breaks, write_json)
+                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -754,14 +753,6 @@ def assign_opening_gear(row, roster, board, boards, final_casts):
 _FRAME_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error)
 
 
-def _temporary_read(exc):
-    # A discarded session, corrupt image, or invalid selection cannot
-    # recover by reading it again. Windows sharing/lock violations can.
-    return (isinstance(exc, (BlockingIOError, InterruptedError, TimeoutError))
-            or isinstance(exc, OSError) and (exc.errno == errno.EBUSY
-                                             or getattr(exc, 'winerror', None) in (32, 33)))
-
-
 def _inspect_rounds(directory, match, roster, events, data, paused):
     previous, groups = set(), {}
     bounds = times(match)
@@ -772,7 +763,7 @@ def _inspect_rounds(directory, match, roster, events, data, paused):
         try:
             row = inspect_group(directory, g, roster, events, previous, data, bounds)
         except _FRAME_ERRORS as exc:
-            if not retries or not _temporary_read(exc):
+            if not retries or not temporary_frame_read_error(exc):
                 continue
             # Resolve this exact observation before advancing previous.
             # Replaying the whole match would also repeat every model pass.

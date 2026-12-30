@@ -1,13 +1,15 @@
+import errno
 import tempfile
 import time
 import unittest
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 from PIL import Image
 
-from recordings import MatchCapture, Recorder, read_json, write_json
+from recordings import CaptureUnavailable, MatchCapture, Recorder, load_capture, read_json, saved_compact_views, write_json
 
 
 class RecordingTests(unittest.TestCase):
@@ -25,6 +27,86 @@ class RecordingTests(unittest.TestCase):
     @staticmethod
     def image():
         return Image.new('RGB', (640, 360), '#634e3e')
+
+    @staticmethod
+    def jpeg(scout=False):
+        image = RecordingTests.image()
+        if scout:
+            image.paste('#30bfda', (270, 310, 370, 345))
+            image.paste('#254261', (282, 315, 358, 342))
+        stream = BytesIO()
+        image.save(stream, 'JPEG', quality=88)
+        return stream.getvalue()
+
+    def test_frame_stream_reopens_once_before_a_single_review(self):
+        class BusyStream(BytesIO):
+            def read(self, *args):
+                raise BlockingIOError()
+        path = self.root / '1-first.jpg'
+        busy = BusyStream()
+        group = dict(index=1, stage='3-1', frames=['first'], compactShopFrames=[], frameTimes={'first': 0})
+        with patch.object(type(path), 'open', side_effect=[busy, BytesIO(self.jpeg())]) as opened:
+            _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='builtin')
+        self.assertEqual(names, ['first'])
+        self.assertTrue(busy.closed)
+        self.assertEqual((opened.call_count, len(self.requests)), (2, 1))
+        self.assertNotIn('unreadableFrames', group)
+
+    def test_bounded_frame_reopens_only_for_temporary_io(self):
+        lock = PermissionError('locked')
+        lock.winerror = 32
+        for error in (TimeoutError(), InterruptedError(), OSError(errno.EBUSY, 'busy'), lock):
+            path = Mock()
+            path.open.side_effect = [error, BytesIO(self.jpeg())]
+            self.assertTrue(load_capture(path, 'opening', encoded=True)['data'].startswith('data:image/jpeg;base64,'))
+            self.assertEqual(path.open.call_count, 2)
+        for failure, count in [(TimeoutError(), 2), (FileNotFoundError(), 1), (PermissionError(), 1),
+                               (BytesIO(b'bad jpeg'), 1), (BytesIO(b'bad\xff\xd9'), 1), (BytesIO(self.jpeg(True)), 1)]:
+            path = Mock()
+            path.open.side_effect = [failure, TimeoutError(), BytesIO(self.jpeg())]
+            self.assertIsNone(load_capture(path, 'opening', encoded=True))
+            self.assertEqual(path.open.call_count, count)
+
+    def test_legacy_compact_verification_cannot_pass_unchecked_or_replaced_pixels(self):
+        group = dict(index=1, stage='3-1', frames=['opening', 'last'], frameTimes={'opening': 1, 'last': 2})
+        clear = self.jpeg()
+        for second in (TimeoutError(), BytesIO(self.jpeg(True))):
+            with patch.object(type(self.root), 'open', side_effect=[TimeoutError(), second, BytesIO(clear)]) as opened:
+                self.assertEqual(saved_compact_views(self.root, group), ['opening'])
+                self.assertEqual(opened.call_count, 3)
+        # It was clear at the legacy check, but the selected JPEG changed before upload.
+        with patch.object(type(self.root), 'open', side_effect=[
+                BytesIO(clear), BytesIO(clear), BytesIO(self.jpeg(True)), BytesIO(clear)]):
+            _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='openai')
+        self.assertEqual(names, ['last'])
+        self.assertEqual([c['slot'] for c in self.requests[0][0]['captures']], ['last'])
+
+    def test_legacy_unreadable_view_can_be_checked_again_without_marking_it_as_scout(self):
+        group = dict(index=1, stage='3-1', frames=['first'], frameTimes={'first': 0})
+        with patch.object(type(self.root), 'open', side_effect=TimeoutError()) as opened:
+            with self.assertRaises(CaptureUnavailable):
+                self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='builtin')
+        self.assertEqual(opened.call_count, 2)
+        self.assertTrue(group.get('captureUnavailable'))
+        self.assertNotIn('compactShopFrames', group)
+        self.assertFalse(self.requests)
+        (self.recorder.root / ('a'*32)).mkdir(parents=True, exist_ok=True)
+        (self.recorder.root / ('a'*32) / '1-first.jpg').write_bytes(self.jpeg())
+        _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='builtin')
+        self.assertEqual(names, ['first'])
+        self.assertEqual(len(self.requests), 1)
+
+    def test_legacy_unverified_view_excludes_a_same_time_alias(self):
+        group = dict(index=1, stage='3-1', frames=['opening', 'both-bars', 'last'],
+                     frameTimes={'opening': 1, 'both-bars': 1, 'last': 3})
+        clear = self.jpeg()
+        with patch.object(type(self.root), 'open', side_effect=[
+                TimeoutError(), TimeoutError(), BytesIO(clear), BytesIO(clear), BytesIO(clear)]):
+            _, names = self.recorder._prepare_group('a'*32, {'patch':'19.2'}, group, '', provider='cloud')
+        self.assertEqual(names, ['last'])
+        self.assertEqual(group['compactShopFrames'], ['opening', 'both-bars'])
+        self.assertEqual(group['unreadableFrames'], ['opening'])
+        self.assertEqual(len(self.requests), 1)
 
     def test_confirmed_rounds_are_readable_during_recording_and_after_interruption(self):
         match = MatchCapture(self.recorder.root, '19.2')

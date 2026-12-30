@@ -113,6 +113,26 @@ class CloudCoachTests(unittest.TestCase):
         self.assertTrue(match['groups'][1]['review'])
         self.assertNotIn('private context', str(match))
 
+    def test_interrupted_batch_never_keeps_a_partial_online_pick(self):
+        options={'전열 조정':('이동','확인'),'첫 타깃 확인':('후열','첫 공격')}
+        risks={'전열 조정':'전열','첫 타깃 확인':'후열 노출'}
+        sample=dict(analysisProvider='cloud',gear={'capture':1},_coach=cloud_coach.prepare(
+            '3-1',0,None,[1],[2],[3],options,risks,1))
+        def interrupt(reports):
+            reports[0]['gear']['priority']='F'
+            reports[0]['coachFocus']=True
+            reports[0].pop('_coach')
+            raise RuntimeError('private details')
+        reports=[deepcopy(sample),deepcopy(sample)]
+        with patch.object(cloud_coach,'complete',side_effect=interrupt) as server:
+            saved=cloud_coach.finish_recording(reports,volatile_auto=True)
+        server.assert_called_once()
+        self.assertEqual(saved[0],saved[1])
+        self.assertEqual(saved[0]['gear'],{'capture':1})
+        self.assertEqual(saved[0]['factors'][0]['title'],'첫 타깃 확인')
+        self.assertNotIn('_coach',str(saved))
+        self.assertFalse(saved[0]['coachFocus'])
+
     def test_quota_does_not_consume_recordings_or_change_provider(self):
         with patch('board_cues.markers', return_value=self.bars), patch('cloud_coach.build_opener') as opener:
             opener.return_value.open.side_effect = HTTPError(cloud_coach.URL, 429, 'capacity', {}, io.BytesIO(b'{"error":"capacity"}'))

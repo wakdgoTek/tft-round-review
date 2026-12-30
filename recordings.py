@@ -269,17 +269,64 @@ def compact_shop_button(image):
     return True
 
 
-def saved_compact_views(directory, group):
+def temporary_frame_read_error(exc):
+    # A discarded session, corrupt image, or invalid selection cannot
+    # recover by reading it again. Windows sharing/lock violations can.
+    return (isinstance(exc, (BlockingIOError, InterruptedError, TimeoutError))
+            or isinstance(exc, OSError) and (exc.errno == errno.EBUSY
+                                             or getattr(exc, 'winerror', None) in (32, 33)))
+
+
+def _read_frame_jpeg(path):
+    # Release the file and its lock before a single fresh open. Never repeat
+    # a decoder, a recognition pass or a provider request for a read error.
+    for attempt in range(2):
+        try:
+            with _file_lock(path), path.open('rb') as stream:
+                data = stream.read(MAX_IMAGE_BYTES + 1)
+            break
+        except OSError as exc:
+            if attempt or not temporary_frame_read_error(exc):
+                raise
+    if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
+        raise ValueError('Invalid capture')
+    return data
+
+
+def _capture_pixels(path):
     from PIL import Image
-    limited = []
+    try:
+        data = _read_frame_jpeg(path)
+        with Image.open(BytesIO(data), formats=['JPEG']) as image:
+            if min(image.size) < 160 or image.width > 1920 or image.height > 1080:
+                return None
+            image.load()
+            frame = image if image.mode == 'RGB' else image.convert('RGB')
+            return data, frame, compact_shop_button(frame)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def saved_compact_views(directory, group):
+    # A failed legacy view check is not evidence of a clear arena. Exclude
+    # the slot and let excluded_frames also suppress same-time aliases.
+    limited, missing = [], []
     for slot in group['frames']:
-        if slot in FRAME_NAMES:
-            try:
-                with Image.open(directory / f"{group['index']}-{slot}.jpg") as image:
-                    if compact_shop_button(image):
-                        limited.append(slot)
-            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-                continue
+        if slot not in FRAME_NAMES:
+            continue
+        check = _capture_pixels(directory / f"{group['index']}-{slot}.jpg")
+        if check is None:
+            missing.append(slot)
+        if check is None or check[2]:
+            limited.append(slot)
+        del check
+    if missing:
+        group['unreadableFrames'] = missing
+        if not set(group['frames']).difference(excluded_frames(dict(group, compactShopFrames=limited))):
+            # Don't persist an all-scout verdict for an unreadable legacy
+            # round. A later explicit retry can re-check the original views.
+            group['captureUnavailable'] = True
+            raise CaptureUnavailable('저장된 캡처의 시점을 확인하지 못했어요. 이 구간만 다시 시도해 주세요.')
     return limited
 
 
@@ -600,10 +647,7 @@ def frame_preview(path, signature):
     '''Decode at a reduced JPEG resolution. Do not create preview files.'''
     from PIL import Image
     try:
-        with _file_lock(path), path.open('rb') as stream:
-            data = stream.read(MAX_IMAGE_BYTES + 1)
-        if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
-            return None
+        data = _read_frame_jpeg(path)
         with Image.open(BytesIO(data), formats=['JPEG']) as image:
             if image.width > 1920 or image.height > 1080:
                 return None
@@ -621,24 +665,20 @@ def load_capture(path, slot, *, encoded):
     # capture number, so a corrupt image can be replaced without shifting
     # references in the resulting report. Only the remote image API needs
     # base64. Local review and the numeric coach can reuse the loaded RGB.
-    from PIL import Image
-    try:
-        with _file_lock(path), path.open('rb') as stream:
-            data = stream.read(MAX_IMAGE_BYTES + 1)
-        if len(data) > MAX_IMAGE_BYTES or not data.endswith(b'\xff\xd9'):
-            return None
-        with Image.open(BytesIO(data), formats=['JPEG']) as image:
-            if min(image.size) < 160 or image.width > 1920 or image.height > 1080:
-                return None
-            image.load()
-            capture = dict(phase='미지정', slot=slot, compactShop=False)
-            if encoded:
-                capture['data'] = 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')
-            else:
-                capture['_frame'] = image if image.mode == 'RGB' else image.convert('RGB')
-            return capture
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+    # Metadata can predate a replacement. Verify the pixels actually
+    # selected for this report, including before base64 encoding.
+    pixels = _capture_pixels(path)
+    if pixels is None:
         return None
+    data, frame, compact = pixels
+    if compact:
+        return None
+    capture = dict(phase='미지정', slot=slot, compactShop=False)
+    if encoded:
+        capture['data'] = 'data:image/jpeg;base64,' + base64.b64encode(data).decode('ascii')
+    else:
+        capture['_frame'] = frame
+    return capture
 
 
 def earlier_frames(directory, group, selected):
@@ -648,14 +688,14 @@ def earlier_frames(directory, group, selected):
         return
     used = {times[name] for name in selected}
     cutoff = min([24] + [times[k] for k in ('both-bars', 'opening', 'combat-sample', 'last') if k in times])
-    blocked = excluded_frames(group)
+    blocked = excluded_frames(group).union(group.get('unreadableFrames', ()))
     for name in ('middle', 'first'):
         if (name not in group['frames'] or name in blocked or name not in times
                 or times[name] in used or times[name] >= cutoff):
             continue
         used.add(times[name])
         capture = load_capture(directory / f"{group['index']}-{name}.jpg", name, encoded=False)
-        if capture and not compact_shop_button(capture['_frame']):
+        if capture:
             yield name, capture['_frame']
 
 
@@ -2027,9 +2067,16 @@ class Recorder:
                     # observation or discard the rest of this batch.
                     group.update(reviewFailed=True, error='이 구간의 복기 자료를 만들지 못했습니다. 해당 구간에서 다시 시도해 주세요.')
             if prepared:
-                cloud_coach.complete([report for _, report, _ in prepared])
-            for group, report, names in prepared:
-                group.update(review=report, reviewFrames=names, error='')
+                import board_cues
+                reports = cloud_coach.finish_recording(
+                    [report for _,report,_ in prepared],
+                    volatile_auto=bool(self.vault and match.get('inMemory') and match.get('autoPending')
+                                       and self.auto_analyze and self.root.active == identifier))
+                for (group, _, names), report in zip(prepared, reports):
+                    # Online picks add a frame reference after the first
+                    # viewpoint check. Recheck the exact selected slot.
+                    checked = board_cues.checked_group(dict(group, review=report, reviewFrames=names))
+                    group.update(review=checked['review'], reviewFrames=names, error='')
             _check_coach_focus(match['groups'])
         except Exception as error:
             match['analysisError'] = (str(error) if isinstance(error, (ValueError, RuntimeError))
