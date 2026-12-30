@@ -669,6 +669,167 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(restored['boards'] or self.v.pending)
         self.assertTrue(self.v.rows[m['id']]['boardUnavailable'])
 
+    def test_reopening_oversized_board_does_not_reupload_or_block_next_match(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        encode=ca.encode
+        def oversized(match,board,catalog,crops):
+            if board and board['groups']['1']['bars']==[6,5]:
+                return bytes(ca.LIMIT+1)
+            return encode(match,board,catalog,crops)
+        self.v.transport=Mock(wraps=self.transport)
+        with patch('unit_evidence.cached',return_value=units),patch('catalog.load',return_value={}), \
+                patch.object(ca,'encode',side_effect=oversized) as pack:
+            self.rec.unit_review(m['id'])
+            initial=pack.call_count
+            self.assertTrue(self.v.rows[m['id']]['boardUnavailable'])
+            self.v.transport.side_effect=TimeoutError()
+            for _ in range(3):
+                self.rec.unit_review(m['id'])
+            self.assertEqual(self.v.transport.call_count,1)
+            self.assertEqual(pack.call_count,initial)
+            self.assertTrue(self.v.permitted())
+            self.assertFalse(self.v.pending)
+            # Same evidence, a new compact board pass can still upgrade the report.
+            self.v.transport.side_effect=None
+            units['groups']['1']['bars']=[6,4]
+            self.rec.unit_review(m['id'])
+            self.assertEqual(self.v.transport.call_count,2)
+            self.assertTrue(self.v.rows[m['id']]['hasBoards'])
+            self.assertNotIn('boardUnavailable',self.v.rows[m['id']])
+
+    def test_oversized_duplicate_during_outage_keeps_original_retry_deadline(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        encode=ca.encode
+        def oversized(match,board,catalog,crops):
+            if board:
+                raise ca.StorageError(ca.TOO_LARGE)
+            return encode(match,board,catalog,crops)
+        self.v.transport=Mock(side_effect=TimeoutError())
+        with patch.object(ca,'encode',side_effect=oversized) as pack:
+            self.rec._archive_review(m,units)
+            original=self.v.pending
+            deadline=original.retry_at
+            self.rec._archive_review(m,dict(units,_study=['excluded']))
+            self.assertIs(original,self.v.pending)
+            self.assertEqual(original.retry_at,deadline)
+            self.assertEqual(self.v.transport.call_count,1)
+            self.v.transport=self.transport
+            self.v.action({'action':'retry'})
+            self.rec._archive_review(m,units)
+            self.assertEqual(pack.call_count,2)
+        self.assertTrue(self.v.rows[m['id']]['boardUnavailable'])
+        self.assertTrue(self.v.permitted())
+        self.assertFalse(self.v.pending)
+        self.v.reset()
+        self.assertFalse(self.v.omitted_digest)
+
+    def test_unsuccessful_reanalysis_cannot_replace_saved_board_with_report(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        self.rec._archive_review(m,units)
+        old=self.db[m['id']]
+        m['groups'][0]['review']['analysisProvider']='builtin'
+        write_json(self.rec.root/m['id']/'match.json',m)
+        revised=dict(units,evidenceKey=recognition_key(m),groups={'1':{'bars':[7,6]}})
+        self.assertNotEqual(revised['evidenceKey'],units['evidenceKey'])
+        self.v.transport=Mock(wraps=self.transport)
+        self.rec._archive_review(m)
+        encode=ca.encode
+        def oversized(match,board,catalog,crops):
+            return bytes(ca.LIMIT+1) if board else encode(match,board,catalog,crops)
+        with patch.object(ca,'encode',side_effect=oversized):
+            self.rec._archive_review(m,revised)
+        self.assertEqual(self.v.transport.call_count,0)
+        self.assertEqual(self.db[m['id']],old)
+        self.assertFalse(self.v.pending)
+        self.assertTrue(self.v.permitted())
+        row=self.rec.matches()[0]
+        self.assertTrue(row['previousReview'])
+        self.assertFalse(row.get('savedReview'))
+        self.rec._archive_review(m,revised)
+        self.assertEqual(self.v.transport.call_count,1)
+        self.assertTrue(self.rec.matches()[0]['hasBoards'])
+        self.assertNotIn('previousReview',self.rec.matches()[0])
+        self.assertEqual(ca.decode(self.db[m['id']][1],m['id'])['boards']['groups'],revised['groups'])
+
+    def test_board_waiting_for_retry_survives_changed_report_only(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(m,units)
+        original=self.v.pending
+        m['groups'][0]['review']['analysisProvider']='builtin'
+        self.rec._archive_review(m)
+        self.assertIs(original,self.v.pending)
+        self.assertTrue(self.v.pending.boards)
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(ca.decode(self.db[m['id']][1],m['id'])['boards']['groups'],units['groups'])
+
+    def test_refresh_checks_complete_server_board_before_report_retry(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(m)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        other.root.begin(m['id'])
+        other._archive_review(m,units)
+        original=self.db[m['id']]
+        self.v.transport=Mock(wraps=self.transport)
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[m['id']],original)
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],['/list'])
+        self.assertFalse(self.v.pending)
+        self.assertTrue(self.v.permitted())
+        self.assertTrue(self.rec.matches()[0]['hasBoards'])
+
+    def test_refresh_protects_more_complete_server_review_from_old_board_retry(self):
+        self.v.connect('a'*64)
+        m=self.timeline(('3-1','3-2'))
+        m['autoPending']=False
+        m['groups'][0]['review']=dict(verdict='승리',analysisProvider='builtin')
+        write_json(self.rec.root/m['id']/'match.json',m)
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(m,dict(evidenceKey=recognition_key(m),groups={'1':{'bars':[3,4]}}))
+        original=self.v.pending
+        self.assertTrue(original.boards)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        other.root.begin(m['id'])
+        m['groups'][1]['review']=dict(verdict='패배',analysisProvider='builtin')
+        other._archive_review(m,dict(evidenceKey=recognition_key(m),
+                                     groups={'1':{'bars':[3,4]},'2':{'bars':[4,5]}}))
+        saved=self.db[m['id']]
+        self.v.transport=self.transport
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[m['id']][1],saved[1])
+        self.assertIs(self.v.pending,original)
+        self.assertTrue(original.blocked)
+        self.assertFalse(self.v.permitted())
+
+    def test_refresh_never_silently_discards_conflicting_pending_report(self):
+        self.v.connect('a'*64)
+        m,units=self.completed()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(m)
+        original=self.v.pending
+        other=self.restart()
+        other.vault.connect('a'*64)
+        other.root.begin(m['id'])
+        m['groups'][0]['review']['analysisProvider']='builtin'
+        other._archive_review(m,dict(units,evidenceKey=recognition_key(m)))
+        saved=self.db[m['id']]
+        self.v.transport=self.transport
+        self.v.action({'action':'refresh'})
+        self.assertEqual(self.db[m['id']],saved)
+        self.assertIs(self.v.pending,original)
+        self.assertTrue(original.blocked)
+        self.assertFalse(self.v.permitted())
+        self.assertTrue(self.rec.close_warning())
+
     def test_quick_start_requires_explicit_choice_and_fresh_defaults(self):
         choice=dict(action='login',terms=ca.TERMS,agree=True,remember=True,quickStart='personal-v1',autoLaunch=True)
         start=Mock()

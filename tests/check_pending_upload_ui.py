@@ -65,8 +65,20 @@ def check(browser, folder):
         loc('#recording-rounds button').last.click()
         expect(loc('.analysis-notice').first).to_contain_text('1분 20초')
         expect(loc('#recorder-analyze-match')).to_be_hidden()
+        meta.update(archived=False, previousReview=True, partialReview=False, analysisError='', analyzed=1)
+        groups[0].update(stage='3-1',review=dict(verdict='승리',summary='테스트'))
+        page.reload()
+        page.evaluate("()=>RecordingView.open('partial')")
+        expect(loc('#recording-match option:checked')).to_contain_text('이전 배치 보관')
+        expect(loc('#match-storage p')).to_contain_text('재분석 전 복기와 배치')
+        expect(loc('#match-storage p')).not_to_contain_text('서버 저장 완료')
+        meta.update(previousReview=False, savedReview=True, hasBoards=True)
+        page.reload()
+        page.evaluate("()=>RecordingView.open('partial')")
+        expect(loc('#match-storage p')).to_contain_text('서버 저장 완료')
+        expect(loc('#match-storage p')).not_to_contain_text('재분석 전')
         assert not errors, errors
-    print('PASS pending review, safe logout, retry, auth expiry and explicit discard')
+    print('PASS pending review, safe logout, retry, auth expiry, explicit discard and preserved boards')
 
 
 if __name__ == '__main__':

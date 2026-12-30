@@ -558,8 +558,8 @@ const RecordingView = (() => {
           const captureCount = match.archived ? ` · 복기 ${match.analyzed}개` :
             Number.isInteger(match.captures) ? ` · 캡처 ${match.captures}장` : '';
           const state = match.uploadPending ? '저장 대기' : match.partialReview ? '부분 기록' :
-            match.boardUnavailable ? '복기만 보관' : match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
-          const label=match.uploadPending || match.partialReview || match.recoveredEnd || match.boardUnavailable ? state :
+            match.previousReview ? '이전 배치 보관' : match.boardUnavailable ? '복기만 보관' : match.archived ? '보관됨' : match.recoveredEnd ? '종료 복구' : matchStates[match.status];
+          const label=match.uploadPending || match.partialReview || match.recoveredEnd || match.boardUnavailable || match.previousReview ? state :
             match.archived || match.status==='complete' ? match.rounds+' 라운드' : state;
           const option=new Option(`${date}  ·  ${label}`, match.id);
           option.title=`${date} · ${state} · ${match.rounds}구간${captureCount}`;
@@ -1207,6 +1207,7 @@ const RecordingView = (() => {
       const until = Number.isFinite(savedRow?.expires) ? new Date(savedRow.expires*1000).toLocaleString('ko-KR',
         {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 만료' : '';
       const saved = savedRow?.uploadPending ? '서버 저장 확인 전 · 앱을 열어 두세요' :
+        savedRow?.previousReview ? ['서버에는 재분석 전 복기와 배치가 남아 있어요',until].filter(Boolean).join(' · ') :
         savedRow?.partialReview ? ['부분 기록 보관',until].filter(Boolean).join(' · ') :
         savedRow?.boardUnavailable ? ['복기만 저장됨 · 배치와 장비 제외',until].filter(Boolean).join(' · ') :
         currentState?.vault && (match.archived || savedRow?.savedReview) ?

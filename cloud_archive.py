@@ -2,6 +2,7 @@
 import base64
 import contextlib
 from dataclasses import dataclass
+import hashlib
 from http.client import HTTPSConnection, HTTPException
 import io
 import json
@@ -44,6 +45,8 @@ TOO_LARGE = '한 경기의 보관 용량을 초과했어요.'
 PACK_FAILED = '복기 데이터를 저장 가능한 형식으로 변환하지 못했어요.'
 EXPIRED = '기존 경기의 서버 보관 기간이 끝나 추가로 저장할 수 없어요.'
 PARTIAL = '부분 기록 · 분석된 라운드 없음'
+BOARD_FIELDS = 'groups final patch version catalogRevision evidenceKey revision lineupRevision'
+KEPT_BOARDS = '새 배치를 저장하지 못해 이전 복기와 배치를 유지했어요.'
 
 
 @dataclass(repr=False)
@@ -64,6 +67,7 @@ class PendingUpload:
     blocked: bool = False
     partial: bool = False
     quota_wait: bool = False
+    omitted_digest: bytes = b''
 
 
 def valid_choices(choices):
@@ -183,6 +187,16 @@ def samples(match,units,folder,paused):
     return out
 
 
+def _omitted_digest(match,units):
+    # Only used after an oversized packet. A new pass on the same frames
+    # can yield a smaller board, so the evidence key alone is insufficient.
+    try:
+        source = (record_for_storage(match),fields(units,BOARD_FIELDS))
+        return hashlib.sha256(json.dumps(source,ensure_ascii=False,separators=(',',':')).encode()).digest()
+    except (ValueError,KeyError,TypeError,AttributeError,IndexError,OverflowError):
+        return b''
+
+
 def encode(match,units,catalog,crops):
     record=record_for_storage(match)
     if match.get('partialReview'):
@@ -190,7 +204,7 @@ def encode(match,units,catalog,crops):
         for dest,source in zip(record['groups'],match['groups']):
             if 'elapsedSeconds' in source:
                 dest['elapsedSeconds']=source['elapsedSeconds']
-    boards=fields(units or {},'groups final patch version catalogRevision evidenceKey revision lineupRevision')
+    boards=fields(units or {},BOARD_FIELDS)
     if boards and catalog:
         boards['dictionary']=dictionary(catalog)
     # Clean structured reports before attaching the strictly bounded JPEG samples.
@@ -260,6 +274,7 @@ class CloudArchive:
         self.last_check=0
         self.rows={}
         self.saved=self.units_saved=self.cached=None
+        self.omitted_digest=b''
         self.binding=''
         self.pending=None
         self.cancel=threading.Event()
@@ -283,6 +298,7 @@ class CloudArchive:
         self.rec.beta.reset(0)
         self.rows.clear()
         self.saved=self.units_saved=self.cached=None
+        self.omitted_digest=b''
         self.setup_notice=''
         self.notice_id=''
         self.notice_seen=False
@@ -390,6 +406,7 @@ class CloudArchive:
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL
+        self.last_check=time.monotonic()
         if self.pending:
             if self.binding and not self.pending.binding:
                 self.pending.binding=self.binding
@@ -401,7 +418,6 @@ class CloudArchive:
             self.problem=HOLD
             self.pending.retry_at=0
             self.retry_if_due()
-        self.last_check=time.monotonic()
         self.rec.wake.set()
 
     def restore(self):
@@ -667,14 +683,26 @@ class CloudArchive:
                 return
             if partial and (not self.rec.auto_analyze or (stored and not stored.get('partialReview'))):
                 return
-            if (units is None and self.saved==ident and stored.get('evidenceKey')==key
-                    and stored.get('analyzed')==summary['analyzed']
-                    and (partial or not stored.get('partialReview'))):
+            same_report=(self.saved==ident and stored.get('evidenceKey')==key
+                         and stored.get('analyzed')==summary['analyzed']
+                         and (partial or not stored.get('partialReview')))
+            if units is None and same_report:
                 return
             prior=self.pending
             if prior and (prior.ident!=ident or partial or prior.analyzed>summary['analyzed']
                           or (prior.raw and prior.key==key and prior.analyzed==summary['analyzed']
                               and not prior.partial and (prior.boards or not units))):
+                return
+            # /save replaces a whole match. A report-only retry after a
+            # failed reanalysis must not erase a complete board or its items.
+            saved_boards=stored.get('hasBoards') is True
+            if (saved_boards or (prior and prior.raw and prior.boards)) and not (units or {}).get('groups'):
+                return
+            if (units and prior and prior.omitted_digest and prior.key==key and prior.analyzed==summary['analyzed']
+                    and prior.omitted_digest==_omitted_digest(match,units)):
+                return
+            if (units and same_report and self.omitted_digest
+                    and self.omitted_digest==_omitted_digest(match,units)):
                 return
             # Replace a first, report-only version with the finished board packet.
             # Repeated UI reads must not bypass server backoff or resend a study.
@@ -685,6 +713,7 @@ class CloudArchive:
             # A failed promotion must never replace a sendable packet.
             if not prior:
                 self.pending=item
+            available=self.available
             self.available=False
             self.problem='서버에 복기를 저장하는 중이에요. 저장이 끝날 때까지 앱을 열어 주세요.'
             try:
@@ -695,13 +724,22 @@ class CloudArchive:
                 omitted=False
                 try:
                     raw,sample_count=server_packet(match,units,catalog,crops)
-                except NETWORK:
+                except NETWORK as exc:
                     if not units or (prior and prior.raw):
                         raise
+                    if saved_boards or same_report:
+                        self.pending=prior
+                        self.available=available
+                        self.problem=KEPT_BOARDS if saved_boards else '복기는 저장했어요. 배치와 장비는 저장하지 못했어요.'
+                        if same_report and isinstance(exc,StorageError) and str(exc)==TOO_LARGE:
+                            self.omitted_digest=_omitted_digest(match,units)
+                        return
                     # No prior report was sent while the game was still
                     # being analyzed. If the full packet is too large, the
                     # finished report alone can still be recovered.
                     raw,sample_count=server_packet(match,None,None,[])
+                    if isinstance(exc,StorageError) and str(exc)==TOO_LARGE:
+                        item.omitted_digest=_omitted_digest(match,units)
                     units=None
                     item.boards=False
                     omitted=True
@@ -746,6 +784,26 @@ class CloudArchive:
                 return
             if not prepared and self._review_in_progress():
                 return
+            # A fresh /list on reconnect can reveal a complete server copy
+            # that was unknown when this report was queued.
+            existing=self.rows.get(item.ident,{})
+            count=existing.get('analyzed')
+            if ((type(count) is int and count>item.analyzed)
+                    or (not item.boards and existing.get('hasBoards') is True)):
+                if (item.boards or existing.get('evidenceKey')!=item.key or type(count) is not int
+                        or count!=item.analyzed or existing.get('expires',0)<=time.time()):
+                    item.blocked=True
+                    self.problem='서버 기록과 새 복기 내용이 달라 덮어쓰지 않았어요. 새 복기는 메모리에만 남아 있어요.'
+                    return
+                self.saved=item.ident
+                self.units_saved=(item.ident,existing.get('evidenceKey'))
+                self.pending=None
+                self.omitted_digest=b''
+                self.cached=None
+                self.last_check=-60
+                self.problem='서버에서 같은 경기의 복기와 배치를 확인했어요.'
+                self.rec.wake.set()
+                return
             item.retrying=True
             headers={'X-Match':item.ident,'X-Info':item.metadata}
             if item.diagnostic and self.account_code and self.account_match==(item.ident,self.account_code):
@@ -768,6 +826,7 @@ class CloudArchive:
                 self.available=res['available']
                 self.saved=item.ident
                 self.units_saved=(item.ident,item.key) if item.boards else None
+                self.omitted_digest=item.omitted_digest
                 self.cached=None
                 self.last_check=time.monotonic()
                 self.problem='' if self.available else FULL

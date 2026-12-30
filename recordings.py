@@ -1237,8 +1237,11 @@ class Recorder:
                     if row['id']==self.archive.saved:
                         if self.vault:
                             stored = self.vault.rows.get(row['id'])
-                            if (not stored or stored['expires'] <= time.time()
-                                    or (row.get('analyzed') and stored.get('evidenceKey') != row.get('evidenceKey'))):
+                            if not stored or stored['expires'] <= time.time():
+                                continue
+                            if row.get('analyzed') and stored.get('evidenceKey') != row.get('evidenceKey'):
+                                if stored.get('hasBoards'):
+                                    row.update(previousReview=True,expires=stored['expires'])
                                 continue
                             row.update(expires=stored['expires'], sampleCount=stored.get('sampleCount',0))
                             if stored.get('partialReview'):
