@@ -40,6 +40,81 @@ class RecognitionRefresh(unittest.TestCase):
     def cached(self):
         return unit_evidence.cached(self.recorder, self.identifier, self.data)
 
+    def inspect_rounds(self, read, *, count=3, paused=lambda: False):
+        match=dict(self.match,groups=[dict(self.group,index=i,stage=f'3-{i}') for i in range(1,count+1)])
+        with patch.object(unit_evidence,'inspect_group',side_effect=read):
+            return unit_evidence._inspect_rounds(self.directory,match,{},[],self.data,paused)
+
+    def test_temporary_read_retries_same_fight_before_advancing_lineup(self):
+        locked=PermissionError()
+        locked.winerror=32
+        for failure in (BlockingIOError(), InterruptedError(), TimeoutError(), locked):
+            calls=[]
+            def read(folder,g,roster,events,previous,data,bounds):
+                calls.append((g['index'],previous))
+                if len(calls)==2:
+                    raise failure
+                return dict(teams=[[dict(id=str(g['index']))],[]])
+            rows=self.inspect_rounds(read)
+            self.assertEqual(list(rows),['1','2','3'])
+            self.assertEqual(calls,[(1,set()),(2,{'1'}),(2,{'1'}),(3,{'2'})])
+
+    def test_read_retries_are_bounded_and_never_revisit_bad_frames_or_scouts(self):
+        calls=[]
+        def read(folder,g,*args):
+            calls.append(g['index'])
+            raise BlockingIOError()
+        self.assertEqual(self.inspect_rounds(read,count=6),{})
+        self.assertEqual(calls,[1,1,2,2,3,4,5,6])
+        for failure in (PermissionError(),FileNotFoundError(),OSError('truncated image'),
+                        ValueError(),IndexError(),KeyError(),TypeError(),None):
+            calls.clear()
+            def permanent(folder,g,*args):
+                calls.append(g['index'])
+                if failure:
+                    raise failure
+                return None
+            self.assertEqual(self.inspect_rounds(permanent),{})
+            self.assertEqual(calls,[1,2,3])
+        calls.clear()
+        self.assertIsNone(self.inspect_rounds(read,paused=lambda:bool(calls)))
+        self.assertEqual(calls,[1])
+
+    def test_followup_failures_do_not_drop_opening_boards_or_leak_partial_cues(self):
+        def primary(folder,g,*args):
+            return dict(teams=[[],[]],gear={'capture':1},_openingScene=True)
+        def adjacent(folder,g,row,*args):
+            row['_later']=(g['index'],[])
+            if g['index']==1:
+                raise KeyError()
+        def banner(folder,g,row,*args):
+            row.pop('_openingScene')
+            row['_uncovered']=g['index']
+            if g['index']==2:
+                raise IndexError()
+        with patch.object(unit_evidence,'check_adjacent',side_effect=adjacent), \
+                patch.object(unit_evidence.enemy_vision,'supplement',side_effect=banner):
+            rows=self.inspect_rounds(primary)
+        self.assertEqual([r['gear']['capture'] for r in rows.values()],[1,1,1])
+        self.assertEqual([k for k,r in rows.items() if '_later' in r],['2','3'])
+        self.assertEqual([k for k,r in rows.items() if '_uncovered' in r],['1','3'])
+        self.assertFalse(any('_openingScene' in r for r in rows.values()))
+
+    def test_interrupted_read_never_commits_a_partial_cache(self):
+        def interrupt(*args):
+            self.recorder.active=True
+            raise BlockingIOError()
+        with patch.object(unit_evidence,'inspect_group',side_effect=interrupt) as read:
+            self.assertEqual(self.cached(),{})
+            self.assertEqual(read.call_count,1)
+        self.assertFalse((self.directory/'postgame-units.json').exists())
+        self.recorder.active=False
+        with patch.object(unit_evidence,'inspect_group',side_effect=[TimeoutError(),None]) as read:
+            first=self.cached()
+            self.assertEqual(first['groups'],{})
+            self.assertEqual(self.cached(),first)
+            self.assertEqual(read.call_count,2)
+
     def test_log_rotation_can_supply_only_manual_choices_for_the_same_verified_rack(self):
         point=dict(team=1,x=.5,y=.239)
         rack=dict(point,items=[dict(id='armor',similarity=.93)])

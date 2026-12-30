@@ -872,6 +872,37 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(ca.decode(self.v.pending.raw,match['id']),sent[0])
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_completed_boards_reach_server_even_when_optional_ram_cache_cannot_fit(self):
+        import json
+        import catalog
+        import unit_evidence
+        data=json.loads(catalog.BUNDLED.read_bytes())
+        self.v.connect('a'*64)
+        for free in (4000,0):
+            with self.subTest(remaining=free):
+                m,units=self.completed()
+                ident=m['id']
+                data['patchAtSync']=m['patch']
+                root=self.rec.root
+                folder=root/ident
+                root.limit=root.size
+                (folder/'occupied').store(b'x'*(4*1024*1024-free))
+                result=dict(units,version=data['dataVersion'],
+                            groups={'1':dict(bars=[4,6],gear={'capture':1},
+                                             traits=[{'id':'test','count':3}]*950)})
+                self.rec._unit_resume=[ident,recognition_key(m)]
+                with patch.object(catalog,'load',return_value=data), \
+                        patch.object(unit_evidence,'result_boards',return_value=[]), \
+                        patch.object(unit_evidence,'analyze',return_value=result) as run:
+                    self.assertTrue(self.rec._run_unit_task())
+                    self.assertEqual(run.call_count,1)
+                self.assertEqual((folder/'postgame-units.json').exists(),bool(free))
+                self.assertLessEqual(root.size,root.limit+4*1024*1024)
+                self.assertEqual(ca.decode(self.db[ident][1],ident)['boards']['groups'],result['groups'])
+                self.assertFalse(self.rec.review_busy())
+                self.assertFalse(list(self.root.iterdir()))
+                root.limit=160*1024*1024
+
     def test_missing_or_failed_board_pass_still_saves_all_reports(self):
         self.v.connect('a'*64)
         for error in (None,ValueError('no model')):

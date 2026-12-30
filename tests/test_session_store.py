@@ -53,6 +53,40 @@ class VolatileTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),b'1')
         self.assertEqual((root/old.name/'legacy.jpg').read_bytes(),b'old')
 
+    def test_report_reserve_compresses_only_when_needed_and_counts_physical_bytes(self):
+        root=session_store.SessionRoot(self.folder,limit=0,legacy=False)
+        folder=root.begin('c'*32)
+        path=folder/'postgame-units.json'
+        spare=4096
+        used=4*1024*1024-spare
+        with patch.object(session_store.zlib,'compress',side_effect=AssertionError('unexpected compression')):
+            (folder/'occupied').store(b'x'*used)
+            path.store(b'{}')
+            with self.assertRaises(session_store.SessionFull):
+                (folder/'1-first.jpg').store(b'x'*50000)
+        raw=b'{"boards":['+b'{"index":1},'*3200+b'{}]}'
+        path.store(raw)
+        self.assertEqual(path.stat().st_size,len(raw))
+        self.assertEqual(path.read_bytes(),raw)
+        self.assertEqual(len(recordings.read_json(path,{})['boards']),3201)
+        self.assertLessEqual(root.size,4*1024*1024)
+        self.assertGreater(root.size,used)
+        stored=root.size
+        with self.assertRaises(session_store.SessionFull):
+            path.store(b'x'*(8*1024*1024+1))
+        self.assertEqual(root.size,stored)
+        self.assertEqual(path.read_bytes(),raw)
+        path.store(b'{}')
+        self.assertEqual(root.size,used+2)
+        path.store(raw)
+        path.unlink()
+        self.assertEqual(root.size,used)
+        path.store(raw)
+        root.begin('d'*32)
+        self.assertEqual(root.size,0)
+        self.assertFalse(path.exists())
+        self.assertFalse(list(self.folder.iterdir()))
+
     def test_consent_separate_and_no_backfill(self):
         rec=self.rec
         rec.configure(False,False,'',share_stats=True)

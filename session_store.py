@@ -2,12 +2,23 @@
 import io
 import threading
 import time
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
 
 class SessionFull(OSError):
     pass
+
+
+class _PackedReport:
+    """An internal representation only. Never decode compressed user input."""
+    def __init__(self, raw):
+        self.size = len(raw)
+        self.data = zlib.compress(raw, 1)
+
+    def __len__(self):
+        return len(self.data)
 
 
 class SessionRoot:
@@ -89,7 +100,14 @@ class Entry:
                 raise FileExistsError()
             old = root.files.get(self.key, (b'',0))[0]
             new = root.size + len(data) - len(old)
-            if new > root.limit + (0 if self.name.endswith('.jpg') else 4*1024*1024):
+            ceiling = root.limit + (0 if self.name.endswith('.jpg') else 4*1024*1024)
+            # Reserve is shared by the manifest, reports and board cache.
+            # Only compress structured data under pressure, never frames.
+            if (new > ceiling and self.name.endswith('.json') and len(data) <= 8*1024*1024
+                    and root.size - len(old) < ceiling):
+                data = _PackedReport(data)
+                new = root.size + len(data) - len(old)
+            if new > ceiling:
                 raise SessionFull()
             root.files[self.key] = (data, time.time_ns())
             root.size = new
@@ -101,7 +119,8 @@ class Entry:
             return self.root.files[self.key]
 
     def read_bytes(self):
-        return self._get()[0]
+        data = self._get()[0]
+        return zlib.decompress(data.data) if isinstance(data, _PackedReport) else data
 
     def read_text(self, encoding='utf-8'):
         return self.read_bytes().decode(encoding)
@@ -112,7 +131,8 @@ class Entry:
 
     def stat(self):
         data, stamp = self._get()
-        return SimpleNamespace(st_ino=hash(self),st_size=len(data),st_mtime=stamp/1e9,st_mtime_ns=stamp)
+        size = data.size if isinstance(data, _PackedReport) else len(data)
+        return SimpleNamespace(st_ino=hash(self),st_size=size,st_mtime=stamp/1e9,st_mtime_ns=stamp)
 
     def touch(self, exist_ok=True):
         self.store(b'',exclusive=not exist_ok)
@@ -121,7 +141,7 @@ class Entry:
         with self.root.lock:
             if missing_ok and not self.exists():
                 return
-            self.root.size -= len(self.read_bytes())
+            self.root.size -= len(self._get()[0])
             del self.root.files[self.key]
 
     def open(self, mode='rb'):

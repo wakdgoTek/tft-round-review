@@ -1,5 +1,6 @@
 """Offline evidence for finished recordings only. No player identifiers are persisted."""
 import base64
+import errno
 import json
 import re
 import threading
@@ -20,6 +21,7 @@ import catalog
 import enemy_vision
 import gear_evidence
 from game_lifecycle import capture_delay_seconds
+import session_store
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
@@ -749,6 +751,61 @@ def assign_opening_gear(row, roster, board, boards, final_casts):
             h.update(unitId=uid, unitSource=guess['unitSource'], openingMana=guess['openingMana'])
 
 
+_FRAME_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error)
+
+
+def _temporary_read(exc):
+    # A discarded session, corrupt image, or invalid selection cannot
+    # recover by reading it again. Windows sharing/lock violations can.
+    return (isinstance(exc, (BlockingIOError, InterruptedError, TimeoutError))
+            or isinstance(exc, OSError) and (exc.errno == errno.EBUSY
+                                             or getattr(exc, 'winerror', None) in (32, 33)))
+
+
+def _inspect_rounds(directory, match, roster, events, data, paused):
+    previous, groups = set(), {}
+    bounds = times(match)
+    retries = 2
+    for g in match['groups']:
+        if paused():
+            return None
+        try:
+            row = inspect_group(directory, g, roster, events, previous, data, bounds)
+        except _FRAME_ERRORS as exc:
+            if not retries or not _temporary_read(exc):
+                continue
+            # Resolve this exact observation before advancing previous.
+            # Replaying the whole match would also repeat every model pass.
+            retries -= 1
+            if paused():
+                return None
+            try:
+                row = inspect_group(directory, g, roster, events, previous, data, bounds)
+            except _FRAME_ERRORS:
+                continue
+        if not row:
+            continue
+        if paused():
+            return None
+        # Optional follow-up frames can add evidence but must never erase
+        # a valid opening board, or the other fights, if a crop is malformed.
+        try:
+            check_adjacent(directory, g, row, data, paused)
+        except _FRAME_ERRORS:
+            row.pop('_later', None)
+        if paused():
+            return None
+        try:
+            enemy_vision.supplement(directory, g, row, captured, combat_strip)
+        except _FRAME_ERRORS:
+            row.pop('_uncovered', None)
+            row.pop('_openingScene', None)
+        previous = {u['id'] for u in row['teams'][0]}
+        row.update(index=g['index'], stage=g['stage'])
+        groups[str(g['index'])] = row
+    return groups
+
+
 def analyze(directory, match, data, logs, boards=None, paused=lambda: False, study=None):
     if not match.get('ended') or match.get('status', 'complete') != 'complete':
         return {}
@@ -757,23 +814,9 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
         return {}
     roster = {u['id']:u for u in data['units']}
     events = audio_events(logs, match, roster)
-    previous, groups = set(), {}
-    bounds = times(match)
-    for g in match['groups']:
-        if paused():
-            return {}
-        try:
-            row = inspect_group(directory, g, roster, events, previous, data, bounds)
-        except (OSError, ValueError, TypeError, KeyError, IndexError, cv2.error):
-            continue
-        if row:
-            if paused():
-                return {}
-            check_adjacent(directory, g, row, data, paused)
-            enemy_vision.supplement(directory, g, row, captured, combat_strip)
-            previous = {u['id'] for u in row['teams'][0]}
-            row.update(index=g['index'], stage=g['stage'])
-            groups[str(g['index'])] = row
+    groups = _inspect_rounds(directory, match, roster, events, data, paused)
+    if groups is None or paused():
+        return {}
     # An interrupted capture can end several fights before the logged result.
     eligible_last = bool(groups and not match.get('recoveredEnd')
                          and str(match['groups'][-1]['index']) == next(reversed(groups)))
@@ -2220,6 +2263,16 @@ def retain_review_candidates(record, existing, result, data, cache):
         return  # Incomplete legacy observations must never block a fresh review.
 
 
+def _cache_observations(path, value):
+    try:
+        write_json(path, value)
+    except session_store.SessionFull:
+        # The cache is optional. Even if the volatile reserve is exhausted,
+        # let the finished pass reach the archive. Never spill to disk.
+        if not isinstance(path, session_store.Entry):
+            raise
+
+
 def cached(recorder, identifier, data, snapshot_only=False):
     """A sidecar leaves earlier reviews and any manual corrections untouched."""
     if not data or not recorder:
@@ -2270,7 +2323,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
             if not boards:
                 boards = result_boards(logs, record, data)
                 if boards:
-                    write_json(snapshot, boards)
+                    _cache_observations(snapshot, boards)
         if snapshot_only or not fingerprint:
             return {}
         vault = getattr(recorder, 'vault', None)
@@ -2284,7 +2337,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
             result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint, evidenceKey=key,
                           patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
             retain_review_candidates(record, existing, result, data, cache)
-            write_json(cache, result)
+            _cache_observations(cache, result)
             if study:
                 result = dict(result, _study=study)
             return result
