@@ -83,6 +83,50 @@ class OpponentEvidenceTests(unittest.TestCase):
                         self.assertNotIn('unitSource',focus)
                     self.assertNotIn('_casts',row)
 
+    def test_final_mana_cannot_create_enemy_cast_or_override_conflicting_equipment(self):
+        # C is also on our board. Its unclaimed spell is not enemy evidence
+        # until the original team identification independently supports it.
+        own = [piece('X','x1','x2'), piece('C','y1','y2','y3')]
+        for paired in (False, True):
+            for case, items, expected in (
+                    ('unresolved', ['h'], None),
+                    ('unresolved_fit', ['g','h'], None),
+                    ('changed', ['h'], None),
+                    ('rolled', ['DA_ThiefsGloves','g','h'], None),
+                    ('tied', ['g','h'], None),
+                    ('added', ['g','h'], 'C'),
+                    ('earlier', ['h'], 'C')):
+                with self.subTest(paired=paired, case=case):
+                    board = self.board[:2] + [piece('C', *items), piece('D','g')]
+                    focus = rack('g', x=.55, y=.10)
+                    second = rack('d','e','f', x=.42, y=.10 if paired else .20)
+                    racks = [rack('x1','x2',team=0,x=.3),rack('y1','y2','y3',team=0,x=.6),
+                             rack('a','b','c',x=.3),second,focus]
+                    names = ['A','B'] if case.startswith('unresolved') else ['A','B','C']
+                    row = fight(names, racks)
+                    row.update(index=1, stage='4-3', bars=[2,4], _size=(1000,800),
+                               _casts={('1','A'), ('2','B'), ('3','C')},
+                               _opening=[(550,80,0)], _readings=[(.55,.10,0)])
+                    if paired:
+                        row['_opening'].append((420,80,.5))
+                        row['_readings'].append((.42,.10,.5))
+                    if case == 'tied':
+                        # Removing unclaimed D must not break an existing tie
+                        # between two casters with the same mana and item.
+                        row['_casts'].add(('4','D'))
+                    row['teams'][0] = [dict(id=p['id']) for p in own]
+                    for entry in row['teams'][1]:
+                        entry['source'] = '교전 스킬 추정'
+                    roster = {k:dict(stats=dict(range=4 if k in 'CD' or (paired and k=='B') else 1,
+                                                startMana=30 if k=='B' else 0,maxMana=60))
+                              for k in 'ABCD'}
+                    units.reconcile({'1':row}, [own,board], roster, eligible_last=case!='earlier')
+                    self.assertEqual(1 in row.get('confirmed',()), case!='earlier')
+                    self.assertEqual(second['unitId'], 'B')
+                    self.assertEqual(focus.get('unitId'), expected)
+                    self.assertEqual('unitSource' in focus, bool(expected))
+                    self.assertEqual([i['id'] for i in focus['items']], ['g'])
+
     def test_glove_rolls_never_identify_another_unit(self):
         row = fight(['A','B'], [rack('a','b','c'), rack('d','e'), rack('a','b','DA_ThiefsGloves')])
         self.assertEqual(units.overlap(row, 1, self.board), (2, 6, 2))

@@ -696,6 +696,43 @@ def resolve_opening(row, roster, board, boards):
             h.update(unitId=pick, unitSource=source, openingMana=round(100*reads[0]))
 
 
+def assign_opening_gear(row, roster, board, boards, final_casts):
+    """Do not let the substituted end roster turn an unresolved spell into a wearer."""
+    def assign(fight):
+        opening_mana.assign(fight, roster)
+        if fight.get('_readings') and fight.get('_casts'):
+            resolve_opening(fight, roster, board, boards)
+
+    if 1 not in row.get('confirmed', ()):
+        return assign(row)
+    if not board or not final_casts or not (row.get('_opening') or row.get('_readings')):
+        return
+    original = row['gear']['holders']
+
+    def propose(casts):
+        # Both mana passes write to the racks. Leave existing links intact.
+        copies = [h.copy() for h in original]
+        assign(dict(row, gear=dict(row['gear'], holders=copies), _casts=casts))
+        return copies
+
+    # Removing an unresolved caster must not itself break a tie. Require
+    # agreement with the unfiltered pass only when the two sets differ.
+    raw = set(row.get('_casts', ()))
+    direct = {(actor, uid) for actor, uid in unique_casts(row) if uid in final_casts}
+    proposed = propose(direct)
+    baseline = propose(raw) if raw != direct else proposed
+    loadouts = {p['id']: stable_items(p['items']) for p in board}
+    for h, guess, prior in zip(original, proposed, baseline):
+        uid = guess.get('unitId')
+        if not h['team'] or h.get('unitId') or uid not in final_casts or prior.get('unitId') != uid:
+            continue
+        # Extra final items and a completed component are compatible. Rolled
+        # glove slots cannot justify a permanent item observed on another bar.
+        observed = stable_items([m['id'] for m in h['items']])
+        if observed and uid in loadouts and equipment_fits(observed, loadouts[uid]):
+            h.update(unitId=uid, unitSource=guess['unitSource'], openingMana=guess['openingMana'])
+
+
 def analyze(directory, match, data, logs, boards=None, paused=lambda: False, study=None):
     if not match.get('ended') or match.get('status', 'complete') != 'complete':
         return {}
@@ -2009,10 +2046,9 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                 extra = ({uid for _, uid in row.get('_casts', ())} - known) & {p['id'] for p in boards[target]}
                 if len(extra) + len(row['teams'][1]) <= row['bars'][1]:
                     row['teams'][1].extend(dict(id=uid, source='교전 스킬·상대 덱 대조') for uid in sorted(extra))
-        opening_mana.assign(row, roster)
-        if row.get('_readings') and row.get('_casts'):
-            resolve_opening(row, roster, boards[target] if target is not None else None, boards)
-        resolve_hidden(row, boards[target] if target is not None else None)
+        board = boards[target] if target is not None else None
+        assign_opening_gear(row, roster, board, boards, final_casts)
+        resolve_hidden(row, board)
         row.pop('_opening', None)
         row.pop('_size', None)
         row.pop('_strip', None)
