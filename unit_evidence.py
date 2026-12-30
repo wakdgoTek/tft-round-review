@@ -23,7 +23,7 @@ from game_lifecycle import capture_delay_seconds
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
-                        reviewed_combat_span, view_breaks, write_json)
+                        isolated_jump, reviewed_combat_span, view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -1017,7 +1017,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 41
+CACHE_REVISION = 42
 
 
 def stable_items(items):
@@ -1059,6 +1059,9 @@ def independent_fights(rows, timeline=None):
     """
     if timeline is not None:
         # An unreadable or scouted duplicate can be absent from analyzed rows.
+        repeated = isolated_jump(timeline)
+        if repeated:
+            timeline = [g for g in timeline if g.get('stage') != repeated]
         allowed = {(timeline[i]['index'], timeline[i]['stage']) for i in independent_fights(timeline)}
         return {i for i, row in enumerate(rows) if (row.get('index'), row.get('stage')) in allowed}
     valid = set()

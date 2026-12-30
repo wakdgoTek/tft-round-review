@@ -1,5 +1,6 @@
 """Anonymous, generated data only. No screenshots or player records."""
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 import numpy as np
@@ -262,6 +263,63 @@ class HolderHistory(unittest.TestCase):
                 self.assertEqual(bool(tracks), supported)
                 self.assertEqual(bool(linked), supported)
                 self.assertEqual(bool(last['teams'][1]), supported)
+
+    def test_isolated_future_label_does_not_hide_other_independent_fights(self):
+        # The early, unsupported jump is followed by a gap and two coherent
+        # readings. Never choose between the two reports of 4-1 itself.
+        stages = ['2-6','4-1',None,'3-1','3-2','3-3','3-5','3-6','3-7','4-1','4-2']
+        timeline = []
+        for i, stage in enumerate(stages,1):
+            review = dict(analysisProvider='cloud', state=dict(stage=stage), verdict='승리',
+                          factors=[dict(captureNumber=1)],
+                          perspectives=[dict(number=1, view='내 실제 교전')])
+            timeline.append(dict(index=i, stage=stage, frames=['opening'], reviewFrames=['opening'],
+                                 review=review if stage else None))
+        leap = timeline[1]
+        leap.update(frames=['first','last'],reviewFrames=['first','last'])
+        leap['review'].update(verdict='판단 보류',factors=[],
+                              perspectives=[dict(number=i,view='판별 불가') for i in (1,2)])
+        for case in ('clean','local','positive','one_view','scout','stage_seen','gear','slot','gap',
+                     'duplicate_index','reverse_index','second_jump','missing_return','nonconsecutive',
+                     'no_later_fight','extra_duplicate','failed','no_gap','wrong_clock','long_gap',
+                     'gap_report','bad_slot','streak','mixed_scout','later_failure'):
+            with self.subTest(case=case):
+                groups = deepcopy(timeline)
+                jump = groups[1]
+                r = jump['review']
+                if case=='local': r['analysisProvider']='local'
+                if case=='positive': r['verdict']='패배'
+                if case=='one_view': r['perspectives'].pop()
+                if case=='scout': r['perspectives'][0]['view']='정찰'
+                if case=='stage_seen': r['perspectives'][0]['visibleStage']='4-1'
+                if case=='gear': r['gear']=dict(holders=[{}])
+                if case=='slot': r['factors']=[dict(captureNumber=1)]
+                if case=='gap': jump['captureGaps']=[dict(after=1,seconds=12)]
+                if case=='duplicate_index': jump['index']=groups[3]['index']
+                if case=='reverse_index': jump['index']=20
+                if case=='second_jump': groups[6]['stage']='5-1'
+                if case=='missing_return': groups[4]['stage']=None
+                if case=='nonconsecutive': groups[3]['stage']='2-7'
+                if case=='no_later_fight': groups[9]['review']['factors']=[]
+                if case=='extra_duplicate': groups[10]['stage']='4-1'
+                if case=='failed': groups[1]['reviewFailed']=True
+                if case=='no_gap': groups.pop(2)
+                if case=='wrong_clock': r['state']['stage']='3-1'
+                if case=='long_gap': groups[3]['stage']=None
+                if case=='gap_report': groups[2]['review']=dict(verdict='승리')
+                if case=='bad_slot': jump['frames']=['last']
+                if case=='streak': r['streakReadings']=dict(last=1)
+                if case=='mixed_scout': groups[9]['review']['perspectives'].append(dict(number=2,view='정찰'))
+                if case=='later_failure': groups[9]['reviewFailed']=True
+                frozen = deepcopy(groups)
+                rows = [dict(index=g['index'],stage=g['stage']) for g in groups if g['stage']]
+                valid = units.independent_fights(rows,groups)
+                self.assertEqual(any(rows[i]['stage']=='3-5' for i in valid),case in ('clean','local'))
+                self.assertFalse(any(rows[i]['stage']=='4-1' for i in valid))
+                self.assertEqual(groups,frozen)
+                if case in ('positive','failed','streak','wrong_clock','later_failure'):
+                    self.assertNotEqual(units.recognition_key(dict(groups=timeline)),
+                                        units.recognition_key(dict(groups=groups)))
 
     def test_unique_complete_rack_needs_independent_cast_and_second_rack(self):
         h = rack('a','a','c', team=1)

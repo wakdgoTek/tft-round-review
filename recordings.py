@@ -445,6 +445,72 @@ def blocked_followup(group, slot):
     return not reviewed_combat_span(group, slot, max(candidates, key=times.get))
 
 
+def stage_ordinal(label):
+    """Stage one ends at 1-4. Later stages contain seven rounds."""
+    major, minor = map(int, label.split('-'))
+    return (major-1)*7 + minor - (3 if major > 1 else 0)
+
+
+def isolated_jump(timeline):
+    """Find one unsupported future label before an OCR timeout, if any.
+
+    Both occurrences of that label remain ineligible. Only its effect on
+    the ordering of *other* fights may be removed. Never relabel a capture.
+    """
+    known = []
+    last_index = 0
+    for i, group in enumerate(timeline):
+        index, stage = group.get('index'), group.get('stage')
+        if type(index) is not int or index <= last_index:
+            return
+        last_index = index
+        if stage is None:
+            continue
+        if not isinstance(stage, str) or not re.fullmatch('1-[1-4]|[2-9]-[1-7]', stage):
+            return
+        known.append((i, stage_ordinal(stage)))
+    drops = [j for j in range(len(known)-1) if known[j][1] >= known[j+1][1]]
+    if len(drops) != 1 or not 0 < drops[0] < len(known)-2:
+        return
+    j = drops[0]
+    (prev, p), (i, high), (a, low), (b, following) = known[j-1:j+3]
+    # A single unnumbered interval, then two consecutive labels that pick
+    # up where the recorder left off. No other reversals or ties allowed.
+    if (i != prev+1 or a != i+2 or b != a+1 or low-p not in (1,2)
+            or following != low+1 or following >= high or timeline[i+1].get('review')):
+        return
+    candidate = timeline[i]
+    stage = candidate['stage']
+    if not re.fullmatch('[2-9]-[12356]', stage):
+        return
+    for g in timeline[prev:b+1]:
+        if any(g.get(k) for k in ('error','captureUnavailable','reviewFailed','captureGaps',
+                                 'compactShopFrames','viewBreaks','unreadableFrames')):
+            return
+    report = candidate.get('review') or {}
+    views, slots = report.get('perspectives'), candidate.get('reviewFrames')
+    if (report.get('analysisProvider') not in ('local','cloud') or report.get('verdict') != '판단 보류'
+            or report.get('factors') != [] or report.get('gear') or report.get('viewBlocked')
+            or report.get('streakReadings') or candidate.get('streakEstimate')
+            or not isinstance(report.get('state'), dict) or report['state'].get('stage') != stage
+            or not isinstance(views, list) or not isinstance(slots, list) or len(slots) != len(views)
+            or len(set(slot for slot in slots if isinstance(slot, str))) != len(slots)
+            or not all(slot in FRAME_NAMES and slot in candidate.get('frames', ()) for slot in slots)
+            or not 2 <= len(views) <= 5 or any(
+                not isinstance(v, dict) or type(v.get('number')) is not int or v['number'] != k or v.get('visibleStage')
+                or v.get('view') != '판별 불가' for k, v in enumerate(views,1))):
+        return
+    # Require the same number to recur in order with independent combat
+    # evidence. A lone jump or a second ambiguous reading stays unresolved.
+    later = next((timeline[k] for k, n in known[j+3:] if n == high), None)
+    if not later or later.get('error') or later.get('reviewFailed') or later.get('captureGaps'):
+        return
+    views = (later.get('review') or {}).get('perspectives')
+    if views and combat_slot(later) and all(isinstance(v, dict) and v.get('view') != '정찰'
+            and v.get('visibleStage') in (None, '', stage) for v in views):
+        return stage
+
+
 def recognition_key(match):
     """Version the inputs to the whole-match pass, never the advice or account."""
     def entries(report, field):
@@ -468,6 +534,10 @@ def recognition_key(match):
         if blocked_followup(group, slot):
             rows[-1].append('blocked-followup')
     values = [match.get(k) for k in ('started', 'ended', 'patch', 'recoveredEnd')]
+    # Only a change in eligibility should invalidate cached witness links.
+    # Keep existing keys stable for ordinary recordings and edits to advice.
+    if (jump := isolated_jump(match['groups'])) is not None:
+        values.append(['isolated-jump', jump])
     encoded = json.dumps([values, rows], sort_keys=True, separators=(',', ':')).encode()
     return hashlib.sha256(encoded).hexdigest()
 
@@ -752,13 +822,10 @@ class MatchCapture:
         # Recheck a multi-round leap on the smaller HUD, only while the
         # previous stage is fresh. Never synthesize an expected round.
         if stage and current and stage != current and 0 <= stamp - self.last_known < 20:
-            def ordinal(label):
-                major, minor = map(int, label.split('-'))
-                return (major-1)*7 + minor - (3 if major > 1 else 0)
-            if ordinal(stage) - ordinal(current) > 1:
+            if stage_ordinal(stage) - stage_ordinal(current) > 1:
                 import round_hud
                 fallback = round_hud.stage_number(image)
-                stage = fallback if fallback and 0 <= ordinal(fallback)-ordinal(current) <= 1 else None
+                stage = fallback if fallback and 0 <= stage_ordinal(fallback)-stage_ordinal(current) <= 1 else None
                 remaining = None
         # The round-HUD scroller can show past rounds while the actual game keeps moving.
         if stage and current and tuple(map(int, stage.split('-'))) < tuple(map(int, current.split('-'))):
