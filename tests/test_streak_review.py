@@ -27,6 +27,88 @@ class StreakReview(unittest.TestCase):
     def estimate(self):
         return board_cues.for_display(self.match)['groups'][0].get('streakEstimate')
 
+    def adjacent(self, opening=-3, end=None):
+        a,b,c=group(1,'3-1',1),group(2,'3-2',opening),group(3,'3-3',-4)
+        for g in (a,b,c):
+            g['review'].update(factors=[dict(captureNumber=2)],state=dict(stage=g['stage']))
+        a['review'].update(verdict='승리',endStreak='2연승')
+        a['review']['streakReadings']['last']=2
+        b['review']['state'].update(health='14',healthSource='combat')
+        if end:
+            b['review'].update(verdict=board_cues.transition(opening,end),endStreak=board_cues.label(end))
+            b['review']['streakReadings']['last']=end
+        reason=board_cues.economy_reason(opening,end,b['review']['state'])
+        b['review']['economy']=dict(best='판단 보류',reason=reason)
+        return dict(status='complete',groups=[a,b,c])
+
+    def test_conflicting_start_is_display_only_and_cannot_seed_next_estimate(self):
+        for end in (None,-4):
+            for old in (True,False):
+                with self.subTest(end=end,old=old):
+                    match=self.adjacent(end=end)
+                    current=match['groups'][1]
+                    if old:
+                        current['review']['economy']['reason']='연패 중입니다. 추가 지출을 확인하세요.'
+                    if not end:
+                        current['streakEstimate']=dict(verdict='패배',streak='4연패')
+                    original=deepcopy(match)
+                    display=board_cues.for_display(match)
+                    flagged=display['groups'][1]
+                    self.assertIs(flagged.get('streakConflict'),True)
+                    self.assertNotIn('streakEstimate',flagged)
+                    self.assertNotIn('streakConflict',flagged['review'])
+                    for key in ('verdict','streak','endStreak','streakReadings','state'):
+                        self.assertEqual(flagged['review'][key],current['review'][key])
+                    reason=flagged['review']['economy']['reason']
+                    self.assertIn('체력 14',reason)
+                    self.assertNotIn('연패',reason)
+                    self.assertEqual(match,original)
+                    self.assertEqual(board_cues.for_display(display),display)
+        match=self.adjacent()
+        self.assertNotIn('streakEstimate',board_cues.for_display(match)['groups'][1])
+        match['groups'][1]['review']['economy']['reason']='별도 분석'
+        self.assertEqual(board_cues.for_display(match)['groups'][1]['review']['economy']['reason'],'별도 분석')
+
+    def test_confirmed_end_compares_only_with_a_verified_opening(self):
+        match=self.adjacent(2,3)
+        match['groups'][2]=group(3,'3-3',3)
+        self.assertEqual(board_cues.for_display(match),match)
+        for case in ('held','scout','late','late-selected','late-basis','missing','mismatch',
+                     'gap','alias','reversed','duplicate','unverified','stage'):
+            with self.subTest(case=case):
+                match=self.adjacent()
+                a,b,c=match['groups']
+                if case=='held': a['review']['verdict']='판단 보류'
+                if case=='scout': a['review']['perspectives'][0]['view']='정찰'
+                if case=='late': b['review']['streakReadings']={'planning':-3,'last':-3}
+                if case=='late-selected':
+                    b['review']['factors'][0]['captureNumber']=3
+                    b['review']['perspectives'][-1]['view']='내 실제 교전'
+                if case=='late-basis': b['review']['perspectives'][0]['basis']='종료 무렵 연속 기록 표시 · 3연패'
+                if case=='missing': a['review']['endStreak']=''
+                if case=='mismatch': a['review']['streakReadings']['last']=-1
+                if case=='gap': a['captureGaps']=[dict(after=30,seconds=10)]
+                if case=='alias': a['frameTimes']['last']=a['frameTimes']['opening']
+                if case=='reversed': b['frameTimes']['last']=2
+                if case=='duplicate': match['groups'].append(group(4,'3-1',1))
+                if case=='unverified': a['streakEstimate']=dict(verdict='승리',streak='2연승')
+                if case=='stage': a['review']['state']['stage']='3-2'
+                self.assertNotIn('streakConflict',board_cues.for_display(match)['groups'][1])
+
+    def test_conflict_only_crosses_one_explicit_neutral_round(self):
+        a,b,c=self.adjacent()['groups']
+        for g,i,stage in ((a,1,'3-3'),(b,3,'3-5'),(c,4,'3-6')):
+            g.update(index=i,stage=stage)
+            g['review']['state']['stage']=stage
+        neutral=dict(index=2,stage='3-4',review=dict(verdict='판단 보류'))
+        match=dict(status='complete',groups=[a,neutral,b,c])
+        shown=board_cues.for_display(match)['groups']
+        self.assertNotIn('streakConflict',shown[1])
+        self.assertTrue(shown[2]['streakConflict'])
+        self.assertNotIn('streakEstimate',shown[2])
+        neutral['reviewFailed']=True
+        self.assertNotIn('streakConflict',board_cues.for_display(match)['groups'][2])
+
     def test_legacy_economy_reversals_are_display_only_and_require_consistent_counters(self):
         review = self.a['review']
         review.update(economy=dict(best='판단 보류', reason='연패 중입니다. 남은 체력을 확인하세요.'),

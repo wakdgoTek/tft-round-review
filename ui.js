@@ -206,6 +206,7 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   const cloud = data.analysisProvider === 'cloud';
   const compact = cloud || data.analysisProvider === 'local';
   const estimate = gearSource?.estimate;
+  const streakHold = gearSource?.streakHold;
   const verdict = estimate?.verdict || data.verdict;
   const verdictTone = {승리: 'win', 패배: 'loss'}[verdict] || '';
   const heading = section(example ? `예시 · ${roundLabel(data)}` : roundLabel(data));
@@ -230,8 +231,9 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
       streak.classList.add('compare-streak');
       streak.title = '연속 기록 캡처 비교';
     }
+    if(streakHold)streak.title=streakHold;
     streak.append(element('small', compare ? '연속 기록 비교 ↗' : '연속 기록 추정'),
-      element('strong', data.streak + ' → ' + (estimate?.streak || data.endStreak || '미확인')));
+      element('strong', streakHold ? '판정 보류' : data.streak + ' → ' + (estimate?.streak || data.endStreak || '미확인')));
     metrics.append(streak);
   }
   heading.append(metrics);
@@ -303,7 +305,12 @@ function renderReport(data, entry = null, example = !entry, gearSource = null) {
   decks.append(deckGrid);
 
   const economy = section('골드 운용 비교');
-  economy.append(line(data.economy.best === '판단 보류' ? '판단 보류' : `${data.economy.best} 우세`, data.economy.reason));
+  // Old archived reports can retain an automatic streak-based spending tip.
+  // Preserve custom advice and the raw readings in the evidence view.
+  const automaticFlow=compact && data.economy.best==='판단 보류' &&
+    /^(?:교전 전 \d+연[승패]|이번 (?:승리|패배)로 \d+연[승패]|연[승패] 중입니다\.)/.test(data.economy.reason);
+  economy.append(line(data.economy.best === '판단 보류' ? '판단 보류' : `${data.economy.best} 우세`,
+    streakHold && automaticFlow ? streakHold+' 남은 체력과 대기석을 기준으로 비교해 보세요.' : data.economy.reason));
   economy.lastChild.className = 'reason';
   const econGrid = element('div', '', 'economy-grid');
   for (const [key, name] of Object.entries({save: '저축', reroll: '리롤', level: '레벨업'})) {

@@ -188,18 +188,8 @@ const MatchSummary = (() => {
     function choose(g,title){
       if(g && !key.some(k=>k.g.index===g.index) && key.length<3)key.push({g,title});
     }
-    // The offline page loads the playbook after this script. Resolve it at
-    // analysis time and omit reversal claims until the verifier is available.
-    const study=typeof module!=='undefined' && module.exports && typeof require==='function'
-      ?require('./lesson-playbook.js'):typeof LessonPlaybook!=='undefined'?LessonPlaybook:null;
     const streaks=new Map();
-    if(study)for(const g of observed){
-      const r=g.review;
-      if(!r.streak || study.unreliable(r) || (r.state?.stage && r.state.stage!==g.stage) ||
-          [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames]
-            .some(v=>v!=null && (!Array.isArray(v)||v.length)))continue;
-      streaks.set(g,study.verifiedStreak(r,previousReview(groups,g)));
-    }
+    for(const g of observed)if(g.review.streak && !streakHold(groups,g))streaks.set(g,g.review.streak);
     for(const [after,before] of [['패배','승'],['승리','패']]){
       const pattern=new RegExp('^(\\d+)연'+before+'$');
       const amount=g=>Number(pattern.exec(streaks.get(g)||'')?.[1]||0);
@@ -271,7 +261,7 @@ const MatchSummary = (() => {
     }
     return pairs;
   }
-  function previousReview(groups, current){
+  function adjacentReview(groups, current){
     const previous=groups[groups.indexOf(current)-1];
     if(!previous || !Number.isSafeInteger(previous.index) || previous.index<1 || previous.index+1!==current.index ||
        !/^[2-9]-[236]$/.test(current.stage) ||
@@ -294,6 +284,44 @@ const MatchSummary = (() => {
       }
     }
     return previous.review;
+  }
+  // A missing comparison must not make a contradictory streak more credible.
+  // A rejected pair can veto a claim, never establish a transition or damage.
+  function streakHold(groups,g){
+    const r=g?.review;
+    if(!r?.streak || r.streak==='미확인')return '';
+    const conflict='직전 교전과 연속 기록이 달라 연승·연패를 조언에서 제외했어요.';
+    const uncertain='교전 전 연속 기록이 불확실해 연승·연패를 조언에서 제외했어요.';
+    if(g.streakConflict)return conflict;
+    // Offline pages load the verifier after this script.
+    const study=typeof module!=='undefined' && module.exports && typeof require==='function'
+      ?require('./lesson-playbook.js'):typeof LessonPlaybook!=='undefined'?LessonPlaybook:null;
+    if(!study || study.unreliable(r) || (r.state?.stage && r.state.stage!==g.stage) ||
+        [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames]
+          .some(v=>v!=null && (!Array.isArray(v)||v.length)) || !study.verifiedStreak(r))return uncertain;
+    // Multiple names can point to one image. Only compare times inside this
+    // group. Older archives have no timestamps and keep the reading checks.
+    if(g.frameTimes && r.streakReadings){
+      const times=Object.keys(r.streakReadings).filter(k=>k!=='last').map(k=>g.frameTimes[k]);
+      const end=g.frameTimes.last;
+      if(times.some(t=>Number.isFinite(t) && Number.isFinite(end) && t>=end) ||
+          (times.every(Number.isFinite) && new Set(times).size<2))return uncertain;
+    }
+    const prior=adjacentReview(groups,g);
+    if(prior)return study.verifiedStreak(r,prior)?'':conflict;
+    // Late starts without a previous fight keep their independent HUD readings.
+    const earlier=groups[groups.indexOf(g)-1];
+    if(earlier?.review && !earlier.streakEstimate && earlier.stage===earlier.review.state?.stage &&
+        study.adjacent(earlier.review,r) && !study.verifiedStreak(r,earlier.review))return uncertain;
+    return '';
+  }
+  function previousReview(groups,current){
+    const prior=adjacentReview(groups,current);
+    if(!prior?.streak)return prior;
+    // Do not pass a disputed opening to the next round's coaching. Keep the
+    // independently observed result, health, level and gold on the same review.
+    const earlier=groups[groups.indexOf(current)-1];
+    return streakHold(groups,earlier)?{...prior,streak:''}:prior;
   }
   const hudFields=[['gold','골드',0,999],['level','레벨',1,10],['health','체력',0,999]];
   const absent=value=>value==null || value==='' || value==='미확인';
@@ -727,7 +755,7 @@ const MatchSummary = (() => {
     page.append(element('small','저장된 플레이어 간 교전만 집계합니다. 보류·미분석은 승패에서 제외하며 연속 기록은 화면에서 추정합니다.','overview-note'));
     return page;
   }
-  return {analyze,make,result,checks,duplicateLabels,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,
+  return {analyze,make,result,checks,duplicateLabels,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,streakHold,
     opponentRecord,showOpponentRecord};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;

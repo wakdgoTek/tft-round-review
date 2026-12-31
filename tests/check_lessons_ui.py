@@ -147,6 +147,47 @@ def check_flow(browser, folder):
         print('PASS archived flow card to direct round coaching without new captures')
 
 
+def check_disputed_streak(browser, folder):
+    errors, reads = [], []
+    with session(browser, folder, errors) as page:
+        sample = page.evaluate("async()=>await (await fetch('/demo.json')).json()")
+        meta = dict(id='streak2', started='2026-12-23T00:00:00Z', status='complete',
+                    rounds=2, archived=True, patch='19.2')
+        groups = []
+        for i in (1, 2):
+            stage = '3-' + str(i)
+            slots = ['first', 'opening', 'last']
+            views = [dict(number=n, view='내 실제 교전', visibleStage=stage, basis='교전') for n in (1, 2)]
+            report = dict(sample, state=dict(stage=stage, gold=42, level=5, health='62 · 전투 전'),
+                          perspectives=views, analysisProvider='local', verdict='승리',
+                          factors=[dict(sample['factors'][0], captureNumber=2 if i == 1 else 1)],
+                          streak='4연패' if i == 2 else '', endStreak='1연승')
+            if i == 2:
+                report.update(streakReadings=dict(first=-4, opening=-4, last=1),
+                              economy=dict(sample['economy'], best='판단 보류',
+                                           reason='이번 승리로 4연패가 끊겼을 가능성이 있어요.'))
+            groups.append(dict(stage=stage, index=i, review=report, frames=slots, reviewFrames=slots[1:]))
+        page.route('**/api/lessons', lambda r: r.fulfill(json={}))
+        page.route('**/api/recordings', lambda r: r.fulfill(json=dict(
+            available=True, matches=[meta], enabled=True, autoAnalyze=True, provider='local')))
+        page.route('**/api/recordings/streak2', lambda r: r.fulfill(json=dict(meta, groups=groups)))
+        page.route('**/api/recordings/streak2/*/*.jpg*', lambda r: (reads.append(1), r.abort()))
+        page.evaluate("()=>RecordingView.open('streak2')")
+        page.locator('#recording-rounds [data-index="2"]').click()
+        expect(page.locator('.review-top .badge')).to_contain_text('승리')
+        expect(page.locator('.review-top .metrics')).to_contain_text('판정 보류')
+        expect(page.locator('.review-top .metrics')).to_contain_text('42')
+        expect(page.locator('.economy-grid').locator('..')).not_to_contain_text('4연패')
+        page.get_by_role('button', name='덱·운영 코칭', exact=True).click()
+        expect(page.locator('.lesson-coaching .streak-hold')).to_be_visible()
+        expect(page.locator('.lesson-coaching')).not_to_contain_text('4연패')
+        page.get_by_role('button', name='경기 요약', exact=True).click()
+        expect(page.locator('.map-jump[data-index="2"]')).to_contain_text('승리')
+        expect(page.locator('body')).not_to_contain_text('4연패 후 승리')
+        assert not errors and not reads, (errors, reads)
+        print('PASS archived disputed streak omitted from coaching and summary without losing results')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as driver:
         folder = Path(temp)
@@ -155,3 +196,4 @@ if __name__ == '__main__':
             check(browser, folder)
             check_patch(browser, folder)
             check_flow(browser, folder)
+            check_disputed_streak(browser, folder)

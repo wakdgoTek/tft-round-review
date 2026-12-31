@@ -374,7 +374,7 @@ const Lessons = (() => {
   function advice(round,decks,previous,scope={}) {
     if(!round || round.viewBlocked) return null;
     if(!study.adjacent(previous,round))previous=null;
-    round={...round,streak:scope.estimatedStreak?'':study.verifiedStreak(round,previous)};
+    round={...round,streak:scope.estimatedStreak || scope.streakHold?'':study.verifiedStreak(round,previous)};
     const rows=round.boards?.own?.units;
     const own=Array.isArray(rows)?rows.filter(u=>u?.unitId && !u.later):[];
     const seen=new Map(own.map(u=>[u.unitId,u]));
@@ -487,13 +487,13 @@ const Lessons = (() => {
     return panel;
   }
   // Rank observed transitions only. No second board inference, fetch or model call.
-  function highlight(groups,previousReview){
+  function highlight(groups,previousReview,streakHold){
     let best;
     for(const g of groups){
       if(!g?.review)continue;
       const prior=previousReview(groups,g);
       if(!prior)continue;
-      const lesson=advice(g.review,[],prior)?.lesson;
+      const lesson=advice(g.review,[],prior,{streakHold:g.streakConflict || streakHold?.(groups,g)})?.lesson;
       if(lesson?.transition && (!best || lesson.transition.rank>best.lesson.transition.rank))best={g,lesson};
     }
     return best;
@@ -533,7 +533,7 @@ const Lessons = (() => {
     const result=advice({...round,boards:{...round.boards,own:augmented}},decks,source?.previousReview,{
       patch, verified:valid && !!decks.length && patch===feed?.patch &&
         feed.revision===edition.notesRevision && String(catalog.set)==='19',
-      estimatedStreak:!!source?.estimate, held:source?.lessonHold
+      estimatedStreak:!!source?.estimate, streakHold:source?.streakHold, held:source?.lessonHold
     });
     if(brief) {
       const top=result?.options[0];
@@ -547,6 +547,7 @@ const Lessons = (() => {
     }
     if(!result) return;
     const {options,budget,damage,health,reason,move}=result;
+    if(source?.streakHold)target.append(element('p',source.streakHold,'lesson-note streak-hold'));
     if(scenario)target.append(element('p','가정 비교 중 · 실제 기록은 '+stored+'예요.','lesson-note'));
     if(result.lesson) target.append(lessonPanel(result.lesson));
     if(variant){

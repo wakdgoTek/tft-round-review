@@ -913,6 +913,7 @@ const RecordingView = (() => {
   function roundVersion(round) {
     const outcomes=match.groups.map(g=>[g.index,g.stage,MatchSummary.result(g),g.review?.streak,
       g.review?.endStreak,g.review?.coachFocus,g.streakEstimate,issues.get(g.index),
+      g.streakConflict,g.review?.streakReadings,g.review?.factors?.[0]?.captureNumber,g.reviewFrames,
       g.review?.state,Boolean(g.error || g.reviewFailed)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
     return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, match.portraitKey, reportOnly(match),
@@ -945,7 +946,7 @@ const RecordingView = (() => {
         return (await response.json()).rounds;
       };
     const finished=selectedMatch.status==='complete' && !selectedMatch.autoPending && !selectedMatch.recoveredEnd;
-    const flow=finished?Lessons.flowCard(Lessons.highlight(selectedMatch.groups,MatchSummary.previousReview),
+    const flow=finished?Lessons.flowCard(Lessons.highlight(selectedMatch.groups,MatchSummary.previousReview,MatchSummary.streakHold),
       g=>showRound(g,true,true)):null;
     const overview = selectedMatch.status==='complete'
       ? MatchSummary.make(selectedMatch.groups, round.index, g=>showRound(g),()=>filterRounds('check',true),
@@ -1192,6 +1193,7 @@ const RecordingView = (() => {
           [round.viewBreaks,round.captureGaps,round.unreadableFrames,round.compactShopFrames]
             .some(v=>v!=null && (!Array.isArray(v)||v.length))),
         previousReview:MatchSummary.previousReview(selectedMatch.groups,round),
+        streakHold:MatchSummary.streakHold(selectedMatch.groups,round),
         compareStreak:selectedMatch.archived?null:()=>compareStreak(selectedMatch,round),
         edited: () => {
           if (!selectedMatch.archived && (currentState?.shareStats || currentState?.betaConsent)) fetch('/api/quality-edit',{method:'POST',headers:{'Content-Type':'application/json'},

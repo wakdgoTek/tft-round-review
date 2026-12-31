@@ -236,6 +236,71 @@ test('verified adjacent evidence can veto an otherwise consistent reversal',()=>
   assert.equal(analyze([a,b]).key[0].title,'2연패 후 승리');
 });
 
+test('two names for one instant or a reading after the end cannot confirm a streak',()=>{
+  const {streakHold}=require('../match-summary.js');
+  const g=fight(1,'4-2','승리');
+  g.frames.push('last');
+  g.reviewFrames.push('last');
+  g.review.perspectives.push({number:2,view:'내 결과 화면',visibleStage:g.stage});
+  Object.assign(g.review,{analysisProvider:'cloud',streak:'4연패',streakReadings:{first:-4,opening:-4,last:1}});
+  for(const opening of [1,5,7]){
+    g.frameTimes={first:1,opening,last:5};
+    assert.ok(streakHold([g],g));
+    assert.equal(analyze([g]).wins,1);
+    assert.ok(!analyze([g]).key.some(k=>k.title.includes('4연패')));
+  }
+  g.frameTimes.opening=2;
+  assert.equal(analyze([g]).key[0].title,'4연패 후 승리');
+  delete g.frameTimes;
+  assert.equal(analyze([g]).key[0].title,'4연패 후 승리');
+});
+
+test('an end frame cannot turn an adjacent win into a winning comeback or a loss into a broken win streak',()=>{
+  for(const [verdict,sign] of [['승리',1],['패배',-1]])for(const left of [1,2])for(const right of [1,2]){
+    const a=fight(1,'3-1',verdict),b=fight(2,'3-2',verdict);
+    for(const [g,slot] of [[a,left],[b,right]]){
+      g.frames.push('last');
+      g.reviewFrames.push('last');
+      g.review.perspectives.push({number:2,view:'내 실제 교전',visibleStage:g.stage});
+      g.review.factors[0].captureNumber=slot;
+    }
+    a.review.endStreak=sign===1?'1연승':'1연패';
+    b.review.streak=sign===1?'4연패':'4연승';
+    b.review.streakReadings={first:-4*sign,opening:-4*sign,last:sign};
+    const rows=[a,b],before=JSON.stringify(rows);
+    const result=analyze(rows);
+    assert.deepEqual([result.wins,result.losses],sign===1?[2,0]:[0,2]);
+    assert.ok(!result.key.some(k=>k.title.includes('연')));
+    if(left===2 || right===2)assert.equal(previousReview(rows,b),undefined);
+    assert.equal(JSON.stringify(rows),before);
+  }
+});
+
+test('a disputed streak is neither carried into the next lesson nor allowed to hide valid level and HP data',()=>{
+  const {streakHold}=require('../match-summary.js');
+  const lessons=require('../lesson-guide.js');
+  const a=fight(1,'3-1','승리'), b=fight(2,'3-2','패배',{level:5,health:'71 · 전투 전'}),
+    c=fight(3,'3-3','패배',{level:5,health:'69 · 전투 전'});
+  Object.assign(b.review,{streak:'3연패',endStreak:'4연패',streakReadings:{first:-3,opening:-3,last:-4}});
+  Object.assign(c.review,{streak:'4연패',streakReadings:{first:-4,opening:-4}});
+  const rows=[a,b,c];
+  assert.ok(streakHold(rows,b));
+  assert.equal(streakHold([b,c],b),'');
+  const prior=previousReview(rows,c);
+  assert.equal(prior.streak,'');
+  assert.equal(prior.state.health,'71 · 전투 전');
+  assert.equal(b.review.streak,'3연패');
+  assert.equal(lessons.highlight(rows,previousReview),undefined);
+  c.review.state.level=6;
+  assert.equal(lessons.highlight(rows,previousReview).lesson.topic,'slot');
+  a.review.verdict='패배';
+  assert.equal(streakHold(rows,b),'');
+  assert.equal(previousReview(rows,c),b.review);
+  b.streakConflict=true;
+  assert.ok(streakHold(rows,b));
+  assert.equal(previousReview(rows,c).streak,'');
+});
+
 test('offline scripts can load the verifier after the summary without a module loader',()=>{
   const vm=require('node:vm'),fs=require('node:fs');
   const context=vm.createContext({g:game(1,'3-1','패배','2연승')});

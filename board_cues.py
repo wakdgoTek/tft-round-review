@@ -217,6 +217,14 @@ def _start(group):
                        and v.get('visibleStage') in ('', group['stage']) for i, v in enumerate(views, 1))
             or not any(v.get('view') == '내 실제 교전' and name != 'last' for name, v in zip(slots, views))):
         return None
+    # A different combat image cannot validate a post-combat selection.
+    state = report.get('state')
+    if ((report.get('factors') and combat_slot(group) in (None, 'last'))
+            or (isinstance(state, dict) and re.fullmatch(r'[1-9]-[1-9]', str(state.get('stage')))
+                and state['stage'] != group['stage'])
+            or any(k != 'last' and str(v.get('basis')).startswith('종료 무렵 연속 기록 표시')
+                   for k,v in zip(slots,views))):
+        return None
     readings = report.get('streakReadings', {})
     if not isinstance(readings, dict) or not all(k in ('middle', 'first') or k in slots for k in readings):
         return None
@@ -229,6 +237,8 @@ def _start(group):
         if type(stamp) not in (int, float) or not 0 <= stamp < math.inf or stamp in stamps:
             return None
         stamps.add(stamp)
+    if 'last' in slots and times['last'] != max(stamps):
+        return None
     if 'streakReadings' in report:
         before = [v for k, v in readings.items() if k != 'last']
         if len(before) < 2 or not all(type(v) is int and v == start for v in before):
@@ -320,6 +330,34 @@ def _before_neutral(group):
         return value
 
 
+def _observed_end(group, start):
+    """A directly read end, never a verdict inferred from the next round."""
+    report = group['review']
+    end = _streak_number(report.get('endStreak'))
+    if (not start or not end or group.get('streakEstimate') or 'last' not in group['reviewFrames']
+            or report.get('verdict') not in ('승리', '패배') or transition(start, end) != report['verdict']):
+        return None
+    readings = report.get('streakReadings', {})
+    if 'streakReadings' in report and (type(readings.get('last')) is not int or readings['last'] != end):
+        return None
+    return end
+
+
+def _conflicting_start(group, start):
+    """Retain both observations for inspection. Only rewrite automatic advice."""
+    shown = dict(group, streakConflict=True)
+    shown.pop('streakEstimate', None)
+    report = group['review']
+    economy = report.get('economy')
+    state = report.get('state') if isinstance(report.get('state'), dict) else {}
+    if (isinstance(economy, dict) and economy.get('best') == '판단 보류'
+            and economy.get('reason') in (economy_reason(start, None, state),
+                                           economy_reason(start, _streak_number(report.get('endStreak')), state))):
+        reason = '직전 교전 결과와 시작 표시가 달라 연속 기록은 제외했어요. ' + economy_reason(None, None, state)
+        shown['review'] = dict(report, economy=dict(economy, reason=reason))
+    return shown
+
+
 def for_display(match):
     """Resolve missing end readings only on the local detail response.
 
@@ -354,12 +392,21 @@ def for_display(match):
             if (following['index']!=current['index']+2 or following.get('stage')!=other
                     or counts[other]!=1 or indexes[following['index']]!=1):
                 continue
-        if not following.get('review'):
+        if not following.get('review') or display[i].get('streakConflict'):
             continue
         report = current.get('review')
-        if not isinstance(report, dict) or report.get('verdict') != '판단 보류' or report.get('endStreak'):
+        if not isinstance(report, dict):
             continue
-        outcome = transition(_before_neutral(current) if bridge else _start(current), _start(following))
+        start = _before_neutral(current) if bridge else _start(current)
+        next_start = _start(following)
+        if not start or not next_start:
+            continue
+        if report.get('verdict') != '판단 보류' or report.get('endStreak'):
+            end = _observed_end(current, start)
+            if end and end != next_start:
+                display[i + (2 if bridge else 1)] = _conflicting_start(following, next_start)
+            continue
+        outcome = transition(start, next_start)
         if not outcome:
             continue
         # Legacy local reviews predate the structured per-slot readings.
