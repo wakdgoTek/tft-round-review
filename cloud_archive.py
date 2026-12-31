@@ -12,6 +12,7 @@ import secrets
 import threading
 import time
 import zlib
+from collections import Counter
 
 from PIL import Image
 
@@ -61,20 +62,24 @@ def board_slots(units):
                      and isinstance(v,dict) and v)
 
 
+def _direct_icons(h,gear):
+    from gear_evidence import permanent
+    if (not beta_stats.opening_point(h,gear) or type(h.get('team')) is not int or h['team']!=1
+            or h.get('bannerOverlap') or h.get('manualGear') or h.get('gearConfirmed')
+            or not isinstance(h.get('items'),list)):
+        return 0
+    matches=[m for m in h['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
+    return sum(1 for m in permanent(matches) if beta_stats.opening_point(m,gear)
+               and not (m.get('fromResult') or m.get('recovered'))
+               and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+
+
 def _rack_counts(row):
     """Only direct opposing opening observations. Never count rolled or inferred gear."""
-    from gear_evidence import permanent
     gear=row.get('gear') or {}
     racks=named=icons=0
     for h in gear.get('holders') or []:
-        if (not beta_stats.opening_point(h,gear) or type(h.get('team')) is not int or h['team']!=1
-                or h.get('bannerOverlap') or h.get('manualGear') or h.get('gearConfirmed')
-                or not isinstance(h.get('items'),list)):
-            continue
-        matches=[m for m in h['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
-        count=sum(1 for m in permanent(matches) if beta_stats.opening_point(m,gear)
-                  and not (m.get('fromResult') or m.get('recovered'))
-                  and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+        count=_direct_icons(h,gear)
         if count:
             racks+=1
             named+=bool(h.get('unitId') and not h.get('manualName'))
@@ -119,6 +124,64 @@ def _loses_racks(protected,openings):
     return False
 
 
+def _gear_size(units):
+    """Cheap rejection only. Equal-slot additions must increase this raw total."""
+    try:
+        return sum(1+len(h.get('items',()))+bool(h.get('unitId'))
+                   for row in units['groups'].values()
+                   for h in row.get('gear',{}).get('holders',()) if h.get('team')==1)
+    except (KeyError,TypeError,AttributeError):
+        return -1
+
+
+def _repair_proof(match,units,openings):
+    """Only allow additive repairs at equal round count. Keep digests, not the previous board."""
+    if not units:
+        return frozenset()
+    def digest(value):
+        return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),
+                                         allow_nan=False).encode()).digest()
+    try:
+        # Keep the report, allied board, corrections, uncertain strips and all
+        # other observations fixed. A new icon must not replace a duplicate.
+        boards=fields(units,BOARD_FIELDS)
+        groups=boards['groups'].copy()
+        boards['groups']=groups
+        claims=set()
+        for key,_ in openings:
+            row=groups[key]
+            gear=row['gear']
+            fixed=[]
+            positions=set()
+            for h in gear['holders']:
+                if h.get('team')!=1 or not beta_stats.opening_point(h,gear):
+                    fixed.append(h)
+                    continue
+                x,y=h.get('x'),h.get('y')
+                if (not all(type(v) in (int,float) and 0<=v<=1 for v in (x,y))
+                        or (x,y) in positions):
+                    return frozenset()
+                positions.add((x,y))
+                items=h.get('items',[])
+                if (not 1<=len(items)<=3 or h.get('manualName') or h.get('manualStars')
+                        or _direct_icons(h,gear)!=len(items)):
+                    fixed.append(h)
+                    continue
+                anchor=(key,x,y)
+                base={k:v for k,v in h.items() if k not in ('unitId','unitSource','items')}
+                claims.add(digest((anchor,'holder',base)))
+                if h.get('unitId') or h.get('unitSource'):
+                    claims.add(digest((anchor,'owner',h.get('unitId'),h.get('unitSource'))))
+                for icon,n in Counter(digest(m).hex() for m in items).items():
+                    for copy in range(n):
+                        claims.add(digest((anchor,'item',icon,copy)))
+            groups[key]=dict(row,gear=dict(gear,holders=fixed))
+        claims.add(digest(('fixed',record_for_storage(match),boards)))
+        return frozenset(claims)
+    except (ValueError,KeyError,TypeError,AttributeError,IndexError,OverflowError):
+        return frozenset()
+
+
 @dataclass(frozen=True,repr=False)
 class BoardReceipt:
     """Only the last acknowledged in-memory match. Never retain the packet itself."""
@@ -127,6 +190,8 @@ class BoardReceipt:
     digest: bytes
     opening_racks: tuple = ()
     visible_slots: frozenset = frozenset()
+    repair_proof: frozenset = frozenset()
+    gear_size: int = -1
 
 
 @dataclass(repr=False)
@@ -153,6 +218,8 @@ class PendingUpload:
     previous_digest: bytes = b''
     opening_racks: tuple = ()
     visible_slots: frozenset = frozenset()
+    repair_proof: frozenset = frozenset()
+    gear_size: int = -1
 
 
 def valid_choices(choices):
@@ -1011,6 +1078,8 @@ class CloudArchive:
             receipt=self._receipt if self.saved==ident else None
             known=receipt.slots if receipt else frozenset()
             visible=None
+            openings=proof=None
+            repairing=False
             def reopenable():
                 nonlocal visible
                 if visible is None:
@@ -1018,11 +1087,26 @@ class CloudArchive:
                     visible=board_slots(_restored_boards(match,units)) if slots else frozenset()
                 return visible
             def improves(previous):
+                nonlocal openings,proof,repairing
                 if slots!=previous.slots:
                     return slots > previous.slots
-                # Ordinary repeat reads of complete boards stay cheap. A
-                # repaired capture link can add a visible round at equal size.
-                return previous.visible_slots!=slots and reopenable() > previous.visible_slots
+                if previous.visible_slots!=slots and reopenable() > previous.visible_slots:
+                    return True
+                if (not slots or not previous.repair_proof or previous.gear_size<0
+                        or _gear_size(units)<=previous.gear_size):
+                    return False
+                # Check inexpensive counts before hashing. Never re-pack or
+                # re-upload on ordinary repeat reads of a completed match.
+                if openings is None:
+                    openings=_opening_racks(match,units)
+                if openings==previous.opening_racks or _loses_racks(previous.opening_racks,openings):
+                    return False
+                if proof is None:
+                    proof=_repair_proof(match,units,openings)
+                if previous.repair_proof < proof:
+                    repairing=True
+                    return True
+                return False
             if self.units_saved==(ident,key) and not (receipt and improves(receipt)):
                 return
             if stored and type(stored.get('analyzed')) is int and stored['analyzed']>summary['analyzed']:
@@ -1039,6 +1123,8 @@ class CloudArchive:
                           or (prior.raw and prior.key==key and prior.analyzed==summary['analyzed']
                               and not prior.partial and (prior.boards or not units) and not improves(prior))):
                 return
+            if repairing and ((prior and (prior.key!=key or prior.blocked)) or (not prior and not self.available)):
+                return
             # /save replaces a whole match. A pass may skip a failed round
             # and add a different one even when the report count increased.
             # Keep the intact packet instead of mixing two evidence versions.
@@ -1048,7 +1134,8 @@ class CloudArchive:
             # Check what a fresh client could actually reopen, without keeping
             # another copy of the boards or reviving a corrected scout view.
             visible=reopenable()
-            openings=_opening_racks(match,units)
+            if openings is None:
+                openings=_opening_racks(match,units)
             same_saved=receipt and receipt.row.get('evidenceKey')==key
             same_pending=pending_boards and prior.key==key
             if (((saved_boards or pending_boards) and not slots) or not known.issubset(slots)
@@ -1069,15 +1156,15 @@ class CloudArchive:
             # Replace a first, report-only version with the finished board packet.
             # Repeated UI reads must not bypass server backoff or resend a study.
             item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial,slots=slots,
-                               opening_racks=openings,visible_slots=visible)
+                               opening_racks=openings,visible_slots=visible,gear_size=_gear_size(units) if slots else -1,
+                               repair_proof=proof if proof is not None else _repair_proof(match,units,openings))
             if receipt:
                 item.base_digest=receipt.digest
             if prior:
                 item.failures,item.retry_at=prior.failures,prior.retry_at
                 item.quota_wait=prior.quota_wait
                 item.base_digest=prior.base_digest
-                if pending_boards:
-                    item.previous_digest=hashlib.sha256(prior.raw).digest()
+                item.previous_digest=prior.previous_digest
             # A failed promotion must never replace a sendable packet.
             if not prior:
                 self.pending=item
@@ -1113,6 +1200,8 @@ class CloudArchive:
                     item.slots=frozenset()
                     item.opening_racks=()
                     item.visible_slots=frozenset()
+                    item.repair_proof=frozenset()
+                    item.gear_size=-1
                     omitted=True
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
                           analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=sample_count)
@@ -1133,7 +1222,9 @@ class CloudArchive:
                 self.fail(exc)
                 return
             self.pending=item
-            if self.study_allowed(ident) and units and catalog:
+            if repairing and prior and prior.study and self.study_allowed(ident):
+                item.study=prior.study
+            elif not (repairing and receipt) and self.study_allowed(ident) and units and catalog:
                 self.study_message='이번 경기에서 기준에 맞는 표본이 없어요.'
                 if units.get('_study'):
                     with contextlib.suppress(*NETWORK):
@@ -1198,6 +1289,9 @@ class CloudArchive:
                         item.blocked=True
                         self.problem=BOARD_CONFLICT
                         return
+                # A timeout can follow a successful write. Only a packet
+                # actually sent can explain the server copy seen on refresh.
+                item.previous_digest=hashlib.sha256(item.raw).digest()
                 res=self.transport('/save',self.token,item.raw,headers)
                 if (not isinstance(res,dict) or type(res.get('created')) is not int or res['created']<=0
                         or res['created']>253402300799999 or type(res.get('available')) is not bool):
@@ -1208,8 +1302,8 @@ class CloudArchive:
                 if 'X-Account-Stats' in headers:
                     self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
-                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,hashlib.sha256(item.raw).digest(),
-                                            item.opening_racks,item.visible_slots)
+                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,item.previous_digest,
+                                            item.opening_racks,item.visible_slots,item.repair_proof,item.gear_size)
                                if item.boards else None)
                 self.available=res['available']
                 self.saved=item.ident

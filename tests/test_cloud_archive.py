@@ -1391,6 +1391,149 @@ class ArchiveTests(unittest.TestCase):
     def test_new_round_does_not_erase_queued_primary_equipment(self):
         self.check_primary_rack_promotion(True)
 
+    def test_same_rounds_can_restore_missing_gear_without_replaying_a_study(self):
+        match,_,full=self.alternate_packets()
+        ident=match['id']
+        full['_study']=[['sample']]
+        self.v.study=True
+        self.v.transport=Mock(wraps=self.transport)
+        catalog={'set':19,'dataVersion':'1'}
+        def save(units):
+            self.rec._archive_review(match,units,catalog)
+            self.rec._archive_review(match,deepcopy(units),catalog)
+        with patch.object(ca,'dictionary',return_value={}), patch.object(ca,'samples',return_value=[]) as crops:
+            missing=deepcopy(full)
+            missing['groups']['1']['gear']['holders'].pop()
+            save(missing)
+            partial=deepcopy(full)
+            rack=partial['groups']['1']['gear']['holders'][-1]
+            rack.pop('unitId')
+            icon=rack['items'].pop()
+            save(partial)
+            rack['items'].append(icon)
+            save(partial)
+            save(full)
+            save(missing)
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],
+                         ['/save','/study','/save','/save','/save'])
+        self.assertEqual(crops.call_count,4)
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(ident)['groups'],full['groups'])
+
+    def test_same_round_gain_must_preserve_prior_details_and_item_multiplicity(self):
+        match,_,old=self.alternate_packets()
+        gear=old['groups']['1']['gear']
+        gear['holders'][-1]['items']=[dict(id='bow',similarity=.92)]*2
+        self.rec._archive_review(match,old)
+        self.v.transport=Mock(wraps=self.transport)
+        for change in ('name','item','position','ally','other','manual','late','tooMany','duplicate'):
+            with self.subTest(change=change):
+                updated=deepcopy(old)
+                holders=updated['groups']['1']['gear']['holders']
+                enemy=holders[-1]
+                enemy['items'].append(dict(id='vest',similarity=.9))
+                if change=='name':
+                    enemy['unitId']='substitute'
+                elif change=='item':
+                    enemy['items'][1]=dict(id='sword',similarity=.9)
+                elif change=='position':
+                    enemy['x']+=.03
+                elif change=='ally':
+                    holders[0]['items'].pop()
+                elif change=='other':
+                    updated['groups']['2']['bars']=[0,0]
+                elif change=='manual':
+                    enemy['manualName']=True
+                elif change=='late':
+                    enemy['items'][-1]['later']=True
+                elif change=='tooMany':
+                    enemy['items'].append(dict(id='cloak',similarity=.93))
+                else:
+                    holders.append(deepcopy(enemy))
+                self.rec._archive_review(match,updated)
+        self.v.transport.assert_not_called()
+        gear['holders'][-1]['items'].append(dict(id='vest',similarity=.9))
+        self.rec._archive_review(match,old)
+        self.v.transport.assert_called_once()
+
+    def test_repair_does_not_overwrite_a_manual_rack(self):
+        match,_,new=self.alternate_packets()
+        old=deepcopy(new)
+        old['groups']['1']['gear']['holders'][-1]['manualGear']=True
+        self.rec._archive_review(match,old)
+        self.v.transport=Mock(wraps=self.transport)
+        self.rec._archive_review(match,new)
+        self.v.transport.assert_not_called()
+
+    def test_successive_gear_repairs_after_lost_ack_validate_last_sent_packet(self):
+        match,_,new=self.alternate_packets()
+        ident=match['id']
+        missing=deepcopy(new)
+        missing['groups']['1']['gear']['holders'].pop()
+        partial=deepcopy(new)
+        partial['groups']['1']['gear']['holders'][-1]['items'].pop()
+        def lost(*args,**kwargs):
+            self.transport(*args,**kwargs)
+            raise TimeoutError()
+        self.v.transport=Mock(side_effect=lost)
+        self.rec._archive_review(match,missing)
+        deadline=self.v.pending.retry_at
+        for candidate in (partial,new,missing,partial):
+            self.rec._archive_review(match,candidate)
+            self.assertEqual(self.v.pending.retry_at,deadline)
+        self.v.transport.assert_called_once()
+        self.v.transport=Mock(wraps=self.transport)
+        self.v.action({'action':'refresh'})
+        self.assertIsNone(self.v.pending)
+        self.assertEqual([x.args[0] for x in self.v.transport.call_args_list],['/list','/load','/save'])
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(ident)['groups'],new['groups'])
+
+    def test_gear_repair_respects_quota_and_checks_before_retry(self):
+        match,_,full=self.alternate_packets()
+        missing=deepcopy(full)
+        missing['groups']['1']['gear']['holders'].pop()
+        self.v.transport=Mock(side_effect=ca.StorageError(ca.FULL))
+        self.rec._archive_review(match,missing)
+        deadline=self.v.pending.retry_at
+        self.rec._archive_review(match,full)
+        self.assertEqual(self.v.pending.retry_at,deadline)
+        self.assertTrue(self.v.pending.quota_wait)
+        self.v.transport.assert_called_once()
+        self.v.transport=Mock(return_value={'available':False})
+        self.v.action({'action':'retry'})
+        self.v.transport.assert_called_once_with('/check','a'*64)
+        self.assertEqual(ca.decode(self.v.pending.raw,match['id'])['boards']['groups'],full['groups'])
+
+    def test_reopening_identical_gear_never_rechecks_frames_hashes_or_crops(self):
+        match,_,full=self.alternate_packets()
+        self.rec._archive_review(match,full)
+        self.v.transport=Mock(wraps=self.transport)
+        with patch.object(ca,'_opening_racks') as openings, patch.object(ca,'_repair_proof') as proof, \
+                patch.object(ca,'samples') as samples:
+            self.rec._archive_review(match,deepcopy(full))
+        for call in (openings,proof,samples,self.v.transport):
+            call.assert_not_called()
+
+    def test_richer_item_strip_cannot_overwrite_a_newer_pending_review(self):
+        match,_,full=self.alternate_packets()
+        missing=deepcopy(full)
+        missing['groups']['1']['gear']['holders'].pop()
+        self.rec._archive_review(match,missing)
+        corrected=deepcopy(match)
+        corrected['groups'][0]['review']['perspectives'][1]['view']='정찰'
+        newer=dict(missing,evidenceKey=recognition_key(corrected))
+        self.assertNotEqual(newer['evidenceKey'],full['evidenceKey'])
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(corrected,newer)
+        pending=self.v.pending
+        self.assertEqual(pending.key,newer['evidenceKey'])
+        self.rec._archive_review(match,full)
+        self.assertIs(self.v.pending,pending)
+        self.v.transport.assert_called_once()
+
     def test_second_pass_can_correct_a_primary_from_a_different_view(self):
         match,_,new=self.alternate_packets()
         old=deepcopy(dict(new,groups={'1':new['groups']['1']}))
