@@ -30,13 +30,21 @@ def items_of(holder):
     return tuple(sorted(m['id'] for m in items))
 
 
+def _opening_part(part, gear):
+    # Like HexNoteCore.openingPoint, inherit the verified capture only when
+    # the part has no number of its own. Coordinates can repeat while scouting.
+    number = part.get('capture')
+    return (not part.get('frame') and not part.get('later') and part.get('opening') is not False
+            and (number is None or (type(number) is int and number > 0 and number == gear.get('capture'))))
+
+
 def markers(row, side):
     gear = row['gear']
     aspect = gear['aspect']
-    racks = [h for h in gear['holders'] if h['team'] == side and not h.get('frame')]
+    racks = [h for h in gear['holders'] if h['team'] == side and _opening_part(h,gear)]
     marks = [m for field in ('bodyMatches','positionMatches') for m in row.get(field, ())
-             if m['team'] == side and not m.get('frame')]
-    points = [p for p in gear['points'] if p['team'] == side and not p.get('frame')]
+             if m['team'] == side and _opening_part(m,gear)]
+    points = [p for p in gear['points'] if p['team'] == side and _opening_part(p,gear)]
     def same(a,b):
         return abs(a['x']-b['x'])*aspect < .006 and abs(a['y']-b['y']) < .006
     # Only the image pass can verify a missing HP bar. A matching count
@@ -181,7 +189,7 @@ def finish_items(row, side, final):
     if (len(board)!=row['bars'][side] or len(set(names))!=len(names)
             or Counter(names)!=Counter(u['id'] for u in row['teams'][side])):
         return
-    holders = [h for h in row['gear']['holders'] if h['team']==side and not h.get('frame')]
+    holders = [h for h in row['gear']['holders'] if h['team']==side and _opening_part(h,row['gear'])]
     for h in holders:
         ids = items_of(h)
         if len(ids)!=2 or len(set(ids))!=2 or not h.get('unitId') or any('Component_' in k for k in ids):
@@ -232,7 +240,7 @@ def opening_owner(slot, row, group, boards):
         return
     board, unit = hits[0]
     if any(h.get('unitSource') in ('결과 장비 대조','교전 장비·결과 대조') and h['team']==1
-           and not h.get('frame') and h.get('unitId')==ally['id']
+           and _opening_part(h,row['gear']) and h.get('unitId')==ally['id']
            and len(set(items_of(h))&set(ally['items']))>=2
            for h in row['gear']['holders'] for ally in board if ally is not unit):
         return unit['id']
@@ -249,8 +257,9 @@ def emblem_owner(slot, row, boards):
     board,piece = matches[0]
     if slot.rank and piece.get('stars') and slot.rank>piece['stars']:
         return
-    others = [h for h in row['gear']['holders'] if h['team']==1 and h is not slot.holder]
-    if any(h.get('unitId')==u['id'] and not h.get('frame') and h.get('unitSource') in ('결과 장비 대조','교전 장비·결과 대조')
+    others = [h for h in row['gear']['holders'] if h['team']==1 and h is not slot.holder
+              and _opening_part(h,row['gear'])]
+    if any(h.get('unitId')==u['id'] and h.get('unitSource') in ('결과 장비 대조','교전 장비·결과 대조')
            and set(items_of(h)).intersection(u['items'])
            for h in others for u in board if u is not piece):
         return piece['id']
@@ -402,7 +411,7 @@ def stationary_rack(slot, row, group, roster):
             times[start]<=times[n]<=end and combat_slot(group,i)!=n
             for i,n in enumerate(group['reviewFrames'],1)):
         return
-    allies = {h['unitId'] for h in row['gear']['holders'] if h['team']==1 and not h.get('frame') and h.get('unitId')
+    allies = {h['unitId'] for h in row['gear']['holders'] if h['team']==1 and _opening_part(h,row['gear']) and h.get('unitId')
               and h.get('unitSource') in ('결과 장비 대조','교전 장비·결과 대조') and len(items_of(h))>=2}
     if len(allies)>=2 and uid not in allies and sum(m['team']==1 and m['id']==uid
             for m in row.get('bodyMatches',()))==1:

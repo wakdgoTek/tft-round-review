@@ -88,6 +88,39 @@ class Lineups(unittest.TestCase):
         b['groups']['2']['gear']['points'][1]['badge']=1
         self.assertIsNone(resolve())
 
+    def test_rematch_uses_only_opening_parts_on_both_ends(self):
+        for index in (1, 3):
+            for part in ('rack','point','anchor','bodyMatches','positionMatches'):
+                for flags,valid in [({},True), (dict(capture=1,opening=True),True),
+                                    (dict(capture=2),False), (dict(capture=3),False), (dict(capture=True),False),
+                                    (dict(later=True),False), (dict(opening=False),False)]:
+                    with self.subTest(index=index,part=part,flags=flags):
+                        m,b,r=self._rematch_fixture()
+                        b['lineupRevision']=2
+                        b['dictionary']=dict(roster=dict(units=list(r.values()),patchAtSync='19.2',dataVersion='1.2.3'))
+                        b['groups']['3']['gear']['holders'][0]['unitSource']='교전 장비·결과 대조'
+                        # The first two frames verify the opening. The last is scouting.
+                        m['groups'][index-1]['review']['perspectives'][2]['view']='정찰'
+                        row=b['groups'][str(index)]
+                        gear=row['gear']
+                        if part in ('bodyMatches','positionMatches'):
+                            anchor=gear['holders'][1]
+                            row.setdefault(part,[]).append(dict(team=1,x=anchor['x'],y=anchor['y'],
+                                                              id=anchor.pop('unitId'),**flags))
+                        else:
+                            source={'rack':gear['holders'][0],'point':gear['points'][1],
+                                    'anchor':gear['holders'][1]}[part]
+                            source.update(flags)
+                        original=deepcopy((m,b))
+                        expected=[v['id'] for v in b['groups']['1']['bodyMatches'] if v['team']==1]
+                        if valid:
+                            expected.append('B')
+                        for review in (lr.enrich(m,b,r,defer=True),lr.archived(m,b)):
+                            result=review['groups']['1']
+                            self.assertEqual(result['gear']['holders'][0].get('unitId'),'B' if valid else None)
+                            self.assertEqual([v['id'] for v in result['bodyMatches'] if v['team']==1],expected)
+                        self.assertEqual((m,b),original)
+
     def test_rematch_keeps_unrelated_fights_and_rejects_conflicting_witnesses(self):
         reason='재대결 동료 장비·착용 위치 추정'
         for case,tail,linked in [('repeat',('3-5','3-5'),True),('reverse',('3-6','3-5'),True),
@@ -183,6 +216,9 @@ class Lineups(unittest.TestCase):
         result=resolved()
         self.assertEqual(result['gear']['holders'][0]['unitId'],'B')
         self.assertTrue(result['bodyMatches'][0]['equipped'])
+        gear['holders'][-1]['later']=True
+        self.assertNotIn('unitId',resolved()['gear']['holders'][0])
+        gear['holders'][-1].pop('later')
         m['groups'][1]['viewBreaks']=[2]
         self.assertNotIn('unitId',resolved()['gear']['holders'][0])
 
@@ -299,6 +335,9 @@ class Lineups(unittest.TestCase):
         self.assertTrue(items('3')[-1]['fromResult'])
         self.assertEqual([v['id'] for v in items('3')],['a','b','a'])
         self.assertEqual(len(items('2')),2)
+        b['groups']['3']['gear']['holders'][0]['opening']=False
+        self.assertEqual(len(items('3')),2)
+        b['groups']['3']['gear']['holders'][0].pop('opening')
         b['final']['opponent'][0]['items'][-1]=next(iter(lr.GLOVES))
         self.assertEqual(len(items('3')),2)
 
@@ -315,6 +354,9 @@ class Lineups(unittest.TestCase):
         def result():
             return lr.enrich(m,b,r,boards=boards)['groups']['2']['gear']['holders'][0].get('unitId')
         self.assertEqual(result(),'B')
+        ally['capture']=2
+        self.assertIsNone(result())
+        ally.pop('capture')
         ally['unitSource']='기물 외형 추정'
         self.assertIsNone(result())
         ally['unitSource']='결과 장비 대조'
