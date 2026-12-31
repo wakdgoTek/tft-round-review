@@ -8,6 +8,20 @@ function game(index,stage,verdict,streak) {
   return {index,stage,review:verdict?{verdict,streak}:null};
 }
 
+test('missing portrait explains only a verified camera interruption immediately before the frame',()=>{
+  const {portraitGuard}=require('../match-summary.js');
+  const g={stage:'4-3',frames:['before-bars','both-bars','opening-late'],reviewFrames:['both-bars','opening-late'],
+    frameTimes:{'before-bars':30.3,'both-bars':31.8,'opening-late':34.8},compactShopFrames:['before-bars'],
+    review:{perspectives:[1,2].map(number=>({number,view:'내 실제 교전'}))}};
+  assert.match(portraitGuard(g,1),/상점/);
+  assert.equal(portraitGuard(g,2),'');
+  assert.equal(portraitGuard({...g,compactShopFrames:['opening-late']},1),'');
+  assert.equal(portraitGuard({...g,review:{viewBlocked:true}},1),'');
+  assert.equal(portraitGuard({...g,frameTimes:{}},1),'');
+  assert.match(portraitGuard({...g,compactShopFrames:[],viewBreaks:[30]},1),/시점/);
+  assert.equal(portraitGuard({...g,compactShopFrames:[],viewBreaks:[29.79]},1),'');
+});
+
 function enemyRow(index,stage) {
   const p=(x,team=1)=>({team,x,y:.239});
   return {index,stage,bars:[1,3],teams:[[],[{id:'caster'}]],

@@ -154,9 +154,33 @@ const ReviewBoard = (() => {
     });
   }
 
+  // The second icon pass can recover the bar one normalized pixel away
+  // from the saved rack. Reconcile the indexed portrait only, never the
+  // correction anchor, projected hex, rank or evidence for a name.
+  function recoveredMarker(u,p,gear) {
+    if(!u?.estimate || !Number.isInteger(u.entry) || p.team!==1 || !core.openingPoint(p,gear) ||
+        !Array.isArray(gear?.holders) || !Array.isArray(gear.points) ||
+        !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75)return false;
+    const {x,y}=u.point, w=Math.round(804*gear.aspect);
+    if(![x,y].every(Number.isFinite) || Math.abs(Math.round(x*w)-Math.round(p.x*w))>1 ||
+        Math.abs(Math.round(y*804)-Math.round(p.y*804))>1)return false;
+    const nearby=(a,b)=>a?.team===1 && core.openingPoint(a,gear) &&
+      Math.abs(a.x-b.x)*gear.aspect<.006 && Math.abs(a.y-b.y)<.006;
+    const holders=gear.holders.filter(h=>nearby(h,p));
+    const h=holders[0];
+    if(holders.length!==1 || h.x!==x || h.y!==y || !Array.isArray(h.items) ||
+        h.items.length<2 || h.items.length>3 || h.manualGear || h.manualName ||
+        !h.items.every(m=>m?.id && core.openingPoint(m,gear) && !m.fromResult && !m.recovered &&
+          Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1))return false;
+    const markers=gear.points.filter(q=>nearby(q,h));
+    if(markers.length!==1 || markers[0]!==p)return false;
+    const pos=project(p,gear.aspect), anchor=project(h,gear.aspect);
+    return pos?.row===anchor?.row && pos?.column===anchor?.column;
+  }
+
   // A vault crop belongs to a single starting marker, never to a name.
   // Older archives used the first central point on each side in array order.
-  function savedPortrait(crops,team,u,points,capture) {
+  function savedPortrait(crops,team,u,points,capture,gear) {
     if(![0,1].includes(team)||!u?.point||!core.openingPoint(u,{capture})||
        !Array.isArray(points)||!Array.isArray(crops))return null;
     const rows=crops.filter(row=>Array.isArray(row)&&row[1]===team);
@@ -171,8 +195,11 @@ const ReviewBoard = (() => {
     for(const row of rows){
       const point=row.length===3 ? points.find(eligible) :
         row.length===4 && Number.isInteger(row[3]) && row[3]>=0 ? points[row[3]] : null;
-      if(!eligible(point)||!core.openingPoint(point,{capture})||point.x!==u.point.x||point.y!==u.point.y||
+      if(!eligible(point)||!core.openingPoint(point,{capture})||
           points.filter(p=>p?.team===team && p.x===point.x && p.y===point.y).length!==1)continue;
+      if((point.x!==u.point.x || point.y!==u.point.y) &&
+          !(row.length===4 && Number.isSafeInteger(capture) && capture>0 &&
+            gear?.capture===capture && gear.points===points && recoveredMarker(u,point,gear)))continue;
       const jpeg=row[2];
       if(typeof jpeg==='string'&&/^\/9j\/[A-Za-z0-9+/]{1,12000}={0,2}$/.test(jpeg))
         return 'data:image/jpeg;base64,'+jpeg;
@@ -568,7 +595,7 @@ const ReviewBoard = (() => {
     function crop(u,team) {
       if(!u.point || !inferred || u.opening===false) return null;
       if(source?.archived){
-        const url=source.savedPortrait?.(team,u,context.row?.gear?.points);
+        const url=source.savedPortrait?.(team,u,context.row?.gear?.points,context.row?.gear);
         if(!url)return null;
         const image=element('img','','board-portrait sprite-crop saved-portrait');
         image.alt=image.title='보관한 기물 사진 · 주변 기물이 함께 보일 수 있어요';
@@ -594,8 +621,10 @@ const ReviewBoard = (() => {
       if(!inferred || !source?.archived || !source.savedPortrait)return null;
       const points=context.row?.gear?.points||[];
       const seen=[...side.units,...side.unplaced];
-      const missing=points.filter(p=>p.team===team && !seen.some(u=>!u.later && u.opening!==false &&
-        u.point?.x===p.x && u.point?.y===p.y) && source.savedPortrait(team,{point:p},points));
+      const missing=points.filter(p=>p.team===team && source.savedPortrait(team,{point:p},points) &&
+        !seen.some(u=>u.point && !u.later && u.opening!==false &&
+          ((u.point.x===p.x && u.point.y===p.y) || (recoveredMarker(u,p,context.row.gear) &&
+            source.savedPortrait(team,u,points,context.row.gear)))));
       if(!missing.length)return null;
       const band=element('div','','reserve-row crop-only');
       band.append(element('small',titles[team]+' · 위치를 확인하지 못한 사진'));
@@ -1196,9 +1225,14 @@ const ReviewBoard = (() => {
       detail.replaceChildren(head);
       if(u.overlappingBars)detail.append(element('small',
         '서로 다른 체력 막대가 한 칸에 겹쳐 보여요. 이름이나 장비를 고쳐도 보드에 자동으로 놓지 않아요.','overlap-note'));
-      if(check && team===1 && inferred && source?.archived && !u.unitId && !u.manualName &&
-          !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
-        detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
+      if(team===1 && inferred && source?.archived && !u.unitId && !u.manualName && u.items?.length &&
+          !u.later && u.opening!==false && u.entry!=null &&
+          !head.querySelector('.saved-portrait')){
+        const caution=source.portraitGuard?.(context.observed.capture);
+        if(caution || (check && wearerAt(check.target,context,teams[team])===u))
+          detail.append(element('small',caution ||
+            '이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
+      }
       const glove=u.items?.findIndex(core.isGlove)??-1;
       const names=u.itemNames?.length && u.items?.length!==u.itemNames.length ? u.itemNames :
         (u.items||[]).map((id,i)=>(u.itemNames?.[i]||context?.items.get(id)?.name||id)+

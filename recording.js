@@ -1222,8 +1222,9 @@ const RecordingView = (() => {
         Array.isArray(selectedMatch.samples) ? selectedMatch.samples.slice(0,12).filter(
           sample=>Array.isArray(sample)&&sample[0]===round.index) : [];
       renderReport(round.review, null, false, {
-        savedPortrait:crops.length ? (team,u,points)=>portraitCapture ?
-          ReviewBoard.savedPortrait(crops,team,u,points,portraitCapture) : null : null,
+        savedPortrait:crops.length ? (team,u,points,gear)=>portraitCapture ?
+          ReviewBoard.savedPortrait(crops,team,u,points,portraitCapture,gear) : null : null,
+        portraitGuard:number=>MatchSummary.portraitGuard(round,number),
         ...source, evidence:selectedMatch.archived?null:evidence, navigation, overview, wearerCheck,
         openEvidence:checking && !wearerCheck, onCapture:markBasis, onEvidence:showImages,
         estimate:round.streakEstimate,openCoaching,

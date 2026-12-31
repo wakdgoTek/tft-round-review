@@ -399,6 +399,36 @@ def check_vault_crops(browser, folder):
         photos.pop()
         assert len(unit_requests)==3
 
+        # Gear and a recovered health bar differ by one normalized pixel.
+        # The navigator, tile and inspector must use the same indexed photo.
+        row['gear']['holders']=[dict(row['gear']['points'][1],x=.6075,
+                                  items=[dict(id=i['id'],similarity=.94) for i in gear])]
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        expect(cells.last.locator('.saved-portrait')).to_be_visible()
+        expect(p.locator('.crop-only .saved-portrait')).to_have_count(1)
+        cells.last.click()
+        expect(preview).to_be_visible()
+        expect(p.locator('.wearer-no-photo')).to_have_count(0)
+
+        # The board is visible, but an immediately preceding camera warning
+        # excludes portraits. No lookup or assumption about a scout.
+        held_photo=photos.pop(0)
+        groups[0]['frames'].append('before-bars')
+        groups[0]['frameTimes']['before-bars']=8.5
+        groups[0]['compactShopFrames']=['before-bars']
+        p.reload()
+        p.evaluate("()=>RecordingView.open('saved')")
+        cells.last.click()
+        expect(preview).to_have_count(0)
+        expect(p.locator('.wearer-no-photo')).to_contain_text('상점이 접혀')
+        expect(p.locator('.wearer-no-photo')).not_to_contain_text('정찰')
+        assert not errors and not requests
+        groups[0]['frames'].pop()
+        del groups[0]['frameTimes']['before-bars'],groups[0]['compactShopFrames']
+        photos.insert(0,held_photo)
+        row['gear']['holders']=[]
+
         # A local link is proof only for this match, round and later frame.
         # The caption must not fetch that image or create a wearer.
         url='/api/recordings/saved/1/opening-alt.jpg'

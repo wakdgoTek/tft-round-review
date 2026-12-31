@@ -52,6 +52,32 @@ test('three wearer photos stay on distinct markers within a single round',()=>{
     assert.equal(read(1,[rows[0],rows[1],other]),null);
   assert.equal(read(1,[...rows,rows[0]]),null);
 });
+test('one-pixel recovered bar can show its own indexed portrait without moving the gear edit anchor',()=>{
+  const {savedPortrait,wearerAt}=require('../review-board.js');
+  const p={team:1,x:.5,y:.239}, h={...p,x:.5005,items:[{id:'x',similarity:.92},{id:'y',similarity:.95}]};
+  const photo=[[5,1,'/9j/AAAA',0]];
+  function check(mod={},nearby=[],other=[],samples=photo){
+    const raw={...h,...mod};
+    const observed={capture:1,aspect:2,points:[p,...nearby],holders:[raw,...other]};
+    const piece={entry:0,point:{x:raw.x,y:raw.y},estimate:true};
+    return savedPortrait(samples,1,piece,observed.points,1,observed);
+  }
+  assert.equal(check(),'data:image/jpeg;base64,/9j/AAAA');
+  for(const flags of [{x:.5015},{y:.241},{capture:2},{opening:false},{frame:'both-bars'},
+     {later:true},{team:0},{items:[h.items[0]]},{items:[h.items[0],{...h.items[1],recovered:true}]}])
+    assert.equal(check(flags),null);
+  assert.equal(check({},[{...p,x:.501}]),null);
+  assert.equal(check({},[],[{...h,x:.4995}]),null);
+  assert.equal(check({},[],[],[photo[0].slice(0,3)]),null);
+  const observed={capture:1,aspect:2,points:[p],holders:[h]};
+  const ctx={observed,units,holders:[{...h,index:0,anchorIndex:0}],row:{stage:'3-2',teams:[[],[]]}};
+  const side=infer(ctx)[1];
+  const [u]=side.units;
+  assert.equal(savedPortrait(photo,1,u,observed.points,1,observed),'data:image/jpeg;base64,/9j/AAAA');
+  assert.deepEqual(u.point,{x:h.x,y:h.y});
+  assert.equal(wearerAt({...h,capture:1,stage:'3-2',ids:['x','y']},ctx,side),u);
+});
+
 test('pending checks prioritize wearers across both boards and respect manual skips',()=>{
   const {pendingChecks}=require('../review-board.js');
   const p=(col,n=0)=>({column:col,row:1,items:Array(n).fill('gear')});

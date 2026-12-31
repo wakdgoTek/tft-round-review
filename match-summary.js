@@ -84,6 +84,19 @@ const MatchSummary = (() => {
     }
     return target;
   }
+  // A valid combat board can still lack a portrait. Only describe the
+  // recorded two-second guard, never assume a missing photo was scouting.
+  function portraitGuard(g,number) {
+    const slot=evidenceFrame(g,number);
+    const start=slot && g.frameTimes?.[slot];
+    if(!Number.isFinite(start))return '';
+    const recent=t=>Number.isFinite(t) && t>=0 && t>=start-2 && t<=start;
+    if(g.viewBreaks?.some(recent))
+      return '교전 직전에 시점이 바뀌어 사진을 보관하지 않았어요. 착용자가 불확실하면 미확인으로 남겨 두세요.';
+    if(g.compactShopFrames?.some(name=>recent(g.frameTimes[name])))
+      return '교전 직전에 상점이 접혀 있어 기물 사진을 제외했어요. 착용자가 불확실하면 미확인으로 남겨 두세요.';
+    return '';
+  }
   function result(g) {
     if(!g.review)return 'pending';
     if(g.stage && !combat(g))return 'other';
@@ -759,6 +772,6 @@ const MatchSummary = (() => {
     return page;
   }
   return {analyze,make,result,checks,duplicateLabels,reviewStart,evidenceFrame,frameWarnings,progress,turningPoints,changes,previousReview,streakHold,
-    opponentRecord,showOpponentRecord};
+    opponentRecord,showOpponentRecord,portraitGuard};
 })();
 if(typeof module!=='undefined')module.exports=MatchSummary;
