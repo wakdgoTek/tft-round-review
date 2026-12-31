@@ -29,12 +29,19 @@ const HexNoteCore = (() => {
       Math.abs(p.x-h.x)*observed.aspect<.006 && Math.abs(p.y-h.y)<.006).length===1;
   }
 
-  // A final-board supplement is useful in the editor, but cannot prove when
-  // it was equipped. Remove its slot, not its id: real copies can be stacked.
+  // Keep result-only and reconstructed icons in the editor. Drop their
+  // individual slots from combat evidence: real copies can be stacked.
   function combatLoadout(piece) {
-    if(!Number.isInteger(piece?.resultItemIndex) || !Array.isArray(piece.items))return piece;
-    const {resultItemIndex,...observed}=piece;
-    return {...observed,slotUnverified:true,items:piece.items.filter((_,i)=>i!==resultItemIndex)};
+    if(!Array.isArray(piece?.items) || (!Number.isInteger(piece.resultItemIndex) &&
+        !(Array.isArray(piece.recoveredItemIndices) && piece.recoveredItemIndices.length)))return piece;
+    const {resultItemIndex,recoveredItemIndices,...observed}=piece;
+    const excluded=new Set(Array.isArray(recoveredItemIndices)?recoveredItemIndices:[]);
+    if(Number.isInteger(resultItemIndex))excluded.add(resultItemIndex);
+    // If the glove itself is uncertain, its two rolls cannot become fixed
+    // equipment just because the glove was omitted from a combat draft.
+    const possibleRolls=piece.items.some((m,i)=>excluded.has(i) &&
+      /^DA_ThiefsGloves(Radiant)?$/.test(m?.id??m));
+    return {...observed,slotUnverified:true,items:possibleRolls?[]:piece.items.filter((_,i)=>!excluded.has(i))};
   }
 
   // Missing evidence must survive the round trip. null = unknown, [] = confirmed empty.

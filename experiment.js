@@ -226,12 +226,13 @@ const ExperimentView = (() => {
             }),
           );
           const items = el('div', '', 'xp-items');
-          if(u.slotUnverified)items.append(el('small','최종 결과에만 보인 장비를 뺐어요. 빈칸인지 확인해 주세요.','xp-warning'));
+          if(u.slotUnverified)items.append(el('small','교전 중 확인하지 못한 장비를 뺐어요. 남은 칸을 확인해 주세요.','xp-warning'));
           if (u.itemIds === null) {
             items.append(
               el('small', '장비 미확인', 'xp-warning'),
               action('장비 없음', () => {
                 u.itemIds = [];
+                delete u.slotUnverified;
                 render();
                 update();
               }),

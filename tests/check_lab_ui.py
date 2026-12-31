@@ -48,6 +48,35 @@ def check_equipment_confirmation(p):
     expect(confirm).to_be_visible()
     assert saved() == unit
     print('PASS imported result slot remains uncertain across autosave, confirmation and undo')
+    p.evaluate("""async()=>{
+      const roster=await (await fetch('/api/catalog')).json();
+      const team={coverage:'확인 가능',units:[{row:1,column:1,unitId:'DA_Sett19',stars:2,
+        items:['DA_BlueBuff','DA_Bloodthirster','DA_EdgeOfNight'],recoveredItemIndices:[1]}]};
+      await Lab.importReview({boards:{own:team,opponent:{coverage:'확인 가능',units:[]}},
+        catalogRevision:roster.dataRevision});
+    }""")
+    expect(p.locator('#lab-import')).to_contain_text('교전 중 확인하지 못한 장비')
+    expect(p.locator('#lab-import')).not_to_contain_text('최종 결과')
+    expect(confirm).to_be_visible()
+    assert saved() == unit
+    print('PASS reconstructed icon remains unconfirmed without a final-result label')
+    p.evaluate("""async()=>{
+      const sample=await (await fetch('/demo.json')).json();
+      const roster=await (await fetch('/api/catalog')).json();
+      const own={coverage:'확인 가능',units:[{row:1,column:1,unitId:'DA_Sett19',stars:2,
+        items:['DA_Bloodthirster'],recoveredItemIndices:[0]}]};
+      const opponent={coverage:'확인 가능',units:[{row:1,column:2,unitId:'DA_Sett19',stars:2,
+        items:['DA_BlueBuff']}]};
+      await ExperimentView.review({boards:{own,opponent},state:sample.state,
+        verdict:'패배',catalogRevision:roster.dataRevision});
+    }""")
+    equipment=p.locator('.xp-edit .xp-piece').first.locator('.xp-items')
+    expect(equipment).to_contain_text('교전 중 확인하지 못한 장비')
+    expect(equipment.get_by_role('button',name='피바라기 ×',exact=True)).to_have_count(0)
+    equipment.get_by_role('button',name='장비 없음',exact=True).click()
+    expect(equipment).to_contain_text('장비 없음')
+    expect(equipment.locator('.xp-warning')).to_have_count(0)
+    print('PASS cropped-only item stays unknown until the wearer is confirmed empty')
 
 
 def check_delayed_open(p):

@@ -554,14 +554,15 @@ test('a final-board third item belongs only to the verified wearer and intact ca
   assert.deepEqual(row,original);
 });
 
-test('result-only healing is shown but never drives a fight recommendation or simulation until equipped manually',()=>{
+for(const clue of [{fromResult:true,similarity:0},{recovered:true,similarity:.67}])
+test((clue.recovered?'reconstructed':'result-only')+' healing is visible but excluded from coaching and simulation until verified',()=>{
   const units=new Map(roster.units.map(u=>[u.id,u]));
   const own={team:0,x:.5,y:.518}, enemy={team:1,x:.5,y:.239};
   const pair=['DA_Deathblade','DA_InfinityEdge'],extra='DA_Bloodthirster';
   const observed={aspect:2,capture:1,points:[own,enemy],holders:[
     {...own,unitId:'DA_Varus19',items:[{id:'DA_RedBuff',similarity:.91}]},
     {...enemy,unitId:'DA_Draven19',items:[...pair.map(id=>({id,similarity:.91})),
-      {id:extra,fromResult:true,similarity:0}]}
+      {id:extra,...clue}]}
   ]};
   const row={gear:observed,confirmed:[1],bars:[1,1],teams:[[{id:'DA_Varus19'}],[{id:'DA_Draven19'}]]};
   const {anchors,lookup}=coach.boardAnchors(observed);
@@ -575,7 +576,12 @@ test('result-only healing is shown but never drives a fight recommendation or si
   }
   const inferred=read({});
   assert.deepEqual(inferred.shown,[...pair,extra]);
-  assert.deepEqual(inferred.plan,read({'1-2':true}).plan);
+  assert.doesNotMatch(inferred.plan.title,/회복 억제/);
+  assert.doesNotMatch(inferred.plan.proof,/피바라기/);
+  if(clue.recovered){
+    assert.deepEqual(read({'1-0':true,1:'DA_Draven19'}).draft,[pair[1]]);
+    assert.deepEqual(read({'load:1':{ids:null,unit:'DA_Draven19',stars:3}}).draft,pair);
+  }else assert.deepEqual(inferred.plan,read({'1-2':true}).plan);
   assert.equal(inferred.linked,2);
   assert.deepEqual(inferred.draft,pair);
   const manual=read({'load:1':{ids:[...pair,extra],unit:null,stars:null}});

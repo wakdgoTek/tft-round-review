@@ -1457,7 +1457,7 @@ const Lab = (() => {
     if(current?.slotUnverified && current.id===byId('lab-unit').value){
       const confirm=element('button','남은 칸 비어 있음','secondary');
       confirm.type='button';
-      confirm.title='최종 결과에만 나온 장비를 제외했어요. 교전 당시 빈칸이었다면 눌러 주세요.';
+      confirm.title='교전 중 확인하지 못한 장비를 제외했어요. 남은 칸이 모두 비어 있었다면 눌러 주세요.';
       confirm.onclick=()=>{
         if(pieceAt(selected)!==current)return;
         checkpoint();
@@ -1733,6 +1733,7 @@ const Lab = (() => {
     let laterSightings = 0;
     let rolledItems = 0;
     let unverifiedSlots = 0;
+    let onlyResultItems = true;
     const sameRevision = !!review.catalogRevision && !!catalogData &&
       HexNoteCore.matchesReview(HexNoteCore.version(catalogData,{}), review);
     for (const [team, key] of ['own', 'opponent'].entries()) {
@@ -1753,7 +1754,10 @@ const Lab = (() => {
         const loadout=HexNoteCore.combatLoadout(position);
         const observed=sameRevision?(loadout.items||[]).slice(0,3):[];
         const unverified=sameRevision && loadout.slotUnverified===true;
-        if(unverified)unverifiedSlots++;
+        if(unverified){
+          unverifiedSlots++;
+          if(!Number.isInteger(position.resultItemIndex) || position.recoveredItemIndices?.length)onlyResultItems=false;
+        }
         const items=Gear19.captureItems(observed);
         rolledItems+=observed.length-items.length;
         const badgeStars=!validStars&&[2,3].includes(position.badgeStars)?position.badgeStars:undefined;
@@ -1766,7 +1770,8 @@ const Lab = (() => {
       b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
     if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
     if(laterSightings)reminders.push('교전 시작 후에만 확인된 기물은 시작 배치에서 제외했어요.');
-    if(unverifiedSlots)reminders.push('최종 결과에만 나온 장비를 제외했어요. 기물을 선택해 남은 장비 칸을 확인해 주세요.');
+    if(unverifiedSlots)reminders.push((onlyResultItems?'최종 결과에만 나온':'교전 중 확인하지 못한')+
+      ' 장비를 제외했어요. 기물을 선택해 남은 장비 칸을 확인해 주세요.');
     if(rolledItems)reminders.push('도적의 장갑과 함께 보인 임시 장비 '+rolledItems+'개는 제외했습니다.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');

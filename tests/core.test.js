@@ -34,6 +34,21 @@ test('legacy unknown gear cannot be exported as unequipped and unobserved boards
   assert.deepEqual(C.toCells(draft()[0])[0].items,[]);
   u.itemNames=['장비'];assert.equal(C.toCells(draft()[0]),null);
 });
+test('reconstructed slots stay unverified, preserving real duplicates and never promoting possible glove rolls',()=>{
+  const captured={items:['DA_A','DA_B','DA_A'],recoveredItemIndices:[0]};
+  const clean=C.combatLoadout(captured);
+  assert.deepEqual(clean,{items:['DA_B','DA_A'],slotUnverified:true});
+  assert.deepEqual(C.combatLoadout(clean),clean);
+  assert.deepEqual(captured.items,['DA_A','DA_B','DA_A']);
+  for(const glove of ['DA_ThiefsGloves','DA_ThiefsGlovesRadiant']){
+    const ids=['DA_A',glove,'DA_B'];
+    for(const slots of [ids,ids.map(id=>({id}))]){
+      const rack={items:slots,recoveredItemIndices:[1]};
+      assert.deepEqual(C.combatLoadout(rack),{items:[],slotUnverified:true});
+      assert.deepEqual(C.combatLoadout({...rack,recoveredItemIndices:[2]}).items,slots.slice(0,2));
+    }
+  }
+});
 test('opening drafts exclude later sightings and their gear on both sides',()=>{
   const opening={row:1,column:4,unitId:piece.id,items:[...piece.items],stars:2,manualName:true};
   const later={...opening,unitId:'DA_Later',later:'opening-late',items:['DA_X']};

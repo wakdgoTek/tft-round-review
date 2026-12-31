@@ -267,7 +267,7 @@ const GearAdvice = (() => {
     const stable=holders.filter(h=>!hasGloves(h) && !h.unknownEquipment && h.items.length);
     const ours=stable.filter(h=>!h.team);
     const foes=stable.filter(h=>h.team);
-    const priority=!complete || holders.some(h=>h.manualGear || h.manualName) ? null : observed.priority;
+    const priority=!complete || holders.some(h=>h.manualGear || h.manualName || h.slotUnverified) ? null : observed.priority;
     const options=buildPlan(holders,items,priority);
     const mismatch=ours.some(h=>h.items.some(i=>assess(i,h)?.value<0));
     const plan=options.find(p=>p.key!=='M' || mismatch);
@@ -396,7 +396,8 @@ const GearAdvice = (() => {
     for (const [index,item] of h.items.entries()) {
       const row=element('div','','advice-effect');
       row.append(chip(item,isRoll(h,item)));
-      const reason=index===h.resultItemIndex?'최종 결과에서만 확인돼 교전 조언과 실험에서 제외했어요.':assess(item,h)?.why;
+      const reason=index===h.resultItemIndex?'최종 결과에서만 확인돼 교전 조언과 실험에서 제외했어요.':
+        h.recoveredItemIndices?.includes(index)?'가려진 아이콘을 추정했어요. 직접 확인하기 전에는 조언과 실험에서 제외해요.':assess(item,h)?.why;
       const copy=element('div');
       if (reason) copy.append(element('p',reason));
       const labels={armor:'방어력',magicResist:'마법 저항력',health:'체력',abilityPower:'주문력',attackDamage:'공격력',attackSpeed:'공격 속도',manaRegen:'마나 재생',critChance:'치명타 확률'};
@@ -826,14 +827,23 @@ const GearAdvice = (() => {
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : visible.map(m=>m.id);
-      const displayed=ids.map(id=>items.get(id)).filter(Boolean);
+      // Indices refer to visible catalogue entries, not the original order
+      // before exclusions. A name or star edit does not verify the gear.
+      const displayed=[], recoveredItemIndices=[];
+      ids.forEach((id,j)=>{
+        const item=items.get(id);
+        if(!item)return;
+        if(visible[j]?.recovered)recoveredItemIndices.push(displayed.length);
+        displayed.push(item);
+      });
       // resultItem validates that a supplement is always the final slot.
       const supplement=visible.at(-1);
       const resultItemIndex=supplement?.fromResult && items.get(supplement.id) ? displayed.length-1 : undefined;
       const opening=core.openingRack({...h,unit,manualName:!!changes[i],manualGear,manualStars},observed);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
         manualGear,manualStars,resultEligible,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
-        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:displayed,resultItemIndex});
+        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),
+        items:displayed,resultItemIndex,recoveredItemIndices:recoveredItemIndices.length?recoveredItemIndices:undefined});
     });
     return holders;
   }
@@ -1034,7 +1044,7 @@ const GearAdvice = (() => {
       const ranks=[h.badge,points[0].badge,spells[0]?.stars].filter(v=>v!=null && v!==0);
       if(ranks.some(v=>![1,2,3,4].includes(v) || v!==ranks[0]))return null;
       const ids=h.items.filter(m=>!m.id.startsWith('DA_Component_') &&
-        Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1 && !m.fromResult).map(m=>m.id);
+        Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1 && !m.fromResult && !m.recovered).map(m=>m.id);
       return {h,ids,rank:ranks[0]};
     }
     const other=rackAt(peer,ref), back=other?.h.comparison;
@@ -1259,7 +1269,7 @@ const GearAdvice = (() => {
         source?.onWearerEdits?.(units,items);
         source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence,rackHints:hints});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
-        const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h))?null:observed.priority;
+        const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h)||h.recoveredItemIndices?.length)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));

@@ -103,6 +103,8 @@ const ReviewBoard = (() => {
         }
         if(holder?.manualGear)piece.gearConfirmed=true;
         if(Number.isInteger(holder?.resultItemIndex))piece.resultItemIndex=holder.resultItemIndex;
+        if(holder?.recoveredItemIndices?.length && !holder.manualGear)
+          piece.recoveredItemIndices=[...holder.recoveredItemIndices];
         if(!pos){
           // An explicit empty loadout still belongs to its original rack.
           // Keep its control available for undo without assigning a hex.
@@ -304,8 +306,8 @@ const ReviewBoard = (() => {
     if([own,enemy].some(side=>side.some(u=>!u.unitId && u.items?.length) ||
         side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
     const verified=fullOpening(teams,views);
-    const threats=enemy.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
-    const focus=own.filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
+    const threats=enemy.map(core.combatLoadout).filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
+    const focus=own.map(core.combatLoadout).filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
     if(!threats.length || focus.length!==1)return verified?frontDrill(teams):'';
     const carry=focus[0];
     const lane=threats.filter(u=>Math.abs(u.column-carry.column)<=1);
@@ -819,6 +821,8 @@ const ReviewBoard = (() => {
       title.append(element('strong',u.name),element('small',titles[team]+' · '+position+' · 이 라운드만 수정'));
       if(Number.isInteger(u.resultItemIndex))title.append(element('small',
         (u.resultItemIndex+1)+'번은 최종 결과에서만 확인했어요. 장비를 수정하면 저장한 조합으로 실험해요.'));
+      if(u.recoveredItemIndices?.length)title.append(element('small',
+        u.recoveredItemIndices.map(i=>i+1).join(', ')+'번은 아이콘 추정이라 조언과 실험에서 뺐어요. 장비를 수정하면 저장한 조합을 사용해요.'));
       heading.append(title,button('닫기',close));
 
       const {items}=context;
@@ -1186,7 +1190,7 @@ const ReviewBoard = (() => {
           !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
         detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
       const known=(u.items||[]).map((id,i)=>(context?.items.get(id)?.name||id)+
-        (i===u.resultItemIndex?' (최종 결과만)':''));
+        (i===u.resultItemIndex?' (최종 결과만)':u.recoveredItemIndices?.includes(i)?' (아이콘 추정 · 실험 제외)':''));
       const names=u.itemNames?.length ? u.itemNames : known;
       const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
       detail.append(element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));

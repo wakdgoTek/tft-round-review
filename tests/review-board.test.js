@@ -386,6 +386,9 @@ test('coaching prioritizes unresolved racks and never moves a unit onto an occup
   const views=[{number:1,beforeMovement:true,view:'내 실제 교전'}];
   assert.match(practice(board),/시작 위치가 불확실/);
   assert.match(practice(board,views),/4칸으로/);
+  board[1].units[0].recoveredItemIndices=[1];
+  assert.doesNotMatch(practice(board,views),/4칸으로/);
+  delete board[1].units[0].recoveredItemIndices;
   board[1].units[0].later='opening-late';
   assert.doesNotMatch(practice(board,views),/칸으로/);
   board[1].units[0].unitId='';
