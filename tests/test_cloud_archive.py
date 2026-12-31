@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -1339,6 +1340,69 @@ class ArchiveTests(unittest.TestCase):
         self.rec._archive_review(match,new)
         self.assertEqual(self.v._receipt.slots,{'1','2'})
 
+    def check_primary_rack_promotion(self,pending):
+        match,_,new=self.alternate_packets()
+        old=deepcopy(dict(new,groups={'1':new['groups']['1']}))
+        self.v.transport=Mock(side_effect=TimeoutError() if pending else self.transport)
+        self.rec._archive_review(match,old)
+        queued=self.v.pending
+        retry_at=queued.retry_at if queued else None
+        for case in ('missing','name','icon','late','unrelated','invalid','confirmed'):
+            with self.subTest(case=case):
+                broken=deepcopy(new)
+                gear=broken['groups']['1']['gear']
+                enemy=gear['holders'][-1]
+                if case=='missing':
+                    gear['holders'].pop()
+                elif case=='name':
+                    enemy.pop('unitId')
+                elif case=='icon':
+                    enemy['items'].pop()
+                elif case=='late':
+                    enemy['items'][1]['later']=True
+                elif case=='unrelated':
+                    enemy['items'][0]['capture']=2
+                elif case=='invalid':
+                    gear['capture']=99
+                else:
+                    enemy['gearConfirmed']=True
+                self.rec._archive_review(match,broken)
+                self.assertEqual(self.v.transport.call_count,1)
+                if pending:
+                    self.assertIs(self.v.pending,queued)
+                    self.assertEqual(queued.retry_at,retry_at)
+                else:
+                    self.assertEqual(self.v.problem,ca.KEPT_BOARDS)
+        self.v.transport=self.transport
+        if pending:
+            self.v.action({'action':'retry'})
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],old['groups'])
+        # A later pass that restores all the evidence can add the new round.
+        self.rec._archive_review(match,new)
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],new['groups'])
+
+    def test_new_round_does_not_erase_saved_primary_equipment(self):
+        self.check_primary_rack_promotion(False)
+
+    def test_new_round_does_not_erase_queued_primary_equipment(self):
+        self.check_primary_rack_promotion(True)
+
+    def test_second_pass_can_correct_a_primary_from_a_different_view(self):
+        match,_,new=self.alternate_packets()
+        old=deepcopy(dict(new,groups={'1':new['groups']['1']}))
+        old['groups']['1']['gear']['capture']=3
+        match['groups'][0]['review']['perspectives'][2]['view']='정찰'
+        old['evidenceKey']=new['evidenceKey']=recognition_key(match)
+        self.rec._archive_review(match,old)
+        self.assertEqual(self.v._receipt.slots,{'1'})
+        new['groups']['1']['gear']['holders'].pop()
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v._receipt.slots,{'1','2'})
+
     def test_extra_round_cannot_drop_pending_alternate_rack(self):
         match,old,new=self.alternate_packets()
         self.v.transport=Mock(side_effect=TimeoutError())
@@ -2053,7 +2117,6 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(plan(),[0,2])
 
     def test_three_unidentified_rivals_can_use_a_known_allies_preview_slot(self):
-        from copy import deepcopy
         import json,zlib
         self.v.connect('a'*64)
         m=self.sample()
@@ -2468,7 +2531,6 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(other.unit_review(match['id']),{})
 
     def test_crop_budget_previews_unresolved_wearers_without_extra_decodes(self):
-        from copy import deepcopy
         self.v.connect('a'*64)
         m=self.sample()
         sample=m['groups'][0]
