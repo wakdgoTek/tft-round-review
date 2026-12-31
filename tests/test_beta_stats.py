@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import recordings
 import beta_stats
+import recognition_stats
 
 
 class BetaStats(unittest.TestCase):
@@ -136,6 +137,23 @@ class BetaStats(unittest.TestCase):
         counts,phases=beta_stats.metrics(self.match,self.results)
         self.assertEqual(counts[0],3)
         self.assertEqual(phases[1],[1,1,1,1,1,1,1,0,0])
+
+    def test_submicrosecond_clock_rounding_does_not_authorize_a_match(self):
+        started = datetime.fromisoformat(self.match['started']).timestamp()
+        for event in ('beta', 'recognition'):
+            with self.subTest(event=event), patch('beta_stats.threading.Thread') as thread:
+                def schedule(since):
+                    if event=='beta':
+                        self.rec.beta.since=since
+                        self.rec.beta.schedule(self.rec,'example',self.results)
+                    else:
+                        self.rec.share_since=since
+                        recognition_stats.schedule(self.rec,'example',self.results)
+                for since in (started+1, started, started-2**-22):
+                    schedule(since)
+                thread.assert_not_called()
+                schedule(started-.001)
+                thread.assert_called_once()
 
     def test_opt_in_new_games_only_and_revocation(self):
         rec=self.rec

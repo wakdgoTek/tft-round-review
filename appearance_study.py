@@ -5,9 +5,9 @@ import re
 
 def select(match, groups, data, paused):
     from beta_stats import independent_groups, opening_point
-    from recordings import combat_slot
+    from recordings import combat_slot, valid_opening_link
     from unit_evidence import verified_opening
-    from lineup_review import items_of
+    from lineup_review import markers
     from body_vision import holder
     if match.get('recoveredEnd') or not match.get('ended') or not match.get('inMemory'):
         return []
@@ -23,18 +23,28 @@ def select(match, groups, data, paused):
                 or not re.fullmatch('[2-9]-[12356]', str(stage))):
             continue
         slot = combat_slot(g, r['gear'].get('capture'))
-        if not slot or not verified_opening(g,slot):
+        if not slot or not valid_opening_link(g,r) or not verified_opening(g,slot):
             continue
-        for side,key,center,dim in ((0,'_bodies',0,720),(1,'_opponents',17,1287)):
-            for pose in r.get(key,()):
+        for side,field,center,dim in ((0,'_bodies',0,720),(1,'_opponents',17,1287)):
+            anchors = None
+            for pose in r.get(field,()):
                 if pose.side != side or not (.22 < pose.x < .78 and .07 < pose.y < .57):
                     continue
                 h = holder(r,pose)
                 if (not opening_point(h,r['gear']) or h.get('unitSource') not in ('결과 장비 대조','교전 장비·결과 대조')
-                        or any(item.get('fromResult') for item in h['items'])
+                        or h.get('manualGear') or h.get('manualName') or h.get('bannerOverlap')
+                        or any(not opening_point(item,r['gear']) or item.get('fromResult')
+                               or type(item.get('similarity')) not in (int,float)
+                               or not .76 <= item['similarity'] <= 1 for item in h['items'])
                         or h.get('unitId') not in known):
                     continue
-                finished = {k for k in items_of(h) if 'Component_' not in k}
+                # An icon row near a pose does not disambiguate two health
+                # bars or a conflicting name. Reuse the opening marker gate,
+                # once per side, only when a result-verified pose exists.
+                if anchors is None:
+                    anchors = {id(m.holder):m.items for m in markers(r,side)
+                               if m.holder is not None and not m.point.get('bannerOverlap')}
+                finished = {k for k in anchors.get(id(h),()) if 'Component_' not in k}
                 if len(finished)<2:
                     continue
                 vector = pose.features[center].tobytes()

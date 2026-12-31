@@ -32,7 +32,7 @@ def schedule(recorder, identifier, groups=None):
         match = recorder.match(identifier)
         if not match or match['status'] != 'complete' or match.get('autoPending'):
             return
-        if datetime.fromisoformat(match['started']).timestamp() <= since:
+        if not beta_stats.after_consent(datetime.fromisoformat(match['started']).timestamp(),since):
             return
         folder = recorder.root / identifier
         if groups is None and not (folder/'quality-counted').exists():

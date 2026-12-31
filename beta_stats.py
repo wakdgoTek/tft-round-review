@@ -14,6 +14,13 @@ EVENTS = ('capture', 'storage', 'interrupted', 'edit', 'no_frames', 'analysis')
 FRAME_FIELDS = ('frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks')
 
 
+def after_consent(started, since):
+    # Match timestamps are ISO datetimes with microsecond precision. On
+    # Windows the same clock tick read via time.time() may be a fraction of
+    # a microsecond earlier. An ambiguous boundary is not a new match.
+    return bool(since and started and since + 1e-6 < started <= time.time()+1)
+
+
 def independent_groups(groups, results):
     """Keep both copies for review, but neither may be an independent measurement."""
     # An unreadable label can still reuse a key. A number-only OCR flicker
@@ -52,14 +59,14 @@ def _opening(group, row):
     stage = state.get('stage') if isinstance(state,dict) else None
     if re.fullmatch('[1-9]-[1-9]',str(stage)) and stage!=group['stage']:
         return False
-    if not views and not any(k in group for k in FRAME_FIELDS):
+    if not views and not any(k in group for k in FRAME_FIELDS) and 'recoveredFrom' not in row:
         return True  # Older summaries had no camera metadata.
-    from recordings import combat_slot
+    from recordings import combat_slot, valid_opening_link
     number = gear.get('capture')
     breaks = group.get('viewBreaks',[])
     return (type(number) is int and isinstance(breaks,list) and isinstance(group.get('captureGaps',[]),list)
             and all(type(t) in (float,int) and 0 <= t < float('inf') for t in breaks)
-            and combat_slot(group,number) is not None)
+            and combat_slot(group,number) is not None and valid_opening_link(group,row))
 
 
 def opening_point(point, gear):
@@ -183,7 +190,7 @@ class Beta:
                 if not match or match.get('archived') or match['status']!='complete' or (not event and match.get('autoPending')):
                     return
                 started = datetime.fromisoformat(match['started']).timestamp()
-            if not started or started<=since or started>time.time()+1:
+            if not after_consent(started,since):
                 return
             version = VERSION.read_text(encoding='ascii').strip()
             if not re.fullmatch(r'\d{1,3}\.\d{1,3}\.\d{1,3}',version):
