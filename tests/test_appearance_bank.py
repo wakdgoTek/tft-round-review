@@ -206,6 +206,28 @@ class AppearanceTests(unittest.TestCase):
         self.assertIsNone(bank.decide(('A',.4,.2,.4,True),('B',True),p,set(),roster))
         self.assertIsNone(bank.decide(opinion,None,dict(p,suggestions=[dict(id='B')]),{'A'},roster))
 
+    def test_faint_third_slot_does_not_vote_for_or_erase_a_clear_visual_wearer(self):
+        for case in ('first','middle','last','weak','roll','component','result','peer','disagree','ambiguous'):
+            with self.subTest(case=case):
+                _,b,r=fixture()
+                rack=b['groups']['2']['gear']['holders'][0]
+                seen=rack['items']
+                if case=='weak': seen[0]['similarity']=.70
+                if case=='component': seen[0]['id']='DA_Component_Bow'
+                if case=='result': seen[0]['fromResult']=True
+                hidden=dict(id='DA_ThiefsGloves' if case=='roll' else 'a',similarity=.71,recovered=True)
+                seen.insert({'first':0,'middle':1}.get(case,2),hidden)
+                before=[dict(m) for m in seen]
+                pred=('B',.51,.31,.15 if case=='ambiguous' else .5,case!='disagree')
+                peer=('B',True) if case=='peer' else None
+                views={'2':[(1,.4,.11,np.zeros((80,76,3),np.uint8))]}
+                with patch.object(bank,'load',return_value=[(['A','B'],[])]*2), \
+                     patch.object(bank,'classify',return_value=[pred]), \
+                     patch.object(bank,'compare',return_value=[peer]):
+                    bank.complete(b,views,{},r,lambda:False)
+                self.assertEqual(rack['items'],before)
+                self.assertEqual(rack.get('unitId'),'B' if case in ('first','middle','last') else None)
+
     def test_add_only_one_missing_wearer_and_never_overwrite(self):
         _,b,r = fixture()
         row=b['groups']['2']

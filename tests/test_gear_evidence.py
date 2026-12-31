@@ -146,16 +146,59 @@ class GearTest(unittest.TestCase):
         self.assertIsNone(gear.inspect(image, {'set': season+1, 'dataVersion': version}, 2))
         self.assertTrue(set(keys).issubset(items))
 
-    def test_two_clear_anchors_can_rescue_a_faint_trailing_icon(self):
-        _, _, keys, matrix, _ = gear._index()
+    @staticmethod
+    def three_icons(ids, weak=None):
         features = json.loads(Path(gear.__file__).with_name('item-signatures.json').read_bytes())['features']
-        ids = ['DA_Component_TearOfTheGoddess', 'DA_GuinsoosRageblade', 'DA_Bard19_UniqueItem']
         image = np.zeros((100, 200, 3), dtype=np.uint8)
         for j, uid in enumerate(ids):
             icon = np.frombuffer(base64.b64decode(features[uid]), np.uint8).reshape(8, 8, 3)
             x = 69 + 20*j
             image[58:74, x:x+16] = icon.repeat(2, axis=0).repeat(2, axis=1)
-        image[58:60, 109:125] = 170
+            if j == weak:
+                image[58:60, x:x+16] = 170
+        return image
+
+    def test_weak_icon_provenance_stays_on_the_recovered_slot(self):
+        _, _, keys, matrix, _ = gear._index()
+        for weak in (0, 1, 2):
+            with self.subTest(weak=weak):
+                ids = ['DA_GuinsoosRageblade', 'DA_HandOfJustice']
+                ids.insert(weak, 'DA_Bard19_UniqueItem')
+                clear = gear._icons(self.three_icons(ids), 100, 50, keys, matrix, bridge=True)
+                self.assertEqual([m['id'] for m in clear], ids)
+                self.assertFalse(any('recovered' in m for m in clear))
+                faint = self.three_icons(ids, weak)
+                resolved = gear._icons(faint, 100, 50, keys, matrix, bridge=True)
+                self.assertEqual([m['id'] for m in resolved], ids)
+                self.assertEqual([i for i,m in enumerate(resolved) if m.get('recovered')], [weak])
+                self.assertEqual([m for m in resolved if not m.get('recovered')],
+                                 [m for i,m in enumerate(clear) if i != weak])
+                if weak == 0:
+                    self.assertEqual(gear._icons(faint, 100, 50, keys, matrix), resolved)
+
+    def test_bridge_does_not_mistake_the_second_copy_for_a_direct_read(self):
+        _, version, keys, matrix, _ = gear._index()
+        ids = ['DA_HandOfJustice', 'DA_Bard19_UniqueItem', 'DA_Bard19_UniqueItem']
+        for weak in (1, 2):
+            with self.subTest(weak=weak):
+                rack = self.three_icons(ids, weak)
+                direct = gear._icons(rack, 100, 50, keys, matrix)
+                self.assertEqual([m['id'] for m in direct], ids[:2])
+                pixels = np.zeros((804,1428,3), dtype=np.uint8)
+                pixels[70:170,614:814] = rack[:,:,::-1]
+                holder = dict(team=1, x=.5, y=120/804, items=direct)
+                info = dict(version=version,holders=[holder])
+                with patch.object(gear,'_extra_markers',return_value=[]):
+                    gear.recover_opponents(Image.fromarray(pixels), info, [(714,120)])
+                self.assertEqual(holder['items'][:2], direct)
+                self.assertEqual([m['id'] for m in holder['items']], ids)
+                self.assertTrue(holder['items'][2].get('recovered'))
+                self.assertLess(holder['items'][2]['similarity'],direct[1]['similarity'])
+
+    def test_two_clear_anchors_can_rescue_a_faint_trailing_icon(self):
+        _, _, keys, matrix, _ = gear._index()
+        ids = ['DA_Component_TearOfTheGoddess', 'DA_GuinsoosRageblade', 'DA_Bard19_UniqueItem']
+        image = self.three_icons(ids, 2)
         first = gear._icons(image, 100, 50, keys, matrix)
         self.assertEqual([m['id'] for m in first], ids[:2])
         resolved = gear._icons(image, 100, 50, keys, matrix, bridge=True)

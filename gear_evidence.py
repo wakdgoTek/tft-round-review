@@ -53,13 +53,13 @@ def _icons(img, x, y, keys, matrix, *, bridge=False):
             break
         dy, dx = divmod(int(index), width)
         dx -= 37
-        if not 2 <= dy <= 8 or any(abs(dx-a) < 15 for a, _, _, _ in matches):
+        if not 2 <= dy <= 8 or any(abs(dx-m[0]) < 15 for m in matches):
             continue
         first, second = np.argsort(-scores[index])[:2]
         margin = best[index] - scores[index, second]
         if margin < (.04 if best[index] >= .90 else .065):
             continue
-        matches.append((dx, dy, keys[first], round(float(best[index]), 2)))
+        matches.append((dx, dy, keys[first], round(float(best[index]), 2), False))
         if len(matches) == 3:
             break
     if not matches:
@@ -82,7 +82,7 @@ def _icons(img, x, y, keys, matrix, *, bridge=False):
                 core = _features(matrix.T.reshape(-1,8,8,3)[:,1:-1,1:-1], minimum=1e-6)
                 match = cv2.gemm(centers,core.T,1,None,0).max(axis=0)
                 if match[first] >= .81 and (match.max()-match[first]) < .015:
-                    matches.append((int(dx+c-39),int(dy+r-1),keys[first],round(value,2)))
+                    matches.append((int(dx+c-39),int(dy+r-1),keys[first],round(value,2),True))
         gap = right[0]-left[0]
         trailing = 18 <= gap <= 21
         if (bridge and (37 <= gap <= 41 or trailing) and abs(left[1]-right[1]) <= 1
@@ -101,10 +101,17 @@ def _icons(img, x, y, keys, matrix, *, bridge=False):
                 inner = cv2.gemm(core, refs.T, 1, None, 0).max(axis=0)
                 if (inner[a] >= (.76 if trailing else .74)
                         and inner[a]-np.partition(inner, -2)[-2] >= (.14 if trailing else .08)):
-                    matches.append((col-37, row, keys[a], round(float(full[a]), 2)))
+                    matches.append((col-37, row, keys[a], round(float(full[a]), 2), True))
     # Slots move with the bar, but their spacing and baseline are fixed.
-    return [dict(id=key, similarity=score) for dx, dy, key, score in sorted(matches)
-            if abs(dy-matches[0][1]) <= 2 and min(abs(abs(dx-matches[0][0])-n) for n in (0, 19, 39)) <= 3]
+    result = []
+    for dx, dy, key, score, recovered in sorted(matches):
+        if abs(dy-matches[0][1]) > 2 or min(abs(abs(dx-matches[0][0])-n) for n in (0, 19, 39)) > 3:
+            continue
+        item = dict(id=key, similarity=score)
+        if recovered:
+            item['recovered'] = True
+        result.append(item)
+    return result
 
 
 def inspect(image, data, number, *, bars=None):
@@ -284,9 +291,16 @@ def recover_opponents(image, gear, markers):
                 continue
             existing = [m['id'] for m in h['items']]
             if [m['id'] for m in expanded[:2]] == existing:
-                h['items'] = h['items'] + [expanded[2]]
+                extra = expanded[2]
             elif [expanded[i]['id'] for i in (0, 2)] == existing:
-                h['items'] = h['items'] + [expanded[1]]
+                extra = expanded[1]
+            else:
+                continue
+            # Two copies can share an ID. Append the weak observation, not
+            # a second copy of the direct match already in the saved slots.
+            if [m['id'] for m in expanded if not m.get('recovered')] == existing:
+                extra = next(m for m in expanded if m.get('recovered'))
+            h['items'] = h['items'] + [extra]
     for h in gear['holders']:
         if len(h['items']) in (1, 2) and not h.get('frame'):
             extra = complete_rack(bgr, round(h['x']*width), round(h['y']*804),

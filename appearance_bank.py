@@ -11,6 +11,7 @@ import numpy as np
 MODEL = Path(__file__).with_name('appearance-weights.json')
 WIDTHS = (2304,300)
 LIMIT = 96
+RACK_VISUAL = '장비 착용 기물 윤곽·색상 추정'
 
 
 def features(rgb):
@@ -137,7 +138,7 @@ def decide(prediction,peer,point,known,roster,context=None,*,equipped=False):
     # with a clear silhouette, compatible lane and no competing witness.
     if (equipped and agree and shape>=.40 and colour>=.08 and gap>=.35
             and not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
-        return uid,'장비 착용 기물 윤곽·색상 추정'
+        return uid,RACK_VISUAL
     if (not equipped and agree and shape>=.50 and colour>=.10 and gap>=.42 and
             not peer and (not context or uid in context) and fits(uid,lane(point),roster)):
         return uid,'기물 윤곽·색상 일치 추정'
@@ -194,6 +195,16 @@ def trait_witness(row,point,prediction,peer,used,context,roster):
                     sum(t in (unit.get('traits') or ()) for unit in roster.values())==1 for t in traits))
 
 
+def _clear_pair(rack):
+    """A faint third icon cannot vote for a wearer or invalidate two clear slots."""
+    items = rack['items']
+    seen = [m for m in items if not m.get('recovered')]
+    return (len(items)==3 and len(seen)==2 and
+            not any(m.get('fromResult') or m.get('frame') or m.get('later') for m in items) and
+            all(type(m.get('similarity')) in (int,float) and .82<=m['similarity']<=1
+                and 'Component_' not in m['id'] for m in seen))
+
+
 def _proposals(groups,textures,roster,banks,paused,context):
     from local_parts import landmarks
     from formation_evidence import used_names
@@ -225,7 +236,8 @@ def _proposals(groups,textures,roster,banks,paused,context):
                     name = next(iter(names))
                     if name in roster:
                         refs.append((key,name,pixels,p))
-                elif not rack or not any(m.get('recovered') or m['id'] in GLOVES for m in rack['items']):
+                elif not rack or (not any(m['id'] in GLOVES for m in rack['items']) and
+                                  (not any(m.get('recovered') for m in rack['items']) or _clear_pair(rack))):
                     targets.append((key,p,rack,known,used,mid,pixels))
         if not targets:
             continue
@@ -255,6 +267,11 @@ def _proposals(groups,textures,roster,banks,paused,context):
                 return {}
             evidence = context.get(key,{}).get((side,p['x'],p['y']))
             row = groups[key]
+            # With a reconstructed slot, require the two independent visual
+            # heads to agree without help from an item or a repeated pose.
+            uncertain = rack and any(m.get('recovered') for m in rack['items'])
+            if uncertain and (peer or pred[0] in used or not pred[4]):
+                continue
             if pred[0] in used:
                 refs_here = witnesses[key,pred[0]]
                 if (len(refs_here)==1 and side not in row.get('confirmed',())
@@ -262,6 +279,8 @@ def _proposals(groups,textures,roster,banks,paused,context):
                     pending[key,side,pred[0]].append((p,rack,'두 기물의 개별 외형·위치 대조 추정'))
                     continue
             vote = decide(pred,peer,p,known,roster,evidence,equipped=bool(rack))
+            if uncertain and vote and vote[1]!=RACK_VISUAL:
+                continue
             if not vote and side==0 and not rack and trait_witness(row,p,pred,peer,used,evidence,roster):
                 vote = pred[0],'고유 특성·다른 교전 외형 대조 추정'
             if not vote:
