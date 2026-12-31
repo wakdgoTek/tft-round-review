@@ -53,6 +53,49 @@ def result(m, b, key='1'):
 
 
 class OpeningLinks(unittest.TestCase):
+    def test_rematch_requires_direct_icons_on_both_wearers_and_witnesses(self):
+        for stage in ('1', '2'):
+            for index in (0, 1):
+                for field, flags, valid in (
+                    ('icon', dict(capture=1, opening=True), True),
+                    ('icon', dict(capture=2), False),
+                    ('icon', dict(frame='last'), False),
+                    ('icon', dict(later=True), False),
+                    ('icon', dict(opening=False), False),
+                    ('icon', dict(similarity=True), False),
+                    ('icon', dict(similarity=1.02), False),
+                    ('holder', dict(manualName=True), False),
+                    ('holder', dict(gearConfirmed=True), False),
+                    ('holder', dict(manualGear=True), False),
+                ):
+                    with self.subTest(stage=stage, holder=index, flags=flags):
+                        m, b = sample()
+                        rack = b['groups'][stage]['gear']['holders'][index]
+                        (rack if field == 'holder' else rack['items'][-1]).update(flags)
+                        before = deepcopy(b)
+                        self.assertEqual(result(m, b), 'A' if valid else None)
+                        self.assertEqual(b, before)
+
+    def test_two_copies_are_not_two_distinct_completed_items(self):
+        m, b = sample()
+        rack, peer = b['groups']['2']['gear']['holders']
+        rack['items'] = inventory('a', 'a')
+        self.assertIsNone(result(m, b))
+        rack['items'] = inventory('a', 'a', 'b')
+        self.assertEqual(result(m, b), 'A')
+        peer['items'] = inventory('DA_Component_Vest', 'c', 'c')
+        self.assertIsNone(result(m, b))
+
+    def test_untrusted_competing_rack_can_still_veto_a_rematch(self):
+        m, b = sample()
+        gear = b['groups']['2']['gear']
+        other = dict(gear['points'][2], items=inventory('a'))
+        other['items'][0]['later'] = True
+        gear['holders'].append(other)
+        self.assertIsNone(result(m, b))
+        other['items'][0]['id'] = 'unrelated'
+        self.assertEqual(result(m, b), 'A')
+
     def test_growing_build_retains_saved_and_fresh_owners(self):
         m, b = sample()
         old = deepcopy(b)
@@ -132,6 +175,14 @@ class OpeningLinks(unittest.TestCase):
         last['gear']['points'][1]['x'] = last['gear']['holders'][1]['x'] = .36
         last['gear']['holders'][0]['items'][0]['similarity'] = .77
         last['teams'][1] = [cast('B'), cast('C')]
+        self.assertEqual(result(m, b), 'A')
+        moved = first['gear']['holders'][1]
+        moved['items'][0]['capture'] = 2
+        self.assertIsNone(result(m, b))
+        moved['items'][0]['capture'] = 1
+        moved['manualGear'] = True
+        self.assertIsNone(result(m, b))
+        del moved['manualGear']
         self.assertEqual(result(m, b), 'A')
         last['teams'][1].pop()
         self.assertIsNone(result(m, b))

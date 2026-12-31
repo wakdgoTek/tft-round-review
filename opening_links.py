@@ -18,10 +18,7 @@ def opening_estimate(source):
 
 
 def _visible(slot, minimum=.8):
-    # items_of already excludes recovered icons and random gloves.
-    return (bool(slot.items) and not slot.holder.get('manualGear')
-            and all(not m.get('fromResult') and m.get('similarity', 0) >= minimum
-                    for m in slot.holder['items']))
+    return slot.direct_score >= minimum
 
 
 def _mutual(a, b, s, t):

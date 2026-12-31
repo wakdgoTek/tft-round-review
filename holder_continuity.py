@@ -132,8 +132,7 @@ def _shared_partner(refs, others, names, aspect):
 
 def _completed(s):
     """Trust on-screen permanent icons only, including duplicate completed items."""
-    if (not s.items or any(m.get('fromResult') or m.get('similarity', 0) < .8
-                           for m in s.holder['items'])):
+    if s.direct_score < .8:
         return Counter()
     return Counter(k for k in s.items if 'Component_' not in k)
 

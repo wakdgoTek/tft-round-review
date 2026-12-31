@@ -17,6 +17,7 @@ class Marker:
     items: tuple
     hints: set
     rank: int | None
+    direct_score: float
 
     def near(self, other, aspect):
         return (abs(self.point['x'] - other.point['x']) * aspect < .022
@@ -25,7 +26,8 @@ class Marker:
 
 def items_of(holder):
     items = holder.get('items', []) if holder else []
-    if any(m['id'] in GLOVES or m.get('recovered') or m.get('similarity', 0) < .76 for m in items):
+    if any(m['id'] in GLOVES or m.get('recovered') or type(m.get('similarity')) not in (float,int)
+           or not .76 <= m['similarity'] <= 1 for m in items):
         return ()
     return tuple(sorted(m['id'] for m in items))
 
@@ -36,6 +38,15 @@ def _opening_part(part, gear):
     number = part.get('capture')
     return (not part.get('frame') and not part.get('later') and part.get('opening') is not False
             and (number is None or (type(number) is int and number > 0 and number == gear.get('capture'))))
+
+
+def _direct_score(holder, gear):
+    # Called only for nonempty strips accepted by items_of. Keep the raw
+    # inventory for rejecting ties, even if it cannot support a new name.
+    if (holder.get('manualGear') or holder.get('gearConfirmed') or holder.get('manualName')
+            or any(m.get('fromResult') or not _opening_part(m,gear) for m in holder['items'])):
+        return 0
+    return min(m['similarity'] for m in holder['items'])
 
 
 def markers(row, side):
@@ -69,8 +80,10 @@ def markers(row, side):
         if i in ambiguous or len(hits)>1 or len(names)>1 or sum(same(q,p) for q in points)!=1:
             continue
         rack = hits[0] if hits else None
-        result.append(Marker(p, rack, next(iter(names),None), items_of(rack),
-                             {s['id'] for s in p.get('suggestions',())}, p.get('badge')))
+        items = items_of(rack)
+        result.append(Marker(p, rack, next(iter(names),None), items,
+                             {s['id'] for s in p.get('suggestions',())}, p.get('badge'),
+                             _direct_score(rack, gear) if items else 0))
     return result
 
 
@@ -91,21 +104,13 @@ def order(row):
 
 
 def compare_rack(slot, row, rows, snapshots):
-    def observed(s, gear):
-        # Only this three-item comparison needs every icon to be direct.
-        # Other rules can still use a verified pair and independent evidence.
-        h = s.holder
-        return (not (h.get('manualGear') or h.get('gearConfirmed') or h.get('manualName'))
-                and all(_opening_part(m,gear) and not m.get('fromResult') and not m.get('recovered')
-                        and type(m.get('similarity')) in (int,float) and .76 <= m['similarity'] <= 1
-                        for m in h['items']))
     ref = (slot.holder or {}).get('comparison') or {}
     if (len(slot.items)!=3 or len(set(slot.items))!=3 or ref.get('sharedItems')!=3
-            or any('Component_' in item for item in slot.items) or not observed(slot,row['gear'])):
+            or any('Component_' in item for item in slot.items) or not slot.direct_score):
         return
     hits = [s for i,r in enumerate(rows) if r['index']==ref.get('index') and r['stage']==ref.get('stage')
             and r is not row and r['gear']['capture']==ref.get('capture')
-            for s in snapshots[i] if s.name and s.items==slot.items and observed(s,r['gear'])
+            for s in snapshots[i] if s.name and s.items==slot.items and s.direct_score
             and slot.near(s,row['gear']['aspect'])
             and abs(ref['x']-s.point['x'])<.003 and abs(ref['y']-s.point['y'])<.006]
     if len(hits)==1 and {s.name for cells in snapshots for s in cells if s.items==slot.items and s.name}=={hits[0].name}:
