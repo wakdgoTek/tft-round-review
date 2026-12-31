@@ -192,6 +192,7 @@ def exchange(path, token='', payload=None, headers=None):
 
 def _crop_targets(gear, row, team):
     """Rank original points, never delayed or reconstructed positions."""
+    from gear_evidence import permanent
     points = gear.get('points', ())
     aspect = gear.get('aspect', 1.78)
     if type(aspect) not in (int,float) or not 1.25 <= aspect <= 3.75:
@@ -215,9 +216,13 @@ def _crop_targets(gear, row, team):
         h = racks[0] if racks else {}
         named = h.get('unitId') or any(same(v) and v.get('id')
                   for key in ('bodyMatches','positionMatches') for v in row.get(key, ()))
-        items = min(3, len(h.get('items', ())))
+        # Match the review navigator. A glove with two temporary rolls
+        # contributes one fixed slot. Actual repeated items still count.
+        icons = [item for item in h.get('items', ()) if isinstance(item,dict) and item.get('id')]
+        items = min(3, sum(not (item.get('recovered') or item.get('fromResult'))
+                           for item in permanent(icons)))
         # Preserve a useful image where a correction would otherwise be blind.
-        priority = (4 if not named else 0) + items
+        priority = (4 if not named else 0) + (items or (.5 if icons else 0))
         # The opening reader already detected the combat banner. Prefer a
         # visible unknown over obscured sprites, without decoding or sending
         # another image. A covered unknown still outranks a named unit.
@@ -290,11 +295,31 @@ def crop_plan(match, units, paused):
                            for team, score, _, _ in choices)
             # Visible unknown wearers need a portrait more than a fully
             # identified opponent paired with an equipped ally. Keep the
-            # same six decodes and one original point per side.
+            # same six decodes. Among otherwise similar rounds, keep a
+            # missing allied wearer ahead of a pair of empty bars.
             if any(team == 1 and score >= 5 for team, score, _, _ in choices):
                 priority += 20
+            if any(team == 0 and score >= 5 for team, score, _, _ in choices):
+                priority += 6
             ranked.append((-priority, pos, g['index'], slot, choices))
-    return sorted(sorted(ranked)[:6], key=lambda choice:choice[1])
+    selected = sorted(sorted(ranked)[:6], key=lambda choice:choice[1])
+    # Exchange an already named portrait for a third visible enemy wearer
+    # in another selected frame. Never sacrifice an unknown, open another
+    # frame, or increase the number of photos for the selected rounds.
+    for _, _, index, _, picks in selected:
+        if len(picks)!=2 or not all(t==1 and score>=5 for t,score,_,_ in picks):
+            continue
+        row=units['groups'][str(index)]
+        choices=_crop_targets(row['gear'],row,1)
+        if len(choices)<3 or choices[2][0]<5:
+            continue
+        donors=[(score,pos,j,other) for _,pos,_,_,other in selected if len(other)==2
+                for j,(_,score,_,_) in enumerate(other) if score<=3]
+        if donors:
+            _,_,j,other=min(donors,key=lambda d:d[:3])
+            other.pop(j)
+            picks.append((1,*choices[2]))
+    return selected
 
 
 def samples(match,units,folder,paused):
@@ -343,7 +368,17 @@ def encode(match,units,catalog,crops):
         boards['dictionary']=dictionary(catalog)
     # Clean structured reports before attaching the strictly bounded JPEG samples.
     packet=clean({'record':record,'boards':boards})
-    packet['samples']=crops
+    # Earlier clients reject an entire side with more than two previews.
+    # Keep their original two rows intact within the same packet and cap.
+    packet['samples']=[]
+    counts={}
+    for sample in crops[:12]:
+        side=tuple(sample[:2])
+        counts[side]=counts.get(side,0)+1
+        if counts[side]<=2:
+            packet['samples'].append(sample)
+        elif counts[side]==3 and side[1]==1:
+            packet.setdefault('thirdWearers',[]).append(sample)
     payload=json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
     if len(payload)>DECODE_LIMIT:
         raise StorageError(TOO_LARGE)
@@ -386,6 +421,15 @@ def decode(raw,ident):
     result=json.loads(value)
     if result['record']['id']!=ident or not result['record'].get('archived'):
         raise StorageError('경기 정보가 일치하지 않아요.')
+    extras=result.pop('thirdWearers',None)
+    previews=result.get('samples')
+    if isinstance(extras,list) and isinstance(previews,list):
+        for extra in extras[:6]:
+            if len(previews)>=12:
+                break
+            if (isinstance(extra,list) and len(extra)==4 and extra[1]==1
+                    and sum(isinstance(p,list) and p[:2]==extra[:2] for p in previews)==2):
+                previews.append(extra)
     return result
 
 

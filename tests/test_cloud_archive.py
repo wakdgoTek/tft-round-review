@@ -2006,6 +2006,43 @@ class ArchiveTests(unittest.TestCase):
         del gear['holders'][2]['unitId']
         self.assertEqual(plan(),[0,2])
 
+    def test_three_unidentified_rivals_can_use_a_known_allies_preview_slot(self):
+        from copy import deepcopy
+        import json,zlib
+        self.v.connect('a'*64)
+        m=self.sample()
+        enemy=[dict(x=x,y=.19,team=1) for x in (.40,.49,.58)]
+        ally=dict(x=.54,y=.43,team=0)
+        def row(points):
+            return dict(gear=dict(capture=1,aspect=2,points=points,holders=[
+                dict(p,items=[dict(id='bow')]) for p in points]))
+        m['groups']=[dict(deepcopy(m['groups'][0]),index=i,stage='3-'+str(i)) for i in (1,2)]
+        a,b=row(enemy),row([enemy[0],ally])
+        b['gear']['holders'][1]['unitId']='known'
+        units=dict(groups={'1':a,'2':b})
+        def plan():
+            with patch('recordings.combat_slot',return_value='opening'),patch('unit_evidence.verified_opening',return_value=True):
+                return [[v[2] for v in entry[-1]] for entry in ca.crop_plan(m,units,lambda:False)]
+        self.assertEqual(plan(),[[0,1,2],[0]])
+        crops=[[1,1,'/9j/AAAA',i] for i in range(3)]+[[2,1,'/9j/BBBB',0]]
+        encoded=ca.encode(m,units,None,crops)
+        legacy=json.loads(zlib.decompress(encoded))['samples']
+        self.assertEqual(legacy,crops[:2]+crops[-1:])
+        self.assertCountEqual(ca.decode(encoded,m['id'])['samples'],crops)
+        del b['gear']['holders'][1]['unitId']
+        self.assertEqual(plan(),[[0,1],[0,1]])
+        b['gear']['holders'][1]['unitId']='known'
+        enemy[2]['bannerOverlap']=True
+        self.assertEqual(plan(),[[0,1],[0,1]])
+
+    def test_preview_ranks_fixed_items_ahead_of_glove_rolls_and_uncertain_icons(self):
+        points=[dict(team=1,x=x,y=.19) for x in (.4,.48,.57)]
+        gear=dict(capture=1,aspect=2,points=points,holders=[
+            dict(points[0],items=[dict(id='bow'),dict(id='DA_ThiefsGloves'),dict(id='vest')]),
+            dict(points[1],items=[dict(id='rod'),dict(id='tear',recovered=True),dict(id='vest',fromResult=True)]),
+            dict(points[2],items=[dict(id='bow'),dict(id='bow')])])
+        self.assertEqual(ca._crop_target(gear,{},1)[1],2)
+
     def test_small_crops_only_for_eligible_views(self):
         self.v.connect('a'*64)
         m=self.sample()

@@ -42,6 +42,16 @@ test('two unresolved wearers on the same side keep separate original photos',()=
     assert.equal(savedPortrait(rows,1,rack,points,1),null);
   }
 });
+test('three wearer photos stay on distinct markers within a single round',()=>{
+  const {savedPortrait}=require('../review-board.js');
+  const points=[.4,.5,.6].map(x=>({x,y:.21,team:1}));
+  const rows=['AAAA','BBBB','CCCC'].map((img,i)=>[7,1,'/9j/'+img,i]);
+  const read=(i,r)=>savedPortrait(r,1,{point:points[i]},points,1);
+  for(const i of [0,1,2])assert.equal(read(i,[...rows].reverse()),'data:image/jpeg;base64,'+rows[i][2]);
+  for(const other of [rows[0],rows[2].slice(0,3),[9,1,'/9j/CCCC',2],[7,1,'/9j/CCCC',-1]])
+    assert.equal(read(1,[rows[0],rows[1],other]),null);
+  assert.equal(read(1,[...rows,rows[0]]),null);
+});
 test('pending checks prioritize wearers across both boards and respect manual skips',()=>{
   const {pendingChecks}=require('../review-board.js');
   const p=(col,n=0)=>({column:col,row:1,items:Array(n).fill('gear')});

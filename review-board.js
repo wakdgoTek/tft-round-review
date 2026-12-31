@@ -160,13 +160,14 @@ const ReviewBoard = (() => {
     if(![0,1].includes(team)||!u?.point||!core.openingPoint(u,{capture})||
        !Array.isArray(points)||!Array.isArray(crops))return null;
     const rows=crops.filter(row=>Array.isArray(row)&&row[1]===team);
-    if(!rows.length||rows.length>2||!Number.isSafeInteger(rows[0][0])||rows[0][0]<1)return null;
+    if(!rows.length||rows.length>(team===1?3:2)||!Number.isSafeInteger(rows[0][0])||rows[0][0]<1)return null;
     const eligible=p=>p?.team===team && Number.isFinite(p.x) && Number.isFinite(p.y)
       && p.x>.30 && p.x<.70 && p.y>.07 && p.y<.57;
     // A legacy photo has no ordinal. Never advance it to the next eligible
     // point when the original marker is invalid, missing or ambiguous.
-    if(rows.length===2 && (rows[0][0]!==rows[1][0] || rows.some(r=>r.length!==4)
-        || rows[0][3]===rows[1][3]))return null;
+    if(rows.length>1 && (rows.some(r=>r[0]!==rows[0][0] || r.length!==4 ||
+        !Number.isSafeInteger(r[3]) || r[3]<0 || r[3]>=points.length)
+        || new Set(rows.map(r=>r[3])).size!==rows.length))return null;
     for(const row of rows){
       const point=row.length===3 ? points.find(eligible) :
         row.length===4 && Number.isInteger(row[3]) && row[3]>=0 ? points[row[3]] : null;
