@@ -2037,6 +2037,61 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(len(other.match(match['id'])['groups']),9)
         self.assertEqual(ca.decode(self.db[match['id']][1],match['id'])['boards']['groups'],rows)
 
+    def test_restored_alternate_requires_the_original_opening_and_an_unbroken_view(self):
+        import lineup_review
+        self.v.connect('a'*64)
+        match=self.sample()
+        first=match['groups'][0]
+        slots=['opening','both-bars','opening-alt']
+        carrier=dict(team=1,x=.48,y=.21,unitId='A',items=[
+            dict(id='DA_ThiefsGloves',similarity=.96),dict(id='rod',recovered=True),dict(id='bow',fromResult=True)])
+        rows={}
+        match['groups']=[]
+        for i in range(1,10):
+            views=[dict(number=n,view='내 실제 교전') for n in (1,2,3)]
+            report=dict(first['review'],perspectives=views)
+            group=dict(first,index=i,review=report,frames=slots,reviewFrames=slots,
+                       frameTimes=dict(zip(slots,[1,2,3])))
+            gear=dict(capture=3,holders=[carrier],points=[dict(team=1,x=.48,y=.21)])
+            row=dict(index=i,stage=first['stage'],gear=gear,recoveredFrom=1)
+            if i==2: views[1]['view']='정찰'
+            if i==3: group['viewBreaks']=[1.5]
+            if i==4: row['recoveredFrom']=2
+            if i==5: row['recoveredFrom']=True
+            if i==6: group['frameTimes']['opening-alt']=7
+            if i==7: group['viewBreaks']=[4]
+            if i==8: group['frameTimes']={}
+            if i==9: gear['capture']=1
+            rows[str(i)]=row
+            match['groups'].append(group)
+        units=dict(evidenceKey=recognition_key(match),lineupRevision=lineup_review.REVISION,groups=rows)
+        previews=[[i,1,'fixture',0] for i in range(1,10)]
+        with patch.object(ca,'samples',return_value=previews):
+            self.rec._archive_review(match,units)
+        other=self.restart()
+        other.vault.connect('a'*64)
+        restored=other.unit_review(match['id'])
+        safe=[1,7,8]
+        self.assertEqual(list(restored['groups']),[str(i) for i in safe])
+        for i in safe:
+            self.assertEqual(restored['groups'][str(i)],rows[str(i)])
+        reopened=other.match(match['id'])
+        self.assertEqual(len(reopened['groups']),9)
+        self.assertEqual([p[0] for p in reopened['samples']],safe)
+        self.assertEqual(ca.decode(self.db[match['id']][1],match['id'])['boards']['groups'],rows)
+        with patch('unit_evidence.verified_opening',return_value=True):
+            self.assertEqual([p[2] for p in ca.crop_plan(match,units,lambda:False)],safe)
+
+    def test_invalid_alternate_metadata_is_local_to_its_own_portrait(self):
+        first=dict(index=1,review=['invalid'])
+        second=dict(index=2,review={})
+        m=dict(groups=[first,second])
+        boards={'1':dict(recoveredFrom=1,gear=dict(capture=2)),'2':dict(gear=dict(capture=1))}
+        self.assertEqual(ca._portrait_indices(m,dict(groups=boards)),{2})
+        self.assertEqual(ca._portrait_indices(m,dict(groups=['invalid'])),set())
+        for bad in (None,dict(index=True),dict(index=1),dict(stage='3-2')):
+            self.assertEqual(ca._portrait_indices(m,dict(groups={'2':bad})),set())
+
     def test_archived_gear_rejects_boolean_or_changed_frame_without_probing_live_data(self):
         self.v.connect('a'*64)
         match=self.sample()

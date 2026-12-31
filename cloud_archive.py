@@ -1,6 +1,5 @@
 """Google-scoped server archive. No photo cache, offline DB or retry files."""
 import base64
-from collections import Counter
 import contextlib
 from dataclasses import dataclass
 import hashlib
@@ -83,7 +82,7 @@ def _rack_counts(row):
 
 def _alternate_racks(match,units):
     """Remember counts only for an eligible retry frame, never the previous board."""
-    from recordings import unique_rounds,combat_slot,reviewed_combat_span,view_breaks
+    from recordings import unique_rounds,valid_opening_link,view_breaks
     if not units or not isinstance(units.get('groups'),dict) or match.get('recoveredEnd'):
         return ()
     protected=[]
@@ -93,15 +92,8 @@ def _alternate_racks(match,units):
         if not isinstance(row,dict) or type(row.get('recoveredFrom')) is not int:
             continue
         with contextlib.suppress(TypeError,KeyError,ValueError,AttributeError):
-            first=combat_slot(group)
-            other=combat_slot(group,row['gear']['capture'])
-            if (not first or other==first or other not in ('both-bars','opening-alt','opening-late')
-                    or type(row.get('index')) is not int or row['index']!=index or row.get('stage')!=group.get('stage')
-                    or group.get('error') or group.get('reviewFailed') or group.get('compactShopFrames') or view_breaks(group)
-                    or combat_slot(group,row['recoveredFrom'])!=first or not reviewed_combat_span(group,first,other)):
-                continue
-            times=group.get('frameTimes',{})
-            if first in times and other in times and not .25<=round(times[other]-times[first],3)<=4.6:
+            if (type(row.get('index')) is not int or row['index']!=index or row.get('stage')!=group.get('stage')
+                    or group.get('compactShopFrames') or view_breaks(group) or not valid_opening_link(group,row)):
                 continue
             counts=_rack_counts(row)
             if counts[0]:
@@ -252,10 +244,13 @@ def _frame_targets(gear, row):
     return picks
 
 
-def _unique_capture_indices(match):
-    # Portraits are keyed by the frame index, never by the OCR stage label.
-    counts=Counter(g.get('index') for g in match['groups'] if type(g.get('index')) is int)
-    return {index for index,n in counts.items() if index>0 and n==1}
+def _portrait_indices(match, units):
+    # A portrait must not outlive the link to an alternate item frame.
+    from recordings import unique_rounds,valid_opening_link
+    if not isinstance(units,dict) or not isinstance(units.get('groups'),dict):
+        return set()
+    rows=units['groups']
+    return {i for i,g in unique_rounds(match['groups']).items() if valid_opening_link(g,rows.get(str(i)))}
 
 
 def crop_plan(match, units, paused):
@@ -265,7 +260,7 @@ def crop_plan(match, units, paused):
     ranked = []
     if match.get('recoveredEnd'):
         return []
-    eligible = _unique_capture_indices(match)
+    eligible = _portrait_indices(match,units)
     for pos, g in enumerate(match['groups']):
         if paused():
             return []
@@ -1198,7 +1193,7 @@ class CloudArchive:
                     loaded['portraitKey']=hashlib.sha256(payload).hexdigest()
                 self.cached=loaded
             record=self.cached['record']
-            eligible=_unique_capture_indices(record)
+            eligible=_portrait_indices(record,self.cached.get('boards'))
             samples=[s for s in self.cached.get('samples',[])[:12]
                      if isinstance(s,list) and s and type(s[0]) is int and s[0] in eligible]
             result=dict(self.cached['boards'] or {'groups':{}}) if boards else dict(record,samples=samples)

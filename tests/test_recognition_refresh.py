@@ -71,6 +71,12 @@ class RecognitionRefresh(unittest.TestCase):
             analyze.assert_not_called()
         self.assertEqual(self.cache_file.read_bytes(), before)
 
+    def test_alternate_cannot_be_reused_when_its_original_slot_is_wrong(self):
+        old = self.seed_previous(recovered=True)
+        old['groups']['1']['recoveredFrom'] = 2
+        recordings.write_json(self.cache_file, old)
+        self.assertEqual(unit_evidence.cached(self.recorder, self.identifier, self.data, snapshot_only=True), {})
+
     def test_complete_reanalysis_upgrades_once(self):
         old = self.seed_previous()
         (self.directory/'1-opening.jpg').write_bytes(b'primary')

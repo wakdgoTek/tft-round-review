@@ -141,6 +141,11 @@ def inspect(image, data, number, *, bars=None):
             if any(m['id'] in GLOVES for m in matches):
                 continue
             for match in matches:
+                # A reconstructed slot can be displayed without proving a
+                # mismatch, component or damage bias. Check gloves first so
+                # a faint glove never turns its rolls into permanent items.
+                if match.get('recovered') or match.get('fromResult'):
+                    continue
                 item = items[match['id']]
                 if item['kind'] == 'basic' and not side:
                     counts[3] += 1

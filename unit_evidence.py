@@ -25,7 +25,8 @@ import session_store
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
-                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, unique_rounds, view_breaks, write_json)
+                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, unique_rounds, valid_opening_link,
+                        view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -2299,7 +2300,7 @@ def _refresh_sources(record, existing):
         group = rounds.get(row['index'])
         gear = row.get('gear')
         if (not group or group.get('error') or group.get('reviewFailed')
-                or row.get('stage') != group.get('stage') or not isinstance(gear, dict)
+                or row.get('stage') != group.get('stage') or not valid_opening_link(group, row) or not isinstance(gear, dict)
                 or type(gear.get('capture')) is not int or not isinstance(gear.get('holders'), list)):
             return
         main = combat_slot(group)

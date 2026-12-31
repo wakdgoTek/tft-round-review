@@ -176,6 +176,53 @@ class GearTest(unittest.TestCase):
                 if weak == 0:
                     self.assertEqual(gear._icons(faint, 100, 50, keys, matrix), resolved)
 
+    def test_coach_signals_use_direct_icons_even_when_the_rack_was_completed(self):
+        import app
+        season, version, *_ = gear._index()
+        data = dict(set=season, dataVersion=version, patchAtSync='19.2')
+        markers = [[(714,250), (714,400)], [(714,120)]]
+        scene = ([{'basis':'fixture'}], (1, *markers), None, None)
+        for faint in (False, True):
+            with self.subTest(faint=faint):
+                pixels = np.zeros((804,1428,3), np.uint8)
+                for y in (120, 250, 400):
+                    left = 'DA_Component_BFSword' if y == 400 else 'DA_ArchangelsStaff'
+                    strip = self.three_icons([left, 'DA_JeweledGauntlet', 'DA_HandOfJustice'])
+                    if faint:
+                        strip[58:60,69:85] = 170 if y == 400 else 240
+                    pixels[y-50:y+50,614:814] = strip[:,:,::-1]
+                # Exercise the local reader and pending numeric row only, never the network.
+                with patch.object(gear.board_cues,'inspect',return_value=scene), \
+                        patch.object(gear.board_cues,'markers',return_value=markers), \
+                        patch.object(app,'catalog_for',return_value=data):
+                    report = app.board_review(dict(captures=[dict(phase='opening')],details=dict(stage='3-2')),
+                                              [dict(type='recorded_frame',frame=Image.fromarray(pixels))],
+                                              False, cloud=True)
+                holders = report['gear']['holders']
+                self.assertEqual([len(h['items']) for h in holders], [3,3,3])
+                for h in holders:
+                    self.assertEqual([bool(item.get('recovered')) for item in h['items']], [faint,False,False])
+                # No false mismatch, loose component or second enemy magic icon.
+                expected = [2,2,0,0,0,1] if faint else [3,2,1,1,0,2]
+                self.assertEqual(report['gear']['counts'], expected)
+                self.assertEqual(report['_coach'][0][9:], expected)
+
+    def test_weak_glove_still_blocks_rolls_before_filtering_and_duplicate_items_keep_their_slots(self):
+        season, version, *_ = gear._index()
+        data = dict(set=season, dataVersion=version, patchAtSync='19.2')
+        image = Image.new('RGB', (1428,804))
+        item = dict(id='DA_InfinityEdge', similarity=.94)
+        for name, key, expected in [('DA_ThiefsGloves', 'recovered', 0),
+                                    ('DA_ThiefsGlovesRadiant', 'fromResult', 0),
+                                    ('DA_InfinityEdge', 'recovered', 2),
+                                    ('DA_InfinityEdge', 'fromResult', 2)]:
+            with self.subTest(name=name, key=key):
+                matches = [item, dict(id=name, similarity=.85, **{key: True}), item]
+                with patch.object(gear, '_icons', return_value=matches):
+                    result = gear.inspect(image, data, 1, bars=[[(714,250)],[(714,120)]])
+                self.assertEqual(result['counts'], [expected,0,0,0,expected,0])
+                self.assertTrue(all(h['items']==matches for h in result['holders']))
+
     def test_bridge_does_not_mistake_the_second_copy_for_a_direct_read(self):
         _, version, keys, matrix, _ = gear._index()
         ids = ['DA_HandOfJustice', 'DA_Bard19_UniqueItem', 'DA_Bard19_UniqueItem']

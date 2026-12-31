@@ -446,6 +446,34 @@ def unique_rounds(groups):
     return {index: group for index, group in result.items() if group is not None}
 
 
+def valid_opening_link(group, row):
+    """Verify a declared retry against its original opening before reusing gear."""
+    if (not isinstance(row, dict) or type(row.get('index', group.get('index'))) is not int
+            or row.get('index', group.get('index')) != group.get('index')
+            or row.get('stage', group.get('stage')) != group.get('stage')):
+        return False
+    if 'recoveredFrom' not in row:
+        return True  # Ordinary and older boards make no cross-frame claim.
+    number = row['recoveredFrom']
+    gear = row.get('gear')
+    if (type(number) is not int or not isinstance(gear, dict) or type(gear.get('capture')) is not int
+            or not isinstance(group.get('review'), dict) or group.get('error') or group.get('reviewFailed')):
+        return False
+    first = combat_slot(group)
+    other = combat_slot(group, gear['capture'])
+    if (not first or number != group['review']['factors'][0]['captureNumber']
+            or other == first or other not in ('both-bars','opening-alt','opening-late')
+            or not reviewed_combat_span(group, first, other)):
+        return False
+    times = group.get('frameTimes', {})
+    cuts = view_breaks(group) + [times.get(k) for k in group.get('compactShopFrames', ())]
+    if first not in times or other not in times:
+        return not cuts  # Undated legacy frames cannot rule out a known interruption.
+    start, end = times[first], times[other]
+    return (.25 <= round(end-start, 3) <= 4.6
+            and not any(t is None or start <= t <= end for t in cuts))
+
+
 def _restored_boards(match, stored):
     # Older boards only carried the map key. Explicit references must agree
     # with that key and the selected capture before exposing edit anchors.
@@ -459,10 +487,9 @@ def _restored_boards(match, stored):
     for index, group in unique_rounds(match['groups']).items():
         key = str(index)
         row = rows.get(key)
-        if (not isinstance(row, dict) or group.get('captureUnavailable') or group.get('reviewFailed')
+        if (group.get('captureUnavailable') or group.get('reviewFailed')
                 or (group.get('review') or {}).get('viewBlocked')
-                or type(row.get('index', index)) is not int or row.get('index', index) != index
-                or row.get('stage', group.get('stage')) != group.get('stage')):
+                or not valid_opening_link(group, row)):
             continue
         gear = row.get('gear')
         # Only the isolated-jump marker was absent in this older format.
