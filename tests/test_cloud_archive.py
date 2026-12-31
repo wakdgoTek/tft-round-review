@@ -1308,6 +1308,32 @@ class ArchiveTests(unittest.TestCase):
         self.rec._archive_review(match,new)
         self.assertEqual(self.db[match['id']][1],pending.raw)
 
+    def test_invalid_replacement_capture_cannot_hide_saved_alternate_on_restart(self):
+        match,old,new=self.alternate_packets()
+        self.rec._archive_review(match,old)
+        # Same labels and gear counts, but the retry refers to the wrong opening.
+        new['groups']['1']=dict(old['groups']['1'],recoveredFrom=3)
+        self.rec._archive_review(match,new)
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],old['groups'])
+        new['groups']['1']=old['groups']['1']
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v._receipt.slots,{'1','2'})
+
+    def test_extra_round_cannot_hide_pending_primary_on_retry(self):
+        match,_,new=self.alternate_packets()
+        old=dict(new,groups={'1':new['groups']['1']})
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,old)
+        new['groups']['1']=dict(old['groups']['1'],stage='3-3')
+        self.rec._archive_review(match,new)
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],old['groups'])
+
     def test_equal_rack_count_cannot_mask_lost_wearer_or_item(self):
         match,old,new=self.alternate_packets()
         self.rec._archive_review(match,old)

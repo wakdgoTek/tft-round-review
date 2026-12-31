@@ -119,6 +119,7 @@ class BoardReceipt:
     slots: frozenset
     digest: bytes
     alternate_racks: tuple = ()
+    visible_slots: frozenset = frozenset()
 
 
 @dataclass(repr=False)
@@ -144,6 +145,7 @@ class PendingUpload:
     base_digest: bytes = b''
     previous_digest: bytes = b''
     alternate_racks: tuple = ()
+    visible_slots: frozenset = frozenset()
 
 
 def valid_choices(choices):
@@ -961,10 +963,19 @@ class CloudArchive:
             # Keep the intact packet instead of mixing two evidence versions.
             saved_boards=stored.get('hasBoards') is True
             pending_boards=bool(prior and prior.raw and prior.boards)
+            # An unchanged round number can conceal an invalid capture link.
+            # Check what a fresh client could actually reopen, without keeping
+            # another copy of the boards or reviving a corrected scout view.
+            from recordings import _restored_boards
+            visible=board_slots(_restored_boards(match,units)) if slots else frozenset()
+            same_saved=receipt and receipt.row.get('evidenceKey')==key
+            same_pending=pending_boards and prior.key==key
             if (((saved_boards or pending_boards) and not slots) or not known.issubset(slots)
                     or (pending_boards and not prior.slots.issubset(slots))
-                    or (receipt and receipt.row.get('evidenceKey')==key and _loses_racks(receipt.alternate_racks,units))
-                    or (pending_boards and prior.key==key and _loses_racks(prior.alternate_racks,units))):
+                    or (same_saved and (not receipt.visible_slots.issubset(visible)
+                                        or _loses_racks(receipt.alternate_racks,units)))
+                    or (same_pending and (not prior.visible_slots.issubset(visible)
+                                          or _loses_racks(prior.alternate_racks,units)))):
                 if saved_boards and not prior and self.available:
                     self.problem=KEPT_BOARDS
                 return
@@ -977,7 +988,7 @@ class CloudArchive:
             # Replace a first, report-only version with the finished board packet.
             # Repeated UI reads must not bypass server backoff or resend a study.
             item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial,slots=slots,
-                               alternate_racks=_alternate_racks(match,units))
+                               alternate_racks=_alternate_racks(match,units),visible_slots=visible)
             if receipt:
                 item.base_digest=receipt.digest
             if prior:
@@ -1020,6 +1031,7 @@ class CloudArchive:
                     item.boards=False
                     item.slots=frozenset()
                     item.alternate_racks=()
+                    item.visible_slots=frozenset()
                     omitted=True
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
                           analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=sample_count)
@@ -1116,7 +1128,7 @@ class CloudArchive:
                     self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
                 self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,hashlib.sha256(item.raw).digest(),
-                                            item.alternate_racks)
+                                            item.alternate_racks,item.visible_slots)
                                if item.boards else None)
                 self.available=res['available']
                 self.saved=item.ident
