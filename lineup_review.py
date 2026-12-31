@@ -91,13 +91,22 @@ def order(row):
 
 
 def compare_rack(slot, row, rows, snapshots):
+    def observed(s, gear):
+        # Only this three-item comparison needs every icon to be direct.
+        # Other rules can still use a verified pair and independent evidence.
+        h = s.holder
+        return (not (h.get('manualGear') or h.get('gearConfirmed') or h.get('manualName'))
+                and all(_opening_part(m,gear) and not m.get('fromResult') and not m.get('recovered')
+                        and type(m.get('similarity')) in (int,float) and .76 <= m['similarity'] <= 1
+                        for m in h['items']))
     ref = (slot.holder or {}).get('comparison') or {}
     if (len(slot.items)!=3 or len(set(slot.items))!=3 or ref.get('sharedItems')!=3
-            or any('Component_' in item for item in slot.items)):
+            or any('Component_' in item for item in slot.items) or not observed(slot,row['gear'])):
         return
     hits = [s for i,r in enumerate(rows) if r['index']==ref.get('index') and r['stage']==ref.get('stage')
             and r is not row and r['gear']['capture']==ref.get('capture')
-            for s in snapshots[i] if s.name and s.items==slot.items and slot.near(s,row['gear']['aspect'])
+            for s in snapshots[i] if s.name and s.items==slot.items and observed(s,r['gear'])
+            and slot.near(s,row['gear']['aspect'])
             and abs(ref['x']-s.point['x'])<.003 and abs(ref['y']-s.point['y'])<.006]
     if len(hits)==1 and {s.name for cells in snapshots for s in cells if s.items==slot.items and s.name}=={hits[0].name}:
         return hits[0].name

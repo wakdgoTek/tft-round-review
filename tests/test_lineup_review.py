@@ -200,6 +200,36 @@ class Lineups(unittest.TestCase):
         row['traits'].pop('two')
         self.assertFalse(lr.archived(m,b)['groups']['2']['bodyMatches'])
 
+    def test_three_item_comparison_requires_two_unedited_opening_strips(self):
+        for side in ('1','2'):
+            for field,flags,valid in (
+                ('item',dict(capture=1),True),
+                ('item',dict(fromResult=True),False),
+                ('item',dict(recovered=True),False),
+                ('item',dict(similarity=.75),False),
+                ('item',dict(later=True),False),
+                ('item',dict(capture=2),False),
+                ('holder',dict(manualGear=True),False),
+                ('holder',dict(gearConfirmed=True),False),
+                ('holder',dict(manualName=True),False)):
+                with self.subTest(side=side,field=field,flags=flags):
+                    m,b,r=fixture()
+                    b['dictionary']=dict(roster=dict(units=list(r.values()),patchAtSync='19.2',dataVersion='1.2.3'))
+                    racks={key:b['groups'][key]['gear']['holders'][0] for key in ('1','2')}
+                    for h in racks.values():
+                        h['items'].append(dict(id='c',similarity=.95))
+                    racks['1']['comparison']=dict(index=2,stage='3-2',capture=1,x=.4,y=.11,sharedItems=3)
+                    racks['2'].update(unitId='B',unitSource='교전 장비·결과 대조')
+                    h=racks[side]
+                    (h if field=='holder' else h['items'][2]).update(flags)
+                    original=deepcopy(b)
+                    for out in (lr.enrich(m,b,r,defer=True),lr.archived(m,b)):
+                        first=out['groups']['1']['gear']['holders'][0]
+                        self.assertEqual(first.get('unitId'),'B' if valid else None)
+                        self.assertEqual(first['items'],racks['1']['items'])
+                        self.assertEqual(out['groups']['2']['gear']['holders'][0],racks['2'])
+                    self.assertEqual(b,original)
+
     def test_rival_requires_shared_spells_unique_gear_and_location(self):
         m,b,r=fixture()
         b['lineupRevision']=1
@@ -380,6 +410,12 @@ class Lineups(unittest.TestCase):
         def result():
             return lr.enrich(m,b,r,boards=boards)['groups']['2']['gear']['holders'][0].get('unitId')
         self.assertEqual(result(),'B')
+        # A reconstructed third icon cannot prove a full rack, but a later
+        # pose and two direct items with an independent ally can still agree.
+        target=row['gear']['holders'][0]
+        target['items'].append(dict(id='c',similarity=.91,recovered=True))
+        self.assertEqual(result(),'B')
+        target['items'].pop()
         ally['capture']=2
         self.assertIsNone(result())
         ally.pop('capture')

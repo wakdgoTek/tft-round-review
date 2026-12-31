@@ -70,6 +70,10 @@ test('reviewed clips require an exact patch, partners, views and visible equipme
   assert.doesNotMatch(plan().move,/리롤 구간/);
   own[0].items=own[1].items;
   assert.equal(plan().options[0].worn.length,1);
+  // Verifying an item does not verify the carry's star rank.
+  assert.equal(plan().budget.purchase,null);
+  assert.match(plan().move,/성급 확인/);
+  own[0].stars=1;
   assert.match(plan().move,/리롤 구간/);
   assert.equal(plan().budget.purchase,3);
   assert.equal(plan().budget.candidate,'세나');

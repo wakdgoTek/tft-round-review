@@ -233,6 +233,64 @@ test('temporary and unverified Shojin cannot qualify Senna for a lesson or a rer
   assert.equal(advise({items:[shojin]},{unitId:deck.units[0].id,items:[shojin]}).budget.purchase,null);
   assert.equal(advise({items:[shojin,shojin],gearConfirmed:true}).budget.purchase,3);
 });
+const shojin='DA_SpearOfShojin',edge='DA_InfinityEdge';
+function sennaAdvice(copies,wanted=[edge,shojin]){
+  const deck={units:['세나','자야','오공'].map(name=>({id:unit(name).unitId,name,items:wanted})),
+    level:7,strategy:'리롤',carryCost:3,tips:[{require:[shojin]}]};
+  const own=copies.map((c,i)=>({...unit('세나',4,i+1,[shojin]),stars:2,...c}));
+  const r=round({level:7,gold:57,health:70},'',[...own,unit('자야'),unit('오공')]);
+  const before=structuredClone(r);
+  const result=lessons.advice(r,[deck]);
+  assert.deepEqual(r,before);
+  return result;
+}
+test('a completed carry or unreadable rank cannot prompt another purchase in either marker order',()=>{
+  for(const copies of [[{stars:3},{}],[{},{stars:3}],[{estimate:true,manualName:true,stars:0,badgeStars:3}]]){
+    const a=sennaAdvice(copies);
+    assert.equal(a.budget.purchase,null);
+    assert.doesNotMatch(a.move,/리롤 구간|한 장을 더/);
+    assert.match(a.move,/3성|성급/);
+  }
+  assert.equal(sennaAdvice([{stars:3,later:true},{}]).budget.purchase,3);
+  for(const stars of [null,undefined,'2',-1,1.5]){
+    const a=sennaAdvice([{stars}]);
+    assert.equal(a.budget.purchase,null);
+    assert.match(a.move,/성급/);
+  }
+});
+test('an estimated wearer cannot lend required items to a confirmed copy in either order',()=>{
+  const weak={estimate:true},confirmed={items:[]};
+  for(const copies of [[weak,confirmed],[confirmed,weak]]){
+    const a=sennaAdvice(copies);
+    assert.equal(a.budget.purchase,null);
+    assert.deepEqual(a.options[0].missing,[shojin]);
+    assert.deepEqual(a.options[0].matches,[shojin]);
+    assert.deepEqual(a.options[0].worn,[]);
+  }
+  assert.equal(sennaAdvice([{...weak,manualName:true},confirmed]).budget.purchase,3);
+});
+test('matching a required item on one verified copy outranks a tie on a different item',()=>{
+  const a=sennaAdvice([{items:[edge]},{}]),b=sennaAdvice([{}, {items:[edge]}]);
+  assert.deepEqual(a,b);
+  assert.deepEqual(a.options[0].worn,[shojin]);
+  assert.equal(a.budget.purchase,3);
+  assert.equal(a.budget.rolls,2);
+});
+test('a recommended build is not the set of items eligible to satisfy a lesson requirement',()=>{
+  const a=sennaAdvice([{items:[edge]},{}],[edge]);
+  assert.deepEqual(a.options[0].missing,[]);
+  assert.deepEqual(a.options[0].worn,[shojin]);
+  assert.deepEqual(a.options[0].matches,[edge]);
+  assert.equal(a.budget.purchase,3);
+  assert.equal(sennaAdvice([{items:[shojin],resultItemIndex:0}],[edge]).budget.purchase,null);
+});
+test('a single projected wearer stays available for comparison without directing a reroll',()=>{
+  const a=sennaAdvice([{estimate:true}]);
+  assert.equal(a.options[0].estimatedWearer,true);
+  assert.equal(a.budget.purchase,null);
+  assert.match(a.move,/착용자/);
+  assert.doesNotMatch(a.move,/리롤 구간/);
+});
 test('coaching counts the glove once and excludes later-frame equipment from backline totals',()=>{
   const front=unit('나서스'),back=unit('애쉬',4,6,['a','b']);
   for(const changed of [{items:['a','DA_ThiefsGloves','b']},{recoveredItemIndices:[1]},

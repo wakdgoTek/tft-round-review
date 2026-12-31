@@ -395,7 +395,12 @@ const Lessons = (() => {
       .filter(u=>u?.unitId && !u.later && !u.frame && u.opening!==false)
       .map(combatLoadout)
       .map(u=>({...u,items:captureItems(Array.isArray(u.items)?u.items:[])})):[];
-    const seen=new Map(own.map(u=>[u.unitId,u]));
+    const named=u=>!u.estimate || u.manualName===true;
+    const seen=new Map();
+    for(const u of own){
+      if(!seen.has(u.unitId))seen.set(u.unitId,[]);
+      seen.get(u.unitId).push(u);
+    }
     const gear=own.flatMap(u=>u.items);
     const state=round.state||{}, health=healthInfo(round), gold=number(state.gold,999);
     const hp=health.partial || health.after || !health.value?null:health.value;
@@ -413,35 +418,52 @@ const Lessons = (() => {
       const matches=matchGear(core[0].items,gear).matched;
       if(have.length<2 && !(carry && (matches.length || onBoard.length>=3))) continue;
       if(!carry && !matches.length && onBoard.length<4) continue;
-      // Two copies of a champion do not share an equipment rack.
-      let worn=[];
-      for(const u of own)if(u.unitId===core[0].id){
-        const equipped=matchGear(core[0].items,u.items).matched;
-        if(equipped.length>worn.length)worn=equipped;
-      }
-      const missing=(d.tips||[]).flatMap(t=>matchGear(t.require||[],worn).missing);
+      // Keep each copy's name and equipment together. A projected name
+      // cannot supply a missing item to a confirmed, unequipped copy.
+      const confirmed=carry?.filter(named)||[];
+      const candidates=confirmed.length?confirmed:carry||[];
+      // A guide may require an item outside today's suggested build. Count
+      // the actual copies on this wearer without duplicating a shared slot.
+      const wanted=core[0].items.slice();
+      for(const t of d.tips||[])wanted.push(...matchGear(t.require||[],wanted).missing);
+      const racks=(candidates.length?candidates:[null]).map(u=>{
+        const worn=matchGear(wanted,u?.items||[]).matched;
+        const missing=(d.tips||[]).flatMap(t=>matchGear(t.require||[],worn).missing);
+        return {worn,missing};
+      });
+      racks.sort((a,b)=>a.missing.length-b.missing.length || b.worn.length-a.worn.length ||
+        a.worn.join('|').localeCompare(b.worn.join('|')));
+      const {worn,missing}=racks[0];
+      const estimatedWearer=!!carry && !confirmed.length;
       const score=have.length*3+(carry?3:0)+matches.length*2+Math.min(3,onBoard.length-have.length)
-        +have.filter(u=>seen.get(u.id).stars>=2).length;
-      options.push({deck:d,score:score+worn.length,have,matches,worn,missing,need:core.filter(u=>!seen.has(u.id))});
+        +have.filter(u=>seen.get(u.id).some(p=>p.stars>=2)).length;
+      options.push({deck:d,score:score+worn.length,have,matches,worn,missing,estimatedWearer,need:core.filter(u=>!seen.has(u.id))});
     }
     options.sort((a,b)=>Number(!!a.missing.length)-Number(!!b.missing.length) || b.score-a.score || a.deck.avg-b.deck.avg);
     const {damage=null,reason}=healthChange(round,previous,health);
     const eligible=options.filter(o=>!o.missing.length);
     const target=eligible[0]?.deck;
     // This is a conditional scenario, not evidence of what the player bought.
-    const lead=target?.units[0],held=seen.get(lead?.id);
-    const priced=eligible.length===1 && target.strategy==='리롤' && held &&
-      (!held.estimate || held.manualName) && !(held.stars>=3);
+    const lead=target?.units[0],copies=seen.get(lead?.id)||[];
+    const single=eligible.length===1 && target.strategy==='리롤';
+    const complete=single && copies.some(u=>named(u) && Number.isInteger(u.stars) && u.stars>=3);
+    // Projected pieces use zero for an unreadable rank. Naming one does
+    // not confirm its rank, even if the badge looks like three stars.
+    const rankHeld=single && copies.some(u=>![1,2].includes(u.stars));
+    const priced=single && copies.some(named) && !rankHeld;
     const budget=compare({...state,health:hp,damage,purchase:priced?target.carryCost:null});
     if(budget.purchase)budget.candidate=lead.name;
     const risky=hp!==null && (hp<=20 || (budget.hits && budget.hits<=2));
-    const pairs=[...seen.keys()].filter(id=>own.filter(u=>u.unitId===id && u.stars===1).length===2);
+    const pairs=[...seen.values()].filter(group=>group.filter(u=>named(u) && u.stars===1).length===2);
     let move='저축과 전투력 보강을 비교하세요. 체력이나 골드가 불명확하면 지출액을 정하기 어려워요.';
     if(risky) move='생존 우선 · 앞줄 2성을 먼저 보강하고 바로 추가할 기물이 없다면 레벨업보다 리롤을 비교하세요.';
     else if(gold!==null && hp!==null) {
       if(target && level && level<target.level && gold>=50) move='레벨업 준비 · '+target.level+'레벨을 목표로 구매비까지 남겼어야 해요. 투입할 기물이 없으면 이자를 지키세요.';
       else if(target?.strategy==='리롤' && level===target.level && gold>=50){
-        if(budget.purchase===null && !budget.current.high)move='저축 우선 · 50G를 남기려면 1코스트 한 장과 유료 리롤 1회에도 최소 53G가 필요해요.';
+        if(complete)move=lead.name+' 3성 이상 확인 · 주력 기물을 완성했으니 앞줄 보강과 레벨업 비용을 비교하세요.';
+        else if(rankHeld)move=lead.name+' 성급 확인 · 3성이라면 추가 구매가 필요 없어요. 기물과 성급을 확인한 뒤 리롤 예산을 정하세요.';
+        else if(budget.purchase===null && !budget.current.high)move='저축 우선 · 50G를 남기려면 1코스트 한 장과 유료 리롤 1회에도 최소 53G가 필요해요.';
+        else if(single && eligible[0].estimatedWearer)move=lead.name+' 추정 · 기물 이름과 장비 착용자를 확인한 뒤 구매 예산을 정하세요.';
         else if(budget.purchase===null)move='리롤 구간 · 목표 기물의 가격에 따라 달라져요. ‘내 수치로 다시 계산’에서 코스트를 골라 보세요.';
         else if(budget.rolls)move='리롤 구간 · '+lead.name+' 한 장을 더 산다면 50G를 남기고 최대 '+budget.rolls+'회예요. 목표가 나오면 멈추세요.';
         else move='저축 우선 · '+lead.name+' 한 장과 유료 리롤 1회에 '+(52+budget.purchase)+'G가 있어야 50G를 유지해요.';
@@ -468,7 +490,7 @@ const Lessons = (() => {
     }
     const top=options.slice(0,2);
     for(const o of top){
-      o.insights=o.missing.length || !seen.has(o.deck.units[0].id)?[]:(o.deck.insights||[])
+      o.insights=o.missing.length || o.estimatedWearer || !seen.has(o.deck.units[0].id)?[]:(o.deck.insights||[])
         .filter(c=>o.have.some(u=>u.name===c.partner) && timely(c,round,risky)).slice(0,1);
     }
     const general=(decks[0]?.general||[]).find(c=>timely(c,round,risky));
@@ -562,7 +584,7 @@ const Lessons = (() => {
       const top=result?.options[0];
       const action=result?.health.estimated?'체력 점검':result?.move.split(' · ')[0];
       const tags=[];
-      if(top) tags.push((scenario?patch.toUpperCase()+' 가정 · ':'')+top.deck.title+(top.missing.length?' (조건부)':''));
+      if(top) tags.push((scenario?patch.toUpperCase()+' 가정 · ':'')+top.deck.title+(top.missing.length || top.estimatedWearer?' (조건부)':''));
       if(result?.lesson) tags.push((result.health.estimated?'체력 점검 · ':'')+result.lesson.title);
       else if(result?.principle && action.length<14) tags.push(action);
       brief.hidden=!tags.length;
@@ -581,20 +603,21 @@ const Lessons = (() => {
     const heading=element('h2',scenario?patch.toUpperCase()+' 가정 비교':'이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
-    for(const [index,{deck:d,have,need,matches,worn,missing,insights}] of options.entries()) {
+    for(const [index,{deck:d,have,need,matches,worn,missing,estimatedWearer,insights}] of options.entries()) {
       const box=element('article');
       const items=matches.map(k=>context?.items?.get(k)?.name).filter(Boolean);
-      box.append(element('strong',(missing.length?'조건부 · ':index?'대안 · ':'우선 비교 · ')+d.title),
+      box.append(element('strong',(missing.length || estimatedWearer?'조건부 · ':index?'대안 · ':'우선 비교 · ')+d.title),
         element('small',ratings(d)+' · '+d.games.toLocaleString('ko-KR')+'판','lesson-note'),
-        drawLineup(d.practice),element('p','확인한 핵심 기물 · '+have.map(u=>u.name).join(', ')+
+        drawLineup(d.practice),element('p',(estimatedWearer?'핵심 기물 추정 · ':'확인한 핵심 기물 · ')+have.map(u=>u.name).join(', ')+
         (matches.length?' / 추천 장비와 일치 · '+(items.join(', ')||matches.length+'개'):'')),
-        element('p',d.method+' · '+(need.length?'보드에서 미확인 · '+need.map(u=>u.name).join(', '):'핵심 3명이 이미 보여요. 무리하게 전환할 이유가 적어요.')));
+        element('p',d.method+' · '+(need.length?'보드에서 미확인 · '+need.map(u=>u.name).join(', '):
+          estimatedWearer?'주력 기물의 이름과 장비를 확인한 뒤 비교하세요.':'핵심 3명이 이미 보여요. 무리하게 전환할 이유가 적어요.')));
       if(missing.length) box.append(element('p','진입 조건 미확인 · '+
         missing.map(id=>context?.items?.get(id)?.name||'핵심 장비').join(', ')+
         ' 착용 여부를 확인하세요. 대기석과 재료는 계산에 포함되지 않아요.','lesson-focus'));
-      if(worn.length) box.append(element('p',d.units[0].name+' 본인 착용 확인 · '+
+      if(worn.length) box.append(element('p',d.units[0].name+(estimatedWearer?' 착용 추정 · ':' 본인 착용 확인 · ')+
         worn.map(id=>context?.items?.get(id)?.name||'추천 장비').join(', ')));
-      else if(matches.length) box.append(element('p','다른 기물에서 확인한 장비예요. 옮길 수 있는지 확인하세요.'));
+      else if(matches.length) box.append(element('p','보드에 보이는 장비예요. 주력 기물이 착용했는지, 옮길 수 있는지 확인하세요.'));
       showNotes(box,d,insights);
       if(d.learned) box.append(element('p','강의 적용 조건 · '+d.learned.entry),element('p',d.learned.exit));
       const carry=d.units[0];
