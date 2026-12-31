@@ -62,12 +62,71 @@ def board_slots(units):
                      and isinstance(v,dict) and v)
 
 
+def _rack_counts(row):
+    """Only direct opposing opening observations. Never count rolled or inferred gear."""
+    from gear_evidence import permanent
+    gear=row.get('gear') or {}
+    racks=named=icons=0
+    for h in gear.get('holders') or []:
+        if (not beta_stats.opening_point(h,gear) or type(h.get('team')) is not int or h['team']!=1
+                or h.get('bannerOverlap') or h.get('manualGear') or not isinstance(h.get('items'),list)):
+            continue
+        matches=[m for m in h['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
+        count=sum(1 for m in permanent(matches) if not (m.get('fromResult') or m.get('recovered'))
+                  and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+        if count:
+            racks+=1
+            named+=bool(h.get('unitId') and not h.get('manualName'))
+            icons+=count
+    return racks,named,icons
+
+
+def _alternate_racks(match,units):
+    """Remember counts only for an eligible retry frame, never the previous board."""
+    from recordings import unique_rounds,combat_slot,reviewed_combat_span,view_breaks
+    if not units or not isinstance(units.get('groups'),dict) or match.get('recoveredEnd'):
+        return ()
+    protected=[]
+    for index,group in unique_rounds(match['groups']).items():
+        key=str(index)
+        row=units['groups'].get(key)
+        if not isinstance(row,dict) or type(row.get('recoveredFrom')) is not int:
+            continue
+        with contextlib.suppress(TypeError,KeyError,ValueError,AttributeError):
+            first=combat_slot(group)
+            other=combat_slot(group,row['gear']['capture'])
+            if (not first or other==first or other not in ('both-bars','opening-alt','opening-late')
+                    or type(row.get('index')) is not int or row['index']!=index or row.get('stage')!=group.get('stage')
+                    or group.get('error') or group.get('reviewFailed') or group.get('compactShopFrames') or view_breaks(group)
+                    or combat_slot(group,row['recoveredFrom'])!=first or not reviewed_combat_span(group,first,other)):
+                continue
+            times=group.get('frameTimes',{})
+            if first in times and other in times and not .25<=round(times[other]-times[first],3)<=4.6:
+                continue
+            counts=_rack_counts(row)
+            if counts[0]:
+                protected.append((key,counts))
+    return tuple(protected)
+
+
+def _loses_racks(protected,units):
+    for key,old in protected:
+        try:
+            current=_rack_counts(units['groups'][key])
+        except (TypeError,KeyError,ValueError,AttributeError):
+            return True
+        if any(a<b for a,b in zip(current,old)):
+            return True
+    return False
+
+
 @dataclass(frozen=True,repr=False)
 class BoardReceipt:
     """Only the last acknowledged in-memory match. Never retain the packet itself."""
     row: dict
     slots: frozenset
     digest: bytes
+    alternate_racks: tuple = ()
 
 
 @dataclass(repr=False)
@@ -92,6 +151,7 @@ class PendingUpload:
     slots: frozenset = frozenset()
     base_digest: bytes = b''
     previous_digest: bytes = b''
+    alternate_racks: tuple = ()
 
 
 def valid_choices(choices):
@@ -894,7 +954,9 @@ class CloudArchive:
             saved_boards=stored.get('hasBoards') is True
             pending_boards=bool(prior and prior.raw and prior.boards)
             if (((saved_boards or pending_boards) and not slots) or not known.issubset(slots)
-                    or (pending_boards and not prior.slots.issubset(slots))):
+                    or (pending_boards and not prior.slots.issubset(slots))
+                    or (receipt and receipt.row.get('evidenceKey')==key and _loses_racks(receipt.alternate_racks,units))
+                    or (pending_boards and prior.key==key and _loses_racks(prior.alternate_racks,units))):
                 if saved_boards and not prior and self.available:
                     self.problem=KEPT_BOARDS
                 return
@@ -906,7 +968,8 @@ class CloudArchive:
                 return
             # Replace a first, report-only version with the finished board packet.
             # Repeated UI reads must not bypass server backoff or resend a study.
-            item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial,slots=slots)
+            item=PendingUpload(ident,key,bool(units),self.binding,summary['analyzed'],partial=partial,slots=slots,
+                               alternate_racks=_alternate_racks(match,units))
             if receipt:
                 item.base_digest=receipt.digest
             if prior:
@@ -948,6 +1011,7 @@ class CloudArchive:
                     units=None
                     item.boards=False
                     item.slots=frozenset()
+                    item.alternate_racks=()
                     omitted=True
                 info=dict(summary,archived=True,autoPending=False,status='complete',captures=0,
                           analysisError='',evidenceKey=key,hasBoards=bool(units),sampleCount=sample_count)
@@ -1043,7 +1107,8 @@ class CloudArchive:
                 if 'X-Account-Stats' in headers:
                     self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
-                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,hashlib.sha256(item.raw).digest())
+                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,hashlib.sha256(item.raw).digest(),
+                                            item.alternate_racks)
                                if item.boards else None)
                 self.available=res['available']
                 self.saved=item.ident

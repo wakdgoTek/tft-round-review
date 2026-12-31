@@ -1241,6 +1241,82 @@ class ArchiveTests(unittest.TestCase):
     def test_refresh_reloads_more_boards_with_identical_listing(self):
         self.check_remote_board_refresh([1])
 
+    def alternate_packets(self):
+        match=self.three_rounds()
+        group=match['groups'][0]
+        frames=['opening','opening-alt','opening-late']
+        group.update(frames=frames,reviewFrames=frames,frameTimes=dict(zip(frames,[1,2,3])))
+        group['review'].update(factors=[dict(captureNumber=1)],
+                               perspectives=[dict(number=n,view='내 실제 교전') for n in (1,2,3)])
+        write_json(self.rec.root/match['id']/'match.json',match)
+        def rack(team,x,*ids):
+            return dict(team=team,x=x,y=.3,unitId='champ',items=[dict(id=i,similarity=.91) for i in ids])
+        def row(capture):
+            holders=[rack(0,.3,'rod','cloak'),rack(1,.6,'bow','sword')]
+            if capture==2:
+                holders.append(rack(1,.7,'vest'))
+            return dict(index=1,stage='3-1',bars=[5,5],gear=dict(capture=capture,holders=holders))
+        old=self.boards_for(match,[1])
+        old['groups']['1']=dict(row(2),recoveredFrom=1)
+        new=self.boards_for(match,[1,2])
+        new['groups']['1']=row(1)
+        return match,old,new
+
+    def test_extra_round_cannot_drop_saved_alternate_rack(self):
+        match,old,new=self.alternate_packets()
+        self.rec._archive_review(match,old)
+        saved=self.db[match['id']]
+        self.rec._archive_review(match,new)
+        self.assertEqual(saved,self.db[match['id']])
+        self.assertEqual(self.v.problem,ca.KEPT_BOARDS)
+        new['groups']['1']=old['groups']['1']
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v._receipt.slots,{'1','2'})
+
+    def test_extra_round_cannot_drop_pending_alternate_rack(self):
+        match,old,new=self.alternate_packets()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,old)
+        pending=self.v.pending
+        self.assertTrue(pending.raw)
+        self.rec._archive_review(match,new)
+        self.assertIs(self.v.pending,pending)
+        self.v.transport.assert_called_once()
+        self.v.transport=self.transport
+        self.v.action({'action':'retry'})
+        self.assertEqual(self.db[match['id']][1],pending.raw)
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.db[match['id']][1],pending.raw)
+
+    def test_equal_rack_count_cannot_mask_lost_wearer_or_item(self):
+        match,old,new=self.alternate_packets()
+        self.rec._archive_review(match,old)
+        self.v.transport=Mock(wraps=self.transport)
+        holders=new['groups']['1']['gear']['holders']
+        holders.append(dict(team=1,x=.7,y=.3,items=[dict(id='vest',similarity=.91)]))
+        self.rec._archive_review(match,new)
+        holders[-1]['unitId']='champ'
+        for changes in ({'fromResult':True},{'recovered':True},{'similarity':.65}):
+            holders[-1]['items']=[dict({'id':'vest','similarity':.91},**changes)]
+            self.rec._archive_review(match,new)
+        self.v.transport.assert_not_called()
+
+    def test_alternate_rack_does_not_protect_uncertain_items_or_changed_view(self):
+        match,old,new=self.alternate_packets()
+        old['groups']['1']['gear']['holders'][-1]['items'][0]['recovered']=True
+        self.rec._archive_review(match,old)
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v._receipt.slots,{'1','2'})
+        old['groups']['1']['gear']['holders'][-1]['items'][0].pop('recovered')
+        old['groups'].update(self.boards_for(match,[2,3])['groups'])
+        self.rec._archive_review(match,old)
+        match['groups'][0]['review']['perspectives'][1]['view']='정찰'
+        new['evidenceKey']=recognition_key(match)
+        self.assertNotEqual(old['evidenceKey'],new['evidenceKey'])
+        new['groups'].update(self.boards_for(match,[3])['groups'])
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v.units_saved,(match['id'],new['evidenceKey']))
+
     def test_failed_refresh_keeps_authorized_cache_and_revision_only_until_signout(self):
         self.assertNotIn('listRevision',self.v.snapshot())
         rec,ident=self.remote_record()

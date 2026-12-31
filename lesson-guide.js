@@ -2,8 +2,10 @@
 
 // Keep reviewed editorial data separate from the player's match samples.
 const Lessons = (() => {
-  const study = typeof module!=='undefined' && module.exports
-    ? require('./lesson-playbook.js') : LessonPlaybook;
+  const commonJS=typeof module!=='undefined' && module.exports;
+  const study=commonJS?require('./lesson-playbook.js'):LessonPlaybook;
+  const {combatLoadout}=commonJS?require('./hexnote-core.js'):HexNoteCore;
+  const {captureItems}=commonJS?require('./battle-items19.js'):Gear19;
   const sources = {
     nowoori:{id:'m9uFmPpDUww', name:'노우리', views:66150, patch:'19.2b'},
     invention:{id:'nakEH9YO0v4', name:'발명', views:95114, patch:'19.2b'},
@@ -371,14 +373,30 @@ const Lessons = (() => {
     }).catch(()=>{});
     body.append(element('p','목차 일치는 강의에서 같은 기물을 언급한 구간이에요. 강의 요점은 내용을 확인한 구간에만 표시해요. 연구실로 보내면 내 배치가 교체되며 실행 취소할 수 있어요.','lesson-note'));
   }
+  // Each observed copy can satisfy just one slot in the suggested loadout.
+  function matchGear(wanted,available){
+    const left=available.slice(),matched=[],missing=[];
+    for(const id of wanted){
+      const i=left.indexOf(id);
+      if(i<0)missing.push(id);
+      else {left.splice(i,1);matched.push(id);}
+    }
+    return {matched,missing};
+  }
   function advice(round,decks,previous,scope={}) {
     if(!round || round.viewBlocked) return null;
     if(!study.adjacent(previous,round))previous=null;
     round={...round,streak:scope.estimatedStreak || scope.streakHold?'':study.verifiedStreak(round,previous)};
     const rows=round.boards?.own?.units;
-    const own=Array.isArray(rows)?rows.filter(u=>u?.unitId && !u.later):[];
+    // The summary can pass the original board, while the review passes its
+    // edited copy. Neither a reconstructed icon nor a temporary glove roll
+    // establishes permanent gear for a deck choice or a spending plan.
+    const own=Array.isArray(rows)?rows
+      .filter(u=>u?.unitId && !u.later && !u.frame && u.opening!==false)
+      .map(combatLoadout)
+      .map(u=>({...u,items:captureItems(Array.isArray(u.items)?u.items:[])})):[];
     const seen=new Map(own.map(u=>[u.unitId,u]));
-    const gear=new Set(own.flatMap(u=>u.items||[]));
+    const gear=own.flatMap(u=>u.items);
     const state=round.state||{}, health=healthInfo(round), gold=number(state.gold,999);
     const hp=health.partial || health.after || !health.value?null:health.value;
     const level=number(state.level,10)||null;
@@ -392,11 +410,16 @@ const Lessons = (() => {
       const core=d.units.slice(0,3), have=core.filter(u=>seen.has(u.id));
       const onBoard=d.units.filter(u=>seen.has(u.id));
       const carry=seen.get(core[0].id);
-      const matches=core[0].items.filter(item=>gear.has(item));
+      const matches=matchGear(core[0].items,gear).matched;
       if(have.length<2 && !(carry && (matches.length || onBoard.length>=3))) continue;
       if(!carry && !matches.length && onBoard.length<4) continue;
-      const worn=core[0].items.filter(id=>own.some(u=>u.unitId===core[0].id && u.items?.includes(id)));
-      const missing=(d.tips||[]).flatMap(t=>t.require).filter(id=>!worn.includes(id));
+      // Two copies of a champion do not share an equipment rack.
+      let worn=[];
+      for(const u of own)if(u.unitId===core[0].id){
+        const equipped=matchGear(core[0].items,u.items).matched;
+        if(equipped.length>worn.length)worn=equipped;
+      }
+      const missing=(d.tips||[]).flatMap(t=>matchGear(t.require||[],worn).missing);
       const score=have.length*3+(carry?3:0)+matches.length*2+Math.min(3,onBoard.length-have.length)
         +have.filter(u=>seen.get(u.id).stars>=2).length;
       options.push({deck:d,score:score+worn.length,have,matches,worn,missing,need:core.filter(u=>!seen.has(u.id))});

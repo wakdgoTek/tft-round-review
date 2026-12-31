@@ -40,6 +40,92 @@ class RecognitionRefresh(unittest.TestCase):
     def cached(self):
         return unit_evidence.cached(self.recorder, self.identifier, self.data)
 
+    def seed_previous(self, recovered=False):
+        import lineup_review
+        local = patch.object(catalog, 'DATA_DIR', self.directory)
+        local.start()
+        self.addCleanup(local.stop)
+        holder = dict(team=1, unitId='A', items=[dict(id='armor')])
+        row = dict(index=1, stage='3-2', teams=[[], []],
+                   gear=dict(capture=2 if recovered else 1, holders=[holder]))
+        if recovered:
+            row['recoveredFrom'] = 1
+        previous = dict(groups={'1':row}, indices=[1], revision=42, bodyLibrary=[0, 0, 0],
+                        evidenceKey=recordings.recognition_key(self.match), lineupRevision=lineup_review.REVISION,
+                        version=self.data['dataVersion'], patch=self.data['patchAtSync'],
+                        catalogRevision=self.data.get('dataRevision'))
+        self.cache_file = self.directory/'postgame-units.json'
+        recordings.write_json(self.cache_file, previous)
+        return previous
+
+    def test_previous_board_survives_missing_and_empty_frames_and_snapshot_reads(self):
+        old = self.seed_previous(recovered=True)
+        before = self.cache_file.read_bytes()
+        with patch.object(unit_evidence, 'analyze') as analyze:
+            self.assertEqual(self.cached(), old)
+            (self.directory/'1-opening.jpg').write_bytes(b'primary')
+            (self.directory/'1-opening-alt.jpg').touch()
+            self.assertEqual(self.cached(), old)
+            (self.directory/'1-opening-alt.jpg').write_bytes(b'other')
+            self.assertEqual(unit_evidence.cached(self.recorder, self.identifier, self.data, snapshot_only=True), old)
+            analyze.assert_not_called()
+        self.assertEqual(self.cache_file.read_bytes(), before)
+
+    def test_complete_reanalysis_upgrades_once(self):
+        old = self.seed_previous()
+        (self.directory/'1-opening.jpg').write_bytes(b'primary')
+        fresh = deepcopy(old)
+        fresh['groups']['1']['sourceUpdated'] = True
+        with patch.object(unit_evidence, 'analyze', return_value=fresh) as analyze:
+            result = self.cached()
+            self.assertEqual(result['revision'], unit_evidence.CACHE_REVISION)
+            self.assertTrue(result['groups']['1']['sourceUpdated'])
+            self.assertEqual(self.cached(), result)
+            analyze.assert_called_once()
+
+    def test_reanalysis_cannot_drop_an_opening_or_move_it_back_to_the_wrong_frame(self):
+        old = self.seed_previous(recovered=True)
+        before = self.cache_file.read_bytes()
+        for name in ('opening','opening-alt'):
+            (self.directory/f'1-{name}.jpg').write_bytes(b'present')
+        earlier = deepcopy(old)
+        earlier['groups']['1']['gear'] = dict(capture=1,holders=[])
+        for failure in (None, {}, dict(groups={}), OSError(), earlier):
+            self.recorder._failed_unit_refresh = None
+            with patch.object(unit_evidence, 'analyze', side_effect=[failure]) as analyze:
+                self.assertEqual(self.cached(), old)
+                analyze.assert_called_once()
+            self.assertEqual(self.cache_file.read_bytes(), before)
+
+    def test_reopening_truncated_source_waits_until_repair_or_cooldown(self):
+        old = self.seed_previous()
+        path = self.directory/'1-opening.jpg'
+        path.write_bytes(b'truncated')
+        with patch.object(unit_evidence, 'analyze', return_value={}) as analyze, \
+                patch.object(unit_evidence, 'monotonic', return_value=20) as clock:
+            for _ in range(3):
+                self.assertEqual(self.cached(), old)
+            analyze.assert_called_once()
+            clock.return_value = 81
+            self.assertEqual(self.cached(), old)
+            self.assertEqual(analyze.call_count, 2)
+            path.write_bytes(b'repaired source')
+            analyze.return_value = deepcopy(old)
+            self.assertEqual(self.cached()['revision'], unit_evidence.CACHE_REVISION)
+            self.assertEqual(analyze.call_count, 3)
+
+    def test_scout_correction_invalidates_fallback_even_during_failed_refresh(self):
+        self.seed_previous()
+        (self.directory/'1-opening.jpg').write_bytes(b'present')
+        def correct(*args):
+            self.group['review']['perspectives'][0]['view'] = '정찰'
+            self.save()
+            return {}
+        with patch.object(unit_evidence, 'analyze', side_effect=correct) as analyze:
+            self.assertEqual(self.cached(), {})
+            analyze.assert_called_once()
+            self.assertEqual(unit_evidence.cached(self.recorder, self.identifier, self.data, snapshot_only=True), {})
+
     def inspect_rounds(self, read, *, count=3, paused=lambda: False):
         match=dict(self.match,groups=[dict(self.group,index=i,stage=f'3-{i}') for i in range(1,count+1)])
         with patch.object(unit_evidence,'inspect_group',side_effect=read):

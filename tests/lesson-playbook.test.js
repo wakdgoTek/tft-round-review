@@ -187,6 +187,60 @@ test('a contested view, later position or missing front cannot justify a gear cl
   assert.equal(plan(round({},'',[{...f,later:2},b])),null);
   assert.equal(plan(round({stage:'5-1'},'',[{...f,items:['c']},b,unit('룰루',4,7)])).topic,'spread');
 });
+test('temporary and unverified Shojin cannot qualify Senna for a lesson or a reroll budget',()=>{
+  const shojin='DA_SpearOfShojin',edge='DA_InfinityEdge';
+  const names=['세나','자야','오공'];
+  const deck={units:names.map(name=>({id:unit(name).unitId,name,items:[shojin]})),
+    level:7,strategy:'리롤',carryCost:3,tips:[{require:[shojin]}]};
+  const advise=(carry,other={})=>{
+    const r=round({level:7,gold:56,health:76},'3연승',[
+      {...unit('세나',4,2),estimate:true,manualName:true,...carry},
+      {...unit('자야',4,6),...other},unit('오공')]);
+    const before=structuredClone(r);
+    const result=lessons.advice(r,[deck]);
+    assert.deepEqual(r,before);
+    return result;
+  };
+  function unverified(result){
+    assert.deepEqual(result.options[0].matches,[]);
+    assert.deepEqual(result.options[0].worn,[]);
+    assert.deepEqual(result.options[0].missing,[shojin]);
+    assert.equal(result.budget.purchase,null);
+    assert.doesNotMatch(result.move,/리롤 구간/);
+  }
+  for(const glove of ['DA_ThiefsGloves','DA_ThiefsGlovesRadiant']){
+    const mixed={items:[shojin,glove,edge],recoveredItemIndices:[2]};
+    unverified(advise(mixed));
+    unverified(advise(require('../hexnote-core.js').combatLoadout(mixed)));
+    unverified(advise({},mixed));
+    unverified(advise({...mixed,recoveredItemIndices:[1]}));
+  }
+  unverified(advise({items:[edge,shojin],recoveredItemIndices:[1]}));
+  unverified(advise({items:[edge,'DA_Deathblade',shojin],resultItemIndex:2}));
+  for(const actual of [{items:[shojin],gearConfirmed:true},{items:[shojin,shojin],recoveredItemIndices:[1]}]){
+    const result=advise(actual);
+    assert.deepEqual(result.options[0].worn,[shojin]);
+    assert.equal(result.budget.purchase,3);
+    assert.match(result.move,/리롤 구간/);
+  }
+  deck.units[0].items=[shojin,shojin];
+  deck.tips[0].require=[shojin,shojin];
+  const partial=advise({items:[shojin,shojin],recoveredItemIndices:[1]});
+  assert.deepEqual(partial.options[0].matches,[shojin]);
+  assert.deepEqual(partial.options[0].worn,[shojin]);
+  assert.deepEqual(partial.options[0].missing,[shojin]);
+  assert.equal(partial.budget.purchase,null);
+  assert.equal(advise({items:[shojin]},{unitId:deck.units[0].id,items:[shojin]}).budget.purchase,null);
+  assert.equal(advise({items:[shojin,shojin],gearConfirmed:true}).budget.purchase,3);
+});
+test('coaching counts the glove once and excludes later-frame equipment from backline totals',()=>{
+  const front=unit('나서스'),back=unit('애쉬',4,6,['a','b']);
+  for(const changed of [{items:['a','DA_ThiefsGloves','b']},{recoveredItemIndices:[1]},
+      {resultItemIndex:1},{frame:'opening-late'},{opening:false}]){
+    assert.notEqual(plan(round({},'',[front,{...back,...changed}]))?.topic,'gear');
+  }
+  assert.equal(plan(round({},'',[front,{...back,gearConfirmed:true}])).topic,'gear');
+});
 test('patch examples require verified version, high-rated matched core and sufficient facts',()=>{
   const scope={patch:'19.2b',verified:true};
   function evaluate(names,level,state,override={},change=()=>{}){

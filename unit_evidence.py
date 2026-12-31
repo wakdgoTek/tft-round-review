@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import threading
+from time import monotonic
 import math
 from collections import Counter
 from datetime import datetime, timezone
@@ -1050,7 +1051,7 @@ def opponent_casts(events, start, end):
 
 
 GLOVES = gear_evidence.GLOVES
-CACHE_REVISION = 42
+CACHE_REVISION = 43
 
 
 def stable_items(items):
@@ -2285,6 +2286,65 @@ def _cache_observations(path, value):
             raise
 
 
+def _refresh_sources(record, existing):
+    """Only a matching, independently verifiable v42 board can serve as a fallback."""
+    if (existing.get('revision') != 42 or not existing.get('groups')
+            or (record.get('recoveredEnd') and existing.get('final'))):
+        return
+    rounds = unique_rounds(record['groups'])
+    sources = []
+    for key, row in existing['groups'].items():
+        if not isinstance(row, dict) or type(row.get('index')) is not int or str(row['index']) != key:
+            return
+        group = rounds.get(row['index'])
+        gear = row.get('gear')
+        if (not group or group.get('error') or group.get('reviewFailed')
+                or row.get('stage') != group.get('stage') or not isinstance(gear, dict)
+                or type(gear.get('capture')) is not int or not isinstance(gear.get('holders'), list)):
+            return
+        main = combat_slot(group)
+        actual = combat_slot(group, gear['capture'])
+        if not main or not actual or not reviewed_combat_span(group, main, actual):
+            return
+        for slot in {main, actual}:
+            sources.append((group, slot))
+    return sources
+
+
+def _refresh_stamp(directory, sources):
+    # Checking the file entries is enough to avoid starting a whole-match
+    # vision pass when the original frames have already expired.
+    stamps = []
+    try:
+        for group, slot in sources:
+            path = captured(directory, group, slot)
+            info = path.stat() if path else None
+            if not info or not info.st_size:
+                return None
+            stamps.append((group['index'], slot, info.st_size, info.st_mtime_ns))
+    except OSError:
+        return None
+    return tuple(stamps)
+
+
+def _keeps_openings(previous, fresh):
+    """Replace the snapshot as a whole. Never splice two recognition passes."""
+    rows = fresh.get('groups') if isinstance(fresh, dict) else None
+    if not isinstance(rows, dict):
+        return False
+    for key, old in previous['groups'].items():
+        row = rows.get(key)
+        if (not isinstance(row, dict) or row.get('index') != old['index']
+                or row.get('stage') != old['stage'] or not isinstance(row.get('gear'), dict)
+                or type(row['gear'].get('capture')) is not int or not isinstance(row['gear'].get('holders'), list)):
+            return False
+        # A retry may have failed after the first frame showed empty racks.
+        # An edit tied to the recovered frame cannot travel to that earlier one.
+        if old.get('recoveredFrom') and row['gear'].get('capture') != old['gear']['capture']:
+            return False
+    return True
+
+
 def cached(recorder, identifier, data, snapshot_only=False):
     """A sidecar leaves earlier reviews and any manual corrections untouched."""
     if not data or not recorder:
@@ -2312,13 +2372,15 @@ def cached(recorder, identifier, data, snapshot_only=False):
                 library_stamp.append(0)
         existing = read_json(cache, {})
         key = recognition_key(record)
+        previous = None
         if (isinstance(existing, dict) and isinstance(existing.get('groups'), dict)
-                and existing.get('revision') == CACHE_REVISION and existing.get('bodyLibrary') == library_stamp
+                and existing.get('bodyLibrary') == library_stamp
                 and existing.get('version') == data['dataVersion']
                 and existing.get('catalogRevision') == data.get('dataRevision')
                 and existing.get('patch') == data['patchAtSync']
                 and existing.get('indices') == fingerprint):
-            if (existing.get('evidenceKey') == key or
+            exact = existing.get('evidenceKey') == key
+            if existing.get('revision') == CACHE_REVISION and (exact or
                     ('evidenceKey' not in existing and compatible_cache(existing, record, cache))):
                 import lineup_review
                 # Old disk reviews can reuse structured evidence without
@@ -2327,6 +2389,18 @@ def cached(recorder, identifier, data, snapshot_only=False):
                 if result.get('groups') and result.get('lineupRevision') != lineup_review.REVISION:
                     return lineup_review.enrich(record, result, {u['id']: u for u in data['units']}, paused)
                 return result
+            sources = _refresh_sources(record, existing) if exact else None
+            if sources:
+                stamp = None if snapshot_only else _refresh_stamp(directory, sources)
+                if not stamp:
+                    return existing
+                # Reopening a truncated frame should not rerun the entire
+                # match on every click. A repaired source can retry immediately.
+                attempt = (identifier, key, stamp)
+                hold = getattr(recorder, '_failed_unit_refresh', None)
+                if isinstance(hold, tuple) and hold[0] == attempt and monotonic() < hold[1]:
+                    return existing
+                previous = existing
         if paused():
             return {}
         boards = []
@@ -2340,12 +2414,22 @@ def cached(recorder, identifier, data, snapshot_only=False):
             return {}
         vault = getattr(recorder, 'vault', None)
         study = [] if record.get('inMemory') and getattr(vault, 'study', False) is True else None
-        result = analyze(directory, record, data, logs, boards, paused, study)
-        if result and not paused():
+        try:
+            result = analyze(directory, record, data, logs, boards, paused, study)
+        except _FRAME_ERRORS:
+            if not previous:
+                raise
+            result = {}
+        if (result or previous) and not paused():
             # A manual request can fill another round while this pass is running.
             latest = recorder.match(identifier)
             if not latest or latest.get('status') != 'complete' or recognition_key(latest) != key or paused():
                 return {}
+            if previous and not _keeps_openings(previous, result):
+                recorder._failed_unit_refresh = (attempt, monotonic() + 60)
+                return previous
+            if previous:
+                recorder._failed_unit_refresh = None
             result.update(revision=CACHE_REVISION, bodyLibrary=library_stamp, indices=fingerprint, evidenceKey=key,
                           patch=data['patchAtSync'], catalogRevision=data.get('dataRevision'))
             retain_review_candidates(record, existing, result, data, cache)
