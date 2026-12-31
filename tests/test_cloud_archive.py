@@ -1334,6 +1334,28 @@ class ArchiveTests(unittest.TestCase):
         reader.vault.connect('a'*64)
         self.assertEqual(reader.unit_review(match['id'])['groups'],old['groups'])
 
+    def check_repaired_same_slots(self,pending):
+        match,old,new=self.alternate_packets()
+        new['groups']['1']=old['groups']['1']
+        broken=dict(new,groups={**new['groups'],'1':dict(old['groups']['1'],recoveredFrom=3)})
+        self.v.transport=Mock(side_effect=TimeoutError() if pending else self.transport)
+        self.rec._archive_review(match,broken)
+        self.rec._archive_review(match,new)
+        self.rec._archive_review(match,new)
+        self.assertEqual(self.v.transport.call_count,1 if pending else 2)
+        if pending:
+            self.v.transport=self.transport
+            self.v.action({'action':'retry'})
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],new['groups'])
+
+    def test_correct_link_can_repair_saved_board_without_an_extra_round(self):
+        self.check_repaired_same_slots(False)
+
+    def test_correct_link_can_repair_pending_board_without_resetting_backoff(self):
+        self.check_repaired_same_slots(True)
+
     def test_equal_rack_count_cannot_mask_lost_wearer_or_item(self):
         match,old,new=self.alternate_packets()
         self.rec._archive_review(match,old)

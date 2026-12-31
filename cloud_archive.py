@@ -942,7 +942,20 @@ class CloudArchive:
             slots=board_slots(units)
             receipt=self._receipt if self.saved==ident else None
             known=receipt.slots if receipt else frozenset()
-            if self.units_saved==(ident,key) and not (receipt and slots > known):
+            visible=None
+            def reopenable():
+                nonlocal visible
+                if visible is None:
+                    from recordings import _restored_boards
+                    visible=board_slots(_restored_boards(match,units)) if slots else frozenset()
+                return visible
+            def improves(previous):
+                if slots!=previous.slots:
+                    return slots > previous.slots
+                # Ordinary repeat reads of complete boards stay cheap. A
+                # repaired capture link can add a visible round at equal size.
+                return previous.visible_slots!=slots and reopenable() > previous.visible_slots
+            if self.units_saved==(ident,key) and not (receipt and improves(receipt)):
                 return
             if stored and type(stored.get('analyzed')) is int and stored['analyzed']>summary['analyzed']:
                 return
@@ -956,7 +969,7 @@ class CloudArchive:
             prior=self.pending
             if prior and (prior.ident!=ident or partial or prior.analyzed>summary['analyzed']
                           or (prior.raw and prior.key==key and prior.analyzed==summary['analyzed']
-                              and not prior.partial and (prior.boards or not units) and not (slots > prior.slots))):
+                              and not prior.partial and (prior.boards or not units) and not improves(prior))):
                 return
             # /save replaces a whole match. A pass may skip a failed round
             # and add a different one even when the report count increased.
@@ -966,8 +979,7 @@ class CloudArchive:
             # An unchanged round number can conceal an invalid capture link.
             # Check what a fresh client could actually reopen, without keeping
             # another copy of the boards or reviving a corrected scout view.
-            from recordings import _restored_boards
-            visible=board_slots(_restored_boards(match,units)) if slots else frozenset()
+            visible=reopenable()
             same_saved=receipt and receipt.row.get('evidenceKey')==key
             same_pending=pending_boards and prior.key==key
             if (((saved_boards or pending_boards) and not slots) or not known.issubset(slots)
