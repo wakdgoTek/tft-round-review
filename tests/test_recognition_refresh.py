@@ -89,6 +89,83 @@ class RecognitionRefresh(unittest.TestCase):
             self.assertEqual(self.cached(), result)
             analyze.assert_called_once()
 
+    def check_gear_refresh(self, recovered):
+        old = self.seed_previous(recovered=recovered)
+        gear = old['groups']['1']['gear']
+        gear['holders'][0].update(x=.4, y=.2, items=[
+            dict(id='armor',similarity=.92), dict(id='bow',similarity=.95)])
+        recordings.write_json(self.cache_file, old)
+        before = self.cache_file.read_bytes()
+        for name in ('opening', 'opening-alt'):
+            (self.directory/f'1-{name}.jpg').write_bytes(b'present')
+        for change in ('missing', 'icon', 'name', 'alternate', 'capture', 'wrong', 'later', 'result', 'scout'):
+            with self.subTest(change=change):
+                self.cache_file.write_bytes(before)
+                fresh = deepcopy(old)
+                row = fresh['groups']['1']
+                rack = row['gear']['holders'][0]
+                if change == 'missing':
+                    row['gear']['holders'].clear()
+                elif change == 'icon':
+                    rack['items'].pop()
+                elif change == 'name':
+                    rack.pop('unitId')
+                elif change == 'alternate':
+                    row.pop('recoveredFrom',None)
+                    row['gear']['capture'] = 2
+                elif change == 'capture':
+                    row['gear']['capture'] = 99
+                elif change == 'wrong':
+                    row['recoveredFrom'] = 2
+                elif change == 'later':
+                    rack['items'][0]['later'] = True
+                elif change == 'result':
+                    rack['items'][1]['fromResult'] = True
+                else:
+                    rack['items'][0]['capture'] = 1 if recovered else 2
+                self.recorder._failed_unit_refresh = None
+                with patch.object(unit_evidence,'analyze',return_value=fresh) as analyze:
+                    self.assertEqual(self.cached(),old)
+                    self.assertEqual(self.cached(),old)
+                    analyze.assert_called_once()
+                self.assertEqual(self.cache_file.read_bytes(),before)
+        self.recorder._failed_unit_refresh = None
+        self.cache_file.write_bytes(before)
+        fresh = deepcopy(old)
+        fresh['groups']['1']['gear']['holders'][0]['items'].append(dict(id='vest',similarity=.93))
+        with patch.object(unit_evidence,'analyze',return_value=fresh) as analyze:
+            result = self.cached()
+            self.assertEqual(result['revision'],unit_evidence.CACHE_REVISION)
+            self.assertEqual(len(result['groups']['1']['gear']['holders'][0]['items']),3)
+            self.assertEqual(self.cached(),result)
+            analyze.assert_called_once()
+
+    def test_primary_gear_survives_incomplete_reanalysis(self):
+        self.check_gear_refresh(False)
+
+    def test_verified_retry_gear_survives_incomplete_reanalysis(self):
+        self.check_gear_refresh(True)
+
+    def test_weak_racks_and_old_estimates_do_not_pin_a_stale_cache(self):
+        old = self.seed_previous()
+        (self.directory/'1-opening.jpg').write_bytes(b'present')
+        for flags in ({'similarity':.74}, {'recovered':True}, {'fromResult':True},
+                      {'later':True}, {'capture':2}, {'similarity':True}, {'similarity':1.1}):
+            with self.subTest(flags=flags):
+                old['groups']['1']['gear']['holders'][0]['items'] = [dict({'id':'bow','similarity':.95},**flags)]
+                recordings.write_json(self.cache_file,old)
+                fresh = deepcopy(old)
+                fresh['groups']['1']['gear']['holders'].clear()
+                with patch.object(unit_evidence,'analyze',return_value=fresh):
+                    self.assertEqual(self.cached()['revision'],unit_evidence.CACHE_REVISION)
+        rack = old['groups']['1']['gear']['holders'][0]
+        rack.update(unitSource='기물 외형 추정', items=[dict(id='bow',similarity=.95)])
+        recordings.write_json(self.cache_file,old)
+        fresh = deepcopy(old)
+        fresh['groups']['1']['gear']['holders'][0].pop('unitId')
+        with patch.object(unit_evidence,'analyze',return_value=fresh):
+            self.assertEqual(self.cached()['revision'],unit_evidence.CACHE_REVISION)
+
     def test_reanalysis_cannot_drop_an_opening_or_move_it_back_to_the_wrong_frame(self):
         old = self.seed_previous(recovered=True)
         before = self.cache_file.read_bytes()

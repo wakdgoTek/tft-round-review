@@ -18,7 +18,8 @@ from PIL import Image
 
 import google_login
 import beta_stats
-from review_archive import clean, fields, record_for_storage, dictionary
+from review_archive import (clean, fields, record_for_storage, dictionary,
+                            direct_icon_count, opening_rack_counts as _rack_counts)
 
 HOST = 'hexnote-vault.hexnote.workers.dev'
 TERMS = 'vault-v1'
@@ -62,34 +63,9 @@ def board_slots(units):
                      and isinstance(v,dict) and v)
 
 
-def _direct_icons(h,gear):
-    from gear_evidence import permanent
-    if (not beta_stats.opening_point(h,gear) or type(h.get('team')) is not int or h['team']!=1
-            or h.get('bannerOverlap') or h.get('manualGear') or h.get('gearConfirmed')
-            or not isinstance(h.get('items'),list)):
-        return 0
-    matches=[m for m in h['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
-    return sum(1 for m in permanent(matches) if beta_stats.opening_point(m,gear)
-               and not (m.get('fromResult') or m.get('recovered'))
-               and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
-
-
-def _rack_counts(row):
-    """Only direct opposing opening observations. Never count rolled or inferred gear."""
-    gear=row.get('gear') or {}
-    racks=named=icons=0
-    for h in gear.get('holders') or []:
-        count=_direct_icons(h,gear)
-        if count:
-            racks+=1
-            named+=bool(h.get('unitId') and not h.get('manualName'))
-            icons+=count
-    return racks,named,icons
-
-
 def _opening_racks(match,units):
     """Protect direct gear from verified primary and retry frames without retaining a board."""
-    from recordings import combat_slot,unique_rounds,valid_opening_link,view_breaks
+    from recordings import unique_rounds,verified_opening_link,view_breaks
     if not units or not isinstance(units.get('groups'),dict) or match.get('recoveredEnd'):
         return ()
     protected=[]
@@ -101,15 +77,8 @@ def _opening_racks(match,units):
         with contextlib.suppress(TypeError,KeyError,ValueError,AttributeError):
             if (type(row.get('index')) is not int or row['index']!=index or row.get('stage')!=group.get('stage')
                     or group.get('error') or group.get('reviewFailed')
-                    or group.get('compactShopFrames') or view_breaks(group) or not valid_opening_link(group,row)):
+                    or group.get('compactShopFrames') or view_breaks(group) or not verified_opening_link(group,row)):
                 continue
-            # valid_opening_link permits legacy primary rows without proof
-            # of a viewpoint. These must not prevent a corrected upload.
-            if 'recoveredFrom' not in row:
-                capture=row['gear']['capture']
-                if (type(capture) is not int or not combat_slot(group)
-                        or capture!=group['review']['factors'][0]['captureNumber']):
-                    continue
             counts=_rack_counts(row)
             if counts[0]:
                 protected.append((key,counts))
@@ -164,7 +133,7 @@ def _repair_proof(match,units,openings):
                 positions.add((x,y))
                 items=h.get('items',[])
                 if (not 1<=len(items)<=3 or h.get('manualName') or h.get('manualStars')
-                        or _direct_icons(h,gear)!=len(items)):
+                        or direct_icon_count(h,gear)!=len(items)):
                     fixed.append(h)
                     continue
                 anchor=(key,x,y)
@@ -214,8 +183,7 @@ class PendingUpload:
     quota_wait: bool = False
     omitted_digest: bytes = b''
     slots: frozenset = frozenset()
-    base_digest: bytes = b''
-    previous_digest: bytes = b''
+    known_digests: frozenset = frozenset()
     opening_racks: tuple = ()
     visible_slots: frozenset = frozenset()
     repair_proof: frozenset = frozenset()
@@ -1159,12 +1127,11 @@ class CloudArchive:
                                opening_racks=openings,visible_slots=visible,gear_size=_gear_size(units) if slots else -1,
                                repair_proof=proof if proof is not None else _repair_proof(match,units,openings))
             if receipt:
-                item.base_digest=receipt.digest
+                item.known_digests=frozenset((receipt.digest,))
             if prior:
                 item.failures,item.retry_at=prior.failures,prior.retry_at
                 item.quota_wait=prior.quota_wait
-                item.base_digest=prior.base_digest
-                item.previous_digest=prior.previous_digest
+                item.known_digests=prior.known_digests
             # A failed promotion must never replace a sendable packet.
             if not prior:
                 self.pending=item
@@ -1285,13 +1252,15 @@ class CloudArchive:
                     remote=self.transport('/load',self.token,headers={'X-Match':item.ident})
                     if not isinstance(remote,bytes) or not remote or len(remote)>LIMIT:
                         raise StorageError(OFFLINE)
-                    if remote!=item.raw and hashlib.sha256(remote).digest() not in (item.base_digest,item.previous_digest):
+                    if remote!=item.raw and hashlib.sha256(remote).digest() not in item.known_digests:
                         item.blocked=True
                         self.problem=BOARD_CONFLICT
                         return
-                # A timeout can follow a successful write. Only a packet
-                # actually sent can explain the server copy seen on refresh.
-                item.previous_digest=hashlib.sha256(item.raw).digest()
+                # A timeout may come before or after the write. Remember
+                # possible server copies for this pending match only. A local
+                # candidate superseded before /save is never such a copy.
+                sent_digest=hashlib.sha256(item.raw).digest()
+                item.known_digests=item.known_digests.union((sent_digest,))
                 res=self.transport('/save',self.token,item.raw,headers)
                 if (not isinstance(res,dict) or type(res.get('created')) is not int or res['created']<=0
                         or res['created']>253402300799999 or type(res.get('available')) is not bool):
@@ -1302,7 +1271,7 @@ class CloudArchive:
                 if 'X-Account-Stats' in headers:
                     self.account_message='계정별 진단 공유 완료' if res.get('shared') else '진단 공유를 확인하지 못했어요.'
                 self.rows[item.ident]=dict(info,expires=res['created']/1000+7*86400)
-                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,item.previous_digest,
+                self._receipt=(BoardReceipt(self.rows[item.ident],item.slots,sent_digest,
                                             item.opening_racks,item.visible_slots,item.repair_proof,item.gear_size)
                                if item.boards else None)
                 self.available=res['available']

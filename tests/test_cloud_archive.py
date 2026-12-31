@@ -1466,7 +1466,7 @@ class ArchiveTests(unittest.TestCase):
         self.rec._archive_review(match,new)
         self.v.transport.assert_not_called()
 
-    def test_successive_gear_repairs_after_lost_ack_validate_last_sent_packet(self):
+    def check_gear_repair_after_lost_ack(self,fail_retry=False):
         match,_,new=self.alternate_packets()
         ident=match['id']
         missing=deepcopy(new)
@@ -1483,6 +1483,13 @@ class ArchiveTests(unittest.TestCase):
             self.rec._archive_review(match,candidate)
             self.assertEqual(self.v.pending.retry_at,deadline)
         self.v.transport.assert_called_once()
+        if fail_retry:
+            # The earlier save succeeded without its acknowledgement.
+            # The next two attempts fail before the server sees them.
+            self.v.transport=Mock(side_effect=TimeoutError())
+            for _ in range(2):
+                self.v.action({'action':'retry'})
+            self.assertEqual(self.v.transport.call_count,2)
         self.v.transport=Mock(wraps=self.transport)
         self.v.action({'action':'refresh'})
         self.assertIsNone(self.v.pending)
@@ -1490,6 +1497,38 @@ class ArchiveTests(unittest.TestCase):
         reader=self.restart()
         reader.vault.connect('a'*64)
         self.assertEqual(reader.unit_review(ident)['groups'],new['groups'])
+
+    def test_successive_gear_repairs_after_lost_ack_validate_last_sent_packet(self):
+        self.check_gear_repair_after_lost_ack()
+
+    def test_repeated_timeouts_do_not_hide_a_previously_delivered_board(self):
+        self.check_gear_repair_after_lost_ack(fail_retry=True)
+
+    def test_unsent_intermediate_board_never_authorizes_a_remote_overwrite(self):
+        match,_,new=self.alternate_packets()
+        ident=match['id']
+        missing=deepcopy(new)
+        missing['groups']['1']['gear']['holders'].pop()
+        partial=deepcopy(new)
+        partial['groups']['1']['gear']['holders'][-1]['items'].pop()
+        self.v.transport=Mock(side_effect=TimeoutError())
+        self.rec._archive_review(match,missing)
+        self.rec._archive_review(match,partial)
+        unsent=self.v.pending.raw
+        self.rec._archive_review(match,new)
+        self.v.transport.assert_called_once()
+        # Another instance saved exactly the intermediate candidate.
+        other=self.restart()
+        other.vault.connect('a'*64)
+        other.root.begin(ident)
+        other._archive_review(match,partial)
+        self.assertEqual(self.db[ident][1],unsent)
+        self.v.transport=Mock(wraps=self.transport)
+        self.v.action({'action':'refresh'})
+        self.assertEqual([c.args[0] for c in self.v.transport.call_args_list],['/list','/load'])
+        self.assertTrue(self.v.pending.blocked)
+        self.assertEqual(self.v.problem,ca.BOARD_CONFLICT)
+        self.assertEqual(self.db[ident][1],unsent)
 
     def test_gear_repair_respects_quota_and_checks_before_retry(self):
         match,_,full=self.alternate_packets()

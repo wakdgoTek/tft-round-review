@@ -474,6 +474,21 @@ def valid_opening_link(group, row):
             and not any(t is None or start <= t <= end for t in cuts))
 
 
+def verified_opening_link(group, row):
+    """Replacement requires the actual primary capture or a verified retry.
+
+    Older rows without that proof can still open in the historical viewer.
+    """
+    if not valid_opening_link(group, row):
+        return False
+    if 'recoveredFrom' in row:
+        return True
+    gear = row.get('gear')
+    return (isinstance(gear, dict) and type(gear.get('capture')) is int
+            and bool(combat_slot(group))
+            and gear['capture'] == group['review']['factors'][0]['captureNumber'])
+
+
 def _restored_boards(match, stored):
     # Older boards only carried the map key. Explicit references must agree
     # with that key and the selected capture before exposing edit anchors.

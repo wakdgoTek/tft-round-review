@@ -25,8 +25,8 @@ import session_store
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
-                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, unique_rounds, valid_opening_link,
-                        view_breaks, write_json)
+                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, unique_rounds,
+                        verified_opening_link, view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -2316,7 +2316,7 @@ def _refresh_sources(record, existing):
         group = rounds.get(row['index'])
         gear = row.get('gear')
         if (not group or group.get('error') or group.get('reviewFailed')
-                or row.get('stage') != group.get('stage') or not valid_opening_link(group, row) or not isinstance(gear, dict)
+                or row.get('stage') != group.get('stage') or not verified_opening_link(group, row) or not isinstance(gear, dict)
                 or type(gear.get('capture')) is not int or not isinstance(gear.get('holders'), list)):
             return
         main = combat_slot(group)
@@ -2344,14 +2344,18 @@ def _refresh_stamp(directory, sources):
     return tuple(stamps)
 
 
-def _keeps_openings(previous, fresh):
+def _keeps_openings(record, previous, fresh):
     """Replace the snapshot as a whole. Never splice two recognition passes."""
+    from review_archive import opening_rack_counts
     rows = fresh.get('groups') if isinstance(fresh, dict) else None
     if not isinstance(rows, dict):
         return False
+    rounds = unique_rounds(record['groups'])
     for key, old in previous['groups'].items():
         row = rows.get(key)
-        if (not isinstance(row, dict) or row.get('index') != old['index']
+        group = rounds.get(old['index'])
+        if (not group or not isinstance(row, dict) or row.get('index') != old['index']
+                or not verified_opening_link(group, row)
                 or row.get('stage') != old['stage'] or not isinstance(row.get('gear'), dict)
                 or type(row['gear'].get('capture')) is not int or not isinstance(row['gear'].get('holders'), list)):
             return False
@@ -2359,6 +2363,13 @@ def _keeps_openings(previous, fresh):
         # An edit tied to the recovered frame cannot travel to that earlier one.
         if old.get('recoveredFrom') and row['gear'].get('capture') != old['gear']['capture']:
             return False
+        # Old estimates may legitimately disappear after a model update.
+        # Do not let a partial read erase directly observed opposing gear.
+        if not (record.get('recoveredEnd') or group.get('compactShopFrames') or view_breaks(group)):
+            before = opening_rack_counts(old, include_estimates=False)
+            after = opening_rack_counts(row, include_estimates=False)
+            if any(a < b for a,b in zip(after,before)):
+                return False
     return True
 
 
@@ -2442,7 +2453,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
             latest = recorder.match(identifier)
             if not latest or latest.get('status') != 'complete' or recognition_key(latest) != key or paused():
                 return {}
-            if previous and not _keeps_openings(previous, result):
+            if previous and not _keeps_openings(latest, previous, result):
                 recorder._failed_unit_refresh = (attempt, monotonic() + 60)
                 return previous
             if previous:

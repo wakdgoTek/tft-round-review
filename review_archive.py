@@ -12,6 +12,33 @@ def fields(row, names):
     return {k:row[k] for k in names.split() if k in row}
 
 
+def direct_icon_count(holder, gear):
+    """Count visible, permanent enemy items before protecting an older observation."""
+    from beta_stats import opening_point
+    from gear_evidence import permanent
+    if (not opening_point(holder,gear) or type(holder.get('team')) is not int or holder['team']!=1
+            or holder.get('bannerOverlap') or holder.get('manualGear') or holder.get('gearConfirmed')
+            or not isinstance(holder.get('items'),list)):
+        return 0
+    matches=[m for m in holder['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
+    return sum(1 for m in permanent(matches) if opening_point(m,gear)
+               and not (m.get('fromResult') or m.get('recovered'))
+               and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+
+
+def opening_rack_counts(row, *, include_estimates=True):
+    gear=row.get('gear') or {}
+    racks=named=icons=0
+    for holder in gear.get('holders') or []:
+        count=direct_icon_count(holder,gear)
+        if count:
+            racks+=1
+            named+=bool(holder.get('unitId') and not holder.get('manualName')
+                        and (include_estimates or '추정' not in str(holder.get('unitSource',''))))
+            icons+=count
+    return racks,named,icons
+
+
 def clean(value):
     if isinstance(value, dict):
         return {k:clean(v) for k,v in value.items() if not k.startswith('_') and
