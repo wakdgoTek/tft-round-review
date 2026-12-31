@@ -111,6 +111,9 @@
 .report-note button {font-size:11px;padding:4px 6px}
 .arena-inspect,.arena-drill,.arena-reserve {border:1px solid #373e50;border-radius:14px;padding:13px;background:#1c212d}
 .arena-inspect p,.arena-drill p {margin:5px 0;color:var(--muted)}
+.arena-detail .verify-gear {margin:3px 0 3px 6px;border:1px solid #39877d;border-radius:7px;
+  padding:5px 9px;color:#a5f3df;background:#153c3c;white-space:nowrap;font-size:12px;font-weight:650}
+.arena-detail .verify-gear:is(:hover,:focus-visible) {background:#215650;color:#fff;border-color:#61d9c4}
 .arena-inspect .arena-buttons:not(:empty) {margin-top:9px}
 .inspect-head small {display:block;font-size:11px}
 .inspect-head .board-portrait,.reserve-unit .board-portrait {width:40px;height:40px;position:static;display:block;z-index:auto;border-radius:8px;opacity:1;flex:none}

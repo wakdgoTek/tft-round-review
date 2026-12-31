@@ -861,30 +861,47 @@ const GearAdvice = (() => {
       const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort(),...(h.frame?[h.frame]:[])]);
       const extra=resultItem(h);
       if(h.items.some(m=>m.fromResult) && (!extra || !units.has(h.unitId)))return null;
-      const observed=extra ? ids.slice(0,2) : ids;
-      const anchor=key(observed);
-      const base=h.items.filter(m=>!m.recovered && !m.fromResult).map(m=>m.id);
-      const prior=base.length && base.length!==observed.length ? key(base) : null;
-      const slots=ids.map((id,j)=>JSON.stringify([id,ids.slice(0,j).filter(n=>n===id).length]));
-      return {anchor,prior,slots,observedCount:observed.length,
+      // The anchor must survive a reconstruction appearing *and* disappearing.
+      // Never reduce an entirely inferred rack to an unrelated bare marker.
+      const observed=h.items.filter(m=>!m.recovered && !m.fromResult).map(m=>m.id);
+      if(ids.length && !observed.length)return null;
+      // Count directly seen and reconstructed copies independently. Preserve
+      // raw indices so an omission still addresses the right checkbox.
+      const keys=h.items.map((m,j)=>JSON.stringify([m.id,h.items.slice(0,j)
+        .filter(n=>n.id===m.id && !!n.recovered===!!m.recovered).length]));
+      const slots=keys.map((k,j)=>h.items[j].recovered?null:k);
+      const recovered=keys.map((k,j)=>h.items[j].recovered?k:null);
+      return {anchor:key(observed),slots,recovered,observedCount:observed.length,
         result:extra && JSON.stringify([h.unitId,extra.id]),legacy:extra && key(ids)};
     });
     const changes={};
     const pendingResults=new Map();
+    const pendingRecovered=new Map();
     const records=saved?.format===2&&Array.isArray(saved.records)?saved.records:[];
     const unmatched=records.slice();
+    // A hidden inferred copy might not exist in the current reading. Check
+    // its saved occurrence independently instead of accepting arbitrary keys.
+    function validRecoveredSlot(key){
+      if(typeof key!=='string' || key.length>256)return false;
+      try{
+        const [id,n]=JSON.parse(key);
+        return typeof id==='string' && !!id && [0,1].includes(n) && JSON.stringify([id,n])===key;
+      }catch{return false;}
+    }
     racks.forEach((r,i)=>{
       if(!r)return;
       // Old full anchors are readable only while all three IDs still match.
       // Never guess whether a missing third icon was a real observation.
       const matches=records.filter(e=>e?.anchor===r.anchor ||
-        (r.prior && e?.anchor===r.prior) ||
         (r.legacy && e?.anchor===r.legacy && e.observedTriple===undefined));
       if(matches.length!==1)return;
       const edit=matches[0];
       if(edit.unit!==null && edit.unit!=='?' && !units.has(edit.unit))return;
-      const slots=edit.anchor===r.legacy ? r.slots : r.slots.slice(0,r.observedCount);
-      if(!Array.isArray(edit.omit)||!edit.omit.every(k=>slots.includes(k)))return;
+      const slots=r.result && edit.anchor!==r.legacy ? r.slots.slice(0,2) : r.slots;
+      if(!Array.isArray(edit.omit)||!edit.omit.every(k=>typeof k==='string' && slots.includes(k)))return;
+      if(edit.omitRecovered!==undefined && (!Array.isArray(edit.omitRecovered) ||
+          !edit.omitRecovered.every(validRecoveredSlot) ||
+          ![1,2].includes(r.observedCount)))return;
       if(edit.omitResult!==undefined && (typeof edit.omitResult!=='string' ||
           edit.omitResult.length>256 || r.observedCount!==2))return;
       if(edit.load!==undefined) {
@@ -893,6 +910,14 @@ const GearAdvice = (() => {
       }
       if(edit.unit)changes[i]=edit.unit;
       for(const slot of edit.omit)changes[i+'-'+r.slots.indexOf(slot)]=true;
+      for(const slot of edit.omitRecovered||[]){
+        const index=r.recovered.indexOf(slot);
+        if(index>=0)changes[i+'-'+index]=true;
+        else {
+          if(!pendingRecovered.has(i))pendingRecovered.set(i,[]);
+          pendingRecovered.get(i).push(slot);
+        }
+      }
       if(edit.omitResult){
         if(edit.omitResult===r.result)changes[i+'-2']=true;
         else pendingResults.set(i,edit.omitResult);
@@ -906,14 +931,16 @@ const GearAdvice = (() => {
         const unit=changes[i]||null;
         const omitted=holders[i].items.map((_,j)=>!!changes[i+'-'+j]);
         const load=changes['load:'+i];
-        if(!unit&&!load&&!omitted.some(Boolean)&&!pendingResults.has(i))return;
+        if(!unit&&!load&&!omitted.some(Boolean)&&!pendingResults.has(i)&&!pendingRecovered.has(i))return;
         if(load && !validLoadout(load,units,items)){ambiguous=true;return;}
         if(!r){ambiguous=true;return;}
         // A supplemented copy can have the same ID as a captured icon.
         // Its exclusion belongs only to this exact result owner and item.
-        const omit=r.slots.filter((_,j)=>j<r.observedCount && omitted[j]);
+        const omit=r.slots.filter((slot,j)=>slot && !(r.result && j===2) && omitted[j]);
+        const omitRecovered=r.recovered.filter((slot,j)=>slot && omitted[j]).concat(pendingRecovered.get(i)||[]);
         const omitResult=r.result && omitted[2] ? r.result : pendingResults.get(i);
         rows.push({anchor:r.anchor,unit,omit,...(load ? {load} : {}),
+          ...(omitRecovered.length ? {omitRecovered} : {}),
           ...(r.observedCount===3 ? {observedTriple:true} : {}),...(omitResult ? {omitResult} : {})});
         replaced.add(r.anchor);
       });
@@ -922,6 +949,7 @@ const GearAdvice = (() => {
     }
     function reset(i) {
       pendingResults.delete(i);
+      pendingRecovered.delete(i);
       delete changes[i];
       delete changes['load:'+i];
       holders[i].items.forEach((_,j)=>delete changes[i+'-'+j]);

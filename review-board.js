@@ -1193,7 +1193,8 @@ const ReviewBoard = (() => {
         (i===u.resultItemIndex?' (최종 결과만)':u.recoveredItemIndices?.includes(i)?' (아이콘 추정 · 실험 제외)':''));
       const names=u.itemNames?.length ? u.itemNames : known;
       const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
-      detail.append(element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
+      const equipment=element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인');
+      detail.append(equipment);
       const proof=evidenceFor(u);
       if(proof){
         const panel=element('div','','unit-proof');
@@ -1245,6 +1246,23 @@ const ReviewBoard = (() => {
         head.append(originalButton);
       }
       if(edit) {
+        // Explicit confirmation is separate from changing a name or rank.
+        // Only the fixed glove can be confirmed, never its temporary rolls.
+        if(u.row && holder?.opening && !u.gearConfirmed &&
+            (u.recoveredItemIndices?.length || Number.isInteger(u.resultItemIndex))){
+          const glove=u.items.findIndex(id=>Gear19.isGlove(id));
+          const fixed=glove<0 ? u.items.slice() : [u.items[glove]];
+          if((glove<0 || u.recoveredItemIndices?.includes(glove)) && fixed.length &&
+              GearAdvice.validEquipment(fixed,context.items)){
+            const verify=button(glove<0?'장비 그대로 확인':'장갑만 확인',()=>{
+              if(selected!==tile || !verify.isConnected || !detail.contains(verify))return;
+              applyLoad(team,u,edit,{ids:fixed,stars:edit.load?.stars??null,unit:edit.load?.unit??null});
+            },'verify-gear');
+            verify.title=glove<0?'이 교전에 표시된 장비를 코칭과 실험에 반영해요.':
+              '도적의 장갑만 반영해요. 임시 장비는 제외해요.';
+            equipment.append(verify);
+          }
+        }
         const open=button('장비·성급 수정',()=>loadDialog(u,team,edit),'open-rack');
         if(edit.load)open.dataset.edited='true';
         tools.prepend(open);

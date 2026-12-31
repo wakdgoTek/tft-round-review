@@ -45,6 +45,83 @@ def button(page, name):
     return page.get_by_role('button', name=name, exact=True)
 
 
+def check_gear_confirmation(browser,folder):
+    errors=[]
+    with session(browser,folder,errors) as p:
+        p.set_viewport_size({'width':1366,'height':768})
+        p.evaluate("""async()=>{
+          const sample=await (await fetch('/demo.json')).json();
+          const {roster,gear}=await GearAdvice.data();
+          delete sample.catalogRevision;
+          sample.analysisProvider='local';
+          sample.boards={own:{coverage:'미확인',units:[]},opponent:{coverage:'미확인',units:[]}};
+          const session=new Map();
+          const editStore={getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v)};
+          window.rackEdits=()=>Array.from(session.values(),v=>JSON.parse(v).records).flat();
+          window.openRecovered=(kind='pair',frame='opening.3')=>{
+            const p={team:1,x:.5,y:.239},id='DA_Draven19';
+            const ids=kind==='glove'?['DA_ThiefsGloves','DA_Bloodthirster','DA_Deathblade']:
+              kind==='result'?['DA_Deathblade','DA_InfinityEdge','DA_Bloodthirster']:
+              ['DA_Deathblade','DA_Deathblade'];
+            const icons=ids.map((id,i)=>({id,similarity:.92}));
+            if(kind==='result')Object.assign(icons[2],{fromResult:true,similarity:0});
+            else if(kind!=='clear')Object.assign(icons[kind==='glove'?0:1],{recovered:true,similarity:.68});
+            const row={bars:[0,1],confirmed:[1],teams:[[],[{id,source:'교전 스킬 추정'}]],
+              gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,
+                points:[p],holders:[{...p,unitId:id,unitSource:'교전 장비·결과 대조',items:icons}]}};
+            renderReport(sample,null,false,{key:'proof.'+kind,status:'complete',patch:roster.patchAtSync,
+              editStore,frameKey:()=>frame,frames:[],image:()=>null,recognize:async()=>({row})});
+          };
+          window.openRecovered();
+        }""")
+        tile=p.locator('.enemy .occupied').first
+        detail=p.locator('#report .arena-detail:visible')
+        confirm=button(p,'장비 그대로 확인')
+        tile.click()
+        expect(detail).to_contain_text('아이콘 추정')
+        button(p,'장비·성급 수정').click()
+        p.keyboard.press('Escape')
+        assert not p.evaluate('rackEdits().length')
+        button(p,'장비·성급 수정').click()
+        button(p,'2성').click()
+        button(p,'이 라운드에 적용').click()
+        expect(detail).to_contain_text('아이콘 추정')
+        assert p.evaluate('rackEdits()[0].load.ids') is None
+        expect(confirm).to_be_visible()
+        confirm.press('Enter')
+        expect(detail).to_contain_text('장비 직접')
+        expect(detail).not_to_contain_text('아이콘 추정')
+        expect(confirm).to_have_count(0)
+        assert p.evaluate('rackEdits()[0].load') == dict(
+            ids=['DA_Deathblade','DA_Deathblade'],stars=2,unit='DA_Draven19')
+        detail.locator('.edit-feedback button').click()
+        expect(confirm).to_be_visible()
+        expect(tile.locator('.board-rank')).to_have_text('★★')
+        confirm.click()
+        p.evaluate('openRecovered()')
+        tile.click()
+        expect(detail).to_contain_text('장비 직접')
+        expect(tile.locator('.gear-icon')).to_have_count(2)
+        p.evaluate("openRecovered('pair','opening.4')")
+        tile.click()
+        expect(confirm).to_be_visible()
+        p.evaluate("openRecovered('clear')")
+        tile.click()
+        expect(confirm).to_have_count(0)
+        p.evaluate("openRecovered('result')")
+        tile.click()
+        expect(detail).to_contain_text('최종 결과만')
+        confirm.click()
+        expect(detail).not_to_contain_text('최종 결과만')
+        expect(tile.locator('.gear-icon')).to_have_count(3)
+        p.evaluate("openRecovered('glove')")
+        tile.click()
+        button(p,'장갑만 확인').click()
+        expect(tile.locator('.gear-icon')).to_have_count(1)
+        assert p.evaluate('rackEdits().at(-1).load.ids')==['DA_ThiefsGloves']
+        assert not errors,errors
+
+
 def check_wearer_progress(browser,folder):
     errors,unit_requests,photos=[],[],[]
     with session(browser,folder,errors) as p:
@@ -2614,6 +2691,7 @@ if __name__ == '__main__':
             check_detail_retry(browser,folder/'detail-retry')
             check_recognition_refresh(browser, folder / 'recognition')
             check_vault_crops(browser, folder / 'vault-crops')
+            check_gear_confirmation(browser, folder / 'gear-confirmation')
             check_wearer_progress(browser, folder / 'wearer-progress')
             check_archived_coaching_origin(browser, folder / 'coaching-origin')
             check_first_fight(browser, folder / 'first-fight')

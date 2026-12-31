@@ -952,6 +952,83 @@ test('an appended recovered icon preserves prior manual edits at an unambiguous 
   assert.deepEqual(coach.bindEdits([{...updated,x:.6}],saved,names,items).changes,{});
 });
 
+test('refreshing an inferred rack keeps edits tied to the icons actually seen',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade',c='DA_Bloodthirster',unit='DA_Varus19';
+  const pair=rack(1,.4,a,b), other=rack(0,.3,a);
+  const extra={...pair,items:[...pair.items,{id:c,recovered:true}]};
+  const bind=(h,data)=>coach.bindEdits([h,other],data,names,items);
+  for(const ids of [null,[a,b,c]]){
+    const load={ids,unit,stars:3};
+    const saved=bind(pair);
+    Object.assign(saved.changes,{0:unit,'load:0':load,'0-0':true});
+    const updated=bind(extra,saved.snapshot().data);
+    updated.changes[1]='?';
+    const again=bind(rack(1,.4,b,a),JSON.parse(JSON.stringify(updated.snapshot().data)));
+    assert.deepEqual(again.changes,{0:unit,'load:0':load,'0-1':true,1:'?'});
+    assert.equal(again.snapshot().skipped,0);
+    for(const changed of [{...pair,x:.42},{...pair,team:0},rack(1,.4,a,c),rack(1,.4,a,b,c)]){
+      assert.deepEqual(bind(changed,updated.snapshot().data).changes,{1:'?'});
+    }
+  }
+});
+
+test('recovered exclusions distinguish duplicates, omissions of directly seen copies and result-only copies',()=>{
+  const a='DA_InfinityEdge',b='DA_Deathblade', pair=rack(1,.4,a,b);
+  const hint=id=>({id,recovered:true});
+  const extra={...pair,items:[hint(a),...pair.items]};
+  const bind=(h,data)=>coach.bindEdits([h],data,names,items);
+  const edited=bind(extra);
+  edited.changes['0-0']=true;
+  const missing=bind(pair,edited.snapshot().data);
+  assert.deepEqual(missing.changes,{});
+  assert.equal(missing.snapshot().skipped,0);
+  const result=bind(resultRack(a,b,a),missing.snapshot().data);
+  assert.deepEqual(result.changes,{});
+  result.changes['0-2']=true;
+  const other=bind({...pair,items:[...pair.items,hint(b)]},result.snapshot().data);
+  assert.deepEqual(other.changes,{});
+  const restored=bind({...pair,items:[...pair.items,hint(a)]},other.snapshot().data);
+  assert.deepEqual(restored.changes,{'0-2':true});
+  assert.deepEqual(bind(resultRack(a,b,a),restored.snapshot().data).changes,{'0-2':true});
+  restored.reset(0);
+  assert.deepEqual(restored.snapshot().data.records,[]);
+  const repeated={...pair,items:[hint(a),pair.items[0],hint(a)]};
+  const multi=bind(repeated);
+  Object.assign(multi.changes,{'0-1':true,'0-2':true});
+  const back=bind(rack(1,.4,a),multi.snapshot().data);
+  assert.deepEqual(back.changes,{'0-0':true});
+  assert.deepEqual(bind(repeated,back.snapshot().data).changes,multi.changes);
+});
+
+test('a reconstructed icon alone cannot anchor an edit to an empty marker or a real item',()=>{
+  const h=rack(1,.4,'DA_InfinityEdge'),only={...h,items:[{...h.items[0],recovered:true}]};
+  const edit=coach.bindEdits([only],null,names,items);
+  edit.changes[0]='DA_Varus19';
+  assert.equal(edit.snapshot().ambiguous,true);
+  for(const target of [h,rack(1,.4)]){
+    assert.deepEqual(coach.bindEdits([target],edit.snapshot().data,names,items).changes,{});
+  }
+});
+
+test('a previously observed triple never shrinks into a reconstructed pair, even with identical IDs',()=>{
+  const full=rack(1,.4,'A','B','A'), partial=structuredClone(full);
+  partial.items[2].recovered=true;
+  const bind=(h,saved)=>coach.bindEdits([h],saved,names,items);
+  const first=bind(full);
+  Object.assign(first.changes,{0:'DA_Varus19','0-2':true});
+  const suspended=bind(partial,first.snapshot().data);
+  assert.deepEqual(suspended.changes,{});
+  assert.equal(suspended.snapshot().skipped,1);
+  assert.deepEqual(bind(full,suspended.snapshot().data).changes,first.changes);
+  const correction=bind(partial);
+  Object.assign(correction.changes,{0:'?','0-2':true});
+  const [record]=correction.snapshot().data.records;
+  for(const omitRecovered of ['bad',[null],['bad'],[JSON.stringify(['A',-1])]]){
+    const invalid={format:2,records:[{...record,omitRecovered}]};
+    assert.deepEqual(bind(partial,invalid).changes,{});
+  }
+});
+
 function resultRack(a,b,extra) {
   const h={...rack(1,.4,a,b),unitId:'DA_Varus19',unitSource:'교전 장비·결과 대조'};
   for(const item of h.items)item.similarity=.94;
