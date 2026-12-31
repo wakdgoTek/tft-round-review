@@ -255,6 +255,15 @@ test('only suggests an eligible ally with a free slot',()=>{
   carry.items=[items.get('DA_ThiefsGloves')];
   assert.doesNotMatch(coach.buildPlan([tank,carry],items)[0].title,/→/);
 });
+test('a result supplement proves neither a wrong assignment nor a free recipient slot',()=>{
+  const tank=wearer('DA_Lillia19','InfinityEdge');
+  const carry=wearer('DA_Varus19','RedBuff','Deathblade','WarmogsArmor');
+  carry.resultItemIndex=2;
+  assert.doesNotMatch(coach.buildPlan([tank,carry],items)[0].title,/→/);
+  assert.ok(!coach.buildPlan([carry],items).some(p=>p.key==='M'));
+  delete carry.resultItemIndex;
+  assert.ok(coach.buildPlan([carry],items).some(p=>p.key==='M'));
+});
 test('unknown champion cannot be assigned a role from equipment',()=>{
   const h=wearer('unknown','TitansResolve','HandOfJustice','Component_NegatronCloak');
   assert.equal(coach.assess(h.items[1],h),null);
@@ -539,6 +548,39 @@ test('a final-board third item belongs only to the verified wearer and intact ca
     assert.deepEqual(render({}),automatic);
   }
   assert.deepEqual(row,original);
+});
+
+test('result-only healing is shown but never drives a fight recommendation or simulation until equipped manually',()=>{
+  const units=new Map(roster.units.map(u=>[u.id,u]));
+  const own={team:0,x:.5,y:.518}, enemy={team:1,x:.5,y:.239};
+  const pair=['DA_Deathblade','DA_InfinityEdge'],extra='DA_Bloodthirster';
+  const observed={aspect:2,capture:1,points:[own,enemy],holders:[
+    {...own,unitId:'DA_Varus19',items:[{id:'DA_RedBuff',similarity:.91}]},
+    {...enemy,unitId:'DA_Draven19',items:[...pair.map(id=>({id,similarity:.91})),
+      {id:extra,fromResult:true,similarity:0}]}
+  ]};
+  const row={gear:observed,confirmed:[1],bars:[1,1],teams:[[{id:'DA_Varus19'}],[{id:'DA_Draven19'}]]};
+  const {anchors,lookup}=coach.boardAnchors(observed);
+  function read(changes){
+    const holders=coach.displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear:armory});
+    const packet={row,observed,holders,items,units};
+    const [own,opponent]=require('../review-board.js').infer(packet);
+    return {shown:opponent.units[0].items,linked:coach.allocation(holders,1).linked,
+      plan:coach.roundPlan(packet,{verdict:'패배',factors:[{}]}),
+      draft:require('../hexnote-core.js').reviewDraft({boards:{own,opponent}})[1][0].itemIds};
+  }
+  const inferred=read({});
+  assert.deepEqual(inferred.shown,[...pair,extra]);
+  assert.deepEqual(inferred.plan,read({'1-2':true}).plan);
+  assert.equal(inferred.linked,2);
+  assert.deepEqual(inferred.draft,pair);
+  const manual=read({'load:1':{ids:[...pair,extra],unit:null,stars:null}});
+  assert.match(manual.plan.title,/회복 억제/);
+  assert.deepEqual(manual.draft,[...pair,extra]);
+  observed.holders[1].items[2].id=pair[0];
+  assert.deepEqual(read({}).draft,pair);
+  const duplicate=[...pair,pair[0]];
+  assert.deepEqual(read({'load:1':{ids:duplicate,unit:null,stars:null}}).draft,duplicate);
 });
 
 test('unresolved comparison is invalidated by any local wearer or equipment edit and restored on reset',()=>{

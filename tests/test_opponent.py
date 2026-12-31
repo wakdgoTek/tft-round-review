@@ -27,6 +27,74 @@ class OpponentEvidenceTests(unittest.TestCase):
                       piece('D', 'DA_ThiefsGloves', 'h', 'i')]
         self.sample = np.random.default_rng(19).integers(0, 256, (24, 26, 3), dtype=np.uint8)
 
+    @staticmethod
+    def last_pair():
+        boards=[[piece('A','a','b'),piece('B','c','d','e'),piece('C')],
+                [piece('D','f','g'),piece('E','h','i','j'),piece('F')]]
+        first=fight([], [rack('a','b',team=0)])
+        last=fight(['D','E'],[rack('a','b',team=0,x=.3),rack('c','d','e',team=0,x=.6),
+                             rack('f','g',x=.32),rack('h','i','j',x=.61)])
+        timeline=[]
+        for index,stage,row,names in ((1,'3-1',first,'A'),(3,'3-2',last,'AB')):
+            row.update(index=index,stage=stage,bars=[3,3])
+            row['gear'].update(capture=1,aspect=2)
+            row['teams'][0]=[dict(id=n) for n in names]
+            timeline.append(dict(index=index,stage=stage,frames=['opening'],reviewFrames=['opening'],
+                                 review=dict(perspectives=[dict(number=1,view='내 실제 교전')])))
+        return boards,first,last,timeline
+
+    def test_conflicting_or_failed_tail_is_not_a_result_or_an_earlier_wearer_witness(self):
+        for case in ('clean','repeat','reverse','reused index','failed','scout','other stage','gap'):
+            with self.subTest(case=case):
+                boards,first,last,timeline=self.last_pair()
+                if case in ('repeat','reverse'):
+                    timeline.insert(1,dict(index=2,stage='3-2' if case=='repeat' else '3-3',reviewFailed=True))
+                elif case=='reused index':
+                    timeline.insert(1,dict(index=3,stage=None))
+                elif case=='failed':
+                    timeline[-1]['reviewFailed']=True
+                elif case=='scout':
+                    timeline[-1]['review']['perspectives'][0]['view']='정찰'
+                elif case=='other stage':
+                    timeline[-1]['review']['perspectives'][0]['visibleStage']='4-2'
+                elif case=='gap':
+                    timeline[-1]['captureUnavailable']=True
+                roster={name:dict(stats=dict(range=1)) for name in 'ABC'}
+                result=units.reconcile({1:first,3:last},boards,roster,timeline=timeline,eligible_last=True)
+                valid=case=='clean'
+                self.assertEqual(first['gear']['holders'][0].get('unitId'),'A' if valid else None)
+                self.assertEqual(result,dict(own=boards[0],opponent=boards[1]) if valid else {})
+                self.assertEqual(last.get('confirmed',[]),[0,1] if valid else [])
+                self.assertEqual([e['id'] for e in last['teams'][1]],list('DEF' if valid else 'DE'))
+
+    def test_last_physical_capture_cannot_be_replaced_by_an_earlier_independent_board(self):
+        for case in ('disputed','missed'):
+            with self.subTest(case=case):
+                boards,first,last,timeline=self.last_pair()
+                first['teams'][0].append(dict(id='B'))
+                first['gear']['holders'].append(rack('c','d','e',team=0,x=.63))
+                if case=='disputed':
+                    timeline.insert(1,dict(index=2,stage='3-2',reviewFailed=True))
+                else:
+                    timeline.append(dict(index=4,stage='3-3',reviewFailed=True))
+                result=units.reconcile({1:first,3:last},boards,{},timeline=timeline,eligible_last=True)
+                self.assertEqual(result,dict(own=boards[0]))
+                self.assertFalse(first.get('confirmed'))
+                self.assertFalse(last.get('confirmed'))
+
+    def test_duplicate_cannot_supply_only_roster_support_for_an_item_match(self):
+        boards,first,last,timeline=self.last_pair()
+        middle=fight([],[])
+        middle.update(index=2,stage='3-2')
+        middle['teams'][0]=[dict(id=k) for k in 'AB']
+        last.update(index=4,stage='3-3')
+        last['teams'][0]=[]
+        timeline[-1].update(index=4,stage='3-3')
+        timeline[1:1]=[dict(index=2,stage='3-2'),dict(index=3,stage='3-2',reviewFailed=True)]
+        result=units.reconcile({1:first,2:middle,4:last},boards,{},timeline=timeline,eligible_last=True)
+        self.assertEqual(result,{})
+        self.assertNotIn('unitId',first['gear']['holders'][0])
+
     def test_edge_needs_red_band_and_dark_mana_not_just_color(self):
         img = np.full((90, 200, 3), 235, dtype=np.uint8)
         img[12:16, 45:94] = (160, 21, 22)

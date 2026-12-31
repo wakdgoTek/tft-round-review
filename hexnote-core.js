@@ -29,6 +29,14 @@ const HexNoteCore = (() => {
       Math.abs(p.x-h.x)*observed.aspect<.006 && Math.abs(p.y-h.y)<.006).length===1;
   }
 
+  // A final-board supplement is useful in the editor, but cannot prove when
+  // it was equipped. Remove its slot, not its id: real copies can be stacked.
+  function combatLoadout(piece) {
+    if(!Number.isInteger(piece?.resultItemIndex) || !Array.isArray(piece.items))return piece;
+    const {resultItemIndex,...observed}=piece;
+    return {...observed,slotUnverified:true,items:piece.items.filter((_,i)=>i!==resultItemIndex)};
+  }
+
   // Missing evidence must survive the round trip. null = unknown, [] = confirmed empty.
   function reviewDraft(review) {
     return ['own', 'opponent'].map(side => {
@@ -36,7 +44,7 @@ const HexNoteCore = (() => {
       if (!board || board.coverage === '미확인' || !Array.isArray(board.units)) return [];
       // A unit may already have moved by the time a later frame reveals it.
       // Older reports use frame, and the review board maps it to later.
-      return board.units.filter(u => u && !u.later && !u.frame).map(u => ({
+      return board.units.filter(u => u && !u.later && !u.frame).map(combatLoadout).map(u => ({
         row: u.row, column: u.column, unitId: u.unitId || '', stars: u.stars || 0,
         itemIds: Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true)
           && u.items.length >= (u.itemNames?.length || 0) ? [...u.items] : null,
@@ -104,7 +112,7 @@ const HexNoteCore = (() => {
     return 'HN1.'+btoa(String.fromCharCode(...new TextEncoder().encode(body))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   }
   return Object.freeze({schema:1,rows,columns,capacity,slots,validCell,validStars,validCode,
-    cell,position,openingPoint,openingRack,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
+    cell,position,openingPoint,openingRack,combatLoadout,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
     sameCohort,equipmentConflict,encodeDeck});
 })();
 if (typeof module !== 'undefined') module.exports = HexNoteCore;

@@ -24,7 +24,7 @@ import session_store
 import silhouettes
 import opening_mana
 from recordings import (FRAME_NAMES, blocked_followup, combat_slot, compact_shop_button, read_json, recognition_key,
-                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, view_breaks, write_json)
+                        isolated_jump, reviewed_combat_span, temporary_frame_read_error, unique_rounds, view_breaks, write_json)
 
 SOURCE = Path(__file__).with_name('trait-signatures.json')
 from meta_research import ALIASES
@@ -2071,11 +2071,35 @@ def shared_caster_hints(groups, links, casts, roster, paused):
                 point['suggestions'] = [dict(id=uid, basis='공통 스킬·장비', peer=index)]
 
 
+def result_window(ordered, timeline, independent, eligible_last):
+    """Check the actual last three openings without reaching past a disputed tail."""
+    if timeline is None:
+        # Legacy callers supply observations without the capture manifest.
+        return ordered[-3:], eligible_last
+    indexed = unique_rounds(timeline)
+    recent = []
+    for i in range(max(0,len(ordered)-3),len(ordered)):
+        row = ordered[i]
+        group = indexed.get(row.get('index'))
+        number = row['gear'].get('capture')
+        if (i not in independent or not group or group.get('stage')!=row.get('stage')
+                or group.get('error') or group.get('reviewFailed') or type(number) is not int
+                or not combat_slot(group,number)):
+            continue
+        recent.append(row)
+    # A later failed capture is not permission to move the end roster back.
+    last = bool(eligible_last and recent and recent[-1] is ordered[-1] and
+                indexed[ordered[-1]['index']] is timeline[-1])
+    return recent, last
+
+
 def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=lambda: False, linked=None,
               timeline=None):
     if not rows:
         return {}
-    recent = list(rows.values())[-3:]
+    ordered = list(rows.values())
+    independent = independent_fights(ordered, timeline)
+    recent, eligible_last = result_window(ordered, timeline, independent, eligible_last)
     picks = Counter(i for row in recent if (i := match_board(row, 0, boards)) is not None)
     own = picks.most_common(1)[0][0] if len(picks) == 1 else None
     if own is not None:
@@ -2085,8 +2109,6 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
             own = None
     previous = []
     prior = None
-    ordered = list(rows.values())
-    independent = independent_fights(ordered, timeline)
     targets = rival_boards(ordered, boards, own, independent=independent)
     # Keep direct board matches for the fight itself. Never use a conflicting
     # round as an equipment or lineup witness for a different fight.
@@ -2109,7 +2131,7 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
         if prior and (i not in independent or i-1 not in independent or not consecutive(prior, row)):
             previous = []
         for side, target in enumerate((own, opponent)):
-            if eligible_last and row is recent[-1] and target is not None:
+            if eligible_last and row is ordered[-1] and target is not None:
                 # Only substitute the final lineup if the last recorded fight
                 # independently agrees on the bar count and worn item clusters.
                 board = boards[target]

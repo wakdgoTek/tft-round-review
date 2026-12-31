@@ -100,7 +100,7 @@ const GearAdvice = (() => {
   function buildPlan(holders, catalog, priority) {
     // A rolled item is visible this round but cannot be redistributed. Do not
     // count it as a fixed damage type, component, or spare recipient slot.
-    const permanent = holders.filter(h=>usable(h) && !hasGloves(h) && !h.unknownEquipment);
+    const permanent = holders.map(core.combatLoadout).filter(h=>usable(h) && !hasGloves(h) && !h.unknownEquipment);
     const ours = permanent.filter(h => !h.team), enemies = permanent.filter(h => h.team);
     const pairs = ours.flatMap(h => h.items.map(item => ({h,item})));
     const worn = pairs.map(p => p.item);
@@ -111,7 +111,7 @@ const GearAdvice = (() => {
     for (const {item,h} of pairs) {
       const fit = assess(item,h);
       if (!fit || fit.value >= 1) continue;
-      const other = ours.filter(b => b !== h && validEquipment([...b.items.map(i=>i.id),item.id],catalog))
+      const other = ours.filter(b => b !== h && !b.slotUnverified && validEquipment([...b.items.map(i=>i.id),item.id],catalog))
         .map(b => ({b, fit:assess(item,b)})).filter(x=>x.fit && x.fit.value>=2)
         .sort((a,b)=>b.fit.value-a.fit.value || (b.b.stars||0)-(a.b.stars||0))[0];
       const move = other ? holderTitle(other.b) + '에 넘기는 안을 비교하세요. ' + other.fit.why :
@@ -227,7 +227,7 @@ const GearAdvice = (() => {
     const answer=items.get(phys?'DA_BrambleVest':'DA_DragonsClaw');
     const ids=tank.items.map(i=>i.id);
     const fallback='장비를 유지하고 '+holderTitle(tank)+'를 옆으로 한 칸 옮겨 집중 공격을 분산해 보세요.';
-    if(!answer || ids.includes(answer.id) || !validEquipment([...ids,answer.id],items))
+    if(tank.slotUnverified || !answer || ids.includes(answer.id) || !validEquipment([...ids,answer.id],items))
       return (ids.includes(answer?.id)?answer.name+' 장착 추정. ':'')+fallback;
     const base=tank.unit.stats?.[phys?'armor':'mr'];
     const bonus=answer.stats?.[key];
@@ -262,7 +262,7 @@ const GearAdvice = (() => {
     if(!row || review.viewBlocked || !review.factors?.length)return null;
     const current=holders.filter(h=>usable(h) && (!Array.isArray(observed.points) || core.openingRack(h,observed)));
     const complete=current.length===holders.length;
-    holders=current;
+    holders=current.map(core.combatLoadout);
     const stable=holders.filter(h=>!hasGloves(h) && !h.unknownEquipment && h.items.length);
     const ours=stable.filter(h=>!h.team);
     const foes=stable.filter(h=>h.team);
@@ -392,10 +392,10 @@ const GearAdvice = (() => {
         element('p',h.unit.ability.name+' · 사거리 '+s.range+mana+(evidence?' · '+evidence.label+' 표기값 '+evidence.values[h.stars-1]+(evidence.percent?'%':''):''),'fine'));
     }
     if (hasGloves(h)) area.append(element('p','도적의 장갑으로 나온 임시 장비는 다른 기물에게 옮길 수 없어 배분 제안에서 제외했습니다.','fine'));
-    for (const item of h.items) {
+    for (const [index,item] of h.items.entries()) {
       const row=element('div','','advice-effect');
       row.append(chip(item,isRoll(h,item)));
-      const reason=assess(item,h)?.why;
+      const reason=index===h.resultItemIndex?'최종 결과에서만 확인돼 교전 조언과 실험에서 제외했어요.':assess(item,h)?.why;
       const copy=element('div');
       if (reason) copy.append(element('p',reason));
       const labels={armor:'방어력',magicResist:'마법 저항력',health:'체력',abilityPower:'주문력',attackDamage:'공격력',attackSpeed:'공격 속도',manaRegen:'마나 재생',critChance:'치명타 확률'};
@@ -404,10 +404,11 @@ const GearAdvice = (() => {
       row.append(copy);
       area.append(row);
     }
-    const ideas=picks(h,catalog);
+    const worn=core.combatLoadout(h);
+    const ideas=picks(worn,catalog);
     if (ideas.length) {
       const list=element('div','','advice-icons');
-      list.append(element('small', h.items.length>=3?'교체 비교 후보':'역할별 비교 후보'));
+      list.append(element('small', worn.items.length>=3?'교체 비교 후보':'역할별 비교 후보'));
       for (const item of ideas) {
         const c=chip(item);
         const recipe=item.recipe?.map(id=>catalog.get(id)?.name).filter(Boolean).join(' + ');
@@ -594,7 +595,7 @@ const GearAdvice = (() => {
   }
 
   function allocation(holders,side) {
-    const racks=holders.filter(h=>h.team===side && h.items.length && usable(h));
+    const racks=holders.map(core.combatLoadout).filter(h=>h.team===side && h.items.length && usable(h));
     const total=racks.reduce((n,h)=>n+h.items.length,0);
     const unknown=racks.filter(h=>!h.unit);
     const linked=total-unknown.reduce((n,h)=>n+h.items.length,0);
@@ -824,10 +825,14 @@ const GearAdvice = (() => {
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : visible.map(m=>m.id);
+      const displayed=ids.map(id=>items.get(id)).filter(Boolean);
+      // resultItem validates that a supplement is always the final slot.
+      const supplement=visible.at(-1);
+      const resultItemIndex=supplement?.fromResult && items.get(supplement.id) ? displayed.length-1 : undefined;
       const opening=core.openingRack({...h,unit,manualName:!!changes[i],manualGear,manualStars},observed);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
         manualGear,manualStars,resultEligible,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
-        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:ids.map(id=>items.get(id)).filter(Boolean)});
+        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),items:displayed,resultItemIndex});
     });
     return holders;
   }

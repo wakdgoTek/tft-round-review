@@ -100,6 +100,7 @@ const ReviewBoard = (() => {
           }
         }
         if(holder?.manualGear)piece.gearConfirmed=true;
+        if(Number.isInteger(holder?.resultItemIndex))piece.resultItemIndex=holder.resultItemIndex;
         if(!pos){
           // An explicit empty loadout still belongs to its original rack.
           // Keep its control available for undo without assigning a hex.
@@ -468,7 +469,8 @@ const ReviewBoard = (() => {
     function copy(){
       // The saved review remains immutable when the lab or experiment edits a draft.
       const rev=inferred ? context.roster.dataRevision : review.catalogRevision;
-      return {...review,catalogRevision:rev,boards:Object.fromEntries(sides.map((s,i)=>[s,teams[i]]))};
+      const boards=Object.fromEntries(sides.map((s,i)=>[s,{...teams[i],units:teams[i].units.map(core.combatLoadout)}]));
+      return {...review,catalogRevision:rev,boards};
     }
     function describe(u) {
       const itemNames=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
@@ -621,7 +623,7 @@ const ReviewBoard = (() => {
         const portrait=face(h.unit);
         if(portrait)action.append(portrait);
         action.append(element('span',(h.team?'상대 ':'내 ')+h.unit.name));
-        for(const item of h.items.slice(0,3)){
+        for(const item of core.combatLoadout(h).items.slice(0,3)){
           if(!item.icon)continue;
           const icon=element('img','','coach-item');
           icon.alt=item.name;
@@ -813,6 +815,8 @@ const ReviewBoard = (() => {
       const title=element('div');
       const position=u.row?u.row+'열 '+u.column+'칸':'위치 미확인';
       title.append(element('strong',u.name),element('small',titles[team]+' · '+position+' · 이 라운드만 수정'));
+      if(Number.isInteger(u.resultItemIndex))title.append(element('small',
+        (u.resultItemIndex+1)+'번은 최종 결과에서만 확인했어요. 장비를 수정하면 저장한 조합으로 실험해요.'));
       heading.append(title,button('닫기',close));
 
       const {items}=context;
@@ -1179,7 +1183,8 @@ const ReviewBoard = (() => {
       if(check && team===1 && inferred && source?.archived && !u.unitId && !u.manualName &&
           !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
         detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
-      const known=(u.items||[]).map(id=>context?.items.get(id)?.name||id);
+      const known=(u.items||[]).map((id,i)=>(context?.items.get(id)?.name||id)+
+        (i===u.resultItemIndex?' (최종 결과만)':''));
       const names=u.itemNames?.length ? u.itemNames : known;
       const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
       detail.append(element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인'));
