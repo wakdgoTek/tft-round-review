@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from body_vision import banner_overlap
 import opening_mana as mana
 
 
@@ -114,13 +115,45 @@ def collect(row,image,bars,covered=False):
     # An empty, banner-covered slot has no such safeguard.
     racks = [h for h in row.get('gear',{}).get('holders',())
              if h['team']==1 and not h.get('frame') and h.get('items')]
-    def obscured(x,y):
-        return (covered and abs(x-image.width/2)<=.196*image.height and y<.18*image.height
-                and not any(abs(h['x']*image.width-x)<.006*image.height and
-                            abs(h['y']*image.height-y)<.006*image.height for h in racks))
-    row['_parts'] = [(x/image.width, y/image.height, crop(image,x,y)) for x,y in bars[1][:14]
-                     if .06 <= y/image.height <= .305 and abs(x-image.width/2)<.39*image.height
-                     and not obscured(x,y)]
+    row['_parts'] = []
+    row['_coveredParts'] = set()
+    for x,y in bars[1][:14]:
+        a,b = x/image.width, y/image.height
+        if not .06 <= b <= .305 or abs(x-image.width/2) >= .39*image.height:
+            continue
+        if covered and banner_overlap(a,b,image.width/image.height):
+            if not any(abs(h['x']*image.width-x)<.006*image.height and
+                       abs(h['y']*image.height-y)<.006*image.height for h in racks):
+                continue
+            # Legacy rows restore gear.points only after this recognition pass.
+            row['_coveredParts'].add((a,b))
+        row['_parts'].append((a,b,crop(image,x,y)))
+
+
+def refresh_covered(row, image, later, poses):
+    """Reuse a cleared exposure only for a stationary, uniquely linked inventory."""
+    scene = row.get('_scene')
+    hidden = row.get('_coveredParts')
+    if not hidden or not poses or not scene or not scene.icons or scene.size != image.size:
+        return
+    import opening_tracks
+    links = opening_tracks.associate(scene, image, later)
+    for index,(x,y,_) in enumerate(row['_parts']):
+        if (x,y) not in hidden:
+            continue
+        anchor = round(x*image.width), round(y*image.height)
+        target = links.get(anchor)
+        if anchor not in scene.icons or not target or list(links.values()).count(target) != 1:
+            continue
+        a,b = target
+        if abs(a/image.width-x) >= .0015 or abs(b/image.height-y) >= .003:
+            continue
+        matches = [p for p in poses if p.side == 1 and round(p.x*image.width) == a
+                   and round(p.y*image.height) == b]
+        if len(matches) == 1 and (matches[0].detail or 0) >= 105:
+            # Keep the original location and inventory. Even the new crop
+            # cannot become independent evidence for a different round.
+            row['_parts'][index] = x,y,crop(image,a,b)
 
 
 def landmarks(row, x, y, side=1):
@@ -225,6 +258,9 @@ def complete(groups, data, roster, paused):
             if invalid or len(names)>1:
                 continue
             if names:
+                if ((x,y) in row.get('_coveredParts', ()) or
+                        any(m.get('bannerOverlap') for m in points+racks)):
+                    continue
                 if len(anchors)<160:
                     anchors.append((key,next(iter(names)),encode(rgb,bank)))
             elif len(todo)<128:

@@ -882,7 +882,8 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
                 if k in gauges and r.get('_readings')}
     for row in groups.values():
         for field in ('_partial', '_gauges', '_trackable', '_stationary',
-                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_continuity', '_textures', '_formation'):
+                      '_readings', '_opponents', '_uncovered', '_bodies', '_scene', '_parts', '_coveredParts',
+                      '_continuity', '_textures', '_formation'):
             row.pop(field, None)
     if paused():
         return {}

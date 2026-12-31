@@ -152,7 +152,11 @@ def supplement(directory, group, row, captured, strip):
             later = board_cues.markers(image, equipment=True)
             if not stable(bars, later, image.height/804):
                 return
-            row['_uncovered'] = (following_slot, scan(image, later, later=True))
+            poses = scan(image, later, later=True)
+            row['_uncovered'] = (following_slot, poses)
+            if row.get('_coveredParts'):
+                import local_parts
+                local_parts.refresh_covered(row, image, later, poses)
     except (OSError, ValueError, cv2.error):
         return
 

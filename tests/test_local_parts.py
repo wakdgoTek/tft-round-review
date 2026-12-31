@@ -1,14 +1,64 @@
 import json
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import numpy as np
+from PIL import Image
 
 import local_parts as lp
 from train_local_parts import fit
 
 
 class PartRecognition(unittest.TestCase):
+    def test_hidden_wearer_does_not_teach_another_round_even_on_legacy_boards(self):
+        for case in ('clear', 'point', 'rack', 'legacy'):
+            with self.subTest(case=case):
+                p=dict(team=1,x=.5,y=.1)
+                rack=dict(p,items=[dict(id='item')],unitId='a')
+                ref=dict(gear=dict(aspect=2,holders=[rack],points=[p]),_scene=True)
+                if case=='point': p['bannerOverlap']=True
+                if case=='rack': rack['bannerOverlap']=True
+                if case=='legacy': ref['gear'].pop('points')
+                lp.collect(ref,Image.new('RGB',(1600,800)),[[],[(800,80)]],case=='legacy')
+                query=dict(team=1,x=.4,y=.1,items=[dict(id='item')])
+                row=dict(gear=dict(aspect=2,holders=[query]),teams=[[],[]],_parts=[(.4,.1,None)])
+                bank=lp.Bank(['a','b'],None,None,None,None)
+                with patch.object(lp,'load',return_value=bank), \
+                     patch.object(lp,'encode',return_value=(np.ones(1),np.ones(1),np.ones(81))), \
+                     patch.object(lp,'compare',side_effect=[[1.3,.1],[1.4]]):
+                    lp.complete({'1':ref,'2':row},{},dict(a={},b={}),lambda:False)
+                self.assertEqual(query.get('unitId'), 'a' if case=='clear' else None)
+                self.assertEqual(rack['unitId'],'a')
+
+    def test_cleared_exposure_needs_unique_stationary_strip_and_visible_pose(self):
+        from opening_tracks import Scene, band
+        rng=np.random.default_rng(12)
+        pixels=rng.integers(0,256,(800,1600,3),np.uint8)
+        image=Image.fromarray(pixels)
+        point=(800,80)
+        for case in ('ok','moved','no_icon','different_icon','no_pose','two_poses','flat','conflict'):
+            with self.subTest(case=case):
+                shift=4 if case=='moved' else 1
+                later=Image.fromarray(np.roll(pixels,shift,axis=1))
+                strip=band(image,*point)
+                scene=Scene(image.size,[[],[point]],None,{point:strip},['opening'])
+                if case=='no_icon': scene.icons.clear()
+                if case=='different_icon': scene.icons[point]=255-strip
+                gear=dict(holders=[dict(team=1,x=.5,y=.1,items=[dict(id='item')])])
+                row=dict(_scene=scene,gear=gear)
+                lp.collect(row,Image.new('RGB',image.size),scene.bars,True)
+                pose=SimpleNamespace(x=(800+shift)/1600,y=.1,side=1,detail=85 if case=='flat' else 160)
+                poses=[] if case=='no_pose' else [pose]* (2 if case=='two_poses' else 1)
+                bars=[[],[(800+shift,80)]]
+                if case=='conflict': bars[1].append((802,80))
+                lp.refresh_covered(row,later,bars,poses)
+                (x,y,rgb),=row['_parts']
+                self.assertEqual((x,y),(.5,.1))
+                self.assertEqual(bool(rgb.any()),case=='ok')
+                self.assertNotIn('unitId',gear['holders'][0])
+                self.assertIn((x,y),row['_coveredParts'])
+
     def test_release_weights_require_exact_patch(self):
         catalog = json.loads(lp.MODEL.with_name('catalog.json').read_bytes())
         bank = lp.load(catalog['set'], catalog['dataVersion'])
