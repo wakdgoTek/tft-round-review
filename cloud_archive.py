@@ -356,6 +356,20 @@ def _omitted_digest(match,units):
         return b''
 
 
+def _split_previews(crops):
+    """Older clients reject a whole side with more than two previews."""
+    primary,thirds=[],[]
+    counts={}
+    for sample in crops[:12]:
+        side=tuple(sample[:2])
+        counts[side]=counts.get(side,0)+1
+        if counts[side]<=2:
+            primary.append(sample)
+        elif counts[side]==3 and side[1]==1:
+            thirds.append(sample)
+    return primary,thirds
+
+
 def encode(match,units,catalog,crops):
     record=record_for_storage(match)
     if match.get('partialReview'):
@@ -368,17 +382,9 @@ def encode(match,units,catalog,crops):
         boards['dictionary']=dictionary(catalog)
     # Clean structured reports before attaching the strictly bounded JPEG samples.
     packet=clean({'record':record,'boards':boards})
-    # Earlier clients reject an entire side with more than two previews.
-    # Keep their original two rows intact within the same packet and cap.
-    packet['samples']=[]
-    counts={}
-    for sample in crops[:12]:
-        side=tuple(sample[:2])
-        counts[side]=counts.get(side,0)+1
-        if counts[side]<=2:
-            packet['samples'].append(sample)
-        elif counts[side]==3 and side[1]==1:
-            packet.setdefault('thirdWearers',[]).append(sample)
+    packet['samples'],thirds=_split_previews(crops)
+    if thirds:
+        packet['thirdWearers']=thirds
     payload=json.dumps(packet,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
     if len(payload)>DECODE_LIMIT:
         raise StorageError(TOO_LARGE)
@@ -395,9 +401,12 @@ def server_packet(match,units,catalog,crops):
     # Prefer the patch dictionary over previews. If the dictionary alone is
     # unusable, the same verified crops may still fit alongside the boards.
     references = (catalog, None) if units and catalog else (None,)
+    if crops and len(crops)>12:
+        crops=crops[:12]
     previews = (crops, []) if crops else ([],)
     variants = [(reference, images) for reference in references for images in previews]
-    for reference,images in variants:
+    while variants:
+        reference,images=variants.pop(0)
         try:
             raw=encode(match,units,reference,images)
         except (OSError,ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
@@ -405,9 +414,17 @@ def server_packet(match,units,catalog,crops):
                 if isinstance(exc,StorageError):
                     raise
                 raise StorageError(PACK_FAILED) from exc
-            continue
-        if len(raw)<=LIMIT:
-            return raw,len(images)
+            if not isinstance(exc,StorageError) or str(exc)!=TOO_LARGE:
+                continue
+        else:
+            if len(raw)<=LIMIT:
+                return raw,len(images)
+        # Only after hitting a byte cap, try omitting third portraits before
+        # dropping every photo. Reuse the JPEGs and their original ordinals.
+        if len(images)>=3:
+            primary,thirds=_split_previews(images)
+            if thirds:
+                variants.insert(0,(reference,primary))
     raise StorageError(TOO_LARGE)
 
 

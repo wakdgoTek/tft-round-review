@@ -570,6 +570,52 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(board['groups'],units['groups'])
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_oversized_third_wearer_keeps_other_previews_and_dictionary(self):
+        import zlib
+        match=self.three_rounds()
+        units=self.boards_for(match,[1,2])
+        points=[dict(team=1,x=x,y=.19) for x in (.40,.49,.58)]
+        units['groups']['1']['gear'].update(capture=1,points=points)
+        units['groups']['2']['gear'].update(capture=1,points=points[:1])
+        photos=[]
+        for index,ordinal,color in [(1,0,'blue'),(1,1,'green'),(1,2,'orange'),(2,0,'red')]:
+            stream=BytesIO()
+            Image.new('RGB',(48,48),color).save(stream,'JPEG')
+            photos.append([index,1,base64.b64encode(stream.getvalue()).decode('ascii'),ordinal])
+        older=photos[:2]+photos[3:]
+        catalog={'set':19}
+        with patch.object(ca,'dictionary',return_value=catalog):
+            base=ca.encode(match,units,catalog,older)
+            full=ca.encode(match,units,catalog,photos)
+            self.assertLess(len(base),len(full))
+            for field,limit in [('LIMIT',len(base)),('DECODE_LIMIT',len(zlib.decompress(base)))]:
+                with self.subTest(field=field),patch.object(ca,field,limit),patch.object(ca,'encode',wraps=ca.encode) as pack:
+                    raw,count=ca.server_packet(match,units,catalog,photos)
+                    self.assertEqual(count,3)
+                    self.assertEqual(pack.call_count,2)
+                    packet=ca.decode(raw,match['id'])
+                    self.assertEqual(packet['samples'],older)
+                    self.assertEqual(packet['boards']['dictionary'],catalog)
+                    self.assertEqual(packet['boards']['groups'],units['groups'])
+            with patch.object(ca,'encode',wraps=ca.encode) as pack:
+                self.assertEqual(ca.server_packet(match,units,catalog,photos),(full,4))
+                pack.assert_called_once()
+            # If even the original pair is too large, keep the dictionary
+            # and board before trying any photo-only alternative.
+            report=ca.encode(match,units,catalog,[])
+            with patch.object(ca,'LIMIT',len(report)),patch.object(ca,'encode',wraps=ca.encode) as pack:
+                self.assertEqual(ca.server_packet(match,units,catalog,photos),(report,0))
+                self.assertEqual(pack.call_count,3)
+
+    def test_packet_preview_count_is_bounded_before_reporting(self):
+        self.v.connect('a'*64)
+        match=self.timeline(('3-1','3-2','3-3','3-5','3-6'))
+        units=self.boards_for(match,range(1,6))
+        photos=[[i,1,'example',n] for i in range(1,6) for n in range(3)]
+        raw,count=ca.server_packet(match,units,None,photos)
+        self.assertEqual(count,12)
+        self.assertCountEqual(ca.decode(raw,match['id'])['samples'],photos[:12])
+
     def test_packet_size_fallback_tries_each_available_combination_once(self):
         board={'groups':{'1':{'bars':[6,5]}}}
         photos=[[1,1,'sample',0]]
