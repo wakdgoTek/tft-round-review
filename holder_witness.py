@@ -7,7 +7,7 @@ Only return votes. The caller resolves collisions before assigning names.
 from collections import Counter
 from itertools import combinations
 
-from lineup_review import GLOVES, fits, lane
+from lineup_review import GLOVES, _direct_score, _opening_part, fits, items_of, lane
 
 
 SUFFIX = ' 장비 착용자 교차 확인 추정'
@@ -17,16 +17,33 @@ _DIRECT = {'기물 외형 추정', '외형·시작 마나 대조', '상대 외�
 
 
 def _rack(slot, minimum):
-    if (not slot.items or len(slot.items) > 3 or slot.holder.get('manualGear')
-            or any('Component_' in k for k in slot.items)
-            or any(m.get('fromResult') or m.get('similarity', 0) < minimum
-                   for m in slot.holder['items'])):
+    if (slot.direct_score < minimum or len(slot.items) > 3
+            or any('Component_' in k for k in slot.items)):
         return Counter()
-    # markers() already discarded gloves, recovered icons and weak readings.
     return Counter(slot.items)
 
 
-def _observed(slot):
+def _partial(slot, gear, minimum):
+    """Recheck only the visible icons, leaving the original strip intact for ties."""
+    holder = slot.holder
+    if not holder or slot.name or holder.get('unitId') or holder.get('unitSource'):
+        return ()
+    strip = holder.get('items', ())
+    if (len(strip) not in (2, 3)
+            or any(m.get('fromResult') or m['id'] in GLOVES for m in strip)):
+        return ()
+    seen = [m for m in strip if not m.get('recovered')]
+    if len(strip) - len(seen) != 1:
+        return ()
+    visible = dict(holder, items=seen)
+    ids = items_of(visible)
+    if (len(set(ids)) != len(seen) or any('Component_' in k for k in ids)
+            or _direct_score(visible, gear) < minimum):
+        return ()
+    return seen
+
+
+def _observed(slot, gear):
     """An incomplete rack can be checked twice later.
 
     Never reinstate a suppressed name or count a reconstructed icon.
@@ -34,17 +51,17 @@ def _observed(slot):
     """
     if slot.items:
         return _rack(slot, .76)
-    holder = slot.holder or {}
-    items = holder.get('items', ())
-    if (slot.name or holder.get('unitId') or holder.get('unitSource')
-            or holder.get('manualGear') or len(items) != 3 or slot.rank not in (2, 3)
-            or any(m.get('fromResult') or m['id'] in GLOVES for m in items)):
+    if slot.rank not in (2, 3):
         return Counter()
-    seen = [m for m in items if not m.get('recovered') and m.get('similarity', 0) >= .76
-            and 'Component_' not in m['id']]
+    seen = _partial(slot, gear, .76)
     if len(seen) != 2 or not any(m['similarity'] >= .9 for m in seen):
         return Counter()
     return Counter(m['id'] for m in seen)
+
+
+def _portrait_score(mark, minimum):
+    score = mark.get('similarity')
+    return type(score) in (float, int) and minimum <= score <= 1
 
 
 def _direct(row, fight, slot, roster):
@@ -60,9 +77,9 @@ def _direct(row, fight, slot, roster):
     if len(marks) != 1:
         return False
     mark = marks[0]
-    return (not mark.get('frame') and not mark.get('behindBanner') and mark.get('equipped')
+    return (_opening_part(mark, row['gear']) and not mark.get('behindBanner') and mark.get('equipped')
             and mark.get('source', slot.holder['unitSource']) == slot.holder['unitSource']
-            and mark.get('similarity', 0) >= .35
+            and _portrait_score(mark, .35)
             and abs(mark['x'] - slot.point['x']) * fight.aspect < .006
             and abs(mark['y'] - slot.point['y']) < .006)
 
@@ -79,8 +96,14 @@ def _intact(row, fight):
             and sum(1 for _ in holders) == sum(s.holder is not None for s in fight.slots))
 
 
-def _match(a, b, s, need, refs):
-    targets = [t for t in refs if not need - _rack(t, .8)]
+def _recorded(slot):
+    return Counter(m['id'] for m in (slot.holder or {}).get('items', ()))
+
+
+def _match(a, b, s, need):
+    # A conflicting wearer can veto a match even if the icons cannot support it.
+    targets = [t for t in b.units.values() if t.holder and t.holder.get('unitSource') in _DIRECT
+               and not need - _recorded(t)]
     if len(targets) != 1:
         return
     t = targets[0]
@@ -111,32 +134,35 @@ def _fixed(a, b, s, t):
 
 def _shifted(a, s, t):
     # Allow a ranked unit to move a column within the same line.
-    return (len(set(t.items)) == 3 and len(_observed(s)) >= 2
+    return (len(set(t.items)) == 3
             and s.rank == t.rank and s.rank in (2, 3)
             and abs(s.point['x'] - t.point['x']) * a.aspect < .14
             and abs(s.point['y'] - t.point['y']) < .03)
 
 
-def _pair(rows, fights, refs, i, first, second):
+def _pair(rows, fights, refs, i, first, one, second, two):
     a = fights[i]
-    one, two = _observed(first), _observed(second)
-    if (not one or not two or one.keys() & two.keys() or len(one) + len(two) < 3
+    if (one.keys() & two.keys() or len(one) + len(two) < 3
             or not a.unique(first, one) or not a.unique(second, two)):
         return
     witnesses = []
+    uncertain = set()
     for j in range(i+1, len(fights)):
         b = fights[j]
         if b.step - a.step > 7:
             break
-        if len(refs[j]) < 2 or abs(a.aspect-b.aspect) > .01:
+        if not refs[j] or abs(a.aspect-b.aspect) > .01:
             continue
-        x = _match(a, b, first, one, refs[j])
-        y = _match(a, b, second, two, refs[j])
+        x = _match(a, b, first, one)
+        y = _match(a, b, second, two)
         if not x or not y or x is y or set(x.items).intersection(y.items):
             continue
         known = [u['id'] for u in rows[i]['teams'][1]]
         if (any(known.count(k) > 1 for k in (x.name, y.name))
                 or (1 in rows[i].get('confirmed', ()) and {x.name, y.name} - set(known))):
+            continue
+        if x not in refs[j] or y not in refs[j] or not _rack(x, .8) or not _rack(y, .8):
+            uncertain.add((x.name, y.name))
             continue
         links = ((first, x), (second, y))
         if (all(_fixed(a, b, s, t) and _score(rows[j], t) >= .7 for s, t in links)
@@ -146,7 +172,7 @@ def _pair(rows, fights, refs, i, first, second):
                 _shifted(a, s, t) and len(set(w.items)) == 3 and _isolated(a, b, v, w) and _rack(v, .85)
                 for (s, t), (v, w) in (links, links[::-1]))):
             witnesses.append((j, x, y, False))
-    if len({(x.name, y.name) for _, x, y, _ in witnesses}) != 1:
+    if not witnesses or len(uncertain | {(x.name, y.name) for _, x, y, _ in witnesses}) != 1:
         return
     # A shifted or imperfectly read rack must agree with *two* later
     # openings, including the stationary partner.
@@ -166,10 +192,12 @@ def _pair(rows, fights, refs, i, first, second):
             yield i, slot, uid, source
 
 
-def _clear_followup(group, row, frame):
+def _clear_followup(group, row, mark):
     from recordings import combat_slot, reviewed_combat_span
+    frame = mark['frame']
     if (not group or group.get('viewBreaks') or group.get('captureGaps')
             or frame not in ('before-bars', 'both-bars', 'opening', 'opening-alt', 'opening-late')
+            or (mark.get('capture') is not None and combat_slot(group, mark['capture']) != frame)
             or frame not in group.get('frames', ())):
         return False
     start = combat_slot(group, row['gear']['capture'])
@@ -195,29 +223,23 @@ def _late_portrait(rows, fights, refs, i, group):
     for mark in marks:
         uid = mark['id']
         if (not mark.get('frame') or mark.get('equipped') or mark.get('behindBanner')
-                or mark.get('similarity', 0) < .7 or sum(m['id'] == uid for m in marks) != 1
+                or not _portrait_score(mark, .7) or sum(m['id'] == uid for m in marks) != 1
                 or any(m['team'] == 1 and m['id'] == uid for m in row.get('positionMatches', ()))
                 or any(h['team'] == 1 and h.get('unitId') == uid for h in row['gear']['holders'])
                 or not any(u['id'] == uid and u.get('source') == '배너 후 외형 추정' for u in row['teams'][1])
-                or not _clear_followup(group, row, mark['frame'])):
+                or not _clear_followup(group, row, mark)):
             continue
         near = [s for s in a.slots if abs(s.point['x']-mark['x'])*a.aspect < .022
                 and abs(s.point['y']-mark['y']) < .031]
         if len(near) != 1:
             continue
         s = near[0]
-        if (s.name or not s.holder or s.holder.get('manualGear') or s.holder.get('unitId')
-                or s.hints - {uid} or any(t is not s and uid in t.hints for t in a.slots)
+        if (s.hints - {uid} or any(t is not s and uid in t.hints for t in a.slots)
                 or lane(s.point) != 'rear' or abs(s.point['x']-.5)*a.aspect <= .21
                 or abs(s.point['x']-mark['x'])*a.aspect >= .004 or abs(s.point['y']-mark['y']) >= .01):
             continue
-        strip = s.holder['items']
-        seen = [m for m in strip if not m.get('recovered')]
-        need = Counter(m['id'] for m in seen)
-        if (len(strip) not in (2, 3) or len(strip)-len(seen) != 1 or len(need) != len(seen)
-                or any(m.get('fromResult') or m['id'] in GLOVES for m in strip)
-                or any('Component_' in m['id'] or m.get('similarity', 0) < .85 for m in seen)
-                or not a.unique(s, need)):
+        need = Counter(m['id'] for m in _partial(s, row['gear'], .85))
+        if not need or not a.unique(s, need):
             continue
         # One shared icon additionally requires a ranked unit and a
         # portrait at the same bar within the last stage (5 PvP slots).
@@ -265,10 +287,12 @@ def _caster_builds(rows, fights, i, roster):
                     or len(b.casts | b.occupied) > len(b.slots)):
                 continue
             for uid, t in b.units.items():
-                other = _rack(t, .80)
-                if len(need & other) < 2 or not _isolated(a, b, s, t):
+                if not t.holder or not _isolated(a, b, s, t) or len(need & _recorded(t)) < 2:
                     continue
                 alternatives.add(uid)
+                other = _rack(t, .80)
+                if not other:
+                    continue
                 earlier, later = (s, t) if i < j else (t, s)
                 if (uid not in actors or (s.hints | t.hints) - {uid} or not _intact(rows[j], b)
                         or lane(s.point) != lane(t.point) or not fits(uid, lane(s.point), roster)
@@ -302,7 +326,12 @@ def proposals(rows, fights, roster, paused, *, captures=None):
         yield from _caster_builds(rows, fights, i, roster)
         if captures:
             yield from _late_portrait(rows, fights, refs, i, captures.get(rows[i]['index']))
-        slots = [s for s in a.slots if (not s.name or s in refs[i]) and _observed(s)]
-        for first, second in combinations(slots, 2):
+        slots = []
+        for s in a.slots:
+            if not s.name or s in refs[i]:
+                need = _observed(s, rows[i]['gear'])
+                if need:
+                    slots.append((s, need))
+        for (first, one), (second, two) in combinations(slots, 2):
             if not (first.name and second.name):
-                yield from _pair(rows, fights, refs, i, first, second)
+                yield from _pair(rows, fights, refs, i, first, one, second, two)

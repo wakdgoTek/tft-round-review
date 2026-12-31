@@ -4,7 +4,7 @@ import unittest
 from carry_links import Fight
 from holder_continuity import complete
 from holder_witness import proposals, SUFFIX
-from lineup_review import archived, markers
+from lineup_review import REVISION, archived, markers
 from tests.test_holder_continuity import inventory, setup
 from tests.test_opening_links import later
 
@@ -53,7 +53,69 @@ def delayed(pair=False):
     return m, review
 
 
+def opening_cases():
+    yield {}, dict(capture=1, opening=True, similarity=1), True
+    for flags in (dict(capture=2), dict(frame='last'), dict(later=True), dict(opening=False),
+                  dict(similarity=True), dict(similarity=1.01), dict(similarity='0.9'),
+                  dict(similarity=float('nan')), dict(fromResult=True)):
+        yield {}, flags, False
+    for flags in (dict(manualName=True), dict(manualGear=True), dict(gearConfirmed=True)):
+        yield flags, {}, False
+
+
 class HolderWitness(unittest.TestCase):
+    def test_opening_icons_on_both_wearers_and_witnesses(self):
+        for moving in (False, True):
+            for i, k in ((0, 0), (0, 1), (1, 0), (1, 1)):
+                for holder, icon, valid in opening_cases():
+                    with self.subTest(moving=moving, row=i, slot=k, holder=holder, icon=icon):
+                        rows, roster = battles(moving)
+                        rack = rows[i]['gear']['holders'][k]
+                        rack.update(holder)
+                        rack['items'][0].update(icon)
+                        before = deepcopy(rows)
+                        result = votes(rows if moving else rows[:2], roster)
+                        self.assertEqual([v[2] for v in result], ['B', 'C'] if valid else [])
+                        self.assertEqual(rows, before)
+
+    def test_delayed_portrait_still_needs_direct_opening_icons(self):
+        for pair in (False, True):
+            for holder, icon, valid in opening_cases():
+                with self.subTest(pair=pair, holder=holder, icon=icon):
+                    m, review = delayed(pair)
+                    rack = review['groups']['2']['gear']['holders'][0]
+                    rack.update(holder)
+                    rack['items'][0].update(icon)
+                    before = deepcopy(review)
+                    out = archived(m, review)
+                    self.assertEqual(out['groups']['2']['gear']['holders'][0].get('unitId'),
+                                     'A' if valid else None)
+                    self.assertEqual(out['lineupRevision'], REVISION)
+                    self.assertEqual(review, before)
+
+    def test_only_an_explicitly_recovered_icon_can_be_ignored(self):
+        rows, roster = battles(True)
+        icons = rows[0]['gear']['holders'][0]['items']
+        icons[0].update(similarity=.76)
+        icons[1].update(similarity=.90)
+        icons[2].update(similarity=.61)
+        icons.insert(0, icons.pop())
+        self.assertEqual([v[2] for v in votes(rows, roster)], ['B', 'C'])
+        for flags in (dict(recovered=False), dict(recovered=False, similarity=float('nan')),
+                      dict(fromResult=True)):
+            with self.subTest(flags=flags):
+                changed = deepcopy(rows)
+                changed[0]['gear']['holders'][0]['items'][0].update(flags)
+                self.assertFalse(votes(changed, roster))
+
+    def test_direct_portrait_must_match_the_opening_even_when_holder_is_named(self):
+        for flags in (dict(capture=2), dict(later=True), dict(opening=False),
+                      dict(similarity=True), dict(similarity=1.01), dict(similarity='0.9')):
+            with self.subTest(flags=flags):
+                rows, roster = battles()
+                rows[1]['bodyMatches'][0].update(flags)
+                self.assertFalse(votes(rows[:2], roster))
+
     def test_spell_owner_must_retain_build_with_independent_team(self):
         def pair():
             rows, roster = battles()
@@ -70,6 +132,12 @@ class HolderWitness(unittest.TestCase):
             return [a,b], roster
         rows, roster = pair()
         self.assertEqual([v[2] for v in votes(rows, roster)], ['C'])
+        rival = deepcopy(rows[1])
+        rival['stage'] = '3-3'
+        rack = rival['gear']['holders'][0]
+        rack.update(unitId='B')
+        rack['items'][0]['capture'] = 2
+        self.assertFalse(votes(rows + [rival], roster))
         for case in ('peer','ally','copy','recovered','single','cast','swap','manual'):
             with self.subTest(case=case):
                 (x,y), roster = pair()
@@ -105,6 +173,14 @@ class HolderWitness(unittest.TestCase):
                 m['groups'][1]['stage'] = review['groups']['2']['stage'] = stage
                 output = archived(m, review)
                 self.assertEqual(output['groups']['2']['gear']['holders'][0].get('unitId'), expected)
+
+    def test_delayed_portrait_capture_must_agree_with_the_followup_frame(self):
+        for number, expected in ((2, 'A'), (1, None), (3, None)):
+            with self.subTest(number=number):
+                m, review = delayed()
+                review['groups']['2']['bodyMatches'][-1]['capture'] = number
+                result = archived(m, review)
+                self.assertEqual(result['groups']['2']['gear']['holders'][0].get('unitId'), expected)
 
     def test_no_delayed_link_on_scout_duplicate_or_recovered_evidence(self):
         for case in ('scout', 'gap', 'long', 'blur', 'weak', 'moved', 'rank', 'only-recovered',
@@ -181,6 +257,11 @@ class HolderWitness(unittest.TestCase):
         rows, roster = battles()
         rows[2]['bodyMatches'][1]['id'] = 'A'
         rows[2]['gear']['holders'][1]['unitId'] = 'A'
+        self.assertEqual(votes(rows, roster), [])
+        rows[2]['gear']['holders'][1]['items'][0]['capture'] = 2
+        self.assertEqual(votes(rows, roster), [])
+        del rows[2]['gear']['holders'][1]['items'][0]['capture']
+        rows[2]['bodyMatches'][1]['capture'] = 2
         self.assertEqual(votes(rows, roster), [])
 
     def test_ignore_unreliable_inventories_or_nonindependent_names(self):
@@ -259,7 +340,7 @@ class HolderWitness(unittest.TestCase):
         self.assertEqual(votes(rows[:2], roster), [])
         self.assertEqual(votes(rows, roster), [
             (0, .4, 'B', '3-2·3-3' + SUFFIX), (0, .6, 'C', '3-2·3-3' + SUFFIX)])
-        for case in ('changed', 'reconstructed', 'moved', 'weak', 'gloves', 'ambiguous'):
+        for case in ('changed', 'reconstructed', 'moved', 'weak', 'gloves', 'ambiguous', 'tie'):
             with self.subTest(case=case):
                 altered = deepcopy(rows)
                 first = altered[0]['gear']['holders'][0]
@@ -277,4 +358,12 @@ class HolderWitness(unittest.TestCase):
                     first['items'][2]['id'] = 'DA_ThiefsGloves'
                 elif case == 'ambiguous':
                     altered[2]['bodyMatches'][1].update(id='B')
+                elif case == 'tie':
+                    row = altered[0]
+                    point = dict(team=1, x=.5, y=.1)
+                    row['bars'][1] += 1
+                    row['gear']['points'].append(point)
+                    other = inventory('a', 'd')
+                    other[0].update(recovered=True)
+                    row['gear']['holders'].append(dict(point, items=other))
                 self.assertEqual(votes(altered, roster), [])

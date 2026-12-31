@@ -86,10 +86,17 @@ def _allied(rows, cells, final):
 
 
 def _inventory(s):
-    if (len(set(s.items)) < 2 or not any('Component_' not in item for item in s.items)
-            or any(m.get('fromResult') or m.get('similarity', 0) < .8 for m in s.holder['items'])):
+    if (s.direct_score < .8 or len(set(s.items)) < 2
+            or not any('Component_' not in item for item in s.items)):
         return ()
     return s.items
+
+
+def _unique(line, target, need):
+    # An uncertain second copy of this build cannot support an assignment,
+    # but it must still prevent a confident assignment to the other unit.
+    return not any(s is not target and s.holder and
+                   not (need - Counter(m['id'] for m in s.holder['items'])) for s in line)
 
 
 def _stable(a, b, aspect):
@@ -107,7 +114,7 @@ def _pairs(left, right, aspect):
         need = Counter(items)
         matches = [a for a in right if not need-Counter(_inventory(a))]
         if (len(matches) == 1 and _stable(s, matches[0], aspect)
-                and sum(not need-Counter(a.items) for a in left) == 1):
+                and _unique(left, s, need) and _unique(right, matches[0], need)):
             pairs.append((s, matches[0]))
     if (len(pairs) < 2 or sum(len(set(s.items)) for s, _ in pairs) !=
             len({x for s, _ in pairs for x in s.items})):
@@ -124,9 +131,10 @@ def _shared_partner(refs, others, names, aspect):
         if partner.name not in names or not _inventory(partner):
             continue
         matches = [v for v in others if v.name == partner.name]
-        if (len(matches) == 1 and _stable(partner, matches[0], aspect)
-                and len(set(partner.items) & set(_inventory(matches[0]))) >= 2):
-            return True
+        if len(matches) == 1 and _stable(partner, matches[0], aspect):
+            shared = Counter(partner.items) & Counter(_inventory(matches[0]))
+            if len(shared) >= 2 and _unique(refs, partner, shared) and _unique(others, matches[0], shared):
+                return True
     return False
 
 
@@ -283,7 +291,7 @@ def _rivals(rows, cells, paused):
                 # The candidate must also wear the same permanent items in
                 # a third combat, with at least one independent result match.
                 other = []
-                permanent = {item for item in s.items if 'Component_' not in item}
+                permanent = _completed(s)
                 partners = (wearers | anchors.keys()) - {ref.name}
                 for k in range(i+1, len(rows)):
                     if order(rows[k])-order(rows[i]) > 10:
@@ -294,7 +302,8 @@ def _rivals(rows, cells, paused):
                     if len(nearby) != 1:
                         continue
                     witness = nearby[0]
-                    if (_inventory(witness) and permanent <= set(witness.items)
+                    if (_inventory(witness) and not permanent - Counter(witness.items)
+                            and _unique(cells[k], witness, permanent)
                             and _shared_partner(cells[j], cells[k], partners, aspect)):
                         other.append(witness)
                 if (not other or {v.name for v in other} != {ref.name}
@@ -328,6 +337,7 @@ def complete(rows, roster, final, paused, *, captures, previous=3):
                         protected.add(id(slot))
                         slot.name = None
                         slot.items = ()
+                        slot.direct_score = 0
             votes = _between_fights(rows, cells, paused) if previous == 4 else ()
         else:
             votes = _rivals(rows, cells, paused) if team else _allied(rows, cells, final)

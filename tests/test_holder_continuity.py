@@ -248,6 +248,45 @@ class HolderContinuity(unittest.TestCase):
         self.assertIs(lr.enrich(m,b,r,lambda:True), b)
         self.assertIs(lr.archived(dict(m,patch='19.3'),b), b)
 
+    def test_each_rematch_needs_direct_and_uncontested_equipment(self):
+        for key in ('1', '2', '3'):
+            for case in ('clean','other','late','capture','manual','confirmed','weakTwin',
+                         'recoveredTwin','manualTwin','duplicate','lostDuplicate'):
+                with self.subTest(key=key, case=case):
+                    m,b,_ = setup()
+                    row = b['groups'][key]
+                    gear = row['gear']
+                    rack = gear['holders'][0]
+                    if case == 'late':
+                        rack['items'][0]['later'] = True
+                    elif case in ('clean','capture'):
+                        rack['items'][0]['capture'] = 1 if case == 'clean' else 2
+                    elif case == 'manual':
+                        rack['manualName'] = True
+                    elif case == 'confirmed':
+                        rack['gearConfirmed'] = True
+                    elif case in ('duplicate','lostDuplicate'):
+                        for i, battle in b['groups'].items():
+                            if case == 'duplicate' or i != key:
+                                battle['gear']['holders'][0]['items'] = inventory('a','a','b')
+                    else:
+                        p = dict(team=1, x=.62, y=.11, badge=2)
+                        twin = dict(p, items=inventory('a','z' if case=='other' else 'b'))
+                        if case == 'weakTwin':
+                            twin['items'][1]['similarity'] = .71
+                        elif case == 'manualTwin':
+                            twin['manualGear'] = True
+                        else:
+                            twin['items'][1]['recovered'] = True
+                        gear['points'].append(p)
+                        gear['holders'].append(twin)
+                        row['bars'][1] += 1
+                    original = deepcopy(b)
+                    # Two later purchases of a second copy are consistent.
+                    valid = case in ('clean','other','duplicate') or (case=='lostDuplicate' and key=='1')
+                    self.assertEqual(names(m,b)[0], 'B' if valid else None)
+                    self.assertEqual(b, original)
+
     def test_reject_incomplete_inventory_scouting_and_hidden_changes(self):
         for change in ('scouting','gap','blur','recovered','substitute','clash','rank','glove'):
             with self.subTest(change=change):

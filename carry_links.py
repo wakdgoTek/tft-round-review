@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from formation_evidence import used_names
-from holder_continuity import _completed, _stable
+from holder_continuity import _completed, _stable, _unique
 from lineup_review import fits, lane, order
 
 
@@ -31,9 +31,7 @@ class Fight:
         return self.items[id(slot)]
 
     def unique(self, target, need):
-        # Include imperfect competing readings when rejecting a tie.
-        return not any(s is not target and s.holder and
-                       not (need - Counter(m['id'] for m in s.holder['items'])) for s in self.slots)
+        return _unique(self.slots, target, need)
 
     def rear_cast(self, slot, roster):
         if lane(slot.point) != 'rear' or not self.gear(slot):
