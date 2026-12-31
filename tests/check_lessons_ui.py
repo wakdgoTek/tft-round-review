@@ -97,6 +97,20 @@ def check_patch(browser, folder):
         expect(case.locator('.lesson-choice')).to_contain_text('최대 2회')
         case.get_by_role('button',name='원래 기록으로 보기').click()
         expect(case).not_to_contain_text('애쉬 예시')
+        for carry,reason in [({'stars':3},'주력 기물 완성'),({'stars':0},'성급 미확인'),
+                             ({'estimate':True},'착용자 미확인')]:
+            case.evaluate("""(node,[units,carry])=>{
+              const own={units:units.map(u=>({unitId:u.id,stars:1,items:[]}))};
+              Object.assign(own.units[0],carry);
+              Lessons.review(node,{state:{stage:'3-2',level:6,gold:56,health:'75 · 전투 전'},
+                boards:{own}},{patch:'19.2b'});
+            }""",[units,carry])
+            expect(case).to_contain_text(reason)
+            expect(case).not_to_contain_text('유료 리롤 최대')
+            expect(case).not_to_contain_text('이자 1G를 포기')
+            case.get_by_role('button',name='내 수치로 다시 계산').click()
+            expect(page.locator('#lesson-guide').get_by_label('보유 골드')).to_have_value('56')
+            page.keyboard.press('Escape')
         assert not errors, errors
         print('PASS patch scope and reversible scenario')
 

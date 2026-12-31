@@ -291,6 +291,52 @@ test('a single projected wearer stays available for comparison without directing
   assert.match(a.move,/착용자/);
   assert.doesNotMatch(a.move,/리롤 구간/);
 });
+test('holding a carry purchase also removes both roll ceilings from the automatic review',()=>{
+  for(const [copy,why] of [
+    [{stars:0},/성급/],[{stars:undefined},/성급/],[{stars:3},/완성/],
+    [{estimate:true},/착용자/],[{recoveredItemIndices:[0]},/장비/],
+    [{resultItemIndex:0},/장비/],[{items:[]},/장비/],
+  ]){
+    const result=sennaAdvice([copy]);
+    assert.match(result.budget.save,/기본 이자 \+5G/);
+    assert.equal(result.budget.purchase,null);
+    assert.equal(result.budget.rolls,null);
+    assert.equal(result.budget.alternative,null);
+    assert.match(result.budget.roll,why);
+    assert.doesNotMatch([result.budget.roll,result.move,result.lesson?.reason].join(' '),/유료 리롤 최대/);
+  }
+  const direct=sennaAdvice([{}]);
+  assert.equal(direct.budget.rolls,2);
+  assert.equal(direct.budget.alternative.rolls,7);
+  // The standalone calculator is explicitly requested, not a recommendation.
+  assert.match(lessons.compare({gold:57}).roll,/1~3회/);
+  assert.match(lessons.compare({gold:57}).alternative.text,/6~8회/);
+});
+test('unusable pre-combat evidence cannot present an alternate spending ceiling',()=>{
+  for(const state of [{health:'32 · 전투 후'},{health:0},{stage:'3-4'}]){
+    const {budget}=lessons.advice(round({gold:57,...state}),[]);
+    assert.equal(budget.alternative,null);
+    assert.doesNotMatch(budget.roll,/유료 리롤 최대/);
+    assert.match(budget.roll,/보류/);
+  }
+});
+test('an absent carry or multiple matching builds cannot revive a withheld roll count',()=>{
+  const names=['세나','자야','오공'];
+  const deck={units:names.map(name=>({id:unit(name).unitId,name,items:[shojin]})),
+    strategy:'리롤',level:7,carryCost:3};
+  const state={level:7,gold:57,health:70};
+  const allies=[unit('자야',4,6,[shojin]),unit('오공')];
+  const missing=lessons.advice(round(state,'',allies),[deck]);
+  assert.equal(missing.options[0].conditional,true);
+  assert.match(missing.move,/세나.*미확인/);
+  for(const stars of [0,2,3]){
+    const own=[{...unit('세나',4,1),stars},...allies];
+    const result=lessons.advice(round(state,'',own),[deck,{...deck,title:'대안'}]);
+    assert.equal(result.budget.purchase,null);
+    assert.equal(result.budget.alternative,null);
+    assert.doesNotMatch([result.budget.roll,result.move,result.lesson?.reason].join(' '),/유료 리롤 최대|리롤 구간/);
+  }
+});
 test('coaching counts the glove once and excludes later-frame equipment from backline totals',()=>{
   const front=unit('나서스'),back=unit('애쉬',4,6,['a','b']);
   for(const changed of [{items:['a','DA_ThiefsGloves','b']},{recoveredItemIndices:[1]},

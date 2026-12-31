@@ -383,6 +383,12 @@ const Lessons = (() => {
     }
     return {matched,missing};
   }
+  // The calculator can compare hypothetical prices. An automatic review
+  // must not present those ranges as a fallback for a withheld purchase.
+  function reviewBudget(state,hold){
+    const budget=compare(state);
+    return hold?{...budget,held:true,roll:hold,rolls:null,alternative:null}:budget;
+  }
   function advice(round,decks,previous,scope={}) {
     if(!round || round.viewBlocked) return null;
     if(!study.adjacent(previous,round))previous=null;
@@ -407,7 +413,7 @@ const Lessons = (() => {
     const level=number(state.level,10)||null;
     if(scope.held || study.unreliable(round) || health.after || health.value===0 ||
        (state.stage && !/^[2-9]-[12356]$/.test(state.stage))){
-      return {options:[],health,damage:null,budget:compare({gold}),lesson:null,
+      return {options:[],health,damage:null,budget:reviewBudget({gold},'교전 전 수치 미확인 · 리롤 예산 보류'),lesson:null,
         move:'교전 전 판단 근거가 부족해 추천을 보류했어요.',reason:'직접 확인한 수치로 예산을 비교할 수 있어요.'};
     }
     const options=[];
@@ -435,9 +441,15 @@ const Lessons = (() => {
         a.worn.join('|').localeCompare(b.worn.join('|')));
       const {worn,missing}=racks[0];
       const estimatedWearer=!!carry && !confirmed.length;
+      const completed=d.strategy==='리롤' && confirmed.some(u=>Number.isInteger(u.stars) && u.stars>=3);
+      // Zero denotes an unreadable rank. Naming a projected piece does
+      // not confirm its rank, even when the badge looks like three stars.
+      const checkRank=d.strategy==='리롤' && !completed && !!carry?.some(u=>![1,2].includes(u.stars));
+      const conditional=!carry || !!missing.length || estimatedWearer || checkRank;
       const score=have.length*3+(carry?3:0)+matches.length*2+Math.min(3,onBoard.length-have.length)
         +have.filter(u=>seen.get(u.id).some(p=>p.stars>=2)).length;
-      options.push({deck:d,score:score+worn.length,have,matches,worn,missing,estimatedWearer,need:core.filter(u=>!seen.has(u.id))});
+      options.push({deck:d,score:score+worn.length,have,matches,worn,missing,estimatedWearer,
+        completed,checkRank,conditional,need:core.filter(u=>!seen.has(u.id))});
     }
     options.sort((a,b)=>Number(!!a.missing.length)-Number(!!b.missing.length) || b.score-a.score || a.deck.avg-b.deck.avg);
     const {damage=null,reason}=healthChange(round,previous,health);
@@ -445,13 +457,16 @@ const Lessons = (() => {
     const target=eligible[0]?.deck;
     // This is a conditional scenario, not evidence of what the player bought.
     const lead=target?.units[0],copies=seen.get(lead?.id)||[];
-    const single=eligible.length===1 && target.strategy==='리롤';
-    const complete=single && copies.some(u=>named(u) && Number.isInteger(u.stars) && u.stars>=3);
-    // Projected pieces use zero for an unreadable rank. Naming one does
-    // not confirm its rank, even if the badge looks like three stars.
-    const rankHeld=single && copies.some(u=>![1,2].includes(u.stars));
-    const priced=single && copies.some(named) && !rankHeld;
-    const budget=compare({...state,health:hp,damage,purchase:priced?target.carryCost:null});
+    const reroll=target?.strategy==='리롤';
+    const single=eligible.length===1 && reroll;
+    const complete=eligible[0]?.completed;
+    const rankHeld=eligible[0]?.checkRank;
+    const hold=complete?'주력 기물 완성 · 추가 구매 제외':
+      rankHeld?'성급 미확인 · 리롤 예산 보류':
+      reroll && !single?'여러 조합이 일치해 리롤 예산 보류':
+      single && !copies.some(named)?'주력 기물 또는 장비 착용자 미확인 · 리롤 예산 보류':
+      !eligible.length && options.some(o=>o.deck.strategy==='리롤')?'필수 장비 미확인 · 리롤 예산 보류':'';
+    const budget=reviewBudget({...state,health:hp,damage,purchase:single && !hold?target.carryCost:null},hold);
     if(budget.purchase)budget.candidate=lead.name;
     const risky=hp!==null && (hp<=20 || (budget.hits && budget.hits<=2));
     const pairs=[...seen.values()].filter(group=>group.filter(u=>named(u) && u.stars===1).length===2);
@@ -459,11 +474,13 @@ const Lessons = (() => {
     if(risky) move='생존 우선 · 앞줄 2성을 먼저 보강하고 바로 추가할 기물이 없다면 레벨업보다 리롤을 비교하세요.';
     else if(gold!==null && hp!==null) {
       if(target && level && level<target.level && gold>=50) move='레벨업 준비 · '+target.level+'레벨을 목표로 구매비까지 남겼어야 해요. 투입할 기물이 없으면 이자를 지키세요.';
-      else if(target?.strategy==='리롤' && level===target.level && gold>=50){
+      else if(reroll && level===target.level && gold>=50){
         if(complete)move=lead.name+' 3성 이상 확인 · 주력 기물을 완성했으니 앞줄 보강과 레벨업 비용을 비교하세요.';
         else if(rankHeld)move=lead.name+' 성급 확인 · 3성이라면 추가 구매가 필요 없어요. 기물과 성급을 확인한 뒤 리롤 예산을 정하세요.';
+        else if(!single)move='조합 비교 · 주력 기물을 정한 뒤 ‘내 수치로 다시 계산’에서 구매 비용을 골라 보세요.';
+        else if(!copies.length)move=lead.name+' 미확인 · 다른 기물의 장비만으로 구매 목표를 정하기 어려워요.';
         else if(budget.purchase===null && !budget.current.high)move='저축 우선 · 50G를 남기려면 1코스트 한 장과 유료 리롤 1회에도 최소 53G가 필요해요.';
-        else if(single && eligible[0].estimatedWearer)move=lead.name+' 추정 · 기물 이름과 장비 착용자를 확인한 뒤 구매 예산을 정하세요.';
+        else if(eligible[0].estimatedWearer)move=lead.name+' 추정 · 기물 이름과 장비 착용자를 확인한 뒤 구매 예산을 정하세요.';
         else if(budget.purchase===null)move='리롤 구간 · 목표 기물의 가격에 따라 달라져요. ‘내 수치로 다시 계산’에서 코스트를 골라 보세요.';
         else if(budget.rolls)move='리롤 구간 · '+lead.name+' 한 장을 더 산다면 50G를 남기고 최대 '+budget.rolls+'회예요. 목표가 나오면 멈추세요.';
         else move='저축 우선 · '+lead.name+' 한 장과 유료 리롤 1회에 '+(52+budget.purchase)+'G가 있어야 50G를 유지해요.';
@@ -498,8 +515,11 @@ const Lessons = (() => {
     const transition=previous?study.transition(previous,round,{
       gold:number(previous.state.gold,999),level:number(previous.state.level,10)||null,health:healthInfo(previous)
     },{gold,level,health,risky}):null;
-    const lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,transition,
+    let lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,transition,
       target:eligible.length===1?target:null,scope});
+    // The generic reserve example quotes a maximum before deducting the
+    // purchase. Keep survival and other independent coaching intact.
+    if(budget.held && lesson?.topic==='reserve')lesson=null;
     if(lesson) move=lesson.action;
     return {options:top,budget,damage,health,reason,move,principle,general,lesson};
   }
@@ -584,7 +604,7 @@ const Lessons = (() => {
       const top=result?.options[0];
       const action=result?.health.estimated?'체력 점검':result?.move.split(' · ')[0];
       const tags=[];
-      if(top) tags.push((scenario?patch.toUpperCase()+' 가정 · ':'')+top.deck.title+(top.missing.length || top.estimatedWearer?' (조건부)':''));
+      if(top) tags.push((scenario?patch.toUpperCase()+' 가정 · ':'')+top.deck.title+(top.conditional?' (조건부)':''));
       if(result?.lesson) tags.push((result.health.estimated?'체력 점검 · ':'')+result.lesson.title);
       else if(result?.principle && action.length<14) tags.push(action);
       brief.hidden=!tags.length;
@@ -603,15 +623,20 @@ const Lessons = (() => {
     const heading=element('h2',scenario?patch.toUpperCase()+' 가정 비교':'이 판에서 갈 수 있었던 덱');
     const grid=element('div','','lesson-cards');
     target.append(heading,grid);
-    for(const [index,{deck:d,have,need,matches,worn,missing,estimatedWearer,insights}] of options.entries()) {
+    for(const [index,{deck:d,have,need,matches,worn,missing,estimatedWearer,checkRank,completed,conditional,insights}] of options.entries()) {
       const box=element('article');
       const items=matches.map(k=>context?.items?.get(k)?.name).filter(Boolean);
-      box.append(element('strong',(missing.length || estimatedWearer?'조건부 · ':index?'대안 · ':'우선 비교 · ')+d.title),
+      const condition=need.length?'보드에서 미확인 · '+need.map(u=>u.name).join(', '):
+        estimatedWearer?'주력 기물의 이름과 장비를 확인한 뒤 비교하세요.':
+        missing.length?'핵심 기물이 보여도 필수 장비는 확인이 필요해요.':
+        checkRank?'주력 기물의 성급을 먼저 확인하세요.':
+        completed?'주력 기물 완성 · 앞줄 보강과 레벨업을 비교하세요.':
+        '핵심 3명이 이미 보여요. 무리하게 전환할 이유가 적어요.';
+      box.append(element('strong',(conditional?'조건부 · ':index?'대안 · ':'우선 비교 · ')+d.title),
         element('small',ratings(d)+' · '+d.games.toLocaleString('ko-KR')+'판','lesson-note'),
         drawLineup(d.practice),element('p',(estimatedWearer?'핵심 기물 추정 · ':'확인한 핵심 기물 · ')+have.map(u=>u.name).join(', ')+
         (matches.length?' / 추천 장비와 일치 · '+(items.join(', ')||matches.length+'개'):'')),
-        element('p',d.method+' · '+(need.length?'보드에서 미확인 · '+need.map(u=>u.name).join(', '):
-          estimatedWearer?'주력 기물의 이름과 장비를 확인한 뒤 비교하세요.':'핵심 3명이 이미 보여요. 무리하게 전환할 이유가 적어요.')));
+        element('p',d.method+' · '+condition));
       if(missing.length) box.append(element('p','진입 조건 미확인 · '+
         missing.map(id=>context?.items?.get(id)?.name||'핵심 장비').join(', ')+
         ' 착용 여부를 확인하세요. 대기석과 재료는 계산에 포함되지 않아요.','lesson-focus'));
@@ -640,7 +665,7 @@ const Lessons = (() => {
     if(!result.lesson) target.append(element('div',move,'lesson-focus'));
     target.append(
       g===null?element('p',hold+' 이자와 리롤 예산 계산을 보류했어요. 아래에서 보유 골드를 직접 입력할 수 있어요.','lesson-note'):
-        element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+' (기본 2G 기준)'),
+        element('p',budget.save+' / '+(budget.candidate?budget.candidate+' 구매 가정 · ':'')+budget.roll+(budget.held?'':' (기본 2G 기준)')),
       element('p',damage?'직전 패배 전후 체력 −'+damage+' · 같은 감소폭이 반복되면 '+budget.hits+'번 뒤 탈락해요.':reason,'lesson-note'),
       button('내 수치로 다시 계산',()=>open('economy',{...round.state,health:health.estimated || health.after?null:health.value,damage,purchase:budget.purchase})),
       button('강의실 열기',()=>open('decks')));
@@ -657,7 +682,7 @@ const Lessons = (() => {
     if(!result.lesson)target.append(links);
     if(budget.alternative) {
       target.append(element('p','이자 1G를 포기하면 '+budget.alternative.keep+'G 유지 · '+budget.alternative.text+
-        '. 핵심 2성이 붙으면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
+        '. 목표 한 장이 나오면 남은 횟수와 관계없이 멈추세요.','lesson-note'));
     }
   }
   let modal, body, drawLineup, catalog, patches=[], active, state={}, expiry;
