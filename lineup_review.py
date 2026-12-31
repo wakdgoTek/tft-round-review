@@ -470,6 +470,13 @@ def rematch_holders(rows, roster, paused):
     """Check a second wearer's inventory across at least three verified fights."""
     from formation_evidence import used_names
     direct = {'교전 장비·결과 대조', '결과 장비 대조', '교전 스킬·장비 추정'}
+    def can_witness(s):
+        # The title can hide the model while leaving a readable inventory.
+        # Keep independent item evidence, including on older archived racks.
+        if not (s.point.get('bannerOverlap') or s.holder.get('bannerOverlap')):
+            return True
+        return s.holder.get('unitId') == s.name and s.holder.get('unitSource') in direct
+
     decks = []
     anchors = defaultdict(list)
     for i,row in enumerate(rows):
@@ -480,7 +487,7 @@ def rematch_holders(rows, roster, paused):
                  not any(item.get('fromResult') for item in s.holder['items'])]
         decks.append(cells)
         for s in cells:
-            if (s.name and len(s.items)==len(set(s.items))==3 and
+            if (s.name and len(s.items)==len(set(s.items))==3 and can_witness(s) and
                     sum(v.items==s.items for v in cells)==1):
                 anchors[s.name,s.items].append(i)
     proposals = defaultdict(set)
@@ -510,14 +517,16 @@ def rematch_holders(rows, roster, paused):
                         refs.append((j,hits[0]))
                 else:
                     names = {v.name for _,v in refs}
-                    if len(refs)<2 or len(names)!=1:
+                    trusted = [v for _,v in refs if can_witness(v)]
+                    # All observations can still veto a conflicting assignment.
+                    if len(trusted)<2 or len(names)!=1:
                         continue
                     uid = next(iter(names))
                     if (uid in used or uid==carry or known.count(uid)>1 or
                             (1 in row.get('confirmed',()) and uid not in known) or
                             (s.hints and uid not in s.hints) or not fits(uid,lane(s.point),roster) or
-                            not any(v.holder.get('unitSource') in direct for _,v in refs) or
-                            not any(v.near(s,aspect) for _,v in refs)):
+                            not any(v.holder.get('unitSource') in direct for v in trusted) or
+                            not any(v.near(s,aspect) for v in trusted)):
                         continue
                     if emblem and any(v.rank!=s.rank or not v.near(s,aspect) for _,v in refs):
                         continue

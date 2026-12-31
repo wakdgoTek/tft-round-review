@@ -62,6 +62,32 @@ class Lineups(unittest.TestCase):
                 gear['holders'][0]['items'].append(dict(id='c',similarity=.9))
         return m,b,r
 
+    def test_banner_is_not_an_independent_wearer_or_carry_observation(self):
+        from unit_evidence import mark_banner
+        direct = '교전 장비·결과 대조'
+        for source in ('기물 외형 추정', direct):
+            for hidden in ((), (1,), (2,), (3,), (2,3)):
+                with self.subTest(source=source, hidden=hidden):
+                    m, b, r = self._rematch_fixture()
+                    b['lineupRevision'] = 2
+                    for i in (1,2,3):
+                        gear = b['groups'][str(i)]['gear']
+                        gear['points'][1]['x'] = gear['holders'][0]['x'] = .41
+                        if i > 1:
+                            gear['holders'][0]['unitSource'] = source if i == 2 else direct
+                        mark_banner(gear['points'], i in hidden, gear['aspect'])
+                    out = lr.enrich(m,b,r,defer=True)['groups']['1']['gear']['holders'][0]
+                    self.assertEqual(out.get('unitId'), None if 2 in hidden and source != direct else 'B')
+        m, b, r = self._rematch_fixture()
+        b['lineupRevision'] = 2
+        b['groups']['3']['gear']['holders'][0]['unitSource'] = direct
+        anchor = b['groups']['2']['gear']['holders'][1]
+        anchor.update(bannerOverlap=True, unitSource='기물 외형 추정')
+        for source, expected in [('기물 외형 추정', None), (direct, 'B')]:
+            anchor['unitSource'] = source
+            out = lr.enrich(m,b,r,defer=True)['groups']['1']['gear']['holders'][0]
+            self.assertEqual(out.get('unitId'), expected)
+
     def test_rematch_requires_two_other_fights_and_independent_owner(self):
         m,b,r=self._rematch_fixture()
         b['lineupRevision']=2

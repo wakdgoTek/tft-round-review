@@ -405,7 +405,7 @@ def mark_banner(points, covered, aspect):
     for p in points:
         p.pop('bannerOverlap', None)
         if (covered and p['team'] == 1 and not p.get('frame')
-                and abs(p['x']-.5)*aspect <= .196 and p['y'] < .18):
+                and body_vision.banner_overlap(p['x'], p['y'], aspect)):
             p['bannerOverlap'] = True
 
 
@@ -480,7 +480,8 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             else:
                 h['badge'] = badges.get((round(h['x']*image.width),round(h['y']*image.height)))
         ranks = Counter(int(y >= image.height*.39) for _,y in bars[0])
-        row = dict(_bodies=body_vision.scan(image, bars), _strip=combat_strip(image),
+        covered = (slot in enemy_vision.OPENINGS or slot == 'planning') and enemy_vision.banner(image)
+        row = dict(_bodies=body_vision.scan(image, bars, covered=covered), _strip=combat_strip(image),
                     _casts=opponent_casts(events, start, end), _augment=augment_patch(image),
                     gear=gear, teams=teams, bars=list(map(len, bars)), traits=panel,
                     badgeCounts=Counter((y >= image.height*.39, badge) for (_,y), badge in badges.items()), ranks=ranks)
@@ -489,7 +490,6 @@ def inspect_group(directory, group, roster, events, previous, data, bounds, *, r
             # Preserve indices and only restore after the original models run.
             row['_legacyPoints'] = [dict(team=t,x=round(x/image.width,4),y=round(y/image.height,4))
                                     for t,side in enumerate(bars) for x,y in side[:15]]
-        covered = (slot in enemy_vision.OPENINGS or slot == 'planning') and enemy_vision.banner(image)
         mark_banner(gear.get('points') or row.get('_legacyPoints', ()), covered, image.width/image.height)
         row['_opponents'] = enemy_vision.scan(image, bars, covered)
         if covered:

@@ -102,6 +102,26 @@ test('badge evidence is frame-local and cannot override an identified rank or a 
   assert.equal(read({},[p],1).badgeStars,undefined);
   assert.equal(read({manualStars:true,stars:3}).stars,3);
 });
+test('naming a wearer cannot promote an obscured or unanchored badge into a simulation',()=>{
+  const {rankLabel}=require('../review-board.js');
+  const p={team:1,x:.5,y:.13,badge:3};
+  const read=(points,holder={},stars=0)=>{
+    const [u]=infer({units,observed:{aspect:2,capture:1,points},
+      row:{teams:[[],[{id:'a',stars}]]},
+      holders:[{...p,unit:units.get('a'),manualName:true,items:[{id:'x'}],...holder}]})[1].units;
+    assert.equal(u.unitId,'a');
+    assert.deepEqual(u.items,['x']);
+    return u;
+  };
+  const hidden=[{...p,bannerOverlap:true}];
+  for(const u of [read(hidden),read([p],{bannerOverlap:true}),read([]),read([{...p,capture:2}])]){
+    assert.equal(rankLabel(u),'성급 미확인');
+    assert.equal(u.badgeStars,undefined);
+  }
+  assert.equal(read([p]).badgeStars,3);
+  assert.equal(read(hidden,{},2).stars,2);
+  assert.equal(read(hidden,{manualStars:true,stars:1}).stars,1);
+});
 test('unidentified wearers expose opening clues without changing a lab or review piece',()=>{
   const {rankLabel}=require('../review-board.js');
   const raw={team:1,x:.5,y:.239,items:[{id:'x'}],openingMana:23};

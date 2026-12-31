@@ -27,6 +27,17 @@ def gallery():
 
 
 class BodyVision(unittest.TestCase):
+    def test_banner_skips_only_the_hidden_opponent_template(self):
+        image = Image.fromarray(np.random.default_rng(7).integers(0,256,(804,1440,3),np.uint8))
+        bars = [[(720,400)], [(720,90), (1030,90), (720,205)]]
+        clear = vision.scan(image, bars)
+        covered = vision.scan(image, bars, covered=True)
+        self.assertEqual(len(clear), 4)
+        self.assertEqual(len(covered), 3)
+        for found, original in zip(covered, [clear[0], clear[2], clear[3]]):
+            self.assertEqual((found.side, found.x, found.y), (original.side, original.x, original.y))
+            np.testing.assert_array_equal(found.features, original.features)
+
     def test_flat_crops_occlusion_and_health_bar_icons(self):
         self.assertIsNone(vision.describe(np.zeros((56,64,3), np.uint8)))
         image = Image.fromarray(np.random.default_rng(8).integers(0,256,(804,1280,3),np.uint8))

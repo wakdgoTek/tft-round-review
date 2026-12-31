@@ -7,7 +7,7 @@ item ownership changes, persistence of features, or promotion into training data
 from collections import Counter
 
 from carry_links import Fight
-from lineup_review import fits, lane, markers
+from lineup_review import _opening_part, fits, lane, markers
 from opening_links import _mutual
 from opening_mana import expected, same_point
 
@@ -46,7 +46,8 @@ def _observed(row, slot):
         return False
     m = marks[0]
     source = m.get('source') or ''
-    return (not m.get('frame') and not m.get('behindBanner') and not m.get('equipped')
+    return (_opening_part(m, row['gear']) and not slot.point.get('bannerOverlap')
+            and not m.get('bannerOverlap') and not m.get('behindBanner') and not m.get('equipped')
             and '재대결' not in source and ('외형' in source or '윤곽' in source or not source)
             and same_point(m, slot.point['x'], slot.point['y'], row['gear']['aspect']))
 
@@ -228,7 +229,7 @@ def complete(rows, roster, paused, *, captures=None, observations=None):
             origin = '재대결'
             if reason:
                 uid = next(iter(names))
-            elif observations and crops < MAX_CROPS:
+            elif observations and not s.point.get('bannerOverlap') and crops < MAX_CROPS:
                 import cv2
                 crops += 1
                 try:

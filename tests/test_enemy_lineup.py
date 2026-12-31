@@ -42,6 +42,27 @@ def views():
 
 
 class Enemies(unittest.TestCase):
+    def test_covered_witness_cannot_confirm_another_fight_but_cast_can_fill_target(self):
+        for case in ('target', 'witness', 'mark'):
+            with self.subTest(case=case):
+                m, result, _ = fixture()
+                x, y = result['groups'].values()
+                blocked = {'target': x['gear']['points'][0], 'witness': y['gear']['points'][0],
+                           'mark': y['bodyMatches'][1]}[case]
+                blocked['bannerOverlap'] = True
+                row = lr.archived(m, result)['groups']['1']
+                self.assertEqual(lr.markers(row, 1)[0].name, 'A' if case == 'target' else None)
+
+    @patch.object(el, '_visual')
+    def test_skip_visual_comparison_on_hidden_target(self, visual):
+        _, result, roster = fixture()
+        x = result['groups']['1']
+        x['teams'][1].clear()
+        x['gear']['points'][0]['bannerOverlap'] = True
+        self.assertTrue(run(result, roster, observations=views()))
+        visual.assert_not_called()
+        self.assertIsNone(lr.markers(x, 1)[0].name)
+
     def test_legacy_disk_cache_uses_no_pixels_or_writes(self):
         m, result, _ = fixture()
         m.update(status='complete')

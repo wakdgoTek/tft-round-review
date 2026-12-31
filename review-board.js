@@ -90,13 +90,15 @@ const ReviewBoard = (() => {
         }
         if(holder?.manualName)piece.manualName=true;
         if(holder?.manualStars)piece.stars=holder.stars;
-        if(unit&&!piece.stars&&core.openingPoint(point,observed)){
+        if(unit && !piece.stars && !unanchored && !point.bannerOverlap && core.openingPoint(point,observed)){
           const matching=(observed.points||[]).filter(p=>core.openingPoint(p,observed) && p.team===team&&
             Math.abs(p.x-point.x)<.001&&Math.abs(p.y-point.y)<.001);
-          const rank=matching.length===1?matching[0].badge:null;
-          if((!rank||!holder?.badge||rank===holder.badge)&&matching.length<=1){
+          // Naming a rack is not a rank correction. The simulator also uses
+          // this hint, so require a single visible bar in the same opening.
+          if(matching.length===1 && !matching[0].bannerOverlap){
+            const rank=matching[0].badge;
             const hint=rank||holder?.badge;
-            if([2,3].includes(hint))piece.badgeStars=hint;
+            if([2,3].includes(hint) && (!holder?.badge || hint===holder.badge))piece.badgeStars=hint;
           }
         }
         if(holder?.manualGear)piece.gearConfirmed=true;

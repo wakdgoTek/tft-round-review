@@ -49,11 +49,19 @@ def describe(pixels):
     return np.clip(np.rint(vectors * 508), -127, 127).astype(np.int8)
 
 
-def scan(image, bars):
+def banner_overlap(x, y, aspect):
+    """Conservative bounds in normalized bar coordinates, including rounding."""
+    return abs(x-.5)*aspect <= .196 and y < .18
+
+
+def scan(image, bars, covered=False):
     scale = image.height / 804
     bodies = []
     for side, markers in enumerate(bars):
         for x, y in markers[:14]:
+            # Don't let the shared combat title become an appearance template.
+            if covered and side == 1 and banner_overlap(x/image.width, y/image.height, image.width/image.height):
+                continue
             # An overlapping bar would teach the matcher its equipment instead.
             if any(abs(x-a) < 34*scale and 9*scale < b-y < 65*scale
                    for group in bars for a, b in group):
