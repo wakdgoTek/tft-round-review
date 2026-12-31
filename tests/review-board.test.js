@@ -397,6 +397,31 @@ test('coaching prioritizes unresolved racks and never moves a unit onto an occup
   assert.equal(practice(board),'');
 });
 
+test('temporary rolls and off-opening pieces cannot mark a backliner as a two-item threat',()=>{
+  const {practice}=require('../review-board.js');
+  const side=(name,change={})=>({coverage:'확인 가능',captureNumber:1,
+    units:[{row:4,column:1,unitId:name,name,items:['a','b'],...change},
+      {row:1,column:2,unitId:'Tank',name:'Tank',items:[]}]});
+  const views=[{number:1,beforeMovement:true,view:'내 실제 교전'}];
+  for(const change of [{items:['a','DA_ThiefsGloves','b']},{items:['DA_ThiefsGlovesRadiant','b']},
+      {opening:false},{frame:'opening-late'}]){
+    for(const teams of [[side('Lux',change),side('Senna')],[side('Lux'),side('Senna',change)]]){
+      assert.equal(practice(teams,views),'');
+      assert.equal(practice(teams),'');
+    }
+  }
+  assert.match(practice([side('Lux'),side('Senna',{items:['a','a']})],views),/칸으로/);
+});
+test('check the wearer of two fixed items before a glove with two temporary rolls',()=>{
+  const {practice}=require('../review-board.js');
+  const u={unitId:'',row:4,column:1,items:['DA_ThiefsGloves','a','b']};
+  const v={unitId:'',row:4,column:2,items:['c','c']};
+  const teams=[{units:[u]},{units:[v]}];
+  assert.match(practice(teams),/상대 4열 2칸/);
+  v.unitId='enemy';
+  assert.match(practice(teams),/도적의 장갑/);
+  assert.doesNotMatch(practice(teams),/장비 3개/);
+});
 test('front-row practice requires one complete opening and a stable one-hex gap',()=>{
   const {practice}=require('../review-board.js');
   const side=(...cols)=>({coverage:'확인 가능',captureNumber:2,units:cols.map(column=>({

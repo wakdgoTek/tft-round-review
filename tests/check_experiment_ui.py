@@ -60,12 +60,12 @@ def check_gear_confirmation(browser,folder):
           window.rackEdits=()=>Array.from(session.values(),v=>JSON.parse(v).records).flat();
           window.openRecovered=(kind='pair',frame='opening.3')=>{
             const p={team:1,x:.5,y:.239},id='DA_Draven19';
-            const ids=kind==='glove'?['DA_ThiefsGloves','DA_Bloodthirster','DA_Deathblade']:
+            const ids=['glove','rolled'].includes(kind)?['DA_ThiefsGloves','DA_Bloodthirster','DA_Deathblade']:
               kind==='result'?['DA_Deathblade','DA_InfinityEdge','DA_Bloodthirster']:
               ['DA_Deathblade','DA_Deathblade'];
             const icons=ids.map((id,i)=>({id,similarity:.92}));
             if(kind==='result')Object.assign(icons[2],{fromResult:true,similarity:0});
-            else if(kind!=='clear')Object.assign(icons[kind==='glove'?0:1],{recovered:true,similarity:.68});
+            else if(!['clear','rolled'].includes(kind))Object.assign(icons[kind==='glove'?0:1],{recovered:true,similarity:.68});
             const row={bars:[0,1],confirmed:[1],teams:[[],[{id,source:'교전 스킬 추정'}]],
               gear:{version:gear.version,patch:roster.patchAtSync,aspect:2,capture:1,
                 points:[p],holders:[{...p,unitId:id,unitSource:'교전 장비·결과 대조',items:icons}]}};
@@ -119,6 +119,25 @@ def check_gear_confirmation(browser,folder):
         button(p,'장갑만 확인').click()
         expect(tile.locator('.gear-icon')).to_have_count(1)
         assert p.evaluate('rackEdits().at(-1).load.ids')==['DA_ThiefsGloves']
+        p.evaluate("openRecovered('rolled')")
+        expect(tile.locator('.gear-icon')).to_have_count(3)
+        tile.click()
+        expect(detail).to_contain_text('임시 장비')
+        assert detail.inner_text().count('(임시 장비)')==2
+        button(p,'이 교전 실험하기').click()
+        partial=button(p,'원래 배치로 부분 모의전 열기')
+        expect(partial).to_be_visible()
+        expect(p.locator('.xp-items button')).to_have_count(1)
+        expect(p.locator('.xp-items button')).to_contain_text('도적의 장갑')
+        expect(p.locator('.xp-items select')).to_have_count(0)
+        p.locator('.xp-items button').click()
+        expect(partial).to_have_count(0)
+        button(p,'복기로 돌아가기').click()
+        expect(tile.locator('.gear-icon')).to_have_count(3)
+        button(p,'이 교전 실험하기').click()
+        partial.click()
+        expect(p.locator('#lab-import')).to_contain_text('임시 장비 2개')
+        expect(p.locator('#lab-boards .occupied')).to_have_count(1)
         assert not errors,errors
 
 

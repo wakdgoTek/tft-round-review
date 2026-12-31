@@ -596,7 +596,10 @@ const MatchSummary = (() => {
         if(named)tally.named++;
         if(named && validId(at[0]?.unitId)){tally.linked++;continue;}
         if(named && !at.length)continue;
-        const score=(hasPhoto(g,p,gear.points)?4:0)+(at.length===1?Math.min(3,at[0].items.length):0)
+        // Prefer the most informative fixed rack. Keep the original IDs below
+        // so opening an edit still targets the exact same observation.
+        const fixed=at.length===1?core.captureItems(at[0].items).filter(m=>m && !m.fromResult && !m.recovered):[];
+        const score=(hasPhoto(g,p,gear.points)?4:0)+Math.min(3,fixed.length)
           -(p.bannerOverlap===true ? .5 : 0);
         // Navigate by the original observation, never by a rounded hex or a predicted name.
         const rack=at[0];

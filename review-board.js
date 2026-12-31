@@ -251,7 +251,7 @@ const ReviewBoard = (() => {
       const cells=new Set();
       for(const u of side.units){
         const key=u.row*10+u.column;
-        if(u.estimate || u.later || u.frame || !Number.isInteger(u.row) || u.row<1 || u.row>4 ||
+        if(u.estimate || u.later || u.frame || u.opening===false || !Number.isInteger(u.row) || u.row<1 || u.row>4 ||
            !Number.isInteger(u.column) || u.column<1 || u.column>7 || cells.has(key))return false;
         cells.add(key);
       }
@@ -284,11 +284,19 @@ const ReviewBoard = (() => {
       where+'의 '+pick.name+'만 '+(pick.column+step)+'칸으로 옮겨 원래 배치와 비교하세요. 후열이 첫 스킬을 쓰기 전에 공격받는지 살펴보세요.';
   }
 
+  function fixedCount(piece){
+    return core.fixedLoadout(piece).items?.length||0;
+  }
+  function rackLabel(piece){
+    if(piece.items.some(core.isGlove))return fixedCount(piece)?'도적의 장갑':'도적의 장갑 추정';
+    if(fixedCount(piece)<piece.items.length)return '장비 '+piece.items.length+'개 · 추정 포함';
+    return '장비 '+piece.items.length+'개';
+  }
   function nextWearer(teams){
     let next;
     for(const [team,side] of teams.entries())for(const piece of side.units){
       if(piece.unitId || piece.manualName || !piece.items?.length)continue;
-      if(!next || piece.items.length>next.piece.items.length)next={team,piece};
+      if(!next || fixedCount(piece)>fixedCount(next.piece))next={team,piece};
     }
     return next;
   }
@@ -298,16 +306,17 @@ const ReviewBoard = (() => {
     const unresolved=todo?.piece;
     if(unresolved){
       const team=own.includes(unresolved)?'내 덱':'상대';
-      return team+' '+unresolved.row+'열 '+unresolved.column+'칸의 장비 '+unresolved.items.length+
-        '개는 착용자가 미확인입니다. 이 칸의 이름과 장비를 먼저 확인한 뒤 배분을 비교하세요.';
+      return team+' '+unresolved.row+'열 '+unresolved.column+'칸 · '+rackLabel(unresolved)+
+        ' · 착용자가 미확인입니다. 이 칸의 이름과 장비를 먼저 확인한 뒤 배분을 비교하세요.';
     }
     // Leave a deliberately unknown rack unresolved, without prompting for
     // it again or treating the opening as fully verified.
     if([own,enemy].some(side=>side.some(u=>!u.unitId && u.items?.length) ||
         side.filter(u=>u.unitId).length<Math.max(2,.7*side.length)))return '';
     const verified=fullOpening(teams,views);
-    const threats=enemy.map(core.combatLoadout).filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
-    const focus=own.map(core.combatLoadout).filter(u=>u.unitId && u.row>=3 && u.items?.length>=2);
+    const backline=side=>side.map(core.fixedLoadout).filter(u=>u.unitId && u.row>=3 && !u.later &&
+      !u.frame && u.opening!==false && u.items?.length>=2);
+    const threats=backline(enemy),focus=backline(own);
     if(!threats.length || focus.length!==1)return verified?frontDrill(teams):'';
     const carry=focus[0];
     const lane=threats.filter(u=>Math.abs(u.column-carry.column)<=1);
@@ -627,7 +636,7 @@ const ReviewBoard = (() => {
         const portrait=face(h.unit);
         if(portrait)action.append(portrait);
         action.append(element('span',(h.team?'상대 ':'내 ')+h.unit.name));
-        for(const item of core.combatLoadout(h).items.slice(0,3)){
+        for(const item of core.fixedLoadout(h).items.slice(0,3)){
           if(!item.icon)continue;
           const icon=element('img','','coach-item');
           icon.alt=item.name;
@@ -1179,7 +1188,7 @@ const ReviewBoard = (() => {
       if(evidence)head.append(evidence);
       const identity=element('div');
       const label=!u.unitId && u.estimate && u.items?.length?
-        '장비 '+u.items.length+'개 · 착용자 미확인'+(u.manualName?' · 검토함':''):u.name;
+        rackLabel(u)+' · 착용자 미확인'+(u.manualName?' · 검토함':''):u.name;
       identity.append(element('strong',label),element('small',[titles[team],u.row?u.row+'열 '+u.column+'칸':'위치 미확인',
         unit?unit.cost+'코스트':'',rankLabel(u,context,review)].filter(Boolean).join(' · ')));
       head.append(identity);
@@ -1189,9 +1198,11 @@ const ReviewBoard = (() => {
       if(check && team===1 && inferred && source?.archived && !u.unitId && !u.manualName &&
           !head.querySelector('.saved-portrait') && wearerAt(check.target,context,teams[team])===u)
         detail.append(element('small','이 위치는 보관한 사진이 없어요. 장비만으로 이름을 알기 어렵다면 미확인으로 남겨 두세요.','wearer-no-photo'));
-      const known=(u.items||[]).map((id,i)=>(context?.items.get(id)?.name||id)+
-        (i===u.resultItemIndex?' (최종 결과만)':u.recoveredItemIndices?.includes(i)?' (아이콘 추정 · 실험 제외)':''));
-      const names=u.itemNames?.length ? u.itemNames : known;
+      const glove=u.items?.findIndex(core.isGlove)??-1;
+      const names=u.itemNames?.length && u.items?.length!==u.itemNames.length ? u.itemNames :
+        (u.items||[]).map((id,i)=>(u.itemNames?.[i]||context?.items.get(id)?.name||id)+
+          (i===u.resultItemIndex?' (최종 결과만)':u.recoveredItemIndices?.includes(i)?' (아이콘 추정 · 실험 제외)':
+            glove>=0 && i!==glove ? (u.recoveredItemIndices?.includes(glove)?' (임시 가능성)':' (임시 장비)'):''));
       const origin=u.gearConfirmed?'장비 직접 수정 · ':u.estimate?'장비 추정 · ':'';
       const equipment=element('p',names.length?origin+names.join(' · '):u.gearConfirmed?'장비 없음 · 직접 확인':'장비 미확인');
       detail.append(equipment);
@@ -1316,7 +1327,7 @@ const ReviewBoard = (() => {
         if(todo && inferred){
           const {team,piece}=todo;
           const check=button('',()=>inspectTarget(team,piece),'coach-check');
-          check.append(element('span',titles[team]+' '+piece.row+'열 '+piece.column+'칸 · 장비 '+piece.items.length+'개'),
+          check.append(element('span',titles[team]+' '+piece.row+'열 '+piece.column+'칸 · '+rackLabel(piece)),
             element('strong','착용자 확인 ›'));
           check.title=note;
           drill.append(check);
@@ -1365,7 +1376,7 @@ const ReviewBoard = (() => {
             if(edit.value || edit.load)edited.push(p);
             if(!p.unitId && p.items.length && !edit.value)unknown.push(p);
           }
-          cycle(unknown.sort((a,b)=>b.items.length-a.items.length),'착용자 ?','장비가 많은 미확인 기물부터','wearer-next');
+          cycle(unknown.sort((a,b)=>fixedCount(b)-fixedCount(a)),'착용자 ?','고정 장비가 많은 미확인 기물부터','wearer-next');
           cycle(edited,'수정','직접 고친 기물','edited-next');
         }
         const sourceText=element('small',side.coverage);

@@ -33,6 +33,21 @@ test('mid opponent summary counts one opening position once and ignores delayed 
   assert.equal(conflict.linked,0);
 });
 
+test('review priority counts fixed equipment while navigation retains every captured icon',()=>{
+  const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
+  const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};
+  for(const row of Object.values(rows))row.gear.capture=1;
+  rows[2].gear.holders[1].items=[{id:'a'},{id:'a'}];
+  for(const icons of [[{id:'a'},{id:'DA_ThiefsGloves'},{id:'b'}],
+                      [{id:'c'},{id:'d',recovered:true},{id:'e',fromResult:true}]]){
+    rows[1].gear.holders[1].items=icons;
+    const picked=opponentRecord([a,b],rows);
+    assert.equal(picked.jump,b);
+    assert.deepEqual(picked.wearers.map(t=>t.index),[2,1]);
+    assert.deepEqual(picked.wearers[1].ids,icons.map(m=>m.id));
+    assert.equal(opponentRecord([a,b],rows,g=>g===a).jump,a);
+  }
+});
 test('explicitly non-opening observations never enter counts, review links or combat',()=>{
   const rv=require('../review-board.js');
   const g=game(1,'3-2','패배');

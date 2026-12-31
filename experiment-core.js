@@ -52,6 +52,8 @@ const Experiment = (() => {
         if (ids.length > core.slots) throw Error(label + '장비는 최대 3개입니다.');
         for (const [index, id] of ids.entries()) {
           const item = ctx.items.get(id);
+          if (gear.isGlove(id))
+            throw Error(label + '도적의 장갑은 임시 장비가 매번 달라 확정 실험에서 사용할 수 없어요.');
           if (!item?.equipable || gear.describe(item, true).status === 'base')
             throw Error(label + '미지원 장비 · 효과를 검증할 수 없습니다.');
           if (gear.conflicts(ids.slice(0, index), id))

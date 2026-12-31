@@ -300,6 +300,11 @@ test('both kinds of gloves keep their temporary rolls out of all transfer and op
   for (const glove of ['ThiefsGloves','ThiefsGlovesRadiant']) {
     const tank=wearer('DA_Lillia19','InfinityEdge','Deathblade',glove);
     const carry=wearer('DA_Varus19',glove);
+    const stats=coach.allocation([{...tank,team:0},{...tank,team:0,unit:null}],0);
+    assert.equal(stats.total,2);
+    assert.equal(stats.linked,1);
+    assert.deepEqual(stats.unknown[0].items,[tank.items[2]]);
+    assert.equal(tank.items.length,3);
     assert.ok(coach.isRoll(tank,tank.items[0]));
     assert.ok(!coach.isRoll(tank,tank.items[2]));
     assert.equal(coach.assess(tank.items[0],tank),null);

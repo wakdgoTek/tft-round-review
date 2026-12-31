@@ -65,6 +65,23 @@ test('opening drafts exclude later sightings and their gear on both sides',()=>{
   assert.deepEqual(E.reviewDraft(review),expected);
   assert.equal(JSON.stringify(review),before);
 });
+test('opening drafts keep a real glove once and never turn its rolls into equipped slots',()=>{
+  for(const glove of ['DA_ThiefsGloves','DA_ThiefsGlovesRadiant']){
+    const u={row:4,column:1,stars:2,unitId:piece.id,items:['DA_InfinityEdge',glove,'DA_Deathblade']};
+    const own={units:[{...u,opening:false},u]};
+    const opponent={units:[{...u,itemNames:['검','장갑','검']}]};
+    const before=structuredClone({own,opponent});
+    const draft=()=>E.reviewDraft({boards:{own,opponent}});
+    assert.deepEqual(draft().map(b=>b.map(p=>p.itemIds)),[[[glove]],[[glove]]]);
+    assert.deepEqual({own,opponent},before);
+    u.recoveredItemIndices=[1];
+    assert.equal(draft()[0][0].itemIds,null);
+    assert.equal(draft()[0][0].slotUnverified,true);
+    u.recoveredItemIndices=[2];
+    assert.deepEqual(draft()[0][0].itemIds,[glove]);
+    assert.equal(draft()[0][0].slotUnverified,true);
+  }
+});
 test('cross-client HN1 reads legacy wire format and preserves three legal duplicates',()=>{
   const ctx={season:c.set,units:new Map(c.units.map(x=>[x.id,x])),items:new Map(a.items.map(x=>[x.id,x])),conflicts:gear.conflicts};
   const p={...piece,items:Array(3).fill(piece.items[0]),nickname:'PRIVATE',...C.position(1)};

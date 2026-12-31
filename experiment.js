@@ -178,6 +178,15 @@ const ExperimentView = (() => {
       proceed,
       back,
     );
+    // A captured glove is real, but its rolls cannot be used as a permanent
+    // loadout. Keep strict comparison gated and offer the original lab draft.
+    let gloveNote;
+    if (teams.some(team=>team.some(u=>u.itemIds?.some(Gear19.isGlove)))) {
+      gloveNote=el('div','','xp-actions');
+      gloveNote.append(el('small','도적의 장갑은 매번 장비가 바뀌어 확정 실험이 어려워요. 연구실에서는 임시 장비를 빼고 비교할 수 있어요.'),
+        action('원래 배치로 부분 모의전 열기',()=>Lab.importReview(data)));
+      rows.before(gloveNote);
+    }
     if (recording?.frames?.length) {
       const gallery = el('div', '', 'xp-actions');
       gallery.append(el('small', '이 교전의 원본 캡처'));
@@ -199,6 +208,8 @@ const ExperimentView = (() => {
       };
       const list = el('div');
       function update() {
+        // Never silently substitute the original board after a manual change.
+        gloveNote?.remove();
         confirm.checked = confirmed[i] = false;
         check();
       }
@@ -250,7 +261,7 @@ const ExperimentView = (() => {
               );
             if (!u.itemIds.length) items.append(el('small', '장비 없음'));
           }
-          if ((u.itemIds?.length || 0) < 3)
+          if ((u.itemIds?.length || 0) < 3 && !u.itemIds?.some(Gear19.isGlove))
             items.append(
               picker(prefix + '장비 추가', [['', '＋ 장비 선택'], ...gear.filter(([id]) => !Gear19.conflicts(u.itemIds || [], id))], '', (v) => {
                 if (!v) return;

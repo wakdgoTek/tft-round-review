@@ -1732,6 +1732,7 @@ const Lab = (() => {
     let missingBoards = 0;
     let laterSightings = 0;
     let rolledItems = 0;
+    let hasGlove = false;
     let unverifiedSlots = 0;
     let onlyResultItems = true;
     const sameRevision = !!review.catalogRevision && !!catalogData &&
@@ -1742,7 +1743,7 @@ const Lab = (() => {
       if (board.coverage !== '확인 가능') missingBoards += 1;
       for (const position of board.units) {
         // Direct imports can bypass the experiment's opening-draft filter.
-        if (position.later || position.frame) {
+        if (position.later || position.frame || position.opening===false) {
           laterSightings += 1;
           continue;
         }
@@ -1759,6 +1760,7 @@ const Lab = (() => {
           if(!Number.isInteger(position.resultItemIndex) || position.recoveredItemIndices?.length)onlyResultItems=false;
         }
         const items=Gear19.captureItems(observed);
+        if(items.some(Gear19.isGlove))hasGlove=true;
         rolledItems+=observed.length-items.length;
         const badgeStars=!validStars&&[2,3].includes(position.badgeStars)?position.badgeStars:undefined;
         boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, badgeStars,items,
@@ -1766,13 +1768,14 @@ const Lab = (() => {
       }
     }
     const reminders = [];
-    partial=!!(unknown||missingBoards||laterSightings||rolledItems||unverifiedSlots||!sameRevision||Object.values(review.boards).some(b=>
+    partial=!!(unknown||missingBoards||laterSightings||hasGlove||unverifiedSlots||!sameRevision||Object.values(review.boards).some(b=>
       b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
     if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
-    if(laterSightings)reminders.push('교전 시작 후에만 확인된 기물은 시작 배치에서 제외했어요.');
+    if(laterSightings)reminders.push('교전 시작 위치가 확인되지 않은 기물은 시작 배치에서 제외했어요.');
     if(unverifiedSlots)reminders.push((onlyResultItems?'최종 결과에만 나온':'교전 중 확인하지 못한')+
       ' 장비를 제외했어요. 기물을 선택해 남은 장비 칸을 확인해 주세요.');
     if(rolledItems)reminders.push('도적의 장갑과 함께 보인 임시 장비 '+rolledItems+'개는 제외했습니다.');
+    else if(hasGlove)reminders.push('도적의 장갑이 만드는 임시 장비 효과는 제외해요.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');
     if (unknown) reminders.push(`기물 또는 별 등급 ${unknown}칸을 확인해 주세요.`);

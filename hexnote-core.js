@@ -29,6 +29,17 @@ const HexNoteCore = (() => {
       Math.abs(p.x-h.x)*observed.aspect<.006 && Math.abs(p.y-h.y)<.006).length===1;
   }
 
+  function isGlove(item) {
+    const id=item?.id??item;
+    return id==='DA_ThiefsGloves' || id==='DA_ThiefsGlovesRadiant';
+  }
+  // Displayed rolls belong to the glove. Keep the same rule for captured
+  // item objects, experiment IDs, and both desktop clients.
+  function captureItems(items) {
+    const glove=items.find(isGlove);
+    return glove?[glove]:[...items];
+  }
+
   // Keep result-only and reconstructed icons in the editor. Drop their
   // individual slots from combat evidence: real copies can be stacked.
   function combatLoadout(piece) {
@@ -39,9 +50,14 @@ const HexNoteCore = (() => {
     if(Number.isInteger(resultItemIndex))excluded.add(resultItemIndex);
     // If the glove itself is uncertain, its two rolls cannot become fixed
     // equipment just because the glove was omitted from a combat draft.
-    const possibleRolls=piece.items.some((m,i)=>excluded.has(i) &&
-      /^DA_ThiefsGloves(Radiant)?$/.test(m?.id??m));
+    const possibleRolls=piece.items.some((m,i)=>excluded.has(i) && isGlove(m));
     return {...observed,slotUnverified:true,items:possibleRolls?[]:piece.items.filter((_,i)=>!excluded.has(i))};
+  }
+
+  function fixedLoadout(piece) {
+    const seen=combatLoadout(piece);
+    if(!Array.isArray(seen?.items) || seen.items.length<2 || !seen.items.some(isGlove))return seen;
+    return {...seen,items:captureItems(seen.items)};
   }
 
   // Missing evidence must survive the round trip. null = unknown, [] = confirmed empty.
@@ -51,11 +67,11 @@ const HexNoteCore = (() => {
       if (!board || board.coverage === '미확인' || !Array.isArray(board.units)) return [];
       // A unit may already have moved by the time a later frame reveals it.
       // Older reports use frame, and the review board maps it to later.
-      return board.units.filter(u => u && !u.later && !u.frame).map(combatLoadout).map(u => ({
+      return board.units.filter(u => u && !u.later && !u.frame && u.opening!==false).map(combatLoadout).map(u => ({
         row: u.row, column: u.column, unitId: u.unitId || '', stars: u.stars || 0,
         ...(u.slotUnverified===true?{slotUnverified:true}:{}),
         itemIds: Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true)
-          && u.items.length >= (u.itemNames?.length || 0) ? [...u.items] : null,
+          && u.items.length >= (u.itemNames?.length || 0) ? captureItems(u.items) : null,
       }));
     });
   }
@@ -120,7 +136,7 @@ const HexNoteCore = (() => {
     return 'HN1.'+btoa(String.fromCharCode(...new TextEncoder().encode(body))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   }
   return Object.freeze({schema:1,rows,columns,capacity,slots,validCell,validStars,validCode,
-    cell,position,openingPoint,openingRack,combatLoadout,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
+    cell,position,openingPoint,openingRack,isGlove,captureItems,combatLoadout,fixedLoadout,reviewDraft,readCells,fromCells,toCells,version,matchingCatalog,matchesReview,
     sameCohort,equipmentConflict,encodeDeck});
 })();
 if (typeof module !== 'undefined') module.exports = HexNoteCore;

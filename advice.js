@@ -20,7 +20,7 @@ const GearAdvice = (() => {
   }
 
   const code = item => item.id.replace(/^DA_/, '');
-  const isGlove = item => /^DA_ThiefsGloves(Radiant)?$/.test(item?.id);
+  const isGlove = core.isGlove;
   const hasGloves = holder => Boolean(holder.items?.some(isGlove));
   const isRoll = (holder,item) => hasGloves(holder) && !isGlove(item);
   const inSet = (id, list) => list.split(' ').includes(id);
@@ -597,7 +597,7 @@ const GearAdvice = (() => {
   }
 
   function allocation(holders,side) {
-    const racks=holders.map(core.combatLoadout).filter(h=>h.team===side && h.items.length && usable(h));
+    const racks=holders.map(core.fixedLoadout).filter(h=>h.team===side && h.items.length && usable(h));
     const total=racks.reduce((n,h)=>n+h.items.length,0);
     const unknown=racks.filter(h=>!h.unit);
     const linked=total-unknown.reduce((n,h)=>n+h.items.length,0);
@@ -640,11 +640,11 @@ const GearAdvice = (() => {
       const stats=team.querySelector('.advice-title small');
       const bodies=poses.filter(m=>m.team===i).length;
       if (bodies) stats.textContent+=' · 외형 추정 '+bodies+'명';
-      const separate=holders.filter(h=>h.team===i && !usable(h)).reduce((n,h)=>n+h.items.length,0);
+      const separate=holders.filter(h=>h.team===i && !usable(h)).reduce((n,h)=>n+core.fixedLoadout(h).items.length,0);
       if(total)stats.textContent+=' · 착용자 연결 '+linked+'/'+total+'개';
       if(separate)stats.textContent+=' · 위치 미확인 장비 '+separate+'개';
       if(!total && !separate)stats.textContent+=' · 장비 미감지';
-      stats.title='같은 화면에서 위치를 대조한 장비 중 착용자를 연결한 개수입니다. 정답률과 다릅니다.';
+      stats.title='교전 시작 때 확인한 고정 장비 중 착용자를 연결한 개수예요. 임시 장비와 보완 추정은 제외해요. 정답률과 다릅니다.';
       team.querySelectorAll('.recognized-tile').forEach(tile=>{
         if (tile.dataset.entry!=null) tile.onclick=()=>jump(Number(tile.dataset.entry));
       });
