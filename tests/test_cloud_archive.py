@@ -631,6 +631,26 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn(match['id'],self.db)
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_enabling_research_does_not_backfill_the_finished_in_memory_match(self):
+        self.v.connect('a'*64)
+        before, units = self.completed()
+        def transport(path, token, payload=None, headers=None):
+            if path == '/participation':
+                return {'study':True}
+            raise TimeoutError()
+        self.v.transport = transport
+        self.v.action(dict(action='participation',terms=ca.STUDY,enable=True))
+        self.assertFalse(self.v.study_allowed(before['id']))
+        with patch.object(self.v,'incident'), patch.object(ca,'dictionary',return_value={}):
+            self.rec._archive_review(before,dict(units,_study=[['old']]),{'set':19,'dataVersion':'1'})
+            self.assertTrue(self.v.pending.raw)
+            self.assertFalse(self.v.pending.study)
+            self.v.pending = None
+            after, units = self.completed()
+            self.assertTrue(self.v.study_allowed(after['id']))
+            self.rec._archive_review(after,dict(units,_study=[['new']]),{'set':19,'dataVersion':'1'})
+            self.assertIn(b'new',self.v.pending.study)
+
     def test_pending_upload_cannot_replay_revoked_statistics_or_study(self):
         self.v.connect('a'*64)
         match,units=self.completed()

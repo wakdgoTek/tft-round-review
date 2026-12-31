@@ -402,6 +402,7 @@ class CloudArchive:
         self.only_account=False
         self.incidents={}
         self.study=False
+        self._study_excluded=None
         self.study_message=''
         self.token=''
         self._view_session=''
@@ -507,6 +508,18 @@ class CloudArchive:
         data=self.transport('/list',token)
         self._apply_listing(token,data,opt_ins,interactive=interactive)
 
+    def _set_study(self, enabled):
+        # The last match remains in RAM after capture stops. A new grant is
+        # for future games, including when the old one is analyzed again.
+        if enabled and not self.study:
+            self._study_excluded=self.rec.root.active
+        if not enabled and self.pending:
+            self.pending.study=b''
+        self.study=enabled
+
+    def study_allowed(self, identifier):
+        return self.study and identifier!=self._study_excluded
+
     def _apply_listing(self,token,data,opt_ins=(),*,interactive=False):
         if not isinstance(data,dict) or type(data.get('available')) is not bool or not isinstance(data.get('rows'),list):
             raise StorageError(OFFLINE)
@@ -528,7 +541,7 @@ class CloudArchive:
             self.reset(keep_pending=True)
         self.binding=binding
         self.rows=rows
-        self.study=data.get('study') is True and data.get('studyTerms')==STUDY
+        self._set_study(data.get('study') is True and data.get('studyTerms')==STUDY)
         beta=data.get('beta') is True and data.get('betaTerms')==BETA
         self.account_code=account_code(data.get('accountCode')) if data.get('accountTerms')==ACCOUNT else ''
         # Apply only explicit, new choices after Google authentication and account validation.
@@ -538,7 +551,7 @@ class CloudArchive:
                 ack=self.transport('/participation',token,dict(accept=grants))
                 if not isinstance(ack,dict) or ack.get('accepted')!=grants:
                     raise StorageError(OFFLINE)
-                self.study=self.study or STUDY in grants
+                self._set_study(self.study or STUDY in grants)
                 beta=beta or BETA in grants
                 if ACCOUNT in grants:
                     self.account_code=account_code(ack.get('accountCode'))
@@ -707,7 +720,7 @@ class CloudArchive:
                 if not self.account_code:
                     raise StorageError(OFFLINE)
             if STUDY in grants:
-                self.study=True
+                self._set_study(True)
                 self.study_message='다음 경기부터 참여합니다.'
             if BETA in grants:
                 self.rec.beta.reset(time.time())
@@ -808,7 +821,7 @@ class CloudArchive:
                     res=self.transport('/participation',self.token,{'terms':STUDY,'enable':enabled})
                     if res.get('study') is not enabled:
                         raise StorageError(OFFLINE)
-                    self.study=enabled
+                    self._set_study(enabled)
                     self.study_message='다음 경기부터 참여합니다.' if enabled else '참여를 해제하고 연구 표본을 삭제했어요.'
                 except NETWORK as exc:
                     if not enabled:
@@ -1027,7 +1040,7 @@ class CloudArchive:
                 self.fail(exc)
                 return
             self.pending=item
-            if self.study and units and catalog:
+            if self.study_allowed(ident) and units and catalog:
                 self.study_message='이번 경기에서 기준에 맞는 표본이 없어요.'
                 if units.get('_study'):
                     with contextlib.suppress(*NETWORK):
@@ -1132,7 +1145,7 @@ class CloudArchive:
             finally:
                 item.retrying=False
             # Ancillary research is opt-in, bounded, and never a reason to retry a saved match.
-            if item.study and self.study and not self.rec.active and not self.rec.shutdown.is_set():
+            if item.study and self.study_allowed(item.ident) and not self.rec.active and not self.rec.shutdown.is_set():
                 try:
                     ack=self.transport('/study',self.token,json.loads(item.study),{'X-Match':item.ident})
                     self.study_message=f"이번 경기 연구 표본 {int(ack['accepted'])}개 전송 완료"

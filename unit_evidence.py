@@ -2430,7 +2430,7 @@ def cached(recorder, identifier, data, snapshot_only=False):
         if snapshot_only or not fingerprint:
             return {}
         vault = getattr(recorder, 'vault', None)
-        study = [] if record.get('inMemory') and getattr(vault, 'study', False) is True else None
+        study = [] if (record.get('inMemory') and vault and vault.study_allowed(identifier) is True) else None
         try:
             result = analyze(directory, record, data, logs, boards, paused, study)
         except _FRAME_ERRORS:
