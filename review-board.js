@@ -102,6 +102,7 @@ const ReviewBoard = (() => {
           }
         }
         if(holder?.manualGear)piece.gearConfirmed=true;
+        if(holder?.slotUnverified)piece.slotUnverified=true;
         if(Number.isInteger(holder?.resultItemIndex))piece.resultItemIndex=holder.resultItemIndex;
         if(holder?.recoveredItemIndices?.length && !holder.manualGear)
           piece.recoveredItemIndices=[...holder.recoveredItemIndices];
@@ -124,7 +125,7 @@ const ReviewBoard = (() => {
       for (const h of holders) {
         // Removing the last incorrect item must not clear an independently
         // corrected name at this marker.
-        if (h.team!==team || (!h.items.length && !h.manualName && !h.manualGear && !h.manualStars)) continue;
+        if (h.team!==team || (!h.items.length && !h.manualName && !h.manualGear && !h.manualStars && !h.slotUnverified)) continue;
         add(h,h.unit?.id,h.items.map(i=>i.id),h.reason||'장비 아이콘',h.index,h);
       }
       for (const m of row?.bodyMatches||[]) {

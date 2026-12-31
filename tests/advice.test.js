@@ -563,15 +563,18 @@ test('a final-board third item belongs only to the verified wearer and intact ca
   assert.deepEqual(row,original);
 });
 
-for(const clue of [{fromResult:true,similarity:0},{recovered:true,similarity:.67}])
-test((clue.recovered?'reconstructed':'result-only')+' healing is visible but excluded from coaching and simulation until verified',()=>{
+for(const [label,clue] of Object.entries({
+  'result-only':{fromResult:true,similarity:0},reconstructed:{recovered:true,similarity:.67},
+  'another capture':{capture:2},'explicitly later':{later:true},'not opening':{opening:false},'alternate frame':{frame:'opening-alt'}
+}))
+test(label+' healing is excluded from coaching and simulation until verified',()=>{
   const units=new Map(roster.units.map(u=>[u.id,u]));
   const own={team:0,x:.5,y:.518}, enemy={team:1,x:.5,y:.239};
   const pair=['DA_Deathblade','DA_InfinityEdge'],extra='DA_Bloodthirster';
   const observed={aspect:2,capture:1,points:[own,enemy],holders:[
     {...own,unitId:'DA_Varus19',items:[{id:'DA_RedBuff',similarity:.91}]},
     {...enemy,unitId:'DA_Draven19',items:[...pair.map(id=>({id,similarity:.91})),
-      {id:extra,...clue}]}
+      {id:extra,similarity:.91,...clue}]}
   ]};
   const row={gear:observed,confirmed:[1],bars:[1,1],teams:[[{id:'DA_Varus19'}],[{id:'DA_Draven19'}]]};
   const {anchors,lookup}=coach.boardAnchors(observed);
@@ -579,18 +582,24 @@ test((clue.recovered?'reconstructed':'result-only')+' healing is visible but exc
     const holders=coach.displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear:armory});
     const packet={row,observed,holders,items,units};
     const [own,opponent]=require('../review-board.js').infer(packet);
-    return {shown:opponent.units[0].items,linked:coach.allocation(holders,1).linked,
+    return {shown:opponent.units[0].items,linked:coach.allocation(holders,1).linked,holder:holders[1],
       plan:coach.roundPlan(packet,{verdict:'패배',factors:[{}]}),
       draft:require('../hexnote-core.js').reviewDraft({boards:{own,opponent}})[1][0].itemIds};
   }
   const inferred=read({});
-  assert.deepEqual(inferred.shown,[...pair,extra]);
   assert.doesNotMatch(inferred.plan.title,/회복 억제/);
   assert.doesNotMatch(inferred.plan.proof,/피바라기/);
+  assert.deepEqual(inferred.shown,clue.recovered || clue.fromResult?[...pair,extra]:pair);
   if(clue.recovered){
     assert.deepEqual(read({'1-0':true,1:'DA_Draven19'}).draft,[pair[1]]);
     assert.deepEqual(read({'load:1':{ids:null,unit:'DA_Draven19',stars:3}}).draft,pair);
-  }else assert.deepEqual(inferred.plan,read({'1-2':true}).plan);
+  }else if(clue.fromResult) assert.deepEqual(inferred.plan,read({'1-2':true}).plan);
+  else {
+    assert.deepEqual(inferred.holder.heldItemIndices,[2]);
+    assert.equal(inferred.holder.slotUnverified,true);
+    assert.deepEqual(read({1:'DA_Draven19'}).draft,pair);
+    assert.deepEqual(read({'load:1':{ids:null,unit:'DA_Draven19',stars:3}}).draft,pair);
+  }
   assert.equal(inferred.linked,2);
   assert.deepEqual(inferred.draft,pair);
   const manual=read({'load:1':{ids:[...pair,extra],unit:null,stars:null}});
@@ -600,6 +609,16 @@ test((clue.recovered?'reconstructed':'result-only')+' healing is visible but exc
   assert.deepEqual(read({}).draft,pair);
   const duplicate=[...pair,pair[0]];
   assert.deepEqual(read({'load:1':{ids:duplicate,unit:null,stars:null}}).draft,duplicate);
+  if(!clue.fromResult && !clue.recovered){
+    for(const id of ['DA_ThiefsGloves','DA_ThiefsGlovesRadiant']){
+      observed.holders[1].items[2].id=id;
+      assert.equal(read({}).draft,null);
+      assert.equal(read({}).linked,0);
+    }
+    observed.holders[1].items[2]={id:extra,capture:1,similarity:.91};
+    assert.deepEqual(read({}).draft,[...pair,extra]);
+    assert.match(read({}).plan.title,/회복 억제/);
+  }
 });
 
 test('unresolved comparison is invalidated by any local wearer or equipment edit and restored on reset',()=>{

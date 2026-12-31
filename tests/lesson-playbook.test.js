@@ -337,6 +337,32 @@ test('an absent carry or multiple matching builds cannot revive a withheld roll 
     assert.doesNotMatch([result.budget.roll,result.move,result.lesson?.reason].join(' '),/유료 리롤 최대|리롤 구간/);
   }
 });
+test('frontline equipment rules out a missing-gear lesson even when its wearer is unnamed',()=>{
+  const front=unit('나서스'),back=unit('애쉬',4,6,['a','b']);
+  const rack={row:2,column:1,unitId:'',estimate:true,items:['DA_BrambleVest']};
+  const topic=change=>plan(round({},'',[front,back,{...rack,...change}]))?.topic;
+  for(const change of [{},{manualName:true},{gearConfirmed:true},{unitId:front.unitId},
+      {items:['DA_BrambleVest','b'],recoveredItemIndices:[1]}]){
+    assert.notEqual(topic(change),'gear');
+  }
+  for(const change of [{items:[]},{items:null},{resultItemIndex:0},{recoveredItemIndices:[0]},
+      {frame:'opening-late'},{later:true},{opening:false},{row:3},
+      {items:['DA_ThiefsGloves','a','b'],recoveredItemIndices:[0]}]){
+    assert.equal(topic(change),'gear');
+  }
+});
+test('unnamed equipment cannot supply a deck match, a purchase, or a level-up lesson',()=>{
+  const back=unit('애쉬',4,6),state={stage:'4-1',level:8,gold:57,health:70};
+  const deck={units:['애쉬','룰루','애니'].map(name=>({id:unit(name).unitId,name,items:[shojin]})),
+    strategy:'리롤',level:8,carryCost:2};
+  const rack={row:1,column:2,unitId:'',manualName:true,estimate:true,items:[shojin,'b']};
+  const baseline=lessons.advice(round(state,'',[back]),[deck]);
+  for(const row of [1,4]){
+    const r=round(state,'',[back,{...rack,row}]),before=structuredClone(r);
+    assert.deepEqual(lessons.advice(r,[deck]),baseline);
+    assert.deepEqual(r,before);
+  }
+});
 test('coaching counts the glove once and excludes later-frame equipment from backline totals',()=>{
   const front=unit('나서스'),back=unit('애쉬',4,6,['a','b']);
   for(const changed of [{items:['a','DA_ThiefsGloves','b']},{recoveredItemIndices:[1]},

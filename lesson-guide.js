@@ -4,8 +4,7 @@
 const Lessons = (() => {
   const commonJS=typeof module!=='undefined' && module.exports;
   const study=commonJS?require('./lesson-playbook.js'):LessonPlaybook;
-  const {combatLoadout}=commonJS?require('./hexnote-core.js'):HexNoteCore;
-  const {captureItems}=commonJS?require('./battle-items19.js'):Gear19;
+  const {fixedLoadout}=commonJS?require('./hexnote-core.js'):HexNoteCore;
   const sources = {
     nowoori:{id:'m9uFmPpDUww', name:'노우리', views:66150, patch:'19.2b'},
     invention:{id:'nakEH9YO0v4', name:'발명', views:95114, patch:'19.2b'},
@@ -397,10 +396,10 @@ const Lessons = (() => {
     // The summary can pass the original board, while the review passes its
     // edited copy. Neither a reconstructed icon nor a temporary glove roll
     // establishes permanent gear for a deck choice or a spending plan.
-    const own=Array.isArray(rows)?rows
-      .filter(u=>u?.unitId && !u.later && !u.frame && u.opening!==false)
-      .map(combatLoadout)
-      .map(u=>({...u,items:captureItems(Array.isArray(u.items)?u.items:[])})):[];
+    const opening=Array.isArray(rows)?rows
+      .filter(u=>u && !u.later && !u.frame && u.opening!==false)
+      .map(u=>Array.isArray(u.items)?fixedLoadout(u):{...u,items:[]}):[];
+    const own=opening.filter(u=>u.unitId);
     const named=u=>!u.estimate || u.manualName===true;
     const seen=new Map();
     for(const u of own){
@@ -515,7 +514,7 @@ const Lessons = (() => {
     const transition=previous?study.transition(previous,round,{
       gold:number(previous.state.gold,999),level:number(previous.state.level,10)||null,health:healthInfo(previous)
     },{gold,level,health,risky}):null;
-    let lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,transition,
+    let lesson=study.evaluate(round,{gold,level,hp,health,damage,risky,budget,own,opening,transition,
       target:eligible.length===1?target:null,scope});
     // The generic reserve example quotes a maximum before deducting the
     // purchase. Keep survival and other independent coaching intact.

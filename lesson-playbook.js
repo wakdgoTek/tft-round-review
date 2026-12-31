@@ -162,7 +162,8 @@ const LessonPlaybook=(()=>{
         unreliable(round) ||
         health.after || health.value===0) return null;
     const phase=Number(stage[0]);
-    const front=own.filter(u=>u.row===1 || u.row===2);
+    const inFront=u=>u.row===1 || u.row===2;
+    const front=own.filter(inFront);
     const back=own.filter(u=>u.row===3 || u.row===4);
     const worn=group=>group.reduce((n,u)=>n+(Array.isArray(u.items)?u.items.length:0),0);
     const phaseName=stage+' 기준';
@@ -265,7 +266,8 @@ const LessonPlaybook=(()=>{
         '추가할 유닛이 없으면 지금 가진 장비로 승리를 지키고 다음 이자를 챙기세요. 이 구간의 승리가 보장되는 것은 아니에요.',
         ['compound',phase===2?'manage':'scout']);
     }
-    if(front.length && back.length && worn(back)>=2 && !worn(front)){
+    // An unnamed wearer can disprove a gap without establishing a unit or a role.
+    if(front.length && back.length && worn(back)>=2 && !worn((facts.opening||own).filter(inFront))){
       return choose('gear','앞줄 장비 점검',
         '다음 공격 장비를 만들기 전에 앞줄 생존 시간을 확인하세요.',
         '식별한 후열에는 장비가 '+worn(back)+'개 보이고 앞줄 장비는 확인되지 않아요. 가려진 장비가 있을 수 있어요.',

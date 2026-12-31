@@ -808,6 +808,16 @@ const GearAdvice = (() => {
       const extra=i>=observed.holders.length;
       if(extra && !load && (row || !changes[i]))return;
       const manualGear=Array.isArray(load?.ids);
+      // Catalogue lookup drops per-icon provenance. Check it while the raw
+      // slot index is still available, keeping later racks editable as such.
+      const heldItemIndices=[];
+      if(!manualGear && core.openingPoint(h,observed)){
+        const uncertainGlove=hasGloves(h) && h.items.some(m=>isGlove(m) && !core.openingPoint(m,observed));
+        h.items.forEach((m,j)=>{
+          if(uncertainGlove || !core.openingPoint(m,observed))heldItemIndices.push(j);
+        });
+      }
+      const held=heldItemIndices.length>0;
       const excluded=h.items.some((m,j)=>!m.fromResult && changes[i+'-'+j]);
       // A newly added rack can inherit only one existing observation at
       // this exact marker. A later banner frame cannot identify a wearer.
@@ -823,14 +833,15 @@ const GearAdvice = (() => {
       const location=(h.team?'상대':back?'아군 후열':'아군 전열')+' '+(h.x<.46?'왼쪽':h.x>.54?'오른쪽':'중앙');
       // The result-only third item belongs to one end-board owner. A correction
       // to that name or either observed icon invalidates the supplement.
-      const resultEligible=!manualGear && !excluded && !!unit && unit.id===h.unitId &&
+      const resultEligible=!manualGear && !excluded && !held && !!unit && unit.id===h.unitId &&
         row?.confirmed?.includes(h.team) && core.openingRack(h,observed) &&
         !!resultItem(h);
-      const visible=manualGear?[]:h.items.filter((m,j)=>!changes[i+'-'+j] && (!m.fromResult || resultEligible));
+      const visible=manualGear?[]:h.items.filter((m,j)=>!heldItemIndices.includes(j) && !changes[i+'-'+j] && (!m.fromResult || resultEligible));
       const recovered=visible.filter(m=>m.recovered).map(m=>items.get(m.id)?.name).filter(Boolean);
       const fromResult=visible.filter(m=>m.fromResult).map(m=>items.get(m.id)?.name).filter(Boolean);
       const reason=(changes[i]==='?'?'이름 미확인으로 남김':changes[i]?'직접 선택':
         manualGear && unit?'장비 수정 · 착용자 추정':h.unitSource || mark?.source || '체력 막대')+
+        (held?' · 다른 장면의 장비 제외':'')+
         (recovered.length?' · 아이콘 보완 추정 '+recovered.join(', '):'')+
         (fromResult.length?' · 최종 결과로 보완 '+fromResult.join(', '):'');
       const ids=manualGear ? load.ids : visible.map(m=>m.id);
@@ -849,7 +860,8 @@ const GearAdvice = (() => {
       const opening=core.openingRack({...h,unit,manualName:!!changes[i],manualGear,manualStars},observed);
       holders.push({...h,back,unit,stars,anchorIndex:i,index:holders.length,reason,opening,manualName:!!changes[i],
         manualGear,manualStars,resultEligible,unknownEquipment:!manualGear && !ids.length,profile:gear.profiles?.[unit?.id],location,
-        ...(manualGear || excluded || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),
+        ...(held?{slotUnverified:true,heldItemIndices}:{}),
+        ...(manualGear || excluded || held || changes[i] ? {witness:null,secondWitness:null,comparison:null,rearCheck:null}:{}),
         items:displayed,resultItemIndex,recoveredItemIndices:recoveredItemIndices.length?recoveredItemIndices:undefined});
     });
     return holders;
@@ -1335,7 +1347,7 @@ const GearAdvice = (() => {
         source?.onWearerEdits?.(units,items);
         source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence,rackHints:hints});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
-        const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h)||h.recoveredItemIndices?.length)?null:observed.priority;
+        const priority=Object.keys(changes).length||holders.some(h=>hasGloves(h)||!usable(h)||h.slotUnverified||h.recoveredItemIndices?.length)?null:observed.priority;
         const plans=buildPlan(holders,items,priority);
         const title=element('div','','advice-title');
         title.append(element('h2','아이템 배분'),element('small',observed.patch+' 패치 · 캡처 '+observed.capture+' · 아이콘 추정'));
@@ -1417,10 +1429,11 @@ const GearAdvice = (() => {
           else anchors[i].items.forEach((match,j)=>{
             const k=i+'-'+j, label=element('label','','check'), check=element('input');
             check.type='checkbox';
-            check.disabled=!!match.fromResult && !h.resultEligible;
+            const otherFrame=h.heldItemIndices?.includes(j);
+            check.disabled=otherFrame || (!!match.fromResult && !h.resultEligible);
             check.checked=!check.disabled && !changes[k];
             check.onchange=()=>{active=i; if (check.checked) delete changes[k];else changes[k]=true;store();draw();};
-            const origin=match.fromResult?(check.disabled?'최종 결과 · 연결 보류':'최종 결과로 보완'):
+            const origin=otherFrame?'장면 불일치 · 교전 장비에서 제외':match.fromResult?(check.disabled?'최종 결과 · 연결 보류':'최종 결과로 보완'):
               match.recovered?'아이콘 보완 추정':'화면에서 감지';
             label.append(check,document.createTextNode((items.get(match.id)?.name||'알 수 없음')+' · '+origin));
             edit.append(label);
