@@ -1203,6 +1203,71 @@ class ArchiveTests(unittest.TestCase):
                     groups={str(i):dict(bars=[i,5],gear={'holders':[{'items':[{'id':'bow'}]}]})
                             for i in indices})
 
+    def check_remote_board_refresh(self,initial):
+        match=self.three_rounds()
+        ident=match['id']
+        self.rec._archive_review(match,self.boards_for(match,initial) if initial else None)
+        reader=self.restart()
+        v=reader.vault
+        v.connect('a'*64)
+        before=v.snapshot()
+        previous=reader.history()['matches'][0]
+        self.assertEqual(set(reader.unit_review(ident)['groups']),set(map(str,initial)))
+        created=self.db[ident][0]['created']
+        self.rec._archive_review(match,self.boards_for(match,[1,2]))
+        # The service keeps the original expiry when promoting a saved packet.
+        self.db[ident][0]['created']=created
+        v.transport=Mock(wraps=self.transport)
+        v.action({'action':'refresh'})
+        latest=reader.history()['matches'][0]
+        self.assertTrue(latest['hasBoards'])
+        if initial:
+            self.assertEqual(previous,latest)
+        else:
+            self.assertFalse(previous['hasBoards'])
+        for _ in range(10):
+            self.assertTrue(reader.match(ident,detail=True)['archived'])
+            self.assertEqual(set(reader.unit_review(ident)['groups']),{'1','2'})
+        self.assertEqual([c.args[0] for c in v.transport.call_args_list],['/list','/load'])
+        self.assertEqual(v.snapshot()['viewSession'],before['viewSession'])
+        self.assertEqual((before['listRevision'],v.snapshot()['listRevision']),(1,2))
+        self.assertNotIn('listRevision',str(v.transport.call_args_list))
+        self.assertNotIn('listRevision',str(v.cached))
+        self.assertNotIn('listRevision',latest)
+
+    def test_refresh_reloads_report_promoted_to_boards_on_another_client(self):
+        self.check_remote_board_refresh([])
+
+    def test_refresh_reloads_more_boards_with_identical_listing(self):
+        self.check_remote_board_refresh([1])
+
+    def test_failed_refresh_keeps_authorized_cache_and_revision_only_until_signout(self):
+        self.assertNotIn('listRevision',self.v.snapshot())
+        rec,ident=self.remote_record()
+        v=rec.vault
+        saved=rec.match(ident)
+        cache=v.cached
+        before=v.snapshot()
+        for reply in (TimeoutError(),dict(available=True,rows=[{'info':'!'}])):
+            v.transport=Mock(side_effect=[reply])
+            v.action({'action':'refresh'})
+            self.assertIs(v.cached,cache)
+            self.assertEqual(rec.match(ident),saved)
+            self.assertEqual(v.snapshot()['listRevision'],before['listRevision'])
+            self.assertEqual(v.snapshot()['viewSession'],before['viewSession'])
+            v.transport.assert_called_once()
+        v.transport=Mock(side_effect=ca.StorageError(ca.NO_AUTH))
+        v.action({'action':'refresh'})
+        self.assertNotIn('listRevision',v.snapshot())
+        self.assertNotIn('viewSession',v.snapshot())
+        self.assertIsNone(v.cached)
+        self.assertIsNone(rec.match(ident))
+        v.transport=Mock(return_value=dict(available=True,rows=[]))
+        v.connect('b'*64)
+        self.assertNotEqual(v.snapshot()['viewSession'],before['viewSession'])
+        self.assertEqual(v.snapshot()['listRevision'],before['listRevision']+1)
+        self.assertIsNone(rec.match(ident))
+
     def test_reanalysis_cannot_trade_saved_rounds_for_new_boards(self):
         match=self.three_rounds()
         ident=match['id']

@@ -526,7 +526,7 @@ def check_detail_retry(browser, folder):
         meta=dict(id='saved',started='2026-01-02T00:00:00Z',status='complete',rounds=2,analyzed=2,
                   archived=True,hasBoards=True,expires=2100000000,evidenceKey='first',patch=patch_id,revision=1)
         status=dict(available=True,matches=[meta],active=False,enabled=True,autoAnalyze=True,provider='local',
-                    vault=dict(connected=True,available=True,viewSession=session_id))
+                    vault=dict(connected=True,available=True,viewSession=session_id,listRevision=1))
         fault=None
         old_key,new_key='3'*64,'4'*64
         legacy=None
@@ -581,6 +581,69 @@ def check_detail_retry(browser, folder):
         def second():
             expect(selected).to_have_attribute('data-index','2')
             expect(cells).to_have_count(2)
+        loc('#recording-rounds [data-index="2"]').click()
+        second()
+        # A second device can finish the board pass without changing any list
+        # fields or the underlying frame key. A verified refresh must expose it.
+        before=(len(calls),len(unit_reads))
+        rows['2']['bars'][1]=3
+        rows['2']['gear']['points'].append(dict(x=.39,y=.239,team=1))
+        syncs=[]
+        def refresh_vault(route):
+            syncs.append(route.request.post_data_json)
+            status['vault']['listRevision']+=1
+            route.fulfill(json={})
+        p.route('**/api/account',refresh_vault)
+        sync=loc('#vault-sync')
+        expect(sync).to_have_text('보관함 새로고침')
+        sync.evaluate('button=>Promise.all([button.onclick(),button.onclick()])')
+        assert syncs==[{'action':'refresh'}]
+        expect(sync).to_be_enabled()
+        expect(loc('#vault-message')).to_contain_text('목록을 새로')
+        expect(selected).to_have_attribute('data-index','2')
+        expect(cells).to_have_count(3,timeout=1500)
+        poll()
+        assert (len(calls),len(unit_reads))==(before[0]+1,before[1]+1)
+        # If a re-read fails, the user keeps the verified view and the correct
+        # selection. The next successful response must replace both caches.
+        fault=503
+        rows['2']['bars'][1]=2
+        rows['2']['gear']['points'].pop()
+        status['vault']['listRevision']+=1
+        poll()
+        expect(notice).to_contain_text('마지막으로 불러온 복기')
+        expect(cells).to_have_count(3)
+        fault=None
+        poll()
+        second()
+        poll()
+        assert (len(calls),len(unit_reads))==(before[0]+3,before[1]+2)
+        # A click during a slow unit read reuses the promise. Its old round
+        # must not consume the only retry action when the lookup fails.
+        p.evaluate("""()=>{
+            const original=window.fetch;
+            const gate=new Promise(resolve=>window.releaseUnits=resolve);
+            window.waitingUnits=0;
+            window.fetch=async(url,opts)=>{
+                if(url==='/api/recordings/saved/units'){
+                    window.waitingUnits++;
+                    await gate;
+                    window.fetch=original;
+                    return new Response('',{status:503});
+                }
+                return original(url,opts);
+            };
+        }""")
+        status['vault']['listRevision']+=1
+        poll()
+        p.wait_for_function('()=>window.waitingUnits===1',timeout=2500)
+        loc('#recording-rounds [data-index="1"]').click()
+        p.evaluate('()=>releaseUnits()')
+        retry=button(p,'기물 다시 확인')
+        expect(retry).to_be_enabled(timeout=1800)
+        assert p.evaluate('()=>window.waitingUnits')==1
+        retry.click()
+        expect(cells).to_have_count(1)
         loc('#recording-rounds [data-index="2"]').click()
         second()
         for problem in (503,'abort'):

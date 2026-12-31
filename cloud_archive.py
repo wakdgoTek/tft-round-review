@@ -350,6 +350,7 @@ class CloudArchive:
         self.study_message=''
         self.token=''
         self._view_session=''
+        self._list_revision=0
         self.problem=''
         self.busy=False
         self.available=False
@@ -382,7 +383,7 @@ class CloudArchive:
                     accountCode=self.account_code,accountMessage=self.account_message,onlyAccount=self.only_account,
                     study=self.study,studyMessage=self.study_message,quickStart=not restoring and self.quick_start_available(),
                     setupNotice=self.setup_notice,optionNotice='' if self.notice_seen else self.notice_id,
-                    **({'viewSession':view} if view else {}))
+                    **({'viewSession':view,'listRevision':self._list_revision} if view else {}))
 
     def reset(self, *, keep_pending=False):
         self.rec.beta.reset(0)
@@ -504,6 +505,11 @@ class CloudArchive:
         # vault binding or diagnostics consent, and never send it upstream.
         if not self._view_session:
             self._view_session=secrets.token_hex(16)
+        # A different client can add boards without changing the list row,
+        # its expiry or the evidence key. Reload just once on the next read.
+        # Failed listings never invalidate a previously authorized packet.
+        self.cached=None
+        self._list_revision+=1
         self.token=token
         self.available=bool(data['available'])
         self.problem='' if self.available else FULL

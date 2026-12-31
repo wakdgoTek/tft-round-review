@@ -175,6 +175,7 @@ const RecordingView = (() => {
     openLogin.classList.toggle('custom-login',personal);
     openLogin.textContent=personal?'공용 PC · 로그인 옵션 직접 선택':v.restoring?'직접 로그인':'Google로 계속하기';
     byId('vault-account').hidden=!v.connected;
+    if(!syncingVault)syncVault.textContent=v.available?'보관함 새로고침':'다시 연결';
     byId('study-panel').hidden=!v.connected || v.busy;
     byId('study-state').textContent=v.study?'참여 중':'꺼짐';
     byId('study-message').textContent=v.studyMessage||'';
@@ -226,7 +227,25 @@ const RecordingView = (() => {
       agree.onchange();
     }
   };
-  byId('vault-sync').onclick=()=>account('refresh');
+  const syncVault=byId('vault-sync');
+  let syncingVault=false;
+  syncVault.onclick=async()=>{
+    if(syncingVault)return;
+    const previous=currentState?.vault;
+    syncingVault=syncVault.disabled=true;
+    syncVault.textContent='확인 중…';
+    try{
+      await account('refresh');
+      const current=currentState?.vault;
+      if(current?.connected && current.viewSession===previous?.viewSession &&
+          current.listRevision>previous?.listRevision && !currentState.archiveNotice){
+        vaultStatus('보관함 목록을 새로 불러왔어요.');
+      }
+    }finally{
+      syncingVault=syncVault.disabled=false;
+      syncVault.textContent=currentState?.vault?.available?'보관함 새로고침':'다시 연결';
+    }
+  };
   const retryButton=byId('upload-retry'), discardButton=byId('upload-discard');
   let sendingUpload=false;
   function showUpload(data){
@@ -279,7 +298,13 @@ const RecordingView = (() => {
   let includeHistory = false;
   let refreshId = 0;
   let detailId = 0;
-  let detailPending, detailScope, detailRetry;
+  let detailPending, detailScope, detailRetry, detailRevision=0;
+  // One successful vault listing may replace the boards without changing
+  // the recording ID, number of rounds or recognition inputs.
+  function listingRevision(row){
+    const v=currentState?.vault;
+    return row?.archived && v?.connected && Number.isSafeInteger(v.listRevision) ? v.listRevision : 0;
+  }
   const status = byId('recorder-status');
   const startup = byId('tft-startup');
   let startupRevision = 0;
@@ -424,8 +449,11 @@ const RecordingView = (() => {
     }
     const request=unitRequest;
     const summary = await request;
+    // A pending read can have subscribers from several rounds. Only the
+    // mounted one may consume a failed request and offer a retry.
+    if(request!==unitRequest || !report.contains(notice))return null;
     if (!summary?.groups || (record.evidenceKey && record.evidenceKey!==summary.evidenceKey)){
-      if(request===unitRequest)unitRequest=null;
+      unitRequest=null;
       if(currentState?.active) {
         notice.dataset.resume='true';
         notice.textContent='게임 기록 중 · 종료 후 기물 자동 대조';
@@ -687,10 +715,12 @@ const RecordingView = (() => {
       }
       updateLatest();
       const summary = data.matches.find((row) => row.id === matchSelect.value);
-      const version = JSON.stringify([summary, data.analysis, data.queued, workLabel(summary?.id), data.keyReady, data.provider]);
+      const listRevision=listingRevision(summary);
+      const version = JSON.stringify([summary, listRevision, data.analysis, data.queued, workLabel(summary?.id), data.keyReady, data.provider]);
       if (version !== listVersion || !match) {
         const scope=reviewScope(summary);
-        if(scope && detailRetry?.scope===scope && (data.active || performance.now()<detailRetry.next))return;
+        if(scope && detailRetry?.scope===scope &&
+            (data.active || (listRevision===detailRetry.revision && performance.now()<detailRetry.next)))return;
         if(!await showMatch() || request!==refreshId)return;
         if(match?.id===summary?.id)listVersion=version;
       }
@@ -916,7 +946,7 @@ const RecordingView = (() => {
       g.streakConflict,g.review?.streakReadings,g.review?.factors?.[0]?.captureNumber,g.reviewFrames,
       g.review?.state,Boolean(g.error || g.reviewFailed)]);
     const activeRound=currentState?.analysis?.match===match.id ? currentState.analysis.round : null;
-    return JSON.stringify([match.id, match.status, match.archived, match.evidenceKey, match.portraitKey, reportOnly(match),
+    return JSON.stringify([match.id, match.status, match.archived, detailRevision, match.evidenceKey, match.portraitKey, reportOnly(match),
       round, outcomes, workLabel(match.id), activeRound]);
   }
 
@@ -1362,6 +1392,7 @@ const RecordingView = (() => {
     repeatedRounds.clear();
     stayOnRound();
     unitKey=unitRequest=wearerContext=activeIndex=detailScope=detailRetry=null;
+    detailRevision=0;
     displayVersion=listVersion='';
     resetFilter();
     byId('recording-rounds').replaceChildren();
@@ -1377,15 +1408,16 @@ const RecordingView = (() => {
     const id=matchSelect.value;
     const summary=currentState?.matches.find(r=>r.id===id);
     const scope=reviewScope(summary);
-    const key=JSON.stringify([id,scope,summary]);
+    const revision=listingRevision(summary);
+    const key=JSON.stringify([id,scope,summary,revision]);
     if(detailPending?.key===key)return detailPending.read;
-    const pending={key,read:loadDetail(id,scope)};
+    const pending={key,read:loadDetail(id,scope,revision)};
     detailPending=pending;
     try{return await pending.read;}
     finally{if(detailPending===pending)detailPending=null;}
   }
 
-  async function loadDetail(matchId,scope) {
+  async function loadDetail(matchId,scope,revision) {
     const request = ++detailId;
     const list = byId('recording-rounds');
     if(match && match.id!==matchId)clearDetail('선택한 경기를 불러오고 있어요.');
@@ -1417,6 +1449,12 @@ const RecordingView = (() => {
         clearDetail('현재 기록에서 볼 수 있는 라운드를 확인하고 있어요.');
       detailRetry=null;
       detailScope=scope;
+      // Switch the detail and item lookup together only after a successful
+      // read. A temporary 503 can keep the previous verified view intact.
+      if(revision!==detailRevision){
+        detailRevision=revision;
+        unitKey=unitRequest=wearerContext=null;
+      }
       if (switched) {
         activeIndex = null;
         stayOnRound();
@@ -1533,9 +1571,10 @@ const RecordingView = (() => {
           sameDetailEvidence(row,archiveEntry) &&
           !!row.archived===!!match.archived && activeIndex &&
           report.querySelector('.recording-evidence,.archive-navigation');
-        const wait=detailRetry?.scope===scope ? Math.min(300000,Math.max(14000,detailRetry.wait*2)) : 0;
+        const wait=detailRetry?.scope===scope && revision===detailRetry.revision
+          ? Math.min(300000,Math.max(14000,detailRetry.wait*2)) : 0;
         if(!keep)clearDetail('경기 기록을 다시 확인하고 있어요.');
-        detailRetry={scope,wait,next:performance.now()+wait};
+        detailRetry={scope,revision,wait,next:performance.now()+wait};
         analyzeMatch.hidden=true;
         analysisStatus.classList.add('analysis-failed');
         analysisStatus.textContent=(keep?'마지막으로 불러온 복기를 보고 있어요. ':'')+
