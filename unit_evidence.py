@@ -1062,7 +1062,27 @@ def stable_items(items):
 
 
 def evidence(h):
-    return [m['id'] for m in gear_evidence.permanent(h['items']) if m['similarity'] >= .76]
+    # Detect the glove before removing reconstructed slots, or its rolls
+    # would become positive evidence when the glove itself was obscured.
+    return [m['id'] for m in gear_evidence.permanent(h['items'])
+            if not m.get('recovered') and not m.get('fromResult') and .76 <= m['similarity'] <= 1]
+
+
+def board_candidates(h, board, keys, minimum):
+    """A faint icon may veto a conflict but cannot resolve a tie on its own."""
+    if len(keys) < minimum:
+        return []
+    visible = stable_items([m['id'] for m in h['items']])
+    matches = []
+    for piece in board:
+        target = stable_items(piece['items'])
+        if shared(keys, target) >= minimum and equipment_fits(keys, target):
+            matches.append(piece)
+    if len(visible) == len(keys):
+        return matches
+    if len(matches) == 1 and equipment_fits(visible, stable_items(matches[0]['items'])):
+        return matches
+    return []
 
 
 def unique_casts(row):
@@ -1297,14 +1317,11 @@ def bind_rival(row, board, *, final_casts=frozenset()):
         keys = evidence(h)
         if not keys:
             continue
-        # Even a lower-scoring slot can contradict the proposed match.
-        all_keys = stable_items([m['id'] for m in h['items']])
-        matches = [piece for piece in board if shared(keys, stable_items(piece['items']))
-                   and equipment_fits(all_keys, stable_items(piece['items']))]
+        matches = board_candidates(h, board, keys, 1)
         if len(matches) > 1:
             # A second tank may share the same pair. Only let an independently
             # observed cast break the tie when the entire loadout also matches.
-            exact = [p for p in matches if Counter(all_keys) == Counter(p['items']) and p['id'] in witnesses]
+            exact = [p for p in matches if Counter(keys) == Counter(p['items']) and p['id'] in witnesses]
             if len(exact) == 1 and len(keys) >= 2 and strong:
                 matches = exact
         if len(matches) != 1:
@@ -1323,7 +1340,8 @@ def bind_rival(row, board, *, final_casts=frozenset()):
         elif common == 1 and uid in witnesses and strong:
             key = next(k for k in keys if k in piece['items'])
             if (not key.startswith('DA_Component_')
-                    and any(m['id'] == key and m['similarity'] >= .82 for m in h['items'])
+                    and any(m['id'] == key and .82 <= m['similarity'] <= 1
+                            and not m.get('recovered') and not m.get('fromResult') for m in h['items'])
                     and sum(key in evidence(other) for other in holders) == 1):
                 choices[j] = uid, '교전 스킬·장비 추정'
     for j, (uid, source) in choices.items():
@@ -1520,9 +1538,7 @@ def bind_equipment(row, side, roster, board=None, previous=(), *, final_casts=fr
     choices = {}
     for j, h in enumerate(holders):
         items = evidence(h)
-        visible = stable_items([m['id'] for m in h['items']])
-        matches = [u for u in board or [] if shared(items, stable_items(u['items'])) >= 2 and
-                   equipment_fits(visible, stable_items(u['items']))]
+        matches = board_candidates(h, board or (), items, 2)
         if len(matches) == 1 and matches[0]['id'] in names:
             choices[j] = matches[0]['id'], '결과 장비 대조'
             continue

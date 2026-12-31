@@ -772,6 +772,80 @@ test('cross-round choices require the same comparison and its own evidence gate'
   ctx.source.image=(n,index)=>n===3 && index===2?'/local':null;
   assert.deepEqual(read(),[hint]);
 });
+test('a readable local crop does not prove a fixed shared item or an unedited peer',()=>{
+  const {ctx,piece}=hintFixture();
+  const hint={id:'A',basis:'공통 스킬·장비',peer:2};
+  ctx.observed.points[0].suggestions=[hint];
+  const rack=ctx.observed.holders[0], shown=ctx.holders[0];
+  shown.comparison={index:2,capture:1,sharedItems:1};
+  ctx.source={image:()=>'/crop'};
+  const read=()=>coach.rackHints(1,piece,ctx);
+  assert.deepEqual(read(),[hint]);
+  for(const item of [{id:'DA_ThiefsGloves'},{id:'DA_ThiefsGlovesRadiant'},
+      {id:'X',recovered:true},{id:'X',fromResult:true},{id:'X',similarity:.66}]){
+    rack.items=[item];shown.items=[{id:item.id}];piece.items=[item.id];
+    assert.deepEqual(read(),[]);
+  }
+  rack.items=[{id:'X',similarity:.97}];shown.items=[{id:'X'}];piece.items=['X'];
+  ctx.localEvidence=()=>false;
+  assert.deepEqual(read(),[]);
+  ctx.localEvidence=()=>true;
+  assert.deepEqual(read(),[hint]);
+  shown.comparison.sharedItems=2;
+  assert.deepEqual(read(),[]);
+});
+test('repeated wearer evidence rejects other views and temporary rolls, but keeps both source crops',()=>{
+  const item={id:'DA_InfinityEdge',similarity:.95}, point={team:1,x:.5,y:.239};
+  function row(index,stage){
+    return {index,stage,teams:[[],[{id:'X',source:'교전 스킬 추정'}]],
+      gear:{capture:1,aspect:2,version:'v1',patch:'19.2',points:[{...point}],
+        holders:[{...point,items:[{...item},{...item}]}]}};
+  }
+  const here=row(1,'3-1'), there=row(5,'4-2');
+  for(const [a,b] of [[here,there],[there,here]]){
+    a.gear.holders[0].comparison={...point,index:b.index,stage:b.stage,capture:1,
+      aspect:2,sharedItems:2,currentMana:0,openingMana:0};
+  }
+  const rack=here.gear.holders[0],holder={...rack,items:rack.items.map(m=>items.get(m.id))};
+  const hint={id:'X',basis:'공통 스킬·장비',peer:5};
+  const check=peer=>coach.checkedPair(here,peer,holder,items,hint,true);
+  assert.deepEqual(check(there),[item.id,item.id]);
+  for(const change of [{later:true},{opening:false},{frame:'opening-alt'},{capture:2}]){
+    for(const k of ['holders','points','items']){
+      const other=structuredClone(there);
+      Object.assign(k==='items'?other.gear.holders[0].items[0]:other.gear[k][0],change);
+      assert.ok(!check(other));
+    }
+  }
+  for(const change of [{id:'DA_ThiefsGloves'},{id:'DA_ThiefsGlovesRadiant'},
+      {recovered:true},{fromResult:true},{similarity:.52}]){
+    const other=structuredClone(there);
+    Object.assign(other.gear.holders[0].items[0],change);
+    assert.ok(!check(other));
+    assert.ok(!coach.checkedPair(here,other,holder,items,hint));
+  }
+  const [ref]=coach.comparisonRefs({...holder,comparisonHeld:true});
+  assert.equal(ref.index,there.index);
+  assert.equal(ref.sharedItems,undefined);
+  assert.equal(rack.comparison.sharedItems,2);
+});
+
+test('checking the peer edit store is read-only, frame-specific, and fails closed on storage errors',()=>{
+  const data=new Map(),store={getItem:k=>data.get(k)??null};
+  const key='hexnote.gear.game.5.v1.opening.17.racks.v3';
+  const read=()=>coach.peerEdited('game.5',{capture:1,version:'v1'},'opening.17',store);
+  assert.equal(read(),false);
+  data.set(key.replace('17','18'),JSON.stringify({format:2,records:[{unit:'X'}]}));
+  assert.equal(read(),false);
+  data.set(key,JSON.stringify({format:2,records:[{unit:'?'}]}));
+  assert.equal(read(),true);
+  data.set(key,JSON.stringify({format:2,records:[]}));
+  assert.equal(read(),false);
+  data.set(key,'bad');
+  assert.equal(read(),true);
+  assert.equal(data.size,2);
+});
+
 test('a placed marker without gear retains its original same-round candidate',()=>{
   const {ctx,hint}=hintFixture();
   ctx.observed.holders=[];

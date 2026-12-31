@@ -486,11 +486,13 @@ const RecordingView = (() => {
     if(overview && request===unitRequest && activeIndex===round.index && match?.id===record.id){
       showWearers(record,overview,notice,request,summary);
     }
-    // A saved comparison is evidence for a manual choice only. Reuse this
-    // response, with both camera checks bound to the same vault snapshot.
-    function archivedPeer(ref){
-      if(record.archived!==true || !currentState?.vault?.connected || request!==unitRequest ||
-          !record.evidenceKey || match?.archived!==true || match.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+    // Reuse a single recognition response for both ends. Local frames may
+    // still be readable after a wearer edit invalidated the comparison.
+    const archived=record.archived===true;
+    function comparisonPeer(ref){
+      if(request!==unitRequest || match?.id!==record.id || match.evidenceKey!==record.evidenceKey ||
+          (archived && (!currentState?.vault?.connected || !record.evidenceKey || match.archived!==true)) ||
+          (!archived && (match.archived || (!record.evidenceKey && record!==match))) ||
           activeIndex!==round.index || !Number.isInteger(ref?.index) || ref.index===round.index ||
           Math.abs(ref.index-round.index)>12 ||
           ref.stage===round.stage || record.previousReview || record.boardUnavailable)return null;
@@ -501,6 +503,11 @@ const RecordingView = (() => {
             row.stage!==g.stage || !/^[2-9]-[12356]$/.test(g.stage) ||
             !Array.isArray(g.review?.perspectives) || !g.review.perspectives.length ||
             !MatchSummary.evidenceFrame(g,row.gear.capture))return null;
+        if(!archived){
+          if(GearAdvice.peerEdited(record.id+'.'+index,row.gear,editFrame(g,row.gear.capture),
+              currentState?.vault?editStore:null))return null;
+          continue;
+        }
         // An edited comparison is no longer the pair that produced the hint.
         const prefix='hexnote.gear.'+record.id+'.'+index+'.';
         for(const [key,value] of editMemory){
@@ -511,7 +518,8 @@ const RecordingView = (() => {
       }
       return summary.groups[ref.index];
     }
-    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary,archivedPeer,
+    return {row:summary.groups[round.index], final:summary.final,dictionary:summary.dictionary,
+      ...(archived?{archivedPeer:comparisonPeer}:{localPeer:comparisonPeer}),
       samePortraitPacket:samePortraitPacket(record,summary)};
   }
   let currentState, connected=false;

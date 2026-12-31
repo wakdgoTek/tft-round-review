@@ -553,7 +553,13 @@ const GearAdvice = (() => {
 
   function comparisonRefs(holder) {
     if(!holder || holder.frame || holder.manualName || holder.manualGear)return [];
-    if(!holder.unit)return holder.comparison?[holder.comparison]:[];
+    if(!holder.unit){
+      const ref=holder.comparison;
+      if(!ref)return [];
+      // Keep both original crops available for manual inspection, but never
+      // claim a shared loadout after a conflicting edit or weak item read.
+      return [holder.comparisonHeld?{...ref,sharedItems:undefined}:ref];
+    }
     if(holder.rearCheck?.followup)return [holder.rearCheck.followup];
     return holder.witness?[holder.witness,holder.secondWitness].filter(Boolean):[];
   }
@@ -566,7 +572,8 @@ const GearAdvice = (() => {
     return '상대 스킬 기록에서 원거리 후보는 '+holder.unit.label+' 하나였어요. '+clue;
   }
 
-  const comparisonNote=n=>'완성 장비 '+n+'개가 같고 외형이 비슷해요. 같은 상대나 기물인지는 확인이 필요해요.';
+  const comparisonNote=n=>n?'완성 장비 '+n+'개가 같고 외형이 비슷해요. 같은 상대나 기물인지는 확인이 필요해요.':
+    '비교용 원본이에요. 두 교전의 고정 장비가 같은지 확인하지 못해 이름 추천에서 제외했어요.';
 
   // Only mount comparison crops for the selected holder. Witness URLs
   // stay local and use the capture number of their own round.
@@ -1040,9 +1047,24 @@ const GearAdvice = (() => {
     return prior;
   }
 
+  // Check the peer without migrating or rewriting any prior correction.
+  function peerEdited(key,gear,frame,storage) {
+    if(!frame || !key || !gear)return true;
+    try{
+      const keys=editKeys(key,gear,frame);
+      const get=k=>(storage||localStorage).getItem(k);
+      const raw=get(keys.editKey);
+      if(raw!=null){
+        const saved=JSON.parse(raw);
+        return saved?.format!==2 || !Array.isArray(saved.records) || saved.records.length!==0;
+      }
+      return !!(get(keys.oldKey) && !get(keys.oldKey+'.frame')) || Object.keys(JSON.parse(get(keys.key))||{}).length!==0;
+    }catch{return true;}
+  }
+
   // Validate the two stored observations, not just a matching stage or
   // champion name. Never create an identity, training vote or item link here.
-  function archivedPair(row,peer,holder,items,hint) {
+  function checkedPair(row,peer,holder,items,hint,local=false) {
     if(!row?.gear || !peer?.gear || holder?.team!==1 || holder.unit || holder.manualName ||
         holder.manualGear || !Array.isArray(holder.items) || !holder.comparison ||
         !row.gear.version || !row.gear.patch ||
@@ -1053,7 +1075,7 @@ const GearAdvice = (() => {
         Math.abs(ref.currentMana-ref.openingMana)>4)return false;
     function rackAt(r,link){
       const gear=r.gear;
-      if(!link || link.frame || link.index!==r.index || link.stage!==r.stage ||
+      if(!core.openingPoint(link,gear) || link.index!==r.index || link.stage!==r.stage ||
           link.capture!==gear.capture || link.aspect!==gear.aspect ||
           !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
           ![link.x,link.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
@@ -1062,6 +1084,7 @@ const GearAdvice = (() => {
       const racks=gear.holders.filter(at), points=gear.points.filter(at);
       const h=racks[0], spells=hint?r.teams[1].filter(u=>u?.id===hint.id):[];
       if(racks.length!==1 || points.length!==1 || h.x!==link.x || h.y!==link.y ||
+          !core.openingPoint(h,gear) || !core.openingPoint(points[0],gear) ||
           !Array.isArray(h.items) || !h.items.length || h.items.length>3 ||
           h.items.some(m=>!items.has(m?.id) || m.id.endsWith('_Emblem')) || hasGloves(h))return null;
       const marks=[...(r.bodyMatches||[]),...(r.positionMatches||[])];
@@ -1071,7 +1094,7 @@ const GearAdvice = (() => {
           marks.some(m=>m?.team===1 && (m.id===hint.id || at(m)))))return null;
       const ranks=[h.badge,points[0].badge,spells[0]?.stars].filter(v=>v!=null && v!==0);
       if(ranks.some(v=>![1,2,3,4].includes(v) || v!==ranks[0]))return null;
-      const ids=h.items.filter(m=>!m.id.startsWith('DA_Component_') &&
+      const ids=h.items.filter(m=>core.openingPoint(m,gear) && !m.id.startsWith('DA_Component_') &&
         Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1 && !m.fromResult && !m.recovered).map(m=>m.id);
       return {h,ids,rank:ranks[0]};
     }
@@ -1090,7 +1113,7 @@ const GearAdvice = (() => {
       const i=other.ids.indexOf(id);
       if(i>=0){other.ids.splice(i,1);common.push(id);}
     }
-    return common.length>=(hint?1:2) && common.length===ref.sharedItems && common;
+    return common.length>=(hint||local?1:2) && common.length===ref.sharedItems && common;
   }
 
   // A bar can be unique even when the perspective prevents assigning a hex.
@@ -1192,8 +1215,15 @@ const GearAdvice = (() => {
       const ref=holder?.comparison;
       if(!Number.isInteger(peer) || peer<1 || peer===row?.index || basis!=='공통 스킬·장비' ||
           !ref || ref.index!==peer || ref.frame || ref.later || !Number.isInteger(ref.capture) || ref.capture<1)continue;
-      if(source?.archived===true ? archiveEvidence?.(holder,hint) : source?.image?.(ref.capture,peer))
-        suggestions.push({id,basis,peer});
+      if(source?.archived===true){
+        if(archiveEvidence?.(holder,hint))suggestions.push({id,basis,peer});
+      }else{
+        const direct=anchor?.items.filter(m=>!m.recovered && !m.fromResult &&
+          (m.similarity==null || (Number.isFinite(m.similarity) && m.similarity>=.76 && m.similarity<=1)));
+        if(!direct?.length || hasGloves(anchor) || direct.length<(ref.sharedItems??1) ||
+           (ctx.localEvidence && !ctx.localEvidence(holder,hint)))continue;
+        if(source?.image?.(ref.capture,peer))suggestions.push({id,basis,peer});
+      }
     }
     return suggestions;
   }
@@ -1237,7 +1267,8 @@ const GearAdvice = (() => {
       const {anchors,lookup}=boardAnchors(observed);
       const {changes,snapshot,reset:resetRack}=bindEdits(anchors,saved,units,items);
       let holders;
-      const editContext=()=>({observed,lookup,holders,changes,units,review,row:result?.row,source,archiveEvidence});
+      const editContext=()=>({observed,lookup,holders,changes,units,review,row:result?.row,source,archiveEvidence,
+        localEvidence:result?.localPeer?localEvidence:null});
       function exchange(team,from,to) {
         if(!from.row || !to.row)return null;
         const identify=piece=>({index:editIndex(team,piece,editContext()),id:piece.unitId});
@@ -1279,7 +1310,11 @@ const GearAdvice = (() => {
       function archiveEvidence(holder,hint){
         if(source?.archived!==true || volatile || legacy || !holder?.comparison || holder.unit ||
             Object.keys(changes).length)return false;
-        return archivedPair(result?.row,result?.archivedPeer?.(holder.comparison),holder,items,hint);
+        return checkedPair(result?.row,result?.archivedPeer?.(holder.comparison),holder,items,hint);
+      }
+      function localEvidence(holder,hint){
+        if(volatile || legacy || Object.keys(changes).length || !holder?.comparison)return false;
+        return checkedPair(result.row,result.localPeer(holder.comparison),holder,items,hint,true);
       }
       function store(){
         if(!editKey)return;
@@ -1294,6 +1329,9 @@ const GearAdvice = (() => {
         root.replaceChildren();
         const row=correctedRow(result?.row,anchors,lookup,changes,units);
         holders=displayedHolders(anchors,lookup,observed,row,changes,{units,items,gear});
+        if(result?.localPeer)for(const h of holders){
+          if(h.comparison && !h.unit)h.comparisonHeld=!localEvidence(h);
+        }
         source?.onWearerEdits?.(units,items);
         source?.onFormation?.({row, holders, observed, gear, roster, units, items, editor, exchange, archiveEvidence,rackHints:hints});
         if (row) rosterEvidence(root,{...result,row},holders,gear,units,items,source);
@@ -1433,6 +1471,6 @@ const GearAdvice = (() => {
       draw();
     } catch {root.textContent='아이템 근거를 불러오지 못했습니다. 경기가 끝난 뒤 다시 확인하세요.';}
   }
-  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits,rackHints,editIndex,reviewedWearers};
+  return {data,drawTeam,roundPlan,review,boardComparison,comparisonRefs,rearNote,historyPanel,assess,buildPlan,picks,allocation,face,isRoll,bindEdits,boardAnchors,correctedRow,validEquipment,displayedHolders,exchangeNames,searchFilter,readEdits,rackHints,editIndex,reviewedWearers,peerEdited,checkedPair};
 })();
 if (typeof module!=='undefined') module.exports=GearAdvice;

@@ -22,6 +22,35 @@ def piece(uid, *items):
 
 
 class OpponentEvidenceTests(unittest.TestCase):
+    def test_reconstructed_or_result_icon_cannot_prove_a_rack_or_a_rematch(self):
+        for flag in ('recovered', 'fromResult'):
+            with self.subTest(flag=flag):
+                wearer = rack('a', 'b')
+                wearer['items'][1][flag] = True
+                row = fight(['A'], [wearer])
+                units.bind_rival(row, self.board)
+                self.assertNotIn('unitId', wearer)
+                self.assertEqual(units.overlap(row, 1, self.board), (1, 1, 0))
+                self.assertEqual(len(wearer['items']), 2)
+                glove = rack('a', 'b', 'DA_ThiefsGloves')
+                glove['items'][2][flag] = True
+                self.assertEqual(units.evidence(glove), [])
+                self.assertEqual(units.evidence(rack('a','a')), ['a','a'])
+
+    def test_a_third_inferred_icon_cannot_choose_between_two_real_owners(self):
+        board = [piece('A','a','a','b'),piece('B','a','a','c')]
+        for side in (0, 1):
+            for flag in ('recovered', 'fromResult', None):
+                with self.subTest(side=side,flag=flag):
+                    wearer = rack('a','a','b',team=side)
+                    if flag:
+                        wearer['items'][2].update({flag: True, 'similarity': .68})
+                    row = fight(['A','B'], [wearer])
+                    row['teams'][0] = [dict(id='A'),dict(id='B')]
+                    roster={u['id']:dict(stats=dict(range=1)) for u in board}
+                    units.bind_equipment(row, side, roster, board)
+                    self.assertEqual(wearer.get('unitId'), None if flag else 'A')
+
     def setUp(self):
         self.board = [piece('A', 'a', 'b', 'c'), piece('B', 'd', 'e', 'f'), piece('C', 'g'),
                       piece('D', 'DA_ThiefsGloves', 'h', 'i')]
