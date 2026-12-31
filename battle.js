@@ -2251,7 +2251,7 @@ const Battle = (() => {
     const fixed = (s) => s.equipment?.every((e) => e?.id && !items.isGlove(e.id)) ?? true;
     if (!item?.equipable || !fixed(source) || items.describe(item, true).status !== 'active') return [];
     return own.flatMap((slot, i) =>
-      i !== from && slot.unit && fixed(slot) && (slot.equipment?.length || 0) < 3 &&
+      i !== from && slot.unit && !slot.slotUnverified && fixed(slot) && (slot.equipment?.length || 0) < 3 &&
       !items.conflicts((slot.equipment || []).map((e) => e.id), item.id) ? [i] : [],
     );
   }

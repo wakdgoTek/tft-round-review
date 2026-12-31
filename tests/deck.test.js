@@ -12,6 +12,26 @@ test('glove rolls are removed only from capture simulations and never mutate the
   assert.deepEqual(G.captureItems(ids.slice(0,2)),ids.slice(0,2));
   assert.ok(G.conflicts(ids.slice(0,2),ids[2]));
 });
+test('a saved lab draft retains an unverified equipment slot until it is resolved',()=>{
+  const draft=snapshot().current;
+  const holder=draft.boards[0][0];
+  holder.slotUnverified=true;
+  const saved=D.validate(JSON.parse(JSON.stringify(draft)),ctx);
+  assert.equal(saved.boards[0][0].slotUnverified,true);
+  assert.deepEqual(saved.boards[0][0].items,holder.items);
+  const source={id:'DA_Varus19',stars:2,row:4,column:4,items:['DA_RedBuff']};
+  const targets=unit=>{
+    const slots=study.prepare([unit,source],{...ctx,roles:require('../armory.json').profiles});
+    const from=slots.findIndex(u=>u.id===source.id);
+    return B.transferTargets(slots,from,0).map(i=>slots[i].id);
+  };
+  assert.deepEqual(targets(saved.boards[0][0]),[]);
+  assert.throws(()=>D.encode({...snapshot(),current:saved},ctx),/장비 칸/);
+  delete holder.slotUnverified;
+  assert.deepEqual(targets(holder),[holder.id]);
+  assert.equal(D.encode({...snapshot(),current:draft},ctx),D.encode(snapshot(),ctx));
+  assert.ok(!Object.hasOwn(D.validate(draft,ctx).boards[0][0],'slotUnverified'));
+});
 test('capture uncertainty survives restore and only permits a sensitivity comparison',()=>{
   const data={...ctx,roles:require('../armory.json').profiles,revision:require('../catalog.json').dataRevision};
   const unit=(column,stars)=>({id:'DA_Sett19',stars,row:1,column,items:[]});

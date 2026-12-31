@@ -46,6 +46,7 @@ const HexNoteCore = (() => {
       // Older reports use frame, and the review board maps it to later.
       return board.units.filter(u => u && !u.later && !u.frame).map(combatLoadout).map(u => ({
         row: u.row, column: u.column, unitId: u.unitId || '', stars: u.stars || 0,
+        ...(u.slotUnverified===true?{slotUnverified:true}:{}),
         itemIds: Array.isArray(u.items) && (u.items.length || u.gearConfirmed === true)
           && u.items.length >= (u.itemNames?.length || 0) ? [...u.items] : null,
       }));

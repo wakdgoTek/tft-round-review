@@ -26,6 +26,12 @@ const Experiment = (() => {
     return structuredClone(demo.teams);
   }
   const reviewDraft = core.reviewDraft;
+  // Only called after both "equipment and empty slots checked" boxes.
+  function confirmedDraft(teams) {
+    const copy=structuredClone(teams);
+    for(const u of copy.flat())delete u.slotUnverified;
+    return copy;
+  }
   function validate(ctx, teams) {
     if (!ctx.valid) throw Error('패치 또는 계산 규칙이 일치하지 않습니다.');
     if (!Array.isArray(teams) || teams.length !== 2) throw Error('양쪽 보드가 필요합니다.');
@@ -166,6 +172,6 @@ const Experiment = (() => {
     );
     return { base, carry, before: summary(base, teams[0]), results: best };
   }
-  return { context, compatible, example, reviewDraft, validate, move, candidates, check, run, cell };
+  return { context, compatible, example, reviewDraft, confirmedDraft, validate, move, candidates, check, run, cell };
 })();
 if (typeof module !== 'undefined') module.exports = Experiment;

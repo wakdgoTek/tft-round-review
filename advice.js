@@ -111,7 +111,8 @@ const GearAdvice = (() => {
     for (const {item,h} of pairs) {
       const fit = assess(item,h);
       if (!fit || fit.value >= 1) continue;
-      const other = ours.filter(b => b !== h && !b.slotUnverified && validEquipment([...b.items.map(i=>i.id),item.id],catalog))
+      const other = ours.filter(b => b !== h && !b.slotUnverified && !b.slot?.slotUnverified &&
+        validEquipment([...b.items.map(i=>i.id),item.id],catalog))
         .map(b => ({b, fit:assess(item,b)})).filter(x=>x.fit && x.fit.value>=2)
         .sort((a,b)=>b.fit.value-a.fit.value || (b.b.stars||0)-(a.b.stars||0))[0];
       const move = other ? holderTitle(other.b) + '에 넘기는 안을 비교하세요. ' + other.fit.why :

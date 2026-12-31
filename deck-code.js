@@ -12,7 +12,7 @@ const DeckCode = (() => {
   function validate(s,ctx,sharing=false) {
     const pair=x=>Array.isArray(x)&&x.length===2;
     check(pair(s?.boards)&&pair(s.modifiers)&&typeof s.traits==='boolean'&&typeof s.spells==='boolean');
-    const boards=s.boards.map(team=>{
+    const boards=s.boards.map((team,side)=>{
       check(Array.isArray(team)&&team.length<=core.capacity);
       const seen=new Set();
       return team.map(u=>{
@@ -31,6 +31,11 @@ const DeckCode = (() => {
         }
         if(sharing)check(u.stars>0,'공유 전에 성급을 지정하세요.');
         if(u.contract===true)out.contract=true;
+        if(u.slotUnverified===true){
+          // HN1 has no unknown-slot field. Don't silently export it as empty.
+          check(!sharing,'공유 전에 '+(side?'상대 덱':'내 덱')+' '+u.row+'열 '+u.column+'칸의 남은 장비 칸을 확인하세요.');
+          out.slotUnverified=true;
+        }
         check(u.items===undefined||Array.isArray(u.items)&&u.items.length<=core.slots);
         for(const id of u.items||[]) {
           check(ctx.items.get(id)?.equipable && !ctx.conflicts(out.items,id),'사용할 수 없는 아이템 조합입니다.');

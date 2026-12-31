@@ -261,6 +261,10 @@ test('a result supplement proves neither a wrong assignment nor a free recipient
   carry.resultItemIndex=2;
   assert.doesNotMatch(coach.buildPlan([tank,carry],items)[0].title,/→/);
   assert.ok(!coach.buildPlan([carry],items).some(p=>p.key==='M'));
+  const imported={...wearer('DA_Varus19','RedBuff','Deathblade'),slot:{slotUnverified:true}};
+  assert.doesNotMatch(coach.buildPlan([tank,imported],items)[0].title,/→/);
+  delete imported.slot.slotUnverified;
+  assert.match(coach.buildPlan([tank,imported],items)[0].title,/릴리아 → 바루스/);
   delete carry.resultItemIndex;
   assert.ok(coach.buildPlan([carry],items).some(p=>p.key==='M'));
 });

@@ -162,8 +162,12 @@ const Lab = (() => {
     if(Gear19.conflicts(target.items||[],source.item)) {message.textContent=target.items?.includes(source.item)?'이 아이템은 중복 장착할 수 없습니다.':'도적의 장갑은 혼자 3칸을 사용합니다. 기존 장비를 먼저 해제하세요.';return;}
     if (target.items?.length >= 3) { message.textContent = '장착 칸이 가득 찼습니다. 아이템을 우클릭해 해제하세요.'; return; }
     checkpoint();
-    if (origin) origin.items.splice(source.index, 1);
+    if (origin) {
+      origin.items.splice(source.index, 1);
+      delete origin.slotUnverified;
+    }
     target.items = [...(target.items || []), source.item];
+    delete target.slotUnverified;
     selectSlot(destination, true);
     message.textContent = lookup.get(target.id).label + ' · ' + item.name + (origin ? ' 이동' : ' 장착');
   }
@@ -1130,6 +1134,7 @@ const Lab = (() => {
                 event.stopPropagation();
                 checkpoint();
                 placed.items.splice(index, 1);
+                delete placed.slotUnverified;
                 selectSlot(coord, true);
                 byId('lab-import').textContent = (item?.name || id) + ' 해제';
               });
@@ -1448,6 +1453,20 @@ const Lab = (() => {
       badge.addEventListener('click', () => { draftItems.splice(index, 1); applyItems(); });
       equipped.append(badge);
     });
+    const current=pieceAt(selected);
+    if(current?.slotUnverified && current.id===byId('lab-unit').value){
+      const confirm=element('button','남은 칸 비어 있음','secondary');
+      confirm.type='button';
+      confirm.title='최종 결과에만 나온 장비를 제외했어요. 교전 당시 빈칸이었다면 눌러 주세요.';
+      confirm.onclick=()=>{
+        if(pieceAt(selected)!==current)return;
+        checkpoint();
+        delete current.slotUnverified;
+        drawBoards();
+        drawItems();
+      };
+      equipped.append(confirm);
+    }
     showItem();
   }
 
@@ -1485,6 +1504,7 @@ const Lab = (() => {
     if (slot?.id === byId('lab-unit').value) {
       checkpoint();
       slot.items = [...draftItems];
+      delete slot.slotUnverified;
       drawBoards();
     }
     drawItems();
@@ -1640,6 +1660,7 @@ const Lab = (() => {
           slot.unresolved = slot.unresolved || lookup.get(slot.id)?.label || '이전 세트 기물';
           slot.id = undefined;
           slot.items = [];
+          delete slot.slotUnverified;
         }
       }
       draftItems = [];
@@ -1711,6 +1732,7 @@ const Lab = (() => {
     let missingBoards = 0;
     let laterSightings = 0;
     let rolledItems = 0;
+    let unverifiedSlots = 0;
     const sameRevision = !!review.catalogRevision && !!catalogData &&
       HexNoteCore.matchesReview(HexNoteCore.version(catalogData,{}), review);
     for (const [team, key] of ['own', 'opponent'].entries()) {
@@ -1728,18 +1750,23 @@ const Lab = (() => {
         const unit = sameRevision ? findUnit(unitId, name) : undefined;
         const validStars = HexNoteCore.validStars(stars) ? stars : 0;
         if (!unit || !validStars) unknown += 1;
-        const observed=sameRevision?(position.items||[]).slice(0,3):[];
+        const loadout=HexNoteCore.combatLoadout(position);
+        const observed=sameRevision?(loadout.items||[]).slice(0,3):[];
+        const unverified=sameRevision && loadout.slotUnverified===true;
+        if(unverified)unverifiedSlots++;
         const items=Gear19.captureItems(observed);
         rolledItems+=observed.length-items.length;
         const badgeStars=!validStars&&[2,3].includes(position.badgeStars)?position.badgeStars:undefined;
-        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, badgeStars,items, unresolved: unit ? '' : name});
+        boards[team].set(slotId(row, column), {row, column, id: unit?.id, stars: validStars, badgeStars,items,
+          ...(unverified?{slotUnverified:true}:{}), unresolved: unit ? '' : name});
       }
     }
     const reminders = [];
-    partial=!!(unknown||missingBoards||laterSightings||rolledItems||!sameRevision||Object.values(review.boards).some(b=>
+    partial=!!(unknown||missingBoards||laterSightings||rolledItems||unverifiedSlots||!sameRevision||Object.values(review.boards).some(b=>
       b.unplaced?.length||b.units.some(u=>u.estimate||(!u.items?.length&&!u.gearConfirmed))));
     if(partial)reminders.push('덱 비교에서 부분 모의전을 볼 수 있습니다.');
     if(laterSightings)reminders.push('교전 시작 후에만 확인된 기물은 시작 배치에서 제외했어요.');
+    if(unverifiedSlots)reminders.push('최종 결과에만 나온 장비를 제외했어요. 기물을 선택해 남은 장비 칸을 확인해 주세요.');
     if(rolledItems)reminders.push('도적의 장갑과 함께 보인 임시 장비 '+rolledItems+'개는 제외했습니다.');
     if (!sameRevision) reminders.push('복기에 기록된 기물 데이터 버전이 현재 데이터와 달라 이름을 다시 선택해 주세요.');
     if (missingBoards) reminders.push('캡처에 없는 기물이 있다면 먼저 배치에 추가해 주세요.');
@@ -2216,7 +2243,9 @@ const Lab = (() => {
     checkpoint();
     const current=pieceAt(selected);
     const contract=current?.id===id && !!current.contract;
-    boards[team].set(slotId(row, column), {id, row, column, contract, stars: Number(byId('lab-stars').value), items: [...draftItems]});
+    const unverified=current?.id===id && current.slotUnverified;
+    boards[team].set(slotId(row, column), {id, row, column, contract, stars: Number(byId('lab-stars').value),
+      ...(unverified?{slotUnverified:true}:{}), items: [...draftItems]});
     drawBoards();
     byId('lab-import').textContent = `${teamNames[team]} ${row}열 ${column}칸에 ${lookup.get(id).label} 배치`;
   });

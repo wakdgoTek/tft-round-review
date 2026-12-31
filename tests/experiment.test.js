@@ -9,6 +9,27 @@ const armory = { ...require('../armory.json'), combatRevision: require('../battl
 const ctx = E.context({ catalog, armory, rulesRevision: 'test' });
 const teams = E.example(ctx, demo);
 
+test('equipment from the end screen cannot open a transfer destination before confirmation', () => {
+  const piece=(unitId,row,items)=>({unitId,row,column:4,stars:2,items});
+  const tank=piece('DA_Lillia19',1,['DA_InfinityEdge','DA_WarmogsArmor','DA_GargoyleStoneplate']);
+  const carry=piece('DA_Varus19',4,['DA_Deathblade','DA_LastWhisper','DA_GuinsoosRageblade']);
+  const foe=piece('DA_Draven19',1,['DA_Deathblade']);
+  const draft=u=>E.reviewDraft({boards:{own:{units:[tank,u]},opponent:{units:[foe]}}});
+  const gear=t=>E.candidates(ctx,t).filter(v=>v.kind==='gear');
+  assert.deepEqual(gear(draft(carry)),[]);
+  const inferred={...carry,resultItemIndex:2};
+  for(const entry of [inferred,require('../hexnote-core.js').combatLoadout(inferred)]){
+    const state=draft(entry);
+    assert.deepEqual(state[0][1].itemIds,carry.items.slice(0,2));
+    assert.deepEqual(gear(state),[]);
+    assert.equal(state[0][1].slotUnverified,true);
+    const [proposal]=gear(E.confirmedDraft(state));
+    assert.equal(state[0][1].slotUnverified,true);
+    assert.equal(proposal.id,'DA_InfinityEdge');
+    assert.equal(proposal.to,1);
+  }
+});
+
 test('offline sample matches rules and incomplete 4-1 never infers empty equipment', () => {
   const review = require('../demo.json'),
     copy = structuredClone(review);

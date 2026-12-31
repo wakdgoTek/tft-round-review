@@ -147,7 +147,7 @@ const ExperimentView = (() => {
       () => {
         if (!confirmed.every(Boolean)) return;
         E.validate(ctx, teams);
-        init(ctx, structuredClone(teams), source);
+        init(ctx, E.confirmedDraft(teams), source);
         window.scrollTo(0, 0);
       },
       'primary',
@@ -226,6 +226,7 @@ const ExperimentView = (() => {
             }),
           );
           const items = el('div', '', 'xp-items');
+          if(u.slotUnverified)items.append(el('small','최종 결과에만 보인 장비를 뺐어요. 빈칸인지 확인해 주세요.','xp-warning'));
           if (u.itemIds === null) {
             items.append(
               el('small', '장비 미확인', 'xp-warning'),
@@ -240,6 +241,7 @@ const ExperimentView = (() => {
               items.append(
                 action(itemLabel(ctx, code) + ' ×', () => {
                   u.itemIds.splice(k, 1);
+                  delete u.slotUnverified;
                   if (!u.itemIds.length) u.itemIds = null;
                   render();
                   update();
@@ -252,6 +254,7 @@ const ExperimentView = (() => {
               picker(prefix + '장비 추가', [['', '＋ 장비 선택'], ...gear.filter(([id]) => !Gear19.conflicts(u.itemIds || [], id))], '', (v) => {
                 if (!v) return;
                 (u.itemIds ??= []).push(v);
+                delete u.slotUnverified;
                 render();
                 update();
               }),

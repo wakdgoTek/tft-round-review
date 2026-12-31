@@ -143,7 +143,11 @@ function deckStudy({capture,context,restore,sources}){
           for(const line of r.advice.lines||[])out.append(element('p',line));
           if(r.advice.partial&&state.partial&&state.boards.flat().every(u=>u.id&&u.stars)){
             const confirm=element('button','양쪽 배치·성급·장비를 확인했어요 · 다시 비교','secondary');
-            confirm.onclick=()=>{state.partial=false;run.click();};
+            confirm.onclick=()=>{
+              for(const u of state.boards.flat())delete u.slotUnverified;
+              state.partial=false;
+              run.click();
+            };
             out.append(confirm);
           }
           for(const v of r.advice.results){

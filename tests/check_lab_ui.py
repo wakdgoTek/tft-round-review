@@ -19,6 +19,37 @@ def check_opening_import(p):
     expect(p.locator('#lab-import')).to_contain_text('시작 배치에서 제외')
 
 
+def check_equipment_confirmation(p):
+    season = p.evaluate("""async () => {
+      const roster=await (await fetch('/api/catalog')).json();
+      const team={coverage:'확인 가능',units:[{row:1,column:1,unitId:'DA_Sett19',stars:2,
+        items:['DA_BlueBuff','DA_EdgeOfNight','DA_Bloodthirster'],resultItemIndex:2}]};
+      await Lab.importReview({boards:{own:team,opponent:{coverage:'확인 가능',units:[]}},
+        catalogRevision:roster.dataRevision});
+      return roster.set;
+    }""")
+    def saved():
+        expect(p.locator('#deck-status')).to_contain_text('저장됨')
+        return p.evaluate("""async season => (await (await fetch('/api/decks',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({season,action:'resume'})
+        })).json()).data.current.boards[0][0]""", season)
+
+    expect(p.locator('#lab-import')).to_contain_text('최종 결과')
+    expect(p.locator('#lab-boards .gear-icon')).to_have_count(2)
+    confirm = p.get_by_role('button', name='남은 칸 비어 있음', exact=True)
+    expect(confirm).to_be_visible()
+    unit = saved()
+    assert unit.get('slotUnverified') and unit['items'] == ['DA_BlueBuff','DA_EdgeOfNight']
+    confirm.click()
+    expect(confirm).to_have_count(0)
+    assert 'slotUnverified' not in saved()
+    p.locator('#lab-undo').click()
+    expect(confirm).to_be_visible()
+    assert saved() == unit
+    print('PASS imported result slot remains uncertain across autosave, confirmation and undo')
+
+
 def check_delayed_open(p):
     # Keep the old shelf response pending until the newer import has rendered.
     # A previous study can already have eight pieces, so a count of eight
@@ -244,6 +275,7 @@ def check(browser, folder):
         expect(L('#deck-study')).to_contain_text('2성 가정')
         expect(L('.study-coach button')).to_have_count(0)
         check_opening_import(p)
+        check_equipment_confirmation(p)
         assert not errors, errors
         print('PASS deck storage, history, sharing and comparisons')
 
