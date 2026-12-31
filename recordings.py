@@ -2209,6 +2209,14 @@ class Recorder:
                    'cloud': provider == 'cloud', 'builtin': provider == 'builtin',
                    'details': {'stage': group['stage'] or '', 'patch': match['patch']}}
         if payload['local'] or payload['cloud']:
+            # review_frames keeps the board slot when it aliases the last
+            # image. Keep its markers, but do not count its final HUD as
+            # independent evidence of a pre-fight streak.
+            if 'last' in times:
+                for capture in captures:
+                    slot = capture['slot']
+                    if slot != 'last' and slot in times and times[slot] >= times['last']:
+                        capture['_skipStreak'] = True
             payload['_earlier'] = earlier_frames(directory, group, selected)
         result = self.analyze(payload, key)
         return result, [capture['slot'] for capture in captures]

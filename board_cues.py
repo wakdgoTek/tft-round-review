@@ -164,7 +164,7 @@ def inspect(images, captures, stage, *, readings=None):
         elif neutral:
             basis = '공동 선택 또는 몬스터 라운드 가능성이 있어 대인전 분석에서 제외했습니다.'
         else:
-            value = counter(image)
+            value = None if capture.get('_skipStreak') else counter(image)
             if value and readings is not None and slot:
                 readings[slot] = value
             if slot == 'last' or capture.get('phase') == '전투 후':
@@ -222,7 +222,8 @@ def _start(group):
     if ((report.get('factors') and combat_slot(group) in (None, 'last'))
             or (isinstance(state, dict) and re.fullmatch(r'[1-9]-[1-9]', str(state.get('stage')))
                 and state['stage'] != group['stage'])
-            or any(k != 'last' and str(v.get('basis')).startswith('종료 무렵 연속 기록 표시')
+            or any(k != 'last' and (v.get('view') == '내 결과 화면' or
+                                    str(v.get('basis')).startswith('종료 무렵 연속 기록 표시'))
                    for k,v in zip(slots,views))):
         return None
     readings = report.get('streakReadings', {})
@@ -239,6 +240,14 @@ def _start(group):
         stamps.add(stamp)
     if 'last' in slots and times['last'] != max(stamps):
         return None
+    # In older saved reviews, a higher-priority board slot can have the
+    # same timestamp as a deduplicated last image. Check actual votes only.
+    if 'last' in times and 'last' not in slots:
+        end = times['last']
+        votes = readings if 'streakReadings' in report else slots
+        if (type(end) not in (int, float) or not 0 <= end < math.inf
+                or any(times[k] >= end for k in votes if k != 'last')):
+            return None
     if 'streakReadings' in report:
         before = [v for k, v in readings.items() if k != 'last']
         if len(before) < 2 or not all(type(v) is int and v == start for v in before):

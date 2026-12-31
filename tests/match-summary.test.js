@@ -284,6 +284,24 @@ test('two names for one instant or a reading after the end cannot confirm a stre
   assert.equal(analyze([g]).key[0].title,'4연패 후 승리');
 });
 
+test('a result view under another slot cannot corroborate a pre-combat streak',()=>{
+  const {streakHold}=require('../match-summary.js');
+  const g=fight(1,'4-2','승리');
+  g.reviewFrames.push('middle');
+  g.frames.push('middle');
+  const vote={number:2,view:'내 준비 화면',visibleStage:g.stage};
+  g.review.perspectives.push(vote);
+  Object.assign(g.review,{streak:'4연패',streakReadings:{opening:-4,middle:-4}});
+  assert.equal(streakHold([g],g),'');
+  vote.view='내 결과 화면';
+  assert.ok(streakHold([g],g));
+  vote.view='판별 불가';
+  vote.basis='종료 무렵 연속 기록 표시 · 4연패';
+  assert.ok(streakHold([g],g));
+  assert.ok(!analyze([g]).key.some(k=>k.title.includes('4연패')));
+  assert.equal(analyze([g]).wins,1);
+});
+
 test('an end frame cannot turn an adjacent win into a winning comeback or a loss into a broken win streak',()=>{
   for(const [verdict,sign] of [['승리',1],['패배',-1]])for(const left of [1,2])for(const right of [1,2]){
     const a=fight(1,'3-1',verdict),b=fight(2,'3-2',verdict);

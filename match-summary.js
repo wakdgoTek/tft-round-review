@@ -312,6 +312,10 @@ const MatchSummary = (() => {
     if(!study || study.unreliable(r) || (r.state?.stage && r.state.stage!==g.stage) ||
         [g.captureGaps,g.viewBreaks,g.unreadableFrames,g.compactShopFrames]
           .some(v=>v!=null && (!Array.isArray(v)||v.length)) || !study.verifiedStreak(r))return uncertain;
+    if(Array.isArray(g.reviewFrames) && Array.isArray(r.perspectives) && r.perspectives.some(v=>{
+      const slot=Number.isInteger(v?.number) && g.reviewFrames[v.number-1];
+      return slot && slot!=='last' && (v.view==='내 결과 화면' || String(v.basis).startsWith('종료 무렵 연속 기록 표시'));
+    }))return uncertain;
     // Multiple names can point to one image. Only compare times inside this
     // group. Older archives have no timestamps and keep the reading checks.
     if(g.frameTimes && r.streakReadings){

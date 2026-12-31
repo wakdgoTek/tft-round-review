@@ -1,6 +1,7 @@
 """Only independently corroborated counters on adjacent PvP rounds may be compared."""
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -26,6 +27,44 @@ class StreakReview(unittest.TestCase):
 
     def estimate(self):
         return board_cues.for_display(self.match)['groups'][0].get('streakEstimate')
+
+    def alias(self, end):
+        self.a.update(frames=['planning','both-bars','combat-sample','last'], compactShopFrames=[],
+                      frameTimes={'planning':23,'both-bars':29,'combat-sample':38,'last':end})
+        self.a['reviewFrames'] = recordings.review_frames(self.a)
+        self.a['review'].update(streakReadings={'planning':-2,'combat-sample':-2},
+                                perspectives=[dict(number=i, visibleStage='', basis='표시',
+                                    view='내 실제 교전' if k=='both-bars' else '판별 불가')
+                                    for i,k in enumerate(self.a['reviewFrames'],1)])
+
+    def test_display_does_not_promote_a_deduplicated_end_to_an_opening_vote(self):
+        self.alias(46)
+        self.assertEqual(self.estimate()['verdict'],'승리')
+        self.alias(38)
+        self.assertNotIn('last', self.a['reviewFrames'])
+        self.assertIsNone(self.estimate())
+        # A separate earlier reading still corroborates the opening.
+        self.a['review']['streakReadings']={'planning':-2,'both-bars':-2}
+        self.assertEqual(self.estimate()['verdict'],'승리')
+        self.a['review']['perspectives'][0]['view']='내 결과 화면'
+        self.assertIsNone(self.estimate())
+
+    def test_end_alias_remains_a_board_candidate_without_voting_for_the_streak(self):
+        def analyze(payload, key):
+            captures=payload['captures']
+            readings={}
+            _,best,start,_=board_cues.inspect([c['slot'] for c in captures],captures,'3-1',readings=readings)
+            return best[0],start,readings
+        reader=SimpleNamespace(root=Path('unused'),provider='cloud',analyze=analyze)
+        def prepare(end):
+            self.alias(end)
+            with patch('recordings.load_capture',side_effect=lambda path,slot,**kw:dict(slot=slot)), \
+                    patch('board_cues.compact_shop_button',return_value=False), \
+                    patch('board_cues.markers',side_effect=lambda k:([1,2],[3,4]) if k=='combat-sample' else ([],[])), \
+                    patch('board_cues.counter',side_effect=lambda k:-2 if k in ('planning','combat-sample') else None):
+                return recordings.Recorder._prepare_group(reader,'sample',{'patch':'19.2'},self.a,'')[0]
+        self.assertEqual(prepare(46),(3,-2,{'planning':-2,'combat-sample':-2}))
+        self.assertEqual(prepare(38),(3,None,{'planning':-2}))
 
     def adjacent(self, opening=-3, end=None):
         a,b,c=group(1,'3-1',1),group(2,'3-2',opening),group(3,'3-3',-4)
