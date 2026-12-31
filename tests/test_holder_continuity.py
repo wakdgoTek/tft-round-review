@@ -170,6 +170,37 @@ class HolderContinuity(unittest.TestCase):
             self.assertIs(lr.archived(m,out), out)
             self.assertEqual(b,before)
 
+    def test_bracket_rejects_another_possible_owner_of_either_witness(self):
+        # The earlier build is just 'a'. The return match needs the whole 'a,b'.
+        for stage, build, flags in (
+                ('1', ('a',), {}), ('2', ('a',), {}), ('2', ('a','b'), {}),
+                ('3', ('a','b'), {}), ('3', ('b','a'), dict(recovered=True, similarity=.64)),
+                ('1', ('c',), {}), ('2', ('c',), dict(similarity=.70)), ('3', ('c',), {})):
+            with self.subTest(stage=stage, build=build, flags=flags):
+                m,b = bracket()
+                b['lineupRevision'] = 4
+                gear = b['groups'][stage]['gear']
+                items = inventory(*build)
+                items[-1].update(flags)
+                gear['holders'].append(dict(gear['points'][-1], items=items))
+                before = deepcopy(b)
+                out = lr.archived(m,b)['groups']
+                self.assertEqual(b, before)
+                self.assertNotIn('unitId', out['2']['gear']['holders'][0])
+                for key in ('1','3'):
+                    self.assertEqual(out[key]['gear']['holders'][0]['unitId'], 'B')
+
+    def test_bracket_keeps_distinct_build_and_second_unique_peer_icon(self):
+        for stage, build in (('1', ('z',)), ('2', ('b',)), ('3', ('a',)), ('2', ('c',))):
+            with self.subTest(stage=stage, build=build):
+                m,b = bracket()
+                for row in b['groups'].values():
+                    row['gear']['holders'][1]['items'] = inventory('c','d')
+                gear = b['groups'][stage]['gear']
+                gear['holders'].append(dict(gear['points'][-1], items=inventory(*build)))
+                out = lr.archived(m,b)['groups']
+                self.assertEqual(out['2']['gear']['holders'][0]['unitId'], 'B')
+
     def test_bracket_needs_two_independent_witnesses_and_stable_peer(self):
         for change in ('scout','removed','rank','peer','conflict','missing','previous','wrongItem','blur'):
             with self.subTest(change=change):

@@ -210,7 +210,10 @@ def _between_fights(rows, cells, paused):
                         or lane(v.point) != lane(s.point) or sum(a.name == v.name for a in others) != 1):
                     continue
                 prev, later = (_completed(v), items) if j < i else (items, _completed(v))
-                if not prev or prev-later:
+                # Only the earlier build can link both fights. A newly added
+                # item cannot resolve two owners of that build in either fight.
+                if (not prev or prev-later or not _unique(line, s, prev)
+                        or not _unique(others, v, prev)):
                     continue
                 for peer in peers:
                     if peer.name not in common or peer.name == v.name:
@@ -224,7 +227,9 @@ def _between_fights(rows, cells, paused):
                     shared = _completed(peer) & _completed(partners[0])
                     if shared and not shared.keys() & items.keys():
                         for k in shared:
-                            hits[v.name, peer.name, k].add(-1 if j < i else 1)
+                            icon = Counter([k])
+                            if _unique(line, peer, icon) and _unique(others, partners[0], icon):
+                                hits[v.name, peer.name, k].add(-1 if j < i else 1)
             for (uid, _, _), directions in hits.items():
                 if len(directions) == 2:
                     yield i, s, uid, BRACKET
