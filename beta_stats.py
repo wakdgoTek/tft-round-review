@@ -78,6 +78,29 @@ def opening_point(point, gear):
                                and capture == gear['capture'])
 
 
+def opening_items(holder, gear):
+    """Visible slots for the wearer tally and its preview, without editing the saved strip."""
+    items = holder.get('items')
+    if not isinstance(items, list):
+        return []
+    seen = []
+    for item in items:
+        # Legacy summaries can contain plain IDs with no per-icon metadata.
+        icon = item if isinstance(item, dict) else {'id': item}
+        key = icon.get('id')
+        if not ((isinstance(key, str) and key and key.strip() == key)
+                or (type(key) is int and 0 < key < 2**53)):
+            continue
+        if opening_point(icon, gear):
+            seen.append(icon)
+        else:
+            # Losing an off-frame glove cannot make its rolls permanent.
+            from gear_evidence import GLOVES
+            if key in GLOVES:
+                return []
+    return seen
+
+
 def _side(row, team):
     """Mirror MatchSummary.opponentRecord without reconstructing or moving any marker."""
     gear = row['gear']
@@ -97,7 +120,7 @@ def _side(row, team):
                 and opening_point(p,gear) and all(type(p.get(k)) in (float,int) and 0<=p[k]<=1 for k in ('x','y'))]
 
     points = valid(gear.get('points'))
-    racks = [h for h in valid(gear.get('holders')) if isinstance(h.get('items'),list) and h['items']]
+    racks = [h for h in valid(gear.get('holders')) if opening_items(h,gear)]
     if len(points)!=bars or len(racks)>16:
         return None
 

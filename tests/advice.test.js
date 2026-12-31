@@ -1112,6 +1112,53 @@ test('a reconstructed icon alone cannot anchor an edit to an empty marker or a r
   }
 });
 
+test('manual corrections stay with the same mixed-frame rack across saved reviews',()=>{
+  const id='DA_Bloodthirster',unit='DA_Varus19',gear={capture:1};
+  const original=rack(1,.4,id);
+  const bind=(h,saved,source=gear)=>coach.bindEdits([h],saved,names,items,source);
+  const correction={0:unit,'load:0':{unit,stars:2,ids:['DA_InfinityEdge']}};
+  const save=h=>{
+    const edit=bind(h);
+    Object.assign(edit.changes,correction);
+    const snapshot=edit.snapshot();
+    assert.equal(snapshot.ambiguous,false);
+    return JSON.parse(JSON.stringify(snapshot.data));
+  };
+  const direct=save(original);
+  assert.deepEqual(bind({...original,items:[{id,capture:1}]},direct).changes,correction);
+  for(const origin of [{capture:2},{later:true},{opening:false},{frame:'opening-alt'}]){
+    const mixed={...original,items:[{id,...origin}]},saved=save(mixed);
+    assert.deepEqual(bind(mixed,saved).changes,correction);
+    assert.deepEqual(bind(mixed,direct).changes,{});
+    const suspended=bind(original,saved);
+    assert.deepEqual(suspended.changes,{});
+    assert.equal(suspended.snapshot().skipped,1);
+    assert.deepEqual(bind(mixed,suspended.snapshot().data).changes,correction);
+    assert.deepEqual(bind({...original,items:[{id,capture:3}]},saved).changes,{});
+    if(origin.capture)assert.deepEqual(bind(mixed,saved,{capture:2}).changes,{});
+    assert.deepEqual(coach.bindEdits([mixed,original],saved,names,items,gear).changes,{});
+  }
+});
+
+test('omitting a direct icon never targets its displaced twin after a reorder',()=>{
+  const id='DA_InfinityEdge',gear={capture:1},h=rack(0,.3,id,id);
+  h.items[0].capture=2;
+  const first=coach.bindEdits([h],null,names,items,gear);
+  first.changes['0-1']=true;
+  const reordered={...h,items:h.items.slice().reverse()};
+  const again=coach.bindEdits([reordered],first.snapshot().data,names,items,gear);
+  assert.deepEqual(again.changes,{'0-0':true});
+});
+
+test('a later rack keeps its own checkbox edits at the same coordinates as an opening rack',()=>{
+  const id='DA_InfinityEdge',gear={capture:1},first=rack(1,.3,id),frame='opening-late';
+  const later={...first,frame,items:[{id,frame}]};
+  const firstEdit=coach.bindEdits([later,first],null,names,items,gear);
+  Object.assign(firstEdit.changes,{0:'DA_Varus19','0-0':true,1:'?'});
+  const restored=coach.bindEdits([first,later],firstEdit.snapshot().data,names,items,gear);
+  assert.deepEqual(restored.changes,{0:'?',1:'DA_Varus19','1-0':true});
+});
+
 test('a previously observed triple never shrinks into a reconstructed pair, even with identical IDs',()=>{
   const full=rack(1,.4,'A','B','A'), partial=structuredClone(full);
   partial.items[2].recovered=true;
@@ -1247,6 +1294,10 @@ test('wearer queue respects explicit unknown, exact saved frame, rack and unique
   assert.equal(check(target,[g],'opening.11'),false);
   for(const stale of [{stage:'4-1'},{x:.51},{ids:['stale']},{capture:2}])
     assert.equal(check({...target,...stale}),false);
+  gear.holders[0].items[0].capture=2;
+  assert.equal(check(),false);
+  gear.holders[0].items[0].capture=1;
+  assert.equal(check(),true);
 });
 
 test('different bars projected to one hex stay out of combat after naming or clearing the rack',()=>{

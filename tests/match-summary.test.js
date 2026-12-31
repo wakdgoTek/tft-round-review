@@ -62,6 +62,55 @@ test('review priority counts fixed equipment while navigation retains every capt
     assert.equal(opponentRecord([a,b],rows,g=>g===a).jump,a);
   }
 });
+for(const flags of [{capture:2},{later:true},{opening:false},{frame:'opening-alt'}])
+test('off-frame icons cannot create a wearer or displace a better review target: '+Object.keys(flags)[0],()=>{
+  const a=game(1,'3-1','승리'), b=game(2,'4-6','패배');
+  const rows={1:enemyRow(1,a.stage),2:enemyRow(2,b.stage)};
+  const row=rows[1], rack=row.gear.holders[1], off={id:'bow',...flags};
+  row.gear.capture=rows[2].gear.capture=1;
+  rows[2].gear.holders[1].items=[{id:'sword'},{id:'sword'}];
+  const read=()=>opponentRecord([a],rows);
+  const counts=()=>{const {named,racks,linked}=read();return [named,racks,linked];};
+  rack.unitId='tank2';
+  rack.items=[off];
+  assert.deepEqual(counts(),[2,1,1]);
+  row.bodyMatches.push({...row.gear.points[2],id:'tank2'});
+  assert.deepEqual(counts(),[3,1,1]);
+  row.bodyMatches.pop();
+  rack.items=[{id:'bow',capture:1},off,off];
+  assert.deepEqual(counts(),[3,2,2]);
+  delete rack.unitId;
+  const before=JSON.stringify(rows), ranked=opponentRecord([a,b],rows);
+  assert.equal(ranked.jump,b);
+  assert.deepEqual(ranked.wearers.map(w=>w.index),[2]);
+  assert.equal(JSON.stringify(rows),before);
+  rack.items=[off];
+  assert.equal(read().wearers,undefined);
+  for(const id of ['DA_ThiefsGloves','DA_ThiefsGlovesRadiant']){
+    rack.items=[{id:'bow'},{id,...flags},{id:'sword'}];
+    assert.deepEqual(counts(),[2,1,1]);
+    assert.equal(read().wearers,undefined);
+    rack.items=[off,{id},{id:'sword'}];
+    assert.deepEqual(counts(),[2,2,1]);
+    assert.equal(read().wearers,undefined);
+  }
+  rack.items=[{id:'bow',capture:1},{id:'bow'}];
+  assert.deepEqual(read().wearers[0].ids,['bow','bow']);
+});
+
+test('legacy icon IDs can show a rack but cannot open an item correction',()=>{
+  const g=game(1,'3-2','패배'), row=enemyRow(1,g.stage);
+  row.gear.capture=1;
+  for(const items of [[1,2],['bow'],[{id:1}],[{id:'bow'},2]]){
+    row.gear.holders[1].items=items;
+    const tally=opponentRecord([g],{1:row});
+    assert.equal(tally.racks,2);
+    assert.equal(tally.wearers,undefined);
+  }
+  row.gear.holders[1].items=[null,{},false,0,-1,' ',{id:'  '},{id:0}];
+  assert.equal(opponentRecord([g],{1:row}).racks,1);
+});
+
 test('explicitly non-opening observations never enter counts, review links or combat',()=>{
   const rv=require('../review-board.js');
   const g=game(1,'3-2','패배');

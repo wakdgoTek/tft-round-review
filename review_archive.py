@@ -1,7 +1,10 @@
 """Local, image-free history of completed round reports and board observations."""
 from contextlib import closing
+from collections import Counter
+import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
 import sqlite3
 import threading
 import zlib
@@ -12,31 +15,67 @@ def fields(row, names):
     return {k:row[k] for k in names.split() if k in row}
 
 
-def direct_icon_count(holder, gear):
-    """Count visible, permanent enemy items before protecting an older observation."""
+def _direct_icons(holder, gear):
+    """Visible, permanent enemy items, including real copies of the same item."""
     from beta_stats import opening_point
     from gear_evidence import permanent
     if (not opening_point(holder,gear) or type(holder.get('team')) is not int or holder['team']!=1
             or holder.get('bannerOverlap') or holder.get('manualGear') or holder.get('gearConfirmed')
             or not isinstance(holder.get('items'),list)):
-        return 0
+        return ()
     matches=[m for m in holder['items'] if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
-    return sum(1 for m in permanent(matches) if opening_point(m,gear)
-               and not (m.get('fromResult') or m.get('recovered'))
-               and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+    return tuple(m['id'] for m in permanent(matches) if opening_point(m,gear)
+                 and not (m.get('fromResult') or m.get('recovered'))
+                 and type(m.get('similarity')) in (int,float) and .76<=m['similarity']<=1)
+
+
+def direct_icon_count(holder, gear):
+    return len(_direct_icons(holder,gear))
+
+
+class RackEvidence(NamedTuple):
+    counts: tuple
+    frame: int
+    items: Counter
+    positions: Counter
+
+    def preserves(self, previous):
+        # Movement is possible between two valid captures. Only compare
+        # exact markers on the same capture, but always protect true copies.
+        return (all(a>=b for a,b in zip(self.counts,previous.counts))
+                and previous.items <= self.items
+                and (self.frame!=previous.frame or previous.positions <= self.positions))
+
+
+def opening_rack_evidence(row, *, include_estimates=True):
+    gear=row.get('gear') or {}
+    racks=named=icons=0
+    totals,positions=Counter(),Counter()
+    def digest(value):
+        return hashlib.sha256(json.dumps(value,separators=(',',':')).encode()).digest()
+    for holder in gear.get('holders') or []:
+        ids=_direct_icons(holder,gear)
+        if not ids:
+            continue
+        racks+=1
+        linked=bool(holder.get('unitId') and not holder.get('manualName')
+                    and (include_estimates or '추정' not in str(holder.get('unitSource',''))))
+        named+=linked
+        icons+=len(ids)
+        # Retain multiplicities without keeping coordinates, owner IDs,
+        # scores, or the raw board in the receipt.
+        totals.update(digest(i) for i in ids)
+        xy=holder.get('x'),holder.get('y')
+        if all(type(v) in (int,float) and 0<=v<=1 for v in xy):
+            anchor=tuple(map(float,xy))
+            positions.update(digest((anchor,i)) for i in ids)
+            if linked:
+                positions[digest(anchor)]+=1
+    return RackEvidence((racks,named,icons),gear.get('capture'),totals,positions)
 
 
 def opening_rack_counts(row, *, include_estimates=True):
-    gear=row.get('gear') or {}
-    racks=named=icons=0
-    for holder in gear.get('holders') or []:
-        count=direct_icon_count(holder,gear)
-        if count:
-            racks+=1
-            named+=bool(holder.get('unitId') and not holder.get('manualName')
-                        and (include_estimates or '추정' not in str(holder.get('unitSource',''))))
-            icons+=count
-    return racks,named,icons
+    return opening_rack_evidence(row,include_estimates=include_estimates).counts
 
 
 def clean(value):

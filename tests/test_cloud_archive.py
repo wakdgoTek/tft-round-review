@@ -1391,6 +1391,56 @@ class ArchiveTests(unittest.TestCase):
     def test_new_round_does_not_erase_queued_primary_equipment(self):
         self.check_primary_rack_promotion(True)
 
+    def check_displaced_equipment(self,pending):
+        import unit_evidence
+        match,_,full=self.alternate_packets()
+        gear=full['groups']['1']['gear']
+        first=gear['holders'][-1]
+        first['items']=[dict(id='bow',similarity=.91),dict(id='bow',similarity=.9)]
+        gear['holders'].append(dict(first,x=.7,unitId='other',items=[dict(id='vest',similarity=.86)]))
+        old=deepcopy(dict(full,groups={'1':full['groups']['1']}))
+        self.v.transport=Mock(side_effect=TimeoutError() if pending else self.transport)
+        self.rec._archive_review(match,old)
+        before=self.v.pending
+        for case in ('move-copy','change-copy','swap'):
+            broken=deepcopy(full)
+            left,right=broken['groups']['1']['gear']['holders'][1:]
+            if case=='move-copy':
+                right['items'].append(left['items'].pop())
+            elif case=='change-copy':
+                left['items'][1]['id']='sword'
+            else:
+                left['items'][0],right['items'][0]=right['items'][0],left['items'][0]
+            with self.subTest(case=case):
+                self.rec._archive_review(match,broken)
+                self.assertEqual(self.v.transport.call_count,1)
+                self.assertIs(self.v.pending,before)
+                if pending:
+                    self.assertEqual(ca.decode(before.raw,match['id'])['boards']['groups'],old['groups'])
+                else:
+                    self.assertEqual(self.v._receipt.slots,{'1'})
+            with self.subTest(cache=case):
+                self.assertFalse(unit_evidence._keeps_openings(match,old,broken))
+        # Order, refreshed similarity, and a genuine additional item must not
+        # invalidate the unchanged observations or block a later full retry.
+        first['items'].insert(0,dict(id='sword',similarity=.93))
+        first['items'][1]['similarity']=.83
+        gear['holders'].reverse()
+        self.assertTrue(unit_evidence._keeps_openings(match,old,full))
+        self.v.transport=self.transport
+        self.rec._archive_review(match,full)
+        if pending:
+            self.v.action({'action':'retry'})
+        reader=self.restart()
+        reader.vault.connect('a'*64)
+        self.assertEqual(reader.unit_review(match['id'])['groups'],full['groups'])
+
+    def test_more_rounds_cannot_mask_displaced_saved_equipment(self):
+        self.check_displaced_equipment(False)
+
+    def test_more_rounds_cannot_mask_displaced_pending_equipment(self):
+        self.check_displaced_equipment(True)
+
     def test_same_rounds_can_restore_missing_gear_without_replaying_a_study(self):
         match,_,full=self.alternate_packets()
         ident=match['id']
@@ -2333,6 +2383,17 @@ class ArchiveTests(unittest.TestCase):
             dict(points[1],items=[dict(id='rod'),dict(id='tear',recovered=True),dict(id='vest',fromResult=True)]),
             dict(points[2],items=[dict(id='bow'),dict(id='bow')])])
         self.assertEqual(ca._crop_target(gear,{},1)[1],2)
+
+    def test_frame_mismatched_icons_do_not_take_a_real_wearers_preview_slot(self):
+        points=[dict(team=1,x=x,y=.19) for x in (.4,.48,.57)]
+        first=dict(points[0],items=[dict(id='bow',capture=2),dict(id='vest',later=True)])
+        gear=dict(capture=1,aspect=2,points=points,holders=[
+            first,dict(points[1],items=[dict(id='rod',capture=1)])])
+        self.assertEqual(ca._crop_target(gear,{},1)[1],1)
+        first['items']=[dict(id='sword'),dict(id='vest'),dict(id='DA_ThiefsGlovesRadiant',frame='last')]
+        self.assertEqual(ca._crop_target(gear,{},1)[1],1)
+        first['items'].pop()
+        self.assertEqual(ca._crop_target(gear,{},1)[1],0)
 
     def test_small_crops_only_for_eligible_views(self):
         self.v.connect('a'*64)

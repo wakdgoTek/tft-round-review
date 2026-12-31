@@ -19,7 +19,7 @@ from PIL import Image
 import google_login
 import beta_stats
 from review_archive import (clean, fields, record_for_storage, dictionary,
-                            direct_icon_count, opening_rack_counts as _rack_counts)
+                            direct_icon_count, opening_rack_counts as _rack_counts, opening_rack_evidence)
 
 HOST = 'hexnote-vault.hexnote.workers.dev'
 TERMS = 'vault-v1'
@@ -79,16 +79,16 @@ def _opening_racks(match,units):
                     or group.get('error') or group.get('reviewFailed')
                     or group.get('compactShopFrames') or view_breaks(group) or not verified_opening_link(group,row)):
                 continue
-            counts=_rack_counts(row)
-            if counts[0]:
-                protected.append((key,counts))
+            evidence=opening_rack_evidence(row)
+            if evidence.counts[0]:
+                protected.append((key,evidence))
     return tuple(protected)
 
 
 def _loses_racks(protected,openings):
     current=dict(openings)
     for key,old in protected:
-        if key not in current or any(a<b for a,b in zip(current[key],old)):
+        if key not in current or not current[key].preserves(old):
             return True
     return False
 
@@ -256,11 +256,11 @@ def _crop_targets(gear, row, team):
         if len(racks) > 1:
             continue
         h = racks[0] if racks else {}
-        named = h.get('unitId') or any(same(v) and v.get('id')
+        icons = beta_stats.opening_items(h,gear)
+        named = (h.get('unitId') and (bool(icons) or not h.get('items'))) or any(same(v) and v.get('id')
                   for key in ('bodyMatches','positionMatches') for v in row.get(key, ()))
         # Match the review navigator. A glove with two temporary rolls
         # contributes one fixed slot. Actual repeated items still count.
-        icons = [item for item in h.get('items', ()) if isinstance(item,dict) and item.get('id')]
         items = min(3, sum(not (item.get('recovered') or item.get('fromResult'))
                            for item in permanent(icons)))
         # Preserve a useful image where a correction would otherwise be blind.

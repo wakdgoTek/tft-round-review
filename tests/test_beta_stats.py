@@ -93,6 +93,27 @@ class BetaStats(unittest.TestCase):
                     self.assertIsNone(beta_stats._side(self.row,team))
                     gear['points'][team]=p
 
+    def test_item_time_cannot_inflate_wearer_metrics_or_erase_independent_markers(self):
+        gear=self.row['gear']
+        gear['capture']=1
+        for team,p in enumerate(gear['points']):
+            for flags in (dict(capture=2),dict(capture=True),dict(later=True),dict(opening=False),dict(frame='last')):
+                with self.subTest(team=team,flags=flags):
+                    self.row['bodyMatches']=[]
+                    bad=dict(id='rod',**flags)
+                    h=dict(p,items=[bad],unitId='tank')
+                    gear['holders']=[h]
+                    self.assertEqual(beta_stats._side(self.row,team),(1,0,0,0))
+                    self.row['bodyMatches']=[dict(p,id='tank')]
+                    self.assertEqual(beta_stats._side(self.row,team),(1,1,0,0))
+                    h['items'].append(dict(id='rod',capture=1))
+                    self.assertEqual(beta_stats._side(self.row,team),(1,1,1,1))
+                    for glove in ('DA_ThiefsGloves','DA_ThiefsGlovesRadiant'):
+                        bad['id']=glove
+                        self.assertEqual(beta_stats._side(self.row,team),(1,1,0,0))
+                    if team==1:
+                        self.assertEqual(recognition_stats.counts(self.match,self.results)[1],[1,1,1,0,0])
+
     def test_conflicting_delayed_and_orphaned_holders_are_not_linked(self):
         gear=self.row['gear']
         holder=dict(gear['points'][1],items=['a'],unitId='secret')

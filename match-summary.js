@@ -568,6 +568,9 @@ const MatchSummary = (() => {
     const wearers=[];
     const coordinate=x=>Number.isFinite(x) && x>=0 && x<=1;
     const validId=id=>typeof id==='string' && id.length>0 && id.trim()===id;
+    // Older summaries use bare IDs. They can count as a visible icon but
+    // cannot identify the editable item slots for a wearer check.
+    const iconId=id=>validId(id) || (Number.isSafeInteger(id) && id>0);
     const frames=['frames','reviewFrames','frameTimes','compactShopFrames','unreadableFrames','captureGaps','viewBreaks'];
     for(const g of groups){
       if(!/^[34]-[12356]$/.test(g.stage))continue;
@@ -593,7 +596,16 @@ const MatchSummary = (() => {
       const enemy=p=>p?.team===1 && core.openingPoint(p,gear) && coordinate(p.x) && coordinate(p.y);
       const list=a=>Array.isArray(a)?a.filter(enemy):[];
       const bars=row.bars?.[1],points=list(gear.points);
-      const racks=list(gear.holders).filter(h=>Array.isArray(h.items)&&h.items.length);
+      const racks=[];
+      for(const h of list(gear.holders)){
+        if(!Array.isArray(h.items) || !h.items.length)continue;
+        const items=h.items.filter(m=>iconId(m) || (iconId(m?.id) && core.openingPoint(m,gear)));
+        const intact=items.length===h.items.length;
+        // Never promote glove rolls to independent items when the glove
+        // belongs to a later frame. A partial strip cannot key an edit.
+        if(!items.length || (!intact && h.items.some(m=>core.isGlove(m) && !core.openingPoint(m,gear))))continue;
+        racks.push({x:h.x,y:h.y,unitId:h.unitId,items,intact});
+      }
       const near=(a,b)=>Math.abs(a.x-b.x)*gear.aspect<.006 && Math.abs(a.y-b.y)<.006;
       if(!Number.isInteger(bars) || bars<1 || bars>16 || bars!==points.length || racks.length>16 ||
           !Number.isFinite(gear.aspect) || gear.aspect<1.25 || gear.aspect>3.75 ||
@@ -620,7 +632,7 @@ const MatchSummary = (() => {
           -(p.bannerOverlap===true ? .5 : 0);
         // Navigate by the original observation, never by a rounded hex or a predicted name.
         const rack=at[0];
-        if(at.length===1 && !ids.size && !rack.unitId && rack.items.length<=3 &&
+        if(at.length===1 && rack.intact && !ids.size && !rack.unitId && rack.items.length<=3 &&
            rack.items.every(m=>validId(m?.id)) && Number.isInteger(gear.capture) && gear.capture>0){
           wearers.push({index:g.index,stage:g.stage,capture:gear.capture,x:rack.x,y:rack.y,
             ids:rack.items.map(m=>m.id),score});

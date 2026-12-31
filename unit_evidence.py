@@ -2346,7 +2346,7 @@ def _refresh_stamp(directory, sources):
 
 def _keeps_openings(record, previous, fresh):
     """Replace the snapshot as a whole. Never splice two recognition passes."""
-    from review_archive import opening_rack_counts
+    from review_archive import opening_rack_evidence
     rows = fresh.get('groups') if isinstance(fresh, dict) else None
     if not isinstance(rows, dict):
         return False
@@ -2366,9 +2366,9 @@ def _keeps_openings(record, previous, fresh):
         # Old estimates may legitimately disappear after a model update.
         # Do not let a partial read erase directly observed opposing gear.
         if not (record.get('recoveredEnd') or group.get('compactShopFrames') or view_breaks(group)):
-            before = opening_rack_counts(old, include_estimates=False)
-            after = opening_rack_counts(row, include_estimates=False)
-            if any(a < b for a,b in zip(after,before)):
+            before = opening_rack_evidence(old, include_estimates=False)
+            after = opening_rack_evidence(row, include_estimates=False)
+            if not after.preserves(before):
                 return False
     return True
 

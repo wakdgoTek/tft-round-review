@@ -867,7 +867,7 @@ const GearAdvice = (() => {
     return holders;
   }
 
-  function bindEdits(holders, saved, units, items) {
+  function bindEdits(holders, saved, units, items, gear) {
     // Count even an unreadable second strip at the same spot. It must not
     // make the other strip look like a uniquely identified correction.
     const points=holders.map(h=>JSON.stringify([h.team,h.x,h.y,h.frame||null]));
@@ -877,7 +877,15 @@ const GearAdvice = (() => {
       const ids=h.items.map(m=>m.id);
       if (counts.get(points[i])!==1 || ![0,1].includes(h.team) || ![h.x,h.y].every(v=>Number.isFinite(v)&&v>=0&&v<=1) ||
           ids.some(id=>typeof id!=='string'||!id)) return null;
-      const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort(),...(h.frame?[h.frame]:[])]);
+      // An opening rack can contain individual icons from other frames.
+      // Scope corrections to those sources. A whole later rack already
+      // has its own frame key and keeps its editable checkboxes.
+      const opening=core.openingPoint(h,gear);
+      const origins=h.items.map(m=>!opening || core.openingPoint(m,gear)?null:
+        JSON.stringify([m.id,m.capture??null,m.frame||null,m.later||null,m.opening===false,!!m.recovered,!!m.fromResult]));
+      const held=origins.filter(Boolean).sort();
+      const key=values=>JSON.stringify([h.team,h.x,h.y,[...values].sort(),...(h.frame?[h.frame]:[]),
+        ...(held.length?[held]:[])]);
       const extra=resultItem(h);
       if(h.items.some(m=>m.fromResult) && (!extra || !units.has(h.unitId)))return null;
       // The anchor must survive a reconstruction appearing *and* disappearing.
@@ -887,9 +895,9 @@ const GearAdvice = (() => {
       // Count directly seen and reconstructed copies independently. Preserve
       // raw indices so an omission still addresses the right checkbox.
       const keys=h.items.map((m,j)=>JSON.stringify([m.id,h.items.slice(0,j)
-        .filter(n=>n.id===m.id && !!n.recovered===!!m.recovered).length]));
-      const slots=keys.map((k,j)=>h.items[j].recovered?null:k);
-      const recovered=keys.map((k,j)=>h.items[j].recovered?k:null);
+        .filter((n,k)=>n.id===m.id && !!n.recovered===!!m.recovered && origins[k]===origins[j]).length]));
+      const slots=keys.map((k,j)=>h.items[j].recovered || origins[j]?null:k);
+      const recovered=keys.map((k,j)=>h.items[j].recovered && !origins[j]?k:null);
       return {anchor:key(observed),slots,recovered,observedCount:observed.length,
         result:extra && JSON.stringify([h.unitId,extra.id]),legacy:extra && key(ids)};
     });
@@ -1029,7 +1037,7 @@ const GearAdvice = (() => {
           const raw=(storage||localStorage).getItem(editKey);
           if(!raw)continue;
           const {anchors,lookup}=boardAnchors(gear);
-          const {changes}=bindEdits(anchors,JSON.parse(raw),units,items);
+          const {changes}=bindEdits(anchors,JSON.parse(raw),units,items,gear);
           rounds.set(index,{gear,lookup,changes,stage:g.stage});
         }
         const entry=rounds.get(index);
@@ -1277,7 +1285,7 @@ const GearAdvice = (() => {
         }
       } catch {volatile=true;}
       const {anchors,lookup}=boardAnchors(observed);
-      const {changes,snapshot,reset:resetRack}=bindEdits(anchors,saved,units,items);
+      const {changes,snapshot,reset:resetRack}=bindEdits(anchors,saved,units,items,observed);
       let holders;
       const editContext=()=>({observed,lookup,holders,changes,units,review,row:result?.row,source,archiveEvidence,
         localEvidence:result?.localPeer?localEvidence:null});
