@@ -537,8 +537,8 @@ def rematch_holders(rows, roster, paused):
 
 def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False, observations=None):
     """Decorate a copy, never use new suggestions to support another guess."""
-    from recordings import combat_slot
-    from unit_evidence import verified_opening
+    from recordings import combat_slot, isolated_jump
+    from unit_evidence import independent_fights, verified_opening
     if (not result or not result.get('groups') or match.get('recoveredEnd') or not match.get('ended')
             or result.get('lineupRevision',0) not in range(3 if defer else REVISION)
             or match.get('status','complete')!='complete'):
@@ -551,13 +551,29 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
     for g in match['groups']:
         row = groups.get(str(g['index']))
         if (not row or row.get('stage')!=g.get('stage') or not re.fullmatch('[2-9]-[12356]',str(g.get('stage')))
-                or row.get('index')!=g['index'] or not row.get('gear') or g.get('error')):
+                or type(row.get('index')) is not int or row['index']!=g['index'] or not row.get('gear')
+                or g.get('error') or g.get('reviewFailed')):
             continue
         slot = combat_slot(g,row['gear'].get('capture'))
         if slot and verified_opening(g,slot):
-            rows.append(deepcopy(row))
+            rows.append(row)
     if not rows or paused():
         return result
+    # A failed or scouted segment can dispute another row's stage even
+    # without a board of its own. Preserve both originals for display.
+    timeline = match['groups']
+    # Preserve a previously valid, witnessed opening when the only other
+    # occurrence is an isolated, empty OCR flicker. Never drop a failed
+    # review, a scouted board, or a row with any actual observations.
+    jump = isolated_jump(timeline)
+    if jump:
+        first = next(g for g in timeline if g.get('stage')==jump)
+        if str(first['index']) not in groups and first['index'] not in groups:
+            timeline = [g for g in timeline if g is not first]
+    allowed = independent_fights(rows,timeline)
+    if len(allowed)<len(rows) and len(allowed)<2:
+        return result
+    rows = [deepcopy(row) for i,row in enumerate(rows) if i in allowed]
     if any(order(left)>=order(right) for left,right in zip(rows,rows[1:])):
         return result
     for side in (() if result.get('lineupRevision') else (0,1)):
@@ -608,6 +624,8 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
     # reach past another combat or a gap to borrow a final inventory.
     tail = match['groups'][match['groups'].index(captures[rows[-1]['index']])+1:]
     at_end = not tail or (len(tail)==1 and not tail[0].get('captureGaps') and
+                          not re.fullmatch('[2-9]-[12356]',str(tail[0].get('stage'))) and
+                          not any(tail[0].get(k) for k in ('error','reviewFailed','captureUnavailable')) and
                           set(tail[0].get('frames',()))=={'first','last'} and
                           tail[0].get('frameTimes',{}).get('last',99)<10)
     final = (result.get('final') or {}) if at_end else {}
@@ -615,6 +633,16 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
         return result
     if result.get('lineupRevision',0)<3 and not rematch_holders(rows,roster,paused):
         return result
+    verified = {str(r['index']):r for r in rows}
+    if defer and observations:
+        # Reuse existing descriptors only for the same verified fights. The
+        # optional pass can modify its targets, so never pass original rows.
+        import appearance_bank
+        textures, data, context, _ = observations
+        local = {k:v for k,v in textures.items() if k in verified}
+        appearance_bank.complete({'groups':verified},local,data,roster,paused,context)
+        if paused():
+            return result
     if not defer:
         from holder_continuity import complete
         if not complete(rows, roster, final, paused, captures=captures, previous=result.get('lineupRevision', 0)):
@@ -622,8 +650,7 @@ def _enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=Fals
         from enemy_lineup import complete as complete_enemy
         if not complete_enemy(rows, roster, paused, captures=captures, observations=observations):
             return result
-    return dict(result,lineupRevision=3 if defer else REVISION,
-                groups={**groups,**{str(r['index']):r for r in rows}})
+    return dict(result,lineupRevision=3 if defer else REVISION,groups={**groups,**verified})
 
 
 def enrich(match, result, roster, paused=lambda:False, boards=(), *, defer=False, observations=None):

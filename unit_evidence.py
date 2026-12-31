@@ -891,15 +891,13 @@ def analyze(directory, match, data, logs, boards=None, paused=lambda: False, stu
     import lineup_review
     result = dict(groups=groups, version=data['dataVersion'], patch=data['patchAtSync'], final=final)
     opponents = [b for b in end_boards if b != final['own']] if final and final.get('own') else []
-    result = lineup_review.enrich(match, result, roster, paused, opponents, defer=True)
+    # The two passes share transient references. Let the first pass select
+    # independent openings before either side can supply an appearance vote.
+    observations = (textures, data, context, gauges)
+    result = lineup_review.enrich(match, result, roster, paused, opponents, defer=True,
+                                  observations=observations)
     if result.get('lineupRevision') and not match.get('recoveredEnd'):
-        import appearance_bank
-        appearance_bank.complete(result,textures,data,roster,paused,context)
-        # Inferred holders must never become appearance anchors or training samples.
-        # Transient references only. Reuse the same verified crops and mana
-        # gauges without persisting them or opening another screenshot.
-        result = lineup_review.enrich(match, result, roster, paused,
-                                      observations=(textures, data, context, gauges))
+        result = lineup_review.enrich(match, result, roster, paused, observations=observations)
     display_opening_mana(match, result, gauges, readings)
     return result
 
@@ -2107,8 +2105,8 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
                     linked.setdefault(i,[]).append(j)
                     linked.setdefault(j,[]).append(i)
     final_casts = frozenset()
-    for row, opponent in zip(ordered, targets):
-        if prior and not consecutive(prior, row):
+    for i,(row, opponent) in enumerate(zip(ordered, targets)):
+        if prior and (i not in independent or i-1 not in independent or not consecutive(prior, row)):
             previous = []
         for side, target in enumerate((own, opponent)):
             if eligible_last and row is recent[-1] and target is not None:
@@ -2157,7 +2155,7 @@ def reconcile(rows, boards, roster, *, eligible_last=False, tracks=None, paused=
         row.pop('_augment', None)
         row.pop('_casts', None)
     repeated_lineup(ordered, peer_targets, boards, roster)
-    carry_links(rows)
+    carry_links(rows, independent=independent)
     final = {}
     if own is not None:
         final['own'] = boards[own]
@@ -2421,10 +2419,18 @@ def repeated_pair(trail, holder, anchor):
             any(h is not anchor and h is not holder and visual_match(holder, h) >= .63 for h in support))
 
 
-def carry_links(rows):
+def carry_links(rows, *, independent=None):
     # Proposals are applied together. Neither a copied name nor an item from
     # Thief's Gloves can seed another association.
     ordered = list(rows.values())
+    if independent is None:
+        # Standalone callers provide a preselected sequence, not a timeline.
+        independent = range(len(ordered))
+    # Keep the full sequence for distance and patch cleanup. Removing a
+    # disputed row could turn two disconnected observations into neighbours.
+    blocked = [0]
+    for i in range(len(ordered)):
+        blocked.append(blocked[-1] + (i not in independent))
     anchors = [[h for h in r['gear']['holders'] if not h['team'] and h.get('unitId')
                 and h.get('unitSource') in ('결과 장비 대조', '성급·사거리 추정', '사거리·위치 추정')]
                for r in ordered]
@@ -2438,7 +2444,7 @@ def carry_links(rows):
             possible = {}
             radius = 12 if len(finished(h)) >= 2 else 4
             for k in range(max(0, i-radius), min(len(ordered), i+radius+1)):
-                if i == k:
+                if i == k or blocked[max(i,k)+1]!=blocked[min(i,k)]:
                     continue
                 for other in anchors[k]:
                     if abs(h['x']-other['x']) >= .018 or abs(h['y']-other['y']) >= .024:

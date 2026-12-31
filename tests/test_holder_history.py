@@ -24,6 +24,30 @@ def fight(stage, *holders):
 
 
 class HolderHistory(unittest.TestCase):
+    def test_ally_wearer_needs_independent_origin_and_target_for_both_links(self):
+        for items in (('bow',),('bow','sword')):
+            for label in (None,'3-1','3-2','3-3'):
+                with self.subTest(items=items,label=label):
+                    start=fight('3-1',rack(*items,uid='A'))
+                    end=fight('3-2',rack(*items))
+                    start.update(index=1,_casts=set())
+                    end.update(index=3,_casts=set())
+                    timeline=[start,dict(index=2,stage=label,reviewFailed=True),end]
+                    units.reconcile({1:start,3:end},[],{},timeline=timeline)
+                    self.assertEqual(start['gear']['holders'][0]['unitId'],'A')
+                    self.assertEqual(end['gear']['holders'][0].get('unitId'),'A' if label is None else None)
+                    self.assertNotIn('_patch',repr(timeline))
+
+    def test_ally_appearance_cannot_bridge_a_disputed_middle_round(self):
+        for stage in ('3-2',None):
+            rows=[fight(s,rack('bow',uid='A' if s=='3-1' else None)) for s in ('3-1','3-2','3-3')]
+            for i,row in zip((1,2,4),rows):
+                row.update(index=i,_casts=set())
+            timeline=rows[:2]+[dict(index=3,stage=stage,reviewFailed=True),rows[2]]
+            units.reconcile(dict(enumerate(rows)),[],{},timeline=timeline)
+            self.assertEqual(rows[-1]['gear']['holders'][0].get('unitId'),'A' if stage is None else None)
+            self.assertNotIn('_patch',repr(rows))
+
     def test_repeated_tile_and_unique_item_need_visual_support_and_a_real_anchor(self):
         start = rack('sword')
         end = rack('sword', 'armor', uid='A')

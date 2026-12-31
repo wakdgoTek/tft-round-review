@@ -1,5 +1,6 @@
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import numpy as np
@@ -47,9 +48,8 @@ class Lineups(unittest.TestCase):
         altered['gear']['holders'][0]['items'][1]['fromResult']=True
         self.assertEqual(sample([g],altered),[])
 
-    def test_rematch_requires_two_other_fights_and_independent_owner(self):
+    def _rematch_fixture(self):
         m,b,r=fixture()
-        b['lineupRevision']=2
         for i,row in b['groups'].items():
             gear=row['gear']
             p=dict(team=1,x=.61,y=.12)
@@ -60,6 +60,11 @@ class Lineups(unittest.TestCase):
             if i!='1':
                 gear['holders'][0].update(unitId='B',unitSource='기물 외형 추정')
                 gear['holders'][0]['items'].append(dict(id='c',similarity=.9))
+        return m,b,r
+
+    def test_rematch_requires_two_other_fights_and_independent_owner(self):
+        m,b,r=self._rematch_fixture()
+        b['lineupRevision']=2
         def resolve():
             return lr.enrich(m,b,r)['groups']['1']['gear']['holders'][0].get('unitId')
         self.assertIsNone(resolve())
@@ -82,6 +87,39 @@ class Lineups(unittest.TestCase):
         self.assertEqual(resolve(),'B')
         b['groups']['2']['gear']['points'][1]['badge']=1
         self.assertIsNone(resolve())
+
+    def test_rematch_keeps_unrelated_fights_and_rejects_conflicting_witnesses(self):
+        reason='재대결 동료 장비·착용 위치 추정'
+        for case,tail,linked in [('repeat',('3-5','3-5'),True),('reverse',('3-6','3-5'),True),
+                                 ('failed repeat',('3-3',),False),('duplicate index',('3-5','3-6'),False)]:
+            with self.subTest(case=case):
+                m,b,r=self._rematch_fixture()
+                b['groups']['3']['gear']['holders'][0]['unitSource']='교전 장비·결과 대조'
+                b['dictionary']=dict(roster=dict(units=list(r.values()),patchAtSync='19.2',dataVersion='1.2.3'))
+                for i,stage in enumerate(tail,4):
+                    if case=='failed repeat':
+                        # No board was read, but the timeline still disputes witness 3.
+                        m['groups'].append(dict(index=i,stage=stage,reviewFailed=True))
+                        continue
+                    index=4 if case=='duplicate index' else i
+                    m['groups'].append(dict(deepcopy(m['groups'][0]),index=index,stage=stage))
+                    b['groups'][str(index)]=dict(deepcopy(b['groups']['1']),index=index,stage=stage)
+                original=deepcopy((m,b))
+                for result in (lr.enrich(m,b,r,defer=True),lr.archived(m,b)):
+                    if case=='duplicate index':
+                        self.assertIs(result,b)
+                    row=result['groups']['1']
+                    holder=row['gear']['holders'][0]
+                    self.assertEqual(holder.get('unitId'),'B' if linked else None)
+                    self.assertEqual(holder.get('unitSource'),reason if linked else None)
+                    self.assertEqual([v for v in row['bodyMatches'] if v['team']==1],
+                                     [dict(team=1,id='B',x=.4,y=.11,source=reason,equipped=True)] if linked else [])
+                    # Excluding a witness must leave its own observation intact.
+                    self.assertEqual(result['groups']['3']['gear']['holders'][0],
+                                     b['groups']['3']['gear']['holders'][0])
+                    for key in b['groups'].keys()-{'1','2','3'}:
+                        self.assertEqual(result['groups'][key],b['groups'][key])
+                    self.assertEqual((m,b),original)
 
     def test_upgrade_old_archive_once_and_respect_camera_cuts(self):
         m,b,r=fixture()
@@ -187,6 +225,68 @@ class Lineups(unittest.TestCase):
         m,b,r=fixture()
         del b['groups']['2']['gear']['points']
         self.assertIs(lr.enrich(m,b,r),b)
+
+    def test_conflicting_rows_are_neither_appearance_anchors_nor_targets(self):
+        m,b,r=fixture()
+        m['groups'].append(dict(index=4,stage='3-3',reviewFailed=True))
+        before=deepcopy(b)
+        textures={k:[object()] for k in b['groups']}
+        with patch('appearance_bank.complete') as complete:
+            result=lr.enrich(m,b,r,defer=True,observations=(textures,{}, {}, {}))
+        complete.assert_called_once()
+        records,filtered=complete.call_args.args[:2]
+        self.assertEqual(set(filtered),{'1','2'})
+        self.assertEqual(set(records['groups']),{'1','2'})
+        self.assertIs(filtered['1'],textures['1'])
+        self.assertIsNot(records['groups']['1'],b['groups']['1'])
+        self.assertEqual(result['groups']['3'],before['groups']['3'])
+        self.assertEqual(b,before)
+
+    def test_empty_hud_flicker_cannot_hide_a_later_verified_ally_neighbor(self):
+        for case in ('empty','failed','scouted','stored','gear'):
+            with self.subTest(case=case):
+                m,b,r=fixture()
+                base=m['groups']
+                for i,g in enumerate(base,4):
+                    g['index']=i
+                b['groups']={str(i):dict(row,index=i) for i,row in enumerate(b['groups'].values(),4)}
+                early=dict(index=2,stage='3-3',frames=['first','last'],reviewFrames=['first','last'],
+                           review=dict(analysisProvider='local',state=dict(stage='3-3'),verdict='판단 보류',factors=[],
+                                       perspectives=[dict(number=n,view='판별 불가') for n in (1,2)]))
+                m['groups']=[dict(index=1,stage='2-6'),early,dict(index=3,stage=None),*base]
+                if case=='failed':
+                    early['reviewFailed']=True
+                if case=='scouted':
+                    early['review']['perspectives'][0]['view']='정찰'
+                if case=='stored':
+                    b['groups']['2']=dict(b['groups']['6'],index=2)
+                if case=='gear':
+                    early['review']['gear']=dict(holders=[{}])
+                with patch('appearance_bank.complete') as complete:
+                    lr.enrich(m,b,r,defer=True,observations=({k:[object()] for k in b['groups']},{},{},{}))
+                keys=set(complete.call_args.args[1]) if complete.called else set()
+                self.assertNotIn('2',keys)
+                self.assertEqual('6' in keys,case=='empty')
+
+    def test_short_failed_combat_cannot_supply_final_inventory(self):
+        m,b,r=fixture()
+        b['final']=dict(own=[dict(id='A',items=[])])
+        tail=dict(index=4,frames=['first','last'],frameTimes={'first':0,'last':5})
+        for flags,expected in [({},True),({'stage':'3-5'},False),
+                               ({'reviewFailed':True},False),({'captureUnavailable':True},False)]:
+            with self.subTest(flags=flags),patch.object(lr,'corroborate',return_value=True) as check:
+                lr.enrich(dict(m,groups=m['groups']+[dict(tail,**flags)]),b,r,defer=True)
+                self.assertEqual(check.call_args.args[2], b['final'] if expected else {})
+
+    def test_conflict_does_not_create_new_ally_neighbors_or_discard_the_original_board(self):
+        m,b,r=fixture()
+        m['groups'].insert(2,dict(index=3,stage='3-2',reviewFailed=True))
+        m['groups'][-1]['index']=4
+        b['groups']['4']=dict(b['groups'].pop('3'),index=4)
+        result=lr.enrich(m,b,r)
+        self.assertEqual(result['groups']['2'],b['groups']['2'])
+        self.assertFalse(result['groups']['2']['bodyMatches'])
+        self.assertEqual(set(result['groups']),{'1','2','4'})
 
     def test_confirmed_final_only_and_duplicate_equipment(self):
         m,b,r=fixture()
