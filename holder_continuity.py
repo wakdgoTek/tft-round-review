@@ -95,6 +95,8 @@ def _inventory(s):
 def _unique(line, target, need):
     # An uncertain second copy of this build cannot support an assignment,
     # but it must still prevent a confident assignment to the other unit.
+    if any(need <= build for build in target.unplaced_builds):
+        return False
     return not any(s is not target and s.holder and
                    not (need - Counter(m['id'] for m in s.holder['items'])) for s in line)
 

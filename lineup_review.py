@@ -1,7 +1,7 @@
 """Post-game corroboration from frozen observations, also usable on image-free archives."""
 from collections import Counter, defaultdict
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 from gear_evidence import GLOVES
@@ -18,6 +18,7 @@ class Marker:
     hints: set
     rank: int | None
     direct_score: float
+    unplaced_builds: tuple = field(default=(), repr=False, compare=False)
 
     def near(self, other, aspect):
         return (abs(self.point['x'] - other.point['x']) * aspect < .022
@@ -74,16 +75,28 @@ def markers(row, side):
             else:
                 labels[indices[0]].add(mark['id'])
     result = []
+    placed = set()
     for i,p in enumerate(points):
         hits, names = holders[i], labels[i]
         names.update(h['unitId'] for h in hits if h.get('unitId'))
         if i in ambiguous or len(hits)>1 or len(names)>1 or sum(same(q,p) for q in points)!=1:
             continue
         rack = hits[0] if hits else None
+        if rack is not None:
+            placed.add(id(rack))
         items = items_of(rack)
         result.append(Marker(p, rack, next(iter(names),None), items,
                              {s['id'] for s in p.get('suggestions',())}, p.get('badge'),
                              _direct_score(rack, gear) if items else 0))
+    if side == 1 and len(placed) < len(racks):
+        # Without a unique bar, only icons from this opening may veto a
+        # transfer. Keep each strip separate and never create a position.
+        unplaced = tuple(
+            Counter(m['id'] for m in (h.get('items') or ())
+                    if isinstance(m, dict) and isinstance(m.get('id'), str) and _opening_part(m, gear))
+            for h in racks if id(h) not in placed)
+        for slot in result:
+            slot.unplaced_builds = unplaced
     return result
 
 

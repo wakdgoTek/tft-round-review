@@ -201,6 +201,69 @@ class HolderContinuity(unittest.TestCase):
                 out = lr.archived(m,b)['groups']
                 self.assertEqual(out['2']['gear']['holders'][0]['unitId'], 'B')
 
+    def test_unplaced_opening_rack_can_veto_but_never_supply_a_wearer(self):
+        for stage, build in (('1', ('a',)), ('2', ('c',)), ('3', ('b','a'))):
+            for case in ('noBar','twoBars','twoRacks','conflictingNames'):
+                with self.subTest(stage=stage, case=case):
+                    m,b = bracket()
+                    b['lineupRevision'] = 4
+                    row = b['groups'][stage]
+                    gear = row['gear']
+                    p = dict(team=1, x=.69, y=.12)
+                    rack = dict(p, items=inventory(*build))
+                    rack['items'][0].update(recovered=True, similarity=.65)
+                    gear['holders'].append(rack)
+                    if case != 'noBar':
+                        gear['points'].append(p)
+                    if case == 'twoBars':
+                        gear['points'].append(dict(p, x=.691))
+                    elif case == 'twoRacks':
+                        gear['holders'].append(dict(p, items=inventory('z')))
+                    elif case == 'conflictingNames':
+                        row['bodyMatches'].extend(dict(p, id=k) for k in ('A','C'))
+                    before = deepcopy(b)
+                    out = lr.archived(m,b)
+                    self.assertEqual(out['lineupRevision'], lr.REVISION)
+                    self.assertNotIn('unitId', out['groups']['2']['gear']['holders'][0])
+                    self.assertNotIn('unitId', out['groups'][stage]['gear']['holders'][2])
+                    self.assertEqual(b, before)
+
+    def test_only_one_opposing_opening_strip_can_contest_the_whole_build(self):
+        for case in ('ally','split','other','unreadable','frame','later','capture','opening',
+                     'iconCapture','iconLater'):
+            with self.subTest(case=case):
+                m,b = bracket()
+                b['lineupRevision'] = 4
+                gear = b['groups']['3']['gear']
+                rack = dict(team=1, x=.69, y=.12, items=inventory('a','b'))
+                gear['holders'].append(rack)
+                if case == 'ally':
+                    rack['team'] = 0
+                elif case == 'split':
+                    gear['holders'].append(dict(rack, x=.77, items=[rack['items'].pop()]))
+                elif case == 'other':
+                    rack['items'] = inventory('a','a')
+                elif case == 'unreadable':
+                    del rack['items'][1]['id']
+                elif case.startswith('icon'):
+                    rack['items'][1].update({'capture':2} if case == 'iconCapture' else {'later':True})
+                else:
+                    rack[case] = dict(frame='later', later=True, capture=2, opening=False)[case]
+                out = lr.archived(m,b)['groups']
+                self.assertEqual(out['2']['gear']['holders'][0]['unitId'], 'B')
+
+    def test_unplaced_carry_conflict_counts_duplicate_items_on_one_wearer(self):
+        for build, expected in ((('x','y'), 'A'), (('x','x','y'), None)):
+            with self.subTest(build=build):
+                m,b = self.carry()
+                for row in b['groups'].values():
+                    row['gear']['holders'][0]['items'] = inventory('x','x','y')
+                gear = b['groups']['2']['gear']
+                gear['holders'].append(dict(team=1, x=.69, y=.12, items=inventory(*build)))
+                out = lr.archived(m,b)['groups']
+                for row in out.values():
+                    self.assertEqual(row['gear']['holders'][0].get('unitId'), expected)
+
     def test_bracket_needs_two_independent_witnesses_and_stable_peer(self):
         for change in ('scout','removed','rank','peer','conflict','missing','previous','wrongItem','blur'):
             with self.subTest(change=change):
