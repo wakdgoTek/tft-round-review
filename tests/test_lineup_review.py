@@ -114,6 +114,55 @@ class Lineups(unittest.TestCase):
         b['groups']['2']['gear']['points'][1]['badge']=1
         self.assertIsNone(resolve())
 
+    def _check_rematch_owner(self, stage, change, expected):
+        m,b,r = self._rematch_fixture()
+        b['lineupRevision'] = 2
+        b['dictionary'] = dict(roster=dict(units=list(r.values()), patchAtSync='19.2', dataVersion='1.2.3'))
+        b['groups']['3']['gear']['holders'][0]['unitSource'] = '교전 장비·결과 대조'
+        change(b['groups'][stage]['gear'])
+        original = deepcopy((m,b))
+        for review, revision in ((lr.enrich(m,b,r,defer=True), 3), (lr.archived(m,b), lr.REVISION)):
+            self.assertEqual(review['lineupRevision'], revision)
+            first = review['groups']['1']
+            self.assertEqual(first['gear']['holders'][0].get('unitId'), expected)
+            self.assertEqual([v['id'] for v in first['bodyMatches'] if v['team']==1],
+                             [expected] if expected else [])
+            for key in ('2','3'):
+                self.assertEqual(review['groups'][key]['gear']['holders'][0],
+                                 original[1]['groups'][key]['gear']['holders'][0])
+        self.assertEqual((m,b), original)
+
+    def test_rematch_requires_unique_anchor_and_earlier_build_in_each_fight(self):
+        for stage in ('1','2','3'):
+            # The wearer gains 'c' later. A second 'ab' still contests that earlier pair.
+            for build in ('ba','zyx'):
+                for case in ('unplaced','recovered','weak','result','otherTeam','otherFrame','partial'):
+                    with self.subTest(stage=stage, build=build, case=case):
+                        def change(gear):
+                            p = dict(team=0 if case=='otherTeam' else 1, x=.74, y=.14)
+                            rack = dict(p, items=[dict(id=k,similarity=.9) for k in build])
+                            gear['holders'].append(rack)
+                            if case == 'otherFrame':
+                                rack['capture'] = 2
+                            elif case == 'partial':
+                                rack['items'].pop()
+                            elif case in ('recovered','weak','result'):
+                                gear['points'].append(p)
+                                rack['items'][0].update({'recovered':dict(recovered=True),
+                                                         'weak':dict(similarity=.6),
+                                                         'result':dict(fromResult=True)}[case])
+                        clean = case in ('otherTeam','otherFrame','partial')
+                        self._check_rematch_owner(stage, change, 'B' if clean else None)
+
+    def test_rematch_needs_direct_opening_icons_on_owner_and_anchor(self):
+        for stage in ('1','2','3'):
+            for index in (0,1):
+                for flags in (dict(capture=1), dict(capture=2), dict(later=True)):
+                    with self.subTest(stage=stage, index=index, flags=flags):
+                        def change(gear):
+                            gear['holders'][index]['items'][0].update(flags)
+                        self._check_rematch_owner(stage, change, 'B' if flags.get('capture')==1 else None)
+
     def test_rematch_uses_only_opening_parts_on_both_ends(self):
         for index in (1, 3):
             for part in ('rack','point','anchor','bodyMatches','positionMatches'):

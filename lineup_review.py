@@ -496,26 +496,34 @@ def corroborate(rows, roster, final, captures, paused):
 def rematch_holders(rows, roster, paused):
     """Check a second wearer's inventory across at least three verified fights."""
     from formation_evidence import used_names
+    from holder_continuity import _unique
     direct = {'교전 장비·결과 대조', '결과 장비 대조', '교전 스킬·장비 추정'}
     def can_witness(s):
+        if not s.direct_score:
+            return False
         # The title can hide the model while leaving a readable inventory.
         # Keep independent item evidence, including on older archived racks.
         if not (s.point.get('bannerOverlap') or s.holder.get('bannerOverlap')):
             return True
         return s.holder.get('unitId') == s.name and s.holder.get('unitSource') in direct
 
+    # A strip excluded as a witness can still contest the same build.
+    # Keep the full opening for both the carry and the second wearer.
+    openings = []
     decks = []
     anchors = defaultdict(list)
     for i,row in enumerate(rows):
         if paused():
             return False
-        cells = [s for s in markers(row,1) if s.items and
+        line = markers(row,1)
+        openings.append(line)
+        cells = [s for s in line if s.items and
                  not any('Component_' in item for item in s.items) and
                  not any(item.get('fromResult') for item in s.holder['items'])]
         decks.append(cells)
         for s in cells:
             if (s.name and len(s.items)==len(set(s.items))==3 and can_witness(s) and
-                    sum(v.items==s.items for v in cells)==1):
+                    _unique(line, s, Counter(s.items))):
                 anchors[s.name,s.items].append(i)
     proposals = defaultdict(set)
     for (carry,items),fights in anchors.items():
@@ -530,7 +538,7 @@ def rematch_holders(rows, roster, paused):
             used = used_names(row,1)
             for k,s in enumerate(decks[i]):
                 emblem = len(s.items)==1 and s.items[0].endswith('_Emblem') and s.rank
-                if s.name or (not emblem and len(set(s.items))<2):
+                if s.name or not s.direct_score or (not emblem and len(set(s.items))<2):
                     continue
                 # Require unique ownership of this exact pair or emblem. A
                 # later additional item is allowed, loss or transfer is not.
@@ -538,7 +546,7 @@ def rematch_holders(rows, roster, paused):
                 refs = []
                 for j in fights:
                     hits = [v for v in decks[j] if not need-Counter(v.items)]
-                    if len(hits)>1:
+                    if hits and not _unique(openings[j], hits[0], need):
                         break
                     if j!=i and hits and hits[0].name:
                         refs.append((j,hits[0]))
